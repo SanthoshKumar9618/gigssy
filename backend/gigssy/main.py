@@ -69,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.identity = container.identity
     app.state.media = container.media
     app.state.trust = container.trust
+    app.state.jobs = container.jobs
     app.state.token_verifier = container.identity.tokens  # used by shared.auth
 
     app.add_middleware(

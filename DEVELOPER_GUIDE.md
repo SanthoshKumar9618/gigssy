@@ -495,6 +495,48 @@ flowchart LR
 - *What's an open redirect?* A login page that sends you to `?from=//evil.com` after sign-in. `safeAdminRedirect` only allows paths inside `/admin`, and the tests cover `//`, `/\`, and full URLs.
 - *Is hiding the menu enough for security?* No. The UI guard is convenience. The **API** enforces `reviewer` on every `/admin/v1` route (a router-level dependency), which the backend tests check.
 
+## 11. Phase 2a: Marketplace core (jobs on Postgres)
+
+```mermaid
+flowchart LR
+    C["Client (verified)"] -->|POST /v1/jobs| J[("jobs.jobs<br/>address encrypted<br/>PostGIS location")]
+    F["Freelancer"] -->|GET /v1/jobs?lat&lng| FEED["Nearby feed<br/>URGENT → TODAY → nearest<br/>area only, no address"]
+    FEED --> J
+    F -->|POST /jobs/{id}/applications| GATE{"Eligibility chain<br/>suspended? KYC? police?"}
+    GATE -->|ok| A[("jobs.applications")]
+    C -->|POST /applications/{id}/accept| LOCK["SELECT … FOR UPDATE<br/>on the job row"]
+    LOCK -->|slot free| OK["accepted · ApplicantAccepted"]
+    LOCK -->|last slot taken| FULL["409 SLOTS_FULL"]
+```
+
+**Your hands-on steps (http://localhost:8080/docs):**
+
+| # | Action | You learn |
+|---|---|---|
+| 1 | Log in as a client with a **verified** KYC (approve one in the console, section 9.3), then `POST /v1/jobs` | BR-01: only verified clients post |
+| 2 | As a second, verified user: `GET /v1/jobs?lat=12.97&lng=77.64&radius_km=10` | The PostGIS feed: distance, ranking, no address |
+| 3 | `POST /v1/jobs/{id}/applications`, then `GET /v1/jobs/{id}` → `address_revealed: false` | BR-06: trust before contact |
+| 4 | As the client: `GET /v1/jobs/{id}/applications`, then `POST /v1/applications/{id}/accept` | The row-locked accept |
+| 5 | See the rows (below) | How the outbox records `JobPosted`, `ApplicationSubmitted`, `ApplicantAccepted` |
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT title, status, filled_slots, slots, applications_count, ST_AsText(location) FROM jobs.jobs ORDER BY created_at DESC LIMIT 5;"
+```
+
+See the PostGIS plan yourself. On a small table you'll see a scan; at 20,000 rows the test proves it switches to `jobs_open_geo`:
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "EXPLAIN SELECT id FROM jobs.jobs WHERE status='open' AND ST_DWithin(location, ST_SetSRID(ST_MakePoint(77.6,12.97),4326)::geography, 3000);"
+```
+
+**Interview points from Phase 2a:**
+- *"How do you stop two clients filling the last slot twice?"* `SELECT … FOR UPDATE` on the job row inside the accept transaction. The second request waits for the lock, then sees `filled_slots == slots` and gets `409 SLOTS_FULL`. The test fires both at once with a `threading.Barrier`. A DB `CHECK (filled_slots <= slots)` is the second line of defence.
+- *"Why keyset (cursor) pagination, not OFFSET?"* New jobs arrive while someone scrolls. OFFSET then skips or repeats items, and it gets slower with every page. A cursor of `(rank, distance, id)` means "continue after this exact row": stable and index-friendly.
+- *"Your index wasn't used. Is that a bug?"* Not on a small table. Postgres's cost model rightly prefers a scan. The test seeds 20,000 jobs, runs `ANALYZE`, checks the plan, and **rolls back**. Always test plans at realistic data sizes.
+- *"Why does the repository replay status steps?"* The DB trigger allows only legal single steps (`open → in_progress → completed`), as a last line of defence. The aggregate records each step, and the repository writes them in order, so both rule layers agree.
+- *"Why encrypt the address but not the location?"* The pin must be searchable (`ST_DWithin`), so it stays in clear but is never sent before unlock. The street address is never searched, so it's AES-GCM encrypted with its own purpose label (`job_address`): a phone ciphertext can't be decrypted as an address.
+- *"How do modules check each other without imports?"* Jobs declares `ApplicantDirectory`, and the composition root builds it from Identity's badges. "Blocked by client" waits for Safety in Phase 4: the port already exists, so wiring it is one line.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |

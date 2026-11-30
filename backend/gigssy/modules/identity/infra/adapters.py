@@ -5,8 +5,6 @@ The in-memory stores back fast unit tests; ``infra/postgres.py`` holds the produ
 
 from __future__ import annotations
 
-import base64
-import os
 import sys
 import uuid
 from dataclasses import dataclass, field
@@ -18,6 +16,7 @@ from gigssy.modules.identity.domain.models import (
     SessionInvalid,
     UserAccount,
 )
+from gigssy.shared.crypto import AesGcmCipher
 from gigssy.shared.kernel import Clock, NotFound, SystemClock, Unauthorized, new_id
 from gigssy.shared.observability import get_logger
 from gigssy.shared.outbox import InMemoryOutbox
@@ -49,26 +48,11 @@ class ConsoleOtpSender:
 
 
 # ---------------------------------------------------------------- PII encryption
-class AesGcmPhoneCipher:
-    """AES-256-GCM for ``users.phone_enc`` (doc 4). Layout: 12-byte nonce || ciphertext+tag."""
-
-    _NONCE_BYTES = 12
+class AesGcmPhoneCipher(AesGcmCipher):
+    """AES-256-GCM for ``users.phone_enc`` (doc 4), bound to the purpose ``phone``."""
 
     def __init__(self, key_b64: str) -> None:
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-
-        key = base64.b64decode(key_b64)
-        if len(key) != 32:
-            raise ValueError("PII_KEY must be base64 of exactly 32 bytes (AES-256)")
-        self._aead = AESGCM(key)
-
-    def encrypt(self, plaintext: str) -> bytes:
-        nonce = os.urandom(self._NONCE_BYTES)
-        return nonce + self._aead.encrypt(nonce, plaintext.encode("utf-8"), b"phone")
-
-    def decrypt(self, ciphertext: bytes) -> str:
-        nonce, body = ciphertext[: self._NONCE_BYTES], ciphertext[self._NONCE_BYTES :]
-        return self._aead.decrypt(nonce, body, b"phone").decode("utf-8")
+        super().__init__(key_b64, purpose="phone")
 
 
 # ---------------------------------------------------------------- access tokens

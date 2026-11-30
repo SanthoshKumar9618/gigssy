@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
-from gigssy.shared.kernel import Conflict, DomainError, DomainEvent, Money
+from gigssy.shared.kernel import Conflict, DomainError, DomainEvent, GeoPoint, Money
 
 
 # ---------------------------------------------------------------- errors
@@ -125,6 +125,8 @@ class Application:
     status: ApplicationStatus = ApplicationStatus.PENDING
     decided_at: datetime | None = None
     unlocked_at: datetime | None = None
+    note: str | None = None
+    created_at: datetime | None = None
 
     def _move(self, target: ApplicationStatus) -> None:
         if not self.status.can_go_to(target):
@@ -151,13 +153,27 @@ class Job:
     area_label: str = "Indiranagar"
     urgency: Urgency = Urgency.NORMAL
     pay_unit: PayUnit = PayUnit.FIXED
+    description: str = "Details shared after you're accepted."
+    location: GeoPoint | None = None  # exact pin; the feed only shows distance + area_label
+    address_enc: bytes = b""  # encrypted; revealed only to the client and unlocked freelancers
+    pay_note: str | None = None
+    pano_media_id: uuid.UUID | None = None
+    cancelled_at: datetime | None = None
+    completed_at: datetime | None = None
     _events: list[DomainEvent] = field(default_factory=list, repr=False)
+    # Every status step taken since load, in order. The DB trigger allows only single-step
+    # moves (open -> in_progress -> completed), so the repository replays each step.
+    _status_path: list[JobStatus] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
         if not 1 <= self.slots <= 20:
             raise DomainError("slots must be 1..20")
         if self.ends_at <= self.starts_at:
             raise DomainError("job must end after it starts")
+
+    def pull_status_path(self) -> list[JobStatus]:
+        path, self._status_path = self._status_path, []
+        return path
 
     # -- queries
     @property
@@ -169,14 +185,16 @@ class Job:
         return events
 
     # -- commands
-    def add_application(self, app_id: uuid.UUID, freelancer_id: uuid.UUID) -> Application:
+    def add_application(
+        self, app_id: uuid.UUID, freelancer_id: uuid.UUID, note: str | None = None
+    ) -> Application:
         if self.status is not JobStatus.OPEN:
             raise Conflict("job is not open")
         if freelancer_id == self.client_id:
             raise DomainError("cannot apply to your own job")
         if any(a.freelancer_id == freelancer_id for a in self.applications.values()):
             raise Conflict("already applied")
-        app = Application(app_id, self.id, freelancer_id)
+        app = Application(app_id, self.id, freelancer_id, note=note)
         self.applications[app_id] = app
         self._record(
             "ApplicationSubmitted",
@@ -242,6 +260,7 @@ class Job:
         if by_user != self.client_id:
             raise NotJobOwner()
         self._move(JobStatus.CANCELLED)
+        self.cancelled_at = datetime.now(UTC)
         affected: list[str] = []
         for app in self.applications.values():
             if app.status.can_go_to(ApplicationStatus.CANCELLED):
@@ -271,6 +290,7 @@ class Job:
         if self.status in {JobStatus.OPEN, JobStatus.FILLED}:
             self._move(JobStatus.IN_PROGRESS)
         self._move(JobStatus.COMPLETED)
+        self.completed_at = datetime.now(UTC)
         completed_apps: list[str] = []
         for app in self.applications.values():
             if app.status is ApplicationStatus.UNLOCKED:
@@ -289,6 +309,7 @@ class Job:
         if not self.status.can_go_to(target):
             raise IllegalTransition(f"job {self.status.value} -> {target.value}")
         self.status = target
+        self._status_path.append(target)
 
     def _record(self, type_: str, payload: dict[str, str]) -> None:
         self._events.append(DomainEvent(type_, self.id, {"job_id": str(self.id), **payload}))

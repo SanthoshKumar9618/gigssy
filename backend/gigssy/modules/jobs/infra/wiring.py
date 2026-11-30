@@ -1,0 +1,79 @@
+"""Composition root for Jobs (doc 5, DIP). A fresh unit of work per request (thread safety)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from gigssy.modules.jobs.application.use_cases import (
+    AcceptByApplication,
+    AddressCipher,
+    ApplicantDirectory,
+    ApplyToJob,
+    CancelJob,
+    CompleteJob,
+    DeclineApplicant,
+    PostJob,
+    RecordNoShow,
+    WithdrawApplication,
+    default_apply_rules,
+)
+from gigssy.modules.jobs.infra.postgres import SqlCategoryRules, SqlJobsReadModel, SqlJobsUoW
+from gigssy.shared.crypto import AesGcmCipher
+from gigssy.shared.kernel import Clock, SystemClock
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session, sessionmaker
+
+    from gigssy.config import Settings
+
+
+@dataclass
+class JobsServices:
+    session_factory: sessionmaker[Session]
+    directory: ApplicantDirectory
+    cipher: AddressCipher
+    clock: Clock = field(default_factory=SystemClock)
+
+    def __post_init__(self) -> None:
+        self.rules = SqlCategoryRules(self.session_factory)
+        self.read = SqlJobsReadModel(self.session_factory, self.cipher)
+
+    def _uow(self) -> SqlJobsUoW:
+        return SqlJobsUoW(self.session_factory)
+
+    def post_job(self) -> PostJob:
+        return PostJob(self._uow(), self.directory, self.cipher)
+
+    def apply(self) -> ApplyToJob:
+        return ApplyToJob(self._uow(), self.directory, default_apply_rules(self.rules))
+
+    def accept(self) -> AcceptByApplication:
+        return AcceptByApplication(self._uow(), self.clock)
+
+    def decline(self) -> DeclineApplicant:
+        return DeclineApplicant(self._uow(), self.clock)
+
+    def withdraw(self) -> WithdrawApplication:
+        return WithdrawApplication(self._uow(), self.clock)
+
+    def cancel(self) -> CancelJob:
+        return CancelJob(self._uow(), self.clock)
+
+    def complete(self) -> CompleteJob:
+        return CompleteJob(self._uow(), self.clock)
+
+    def no_show(self) -> RecordNoShow:
+        return RecordNoShow(self._uow(), self.clock)
+
+
+def build_jobs(
+    settings: Settings, session_factory: sessionmaker[Session], directory: ApplicantDirectory
+) -> JobsServices:
+    """``directory`` (KYC/police/suspended/blocked flags) is assembled by the app's
+    composition root from Identity (and, in Phase 4, Safety)."""
+    return JobsServices(
+        session_factory=session_factory,
+        directory=directory,
+        cipher=AesGcmCipher(settings.pii_key_b64, purpose="job_address"),
+    )

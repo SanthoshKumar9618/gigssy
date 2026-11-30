@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
 from gigssy.modules.jobs import ApplicationSummaryDTO, JobSummaryDTO
 from gigssy.modules.jobs.domain.models import Application, BoostRequired, Job, PayUnit, Urgency
-from gigssy.shared.kernel import Clock, DomainError, DomainEvent, Money, NotFound, new_id
+from gigssy.shared.kernel import (
+    Clock,
+    DomainError,
+    DomainEvent,
+    GeoPoint,
+    Money,
+    NotFound,
+    new_id,
+)
 from gigssy.shared.outbox import EventOutbox, InMemoryOutbox
 
 
@@ -19,12 +28,16 @@ class JobRepository(Protocol):
         """SELECT ... FOR UPDATE on the job row (doc 4, locking)."""
         ...
 
+    def job_id_for_application(self, application_id: uuid.UUID) -> uuid.UUID: ...
+
     def save(self, job: Job) -> None: ...
 
 
 class UnitOfWork(Protocol):
-    jobs: JobRepository
-    outbox: EventOutbox
+    @property
+    def jobs(self) -> JobRepository: ...
+    @property
+    def outbox(self) -> EventOutbox: ...
 
     def __enter__(self) -> UnitOfWork: ...
     def __exit__(self, *exc: object) -> None: ...
@@ -48,6 +61,13 @@ class ApplicantDirectory(Protocol):
 
 class CategoryRules(Protocol):
     def requires_police_check(self, category: str) -> bool: ...
+
+
+class AddressCipher(Protocol):
+    """Encrypts the exact job address at rest (doc 4: jobs.address_enc)."""
+
+    def encrypt(self, plaintext: str) -> bytes: ...
+    def decrypt(self, ciphertext: bytes) -> str: ...
 
 
 # ---------------------------------------------------------------- Specification + Chain
@@ -137,12 +157,17 @@ class PostJobCmd:
     area_label: str
     urgency: Urgency = Urgency.NORMAL
     pay_unit: PayUnit = PayUnit.FIXED
+    description: str = "Details shared after you're accepted."
+    location: GeoPoint | None = None
+    address: str = ""
+    pay_note: str | None = None
 
 
 @dataclass
 class PostJob:
     uow: UnitOfWork
     directory: ApplicantDirectory
+    cipher: AddressCipher | None = None
 
     def __call__(self, cmd: PostJobCmd) -> Job:
         who = self.directory.profile_for(cmd.client_id, cmd.client_id)
@@ -166,6 +191,10 @@ class PostJob:
             area_label=cmd.area_label,
             urgency=cmd.urgency,
             pay_unit=cmd.pay_unit,
+            description=cmd.description,
+            location=cmd.location,
+            address_enc=self.cipher.encrypt(cmd.address) if self.cipher and cmd.address else b"",
+            pay_note=cmd.pay_note,
         )
         with self.uow:
             self.uow.jobs.save(job)
@@ -181,6 +210,9 @@ class PostJob:
                             "area_label": job.area_label,
                             "starts_at": job.starts_at.isoformat(),
                             "urgency": job.urgency.value,
+                            # Doc 6: rounded to 3 decimals (~100 m), never the exact pin.
+                            "lat": round(job.location.lat, 3) if job.location else None,
+                            "lng": round(job.location.lng, 3) if job.location else None,
                         },
                     )
                 ]
@@ -193,6 +225,7 @@ class PostJob:
 class ApplyToJobCmd:
     job_id: uuid.UUID
     freelancer_id: uuid.UUID
+    note: str | None = None
 
 
 @dataclass
@@ -207,7 +240,7 @@ class ApplyToJob:
             who = self.directory.profile_for(cmd.freelancer_id, job.client_id)
             for rule in self.rules:
                 rule.check(who, job)
-            app = job.add_application(new_id(), cmd.freelancer_id)
+            app = job.add_application(new_id(), cmd.freelancer_id, cmd.note)
             self.uow.jobs.save(job)
             self.uow.outbox.add(job.pull_events())
             self.uow.commit()
@@ -234,6 +267,87 @@ class AcceptApplicant:
             self.uow.outbox.add(job.pull_events())  # same transaction
             self.uow.commit()
             return app
+
+
+@dataclass(frozen=True)
+class ApplicationCmd:
+    """Act on one application. ``job_id`` is looked up from the application."""
+
+    application_id: uuid.UUID
+    by_user: uuid.UUID
+
+
+@dataclass
+class _JobCommand:
+    """Load the job with a row lock, run one aggregate method, save + outbox, commit."""
+
+    uow: UnitOfWork
+    clock: Clock
+
+    def _run(self, job_id: uuid.UUID, action: Callable[[Job], object]) -> Job:
+        with self.uow:
+            job = self.uow.jobs.get_for_update(job_id)
+            action(job)
+            self.uow.jobs.save(job)
+            self.uow.outbox.add(job.pull_events())
+            self.uow.commit()
+            return job
+
+    def _job_of(self, application_id: uuid.UUID) -> uuid.UUID:
+        with self.uow:
+            return self.uow.jobs.job_id_for_application(application_id)
+
+
+@dataclass
+class AcceptByApplication(_JobCommand):
+    """POST /applications/{id}/accept: same rules as AcceptApplicant (row lock, slots)."""
+
+    def __call__(self, cmd: ApplicationCmd) -> Application:
+        job = self._run(
+            self._job_of(cmd.application_id),
+            lambda j: j.accept(cmd.application_id, cmd.by_user, self.clock.now()),
+        )
+        return job.applications[cmd.application_id]
+
+
+@dataclass
+class DeclineApplicant(_JobCommand):
+    def __call__(self, cmd: ApplicationCmd) -> Application:
+        job = self._run(
+            self._job_of(cmd.application_id),
+            lambda j: j.decline(cmd.application_id, cmd.by_user, self.clock.now()),
+        )
+        return job.applications[cmd.application_id]
+
+
+@dataclass
+class WithdrawApplication(_JobCommand):
+    def __call__(self, cmd: ApplicationCmd) -> Application:
+        job = self._run(
+            self._job_of(cmd.application_id),
+            lambda j: j.withdraw(cmd.application_id, cmd.by_user),
+        )
+        return job.applications[cmd.application_id]
+
+
+@dataclass
+class CancelJob(_JobCommand):
+    def __call__(self, job_id: uuid.UUID, by_user: uuid.UUID, reason: str) -> Job:
+        return self._run(job_id, lambda j: j.cancel(by_user, reason))
+
+
+@dataclass
+class CompleteJob(_JobCommand):
+    def __call__(self, job_id: uuid.UUID, by_user: uuid.UUID) -> Job:
+        return self._run(job_id, lambda j: j.complete(by_user))
+
+
+@dataclass
+class RecordNoShow(_JobCommand):
+    def __call__(self, job_id: uuid.UUID, application_id: uuid.UUID, by_user: uuid.UUID) -> Job:
+        return self._run(
+            job_id, lambda j: j.record_no_show(application_id, by_user, self.clock.now())
+        )
 
 
 @dataclass
@@ -278,8 +392,15 @@ class InMemoryJobs:
             raise NotFound("job")
         return self.rows[job_id]
 
+    def job_id_for_application(self, application_id: uuid.UUID) -> uuid.UUID:
+        for job in self.rows.values():
+            if application_id in job.applications:
+                return job.id
+        raise NotFound("application")
+
     def save(self, job: Job) -> None:
         job.version += 1
+        job.pull_status_path()
         self.rows[job.id] = job
 
 
