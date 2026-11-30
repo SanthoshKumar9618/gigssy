@@ -102,6 +102,9 @@ class OtpChallenge:
         self.consumed_at = now
 
 
+MAX_SKILLS = 10
+
+
 @dataclass
 class UserAccount:
     """Aggregate root for Identity (doc 6). Badges change only via Trust events (BR-10)."""
@@ -160,6 +163,15 @@ class UserAccount:
         if not roles or not roles.issubset(app_roles):
             raise DomainError("user may only toggle freelancer/client roles")
         self.roles = set(roles) | (self.roles - app_roles)
+
+    def set_skills(self, codes: set[str], known: set[str]) -> None:
+        """Categories the freelancer works in. Drives job alerts (no skills = all categories)."""
+        if len(codes) > MAX_SKILLS:
+            raise DomainError(f"at most {MAX_SKILLS} skills")
+        unknown = sorted(codes - known)
+        if unknown:
+            raise DomainError(f"unknown categories: {', '.join(unknown)}")
+        self.skills = set(codes)
 
     def request_deletion(self, now: datetime) -> None:
         if self.status is AccountStatus.DELETION_PENDING:

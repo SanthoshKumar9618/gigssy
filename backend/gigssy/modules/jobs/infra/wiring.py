@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from gigssy.modules.jobs import ApplicationFactsDTO
 from gigssy.modules.jobs.application.use_cases import (
     AcceptByApplication,
     AddressCipher,
@@ -13,14 +15,24 @@ from gigssy.modules.jobs.application.use_cases import (
     CancelJob,
     CompleteJob,
     DeclineApplicant,
+    ExpireDueJobs,
+    MarkUnlocked,
     PostJob,
     RecordNoShow,
+    StaffCancelJob,
     WithdrawApplication,
     default_apply_rules,
 )
-from gigssy.modules.jobs.infra.postgres import SqlCategoryRules, SqlJobsReadModel, SqlJobsUoW
+from gigssy.modules.jobs.infra.postgres import (
+    SqlCategoryRules,
+    SqlDueJobFinder,
+    SqlJobsAdminReadModel,
+    SqlJobsReadModel,
+    SqlJobsUoW,
+    application_facts,
+)
 from gigssy.shared.crypto import AesGcmCipher
-from gigssy.shared.kernel import Clock, SystemClock
+from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
@@ -38,6 +50,7 @@ class JobsServices:
     def __post_init__(self) -> None:
         self.rules = SqlCategoryRules(self.session_factory)
         self.read = SqlJobsReadModel(self.session_factory, self.cipher)
+        self.admin_read = SqlJobsAdminReadModel(self.session_factory)
 
     def _uow(self) -> SqlJobsUoW:
         return SqlJobsUoW(self.session_factory)
@@ -65,6 +78,20 @@ class JobsServices:
 
     def no_show(self) -> RecordNoShow:
         return RecordNoShow(self._uow(), self.clock)
+
+    # -- for other modules (wired in the composition root)
+    def application_facts(self, application_id: uuid.UUID) -> ApplicationFactsDTO | None:
+        return application_facts(self.session_factory, application_id)
+
+    def on_contact_unlocked(self, event: DomainEvent) -> None:
+        MarkUnlocked(self._uow(), self.clock)(event)
+
+    def staff_cancel(self) -> StaffCancelJob:
+        return StaffCancelJob(self._uow())
+
+    def expire_due(self) -> ExpireDueJobs:
+        """BR-17 sweep, run by the worker every 5 minutes."""
+        return ExpireDueJobs(self._uow, SqlDueJobFinder(self.session_factory), self.clock)
 
 
 def build_jobs(

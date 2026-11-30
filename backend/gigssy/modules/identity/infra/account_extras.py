@@ -1,0 +1,264 @@
+"""Postgres adapters for the smaller Identity features (doc 10, Phase 1 leftovers):
+consents (DPDP), device push tokens, the category list for skills, and staff user search.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import text
+
+from gigssy.modules.identity.application.use_cases import ConsentDTO, hash_phone
+from gigssy.shared.kernel import NotFound, new_id
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session, sessionmaker
+
+    from gigssy.modules.identity.infra.adapters import AesGcmPhoneCipher
+
+
+def _consent(r: Any) -> ConsentDTO:
+    return ConsentDTO(r["purpose"], r["version"], r["granted_at"], r["withdrawn_at"])
+
+
+@dataclass
+class SqlConsents:
+    """``ConsentStore`` on identity.consents. The partial unique index ``consents_active``
+    allows one active row per (user, purpose); old rows stay as history."""
+
+    session_factory: sessionmaker[Session]
+
+    def active(self, user_id: uuid.UUID) -> list[ConsentDTO]:
+        with self.session_factory() as s:
+            rows = s.execute(
+                text(
+                    "SELECT purpose, version, granted_at, withdrawn_at FROM identity.consents "
+                    "WHERE user_id = :u AND withdrawn_at IS NULL ORDER BY purpose"
+                ),
+                {"u": user_id},
+            ).mappings()
+            return [_consent(r) for r in rows]
+
+    def grant(self, user_id: uuid.UUID, purpose: str, version: str) -> ConsentDTO:
+        with self.session_factory.begin() as s:
+            current = (
+                s.execute(
+                    text(
+                        "SELECT purpose, version, granted_at, withdrawn_at "
+                        "FROM identity.consents WHERE user_id = :u AND purpose = :p "
+                        "AND withdrawn_at IS NULL FOR UPDATE"
+                    ),
+                    {"u": user_id, "p": purpose},
+                )
+                .mappings()
+                .first()
+            )
+            if current is not None and current["version"] == version:
+                return _consent(current)  # same notice again: idempotent
+            if current is not None:  # a newer notice: close the old consent, keep it as history
+                s.execute(
+                    text(
+                        "UPDATE identity.consents SET withdrawn_at = now() "
+                        "WHERE user_id = :u AND purpose = :p AND withdrawn_at IS NULL"
+                    ),
+                    {"u": user_id, "p": purpose},
+                )
+            row = (
+                s.execute(
+                    text(
+                        "INSERT INTO identity.consents (id, user_id, purpose, version) "
+                        "VALUES (:id, :u, :p, :v) "
+                        "RETURNING purpose, version, granted_at, withdrawn_at"
+                    ),
+                    {"id": new_id(), "u": user_id, "p": purpose, "v": version},
+                )
+                .mappings()
+                .one()
+            )
+            return _consent(row)
+
+    def withdraw(self, user_id: uuid.UUID, purpose: str) -> bool:
+        with self.session_factory.begin() as s:
+            result = s.execute(
+                text(
+                    "UPDATE identity.consents SET withdrawn_at = now() "
+                    "WHERE user_id = :u AND purpose = :p AND withdrawn_at IS NULL"
+                ),
+                {"u": user_id, "p": purpose},
+            )
+            return bool(getattr(result, "rowcount", 0))
+
+
+@dataclass
+class SqlDevices:
+    """identity.devices: one row per push token. If the token shows up under another account
+    (same phone, different login), it moves to that account, so pushes never reach the old
+    user on a shared device."""
+
+    session_factory: sessionmaker[Session]
+
+    def register(
+        self, user_id: uuid.UUID, platform: str, push_token: str, app_version: str | None
+    ) -> None:
+        with self.session_factory.begin() as s:
+            s.execute(
+                text(
+                    """
+                    INSERT INTO identity.devices (id, user_id, platform, push_token, app_version)
+                    VALUES (:id, :u, :platform, :token, :ver)
+                    ON CONFLICT (push_token) DO UPDATE SET
+                        user_id = EXCLUDED.user_id, platform = EXCLUDED.platform,
+                        app_version = EXCLUDED.app_version, last_seen_at = now()
+                    """
+                ),
+                {
+                    "id": new_id(),
+                    "u": user_id,
+                    "platform": platform,
+                    "token": push_token,
+                    "ver": app_version,
+                },
+            )
+
+    def push_tokens(self, user_id: uuid.UUID) -> list[str]:
+        with self.session_factory() as s:
+            return list(
+                s.execute(
+                    text(
+                        "SELECT push_token FROM identity.devices "
+                        "WHERE user_id = :u AND push_token IS NOT NULL"
+                    ),
+                    {"u": user_id},
+                ).scalars()
+            )
+
+
+@dataclass
+class SqlKnownCategories:
+    """Active category codes from kernel.categories (shared, read-only reference data)."""
+
+    session_factory: sessionmaker[Session]
+
+    def __call__(self) -> set[str]:
+        with self.session_factory() as s:
+            return set(
+                s.execute(text("SELECT code FROM kernel.categories WHERE is_active")).scalars()
+            )
+
+
+# ---------------------------------------------------------------- staff user search
+def mask_phone(phone_e164: str) -> str:
+    """'+919876543210' -> '+91 ••••••3210'. Enough to confirm a caller, never the number."""
+    if len(phone_e164) < 7:
+        return "••••"
+    return f"{phone_e164[:3]} ••••••{phone_e164[-4:]}"
+
+
+@dataclass(frozen=True)
+class AdminUserRow:
+    user_id: uuid.UUID
+    display_name: str
+    phone_masked: str
+    status: str
+    kyc_status: str
+    police_status: str
+    roles: list[str]
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class AdminUserDetail:
+    row: AdminUserRow
+    home_city_code: str | None
+    skills: list[str]
+    rating_avg: float | None
+    rating_count: int
+    jobs_done: int
+    consents: list[ConsentDTO]
+    devices: int
+
+
+_ADMIN_USER_SQL = """
+    SELECT u.id, u.display_name, u.phone_enc, u.status, u.kyc_status, u.police_status,
+           u.created_at, u.home_city_code, u.rating_avg, u.rating_count, u.jobs_done,
+           COALESCE((SELECT array_agg(role ORDER BY role) FROM identity.user_roles r
+                     WHERE r.user_id = u.id), '{}') AS roles
+    FROM identity.users u
+"""
+
+
+@dataclass
+class SqlIdentityAdminRead:
+    """Staff search (doc 10, Phase 1 admin): by full phone number (exact, via the phone hash:
+    the number itself is never searched or stored in clear) or by name."""
+
+    session_factory: sessionmaker[Session]
+    cipher: AesGcmPhoneCipher
+    pepper: bytes
+
+    def _row(self, r: Any) -> AdminUserRow:
+        phone = self.cipher.decrypt(bytes(r["phone_enc"])) if r["phone_enc"] else ""
+        return AdminUserRow(
+            user_id=r["id"],
+            display_name=r["display_name"],
+            phone_masked=mask_phone(phone) if phone else "(erased)",
+            status=r["status"],
+            kyc_status=r["kyc_status"],
+            police_status=r["police_status"],
+            roles=list(r["roles"]),
+            created_at=r["created_at"],
+        )
+
+    def search(self, q: str, limit: int = 50) -> list[AdminUserRow]:
+        q = q.strip()
+        digits = q.replace(" ", "").replace("-", "")
+        params: dict[str, object]
+        if digits.lstrip("+").isdigit() and len(digits.lstrip("+")) >= 10:
+            phone = digits if digits.startswith("+") else f"+91{digits[-10:]}"
+            where, params = "WHERE u.phone_hash = :h", {"h": hash_phone(phone, self.pepper)}
+        else:
+            where, params = "WHERE u.display_name ILIKE '%' || :q || '%'", {"q": q}
+        with self.session_factory() as s:
+            rows = s.execute(
+                text(f"{_ADMIN_USER_SQL} {where} ORDER BY u.created_at DESC LIMIT :limit"),
+                {**params, "limit": limit},
+            ).mappings()
+            return [self._row(r) for r in rows]
+
+    def detail(self, user_id: uuid.UUID) -> AdminUserDetail:
+        with self.session_factory() as s:
+            r = (
+                s.execute(text(f"{_ADMIN_USER_SQL} WHERE u.id = :id"), {"id": user_id})
+                .mappings()
+                .first()
+            )
+            if r is None:
+                raise NotFound("user")
+            skills = list(
+                s.execute(
+                    text(
+                        "SELECT category_code FROM identity.user_skills "
+                        "WHERE user_id = :id ORDER BY 1"
+                    ),
+                    {"id": user_id},
+                ).scalars()
+            )
+            devices = int(
+                s.execute(
+                    text("SELECT count(*) FROM identity.devices WHERE user_id = :id"),
+                    {"id": user_id},
+                ).scalar_one()
+            )
+        return AdminUserDetail(
+            row=self._row(r),
+            home_city_code=r["home_city_code"],
+            skills=skills,
+            rating_avg=None if r["rating_avg"] is None else float(r["rating_avg"]),
+            rating_count=int(r["rating_count"]),
+            jobs_done=int(r["jobs_done"]),
+            consents=SqlConsents(self.session_factory).active(user_id),
+            devices=devices,
+        )

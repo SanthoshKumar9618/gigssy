@@ -36,6 +36,35 @@ _USER_COLUMNS = """
 """
 
 
+# ---------------------------------------------------------------- job-alert audience
+_JOB_ALERT_AUDIENCE_SQL = """
+SELECT u.id
+FROM identity.users u
+JOIN identity.user_roles r ON r.user_id = u.id AND r.role = 'freelancer'
+WHERE u.id = ANY(:ids)
+  AND u.status = 'active'
+  AND (
+        NOT EXISTS (SELECT 1 FROM identity.user_skills s WHERE s.user_id = u.id)
+        OR EXISTS (SELECT 1 FROM identity.user_skills s
+                   WHERE s.user_id = u.id AND s.category_code = :category)
+      )
+"""
+
+
+def job_alert_audience(
+    session: Session, user_ids: list[uuid.UUID], category: str
+) -> set[uuid.UUID]:
+    """Of ``user_ids``, who should hear about a ``category`` job: active freelancers whose
+    skills include it. No skills picked yet = interested in everything (new users still get
+    alerts). One query for the whole batch, never one per user (N+1)."""
+    if not user_ids:
+        return set()
+    rows = session.execute(
+        text(_JOB_ALERT_AUDIENCE_SQL), {"ids": list(user_ids), "category": category}
+    ).scalars()
+    return set(rows)
+
+
 # ---------------------------------------------------------------- users
 class SqlUsers:
     """``UserRepository`` on identity.users (+ user_roles, user_skills).

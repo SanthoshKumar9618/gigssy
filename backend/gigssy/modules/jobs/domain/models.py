@@ -259,7 +259,17 @@ class Job:
     def cancel(self, by_user: uuid.UUID, reason: str = "client_cancelled") -> None:
         if by_user != self.client_id:
             raise NotJobOwner()
-        self._move(JobStatus.CANCELLED)
+        self._cancel(reason)
+
+    def cancel_by_staff(self, reason: str) -> None:
+        """Doc 10 admin: manual cancel with a reason (fake post, safety, duplicate...).
+        Same effects as a client cancel; the reason and the staff id go to the audit log."""
+        if not reason.strip():
+            raise DomainError("a reason is required")
+        self._cancel(f"staff: {reason.strip()}")
+
+    def _cancel(self, reason: str) -> None:
+        self._move(JobStatus.CANCELLED)  # 409 ILLEGAL_TRANSITION if already closed
         self.cancelled_at = datetime.now(UTC)
         affected: list[str] = []
         for app in self.applications.values():
@@ -270,6 +280,24 @@ class Job:
         self._record(
             "JobCancelled", {"reason": reason, "affected_application_ids": ",".join(affected)}
         )
+
+    def is_due_to_expire(self, now: datetime) -> bool:
+        """BR-17: an open job expires at its start time if no slot was filled."""
+        return self.status is JobStatus.OPEN and self.filled_slots == 0 and now >= self.starts_at
+
+    def expire(self, now: datetime) -> bool:
+        """Run by the expiry sweep. Returns False (and changes nothing) when the job is no longer
+        due, e.g. a client accepted someone between the sweep's SELECT and this row lock."""
+        if not self.is_due_to_expire(now):
+            return False
+        self._move(JobStatus.EXPIRED)
+        affected: list[str] = []
+        for app in self.applications.values():
+            if app.status is ApplicationStatus.PENDING:  # nobody was hired; close the tracker
+                app._move(ApplicationStatus.CANCELLED)
+                affected.append(str(app.id))
+        self._record("JobExpired", {"cancelled_application_ids": ",".join(affected)})
+        return True
 
     def record_no_show(self, application_id: uuid.UUID, by_user: uuid.UUID, now: datetime) -> None:
         """BR-14: Client may mark a no-show only after start time + 30 min."""
@@ -312,4 +340,7 @@ class Job:
         self._status_path.append(target)
 
     def _record(self, type_: str, payload: dict[str, str]) -> None:
-        self._events.append(DomainEvent(type_, self.id, {"job_id": str(self.id), **payload}))
+        # client_id + title (additive, still v1) let consumers such as Notifications address
+        # and phrase an alert without calling back into Jobs.
+        base = {"job_id": str(self.id), "client_id": str(self.client_id), "title": self.title}
+        self._events.append(DomainEvent(type_, self.id, {**base, **payload}))

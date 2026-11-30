@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import text
@@ -13,6 +14,8 @@ from gigssy.shared.kernel import NotFound
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
+
+    from gigssy.modules.media.application.use_cases import ObjectStore
 
 
 @dataclass
@@ -77,3 +80,62 @@ class SqlMediaRepository:
                     "delete_after": media.delete_after,
                 },
             )
+
+
+KYC_RETENTION_DAYS = 30  # doc 4: KYC files kept until decision + 30 days
+
+
+@dataclass
+class SqlMediaRetention:
+    """KYC file retention (doc 4, DPDP storage limitation).
+
+    1. ``schedule_kyc``: on KycDecided, stamp ``delete_after = decision + 30 days`` on that
+       submission's files (only the private KYC bucket; same value on redelivery).
+    2. ``purge_due``: the worker deletes due objects from storage, then marks the row
+       ``deleted``. Storage first: if we crash in between, the next run deletes again, which is
+       harmless. The row stays (KYC rows reference it), and reads return 404 from then on.
+    """
+
+    session_factory: sessionmaker[Session]
+
+    def schedule_kyc(self, media_ids: list[uuid.UUID], decided_at: datetime) -> int:
+        if not media_ids:
+            return 0
+        with self.session_factory.begin() as s:
+            result = s.execute(
+                text(
+                    """
+                    UPDATE media.files
+                    SET delete_after = CAST(:decided AS timestamptz) + make_interval(days => :days)
+                    WHERE id = ANY(:ids) AND bucket = 'kyc-private' AND status <> 'deleted'
+                    """
+                ),
+                {"ids": media_ids, "decided": decided_at, "days": KYC_RETENTION_DAYS},
+            )
+            return int(getattr(result, "rowcount", 0) or 0)
+
+    def purge_due(self, store: ObjectStore, now: datetime, limit: int = 200) -> int:
+        with self.session_factory.begin() as s:
+            rows = (
+                s.execute(
+                    text(
+                        """
+                        SELECT id, bucket, object_key FROM media.files
+                        WHERE delete_after <= :now AND status <> 'deleted'
+                        ORDER BY delete_after
+                        LIMIT :limit
+                        FOR UPDATE SKIP LOCKED
+                        """
+                    ),
+                    {"now": now, "limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+            for r in rows:
+                store.delete(r["bucket"], r["object_key"])
+                s.execute(
+                    text("UPDATE media.files SET status = 'deleted' WHERE id = :id"),
+                    {"id": r["id"]},
+                )
+            return len(rows)

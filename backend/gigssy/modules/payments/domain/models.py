@@ -89,6 +89,16 @@ class PaymentGateway(Protocol):
 
     def create_order(self, amount: Money, receipt: str) -> GatewayOrder: ...
     def parse_webhook(self, body: bytes, signature: str) -> CapturedPayment | None: ...
+    def fetch_capture(self, gateway_order_id: str) -> CapturedPayment | None:
+        """Reconciliation (doc 8, saga 3): ask the gateway directly whether this order was
+        captured, for when the webhook never arrived."""
+        ...
+
+    def refund(self, gateway_payment_id: str, amount: Money, receipt: str) -> str:
+        """Refund (part of) a captured payment; returns the gateway refund id. ``receipt`` is
+        our refund id: the gateway dedupes on it, so a retry after a crash can't refund twice.
+        Any vendor failure surfaces as ``GatewayUnavailable``."""
+        ...
 
 
 @dataclass
@@ -117,6 +127,27 @@ class RazorpayGateway:
             return None
         p = data["payload"]["payment"]["entity"]
         return CapturedPayment(self.name, data["id"], p["order_id"], p["id"], Money(p["amount"]))
+
+    def fetch_capture(self, gateway_order_id: str) -> CapturedPayment | None:
+        try:
+            items = self.client.order.payments(gateway_order_id).get("items", [])
+        except Exception as exc:
+            raise GatewayUnavailable(str(exc)) from exc
+        for p in items:
+            if p.get("status") == "captured":
+                return CapturedPayment(
+                    self.name, f"recon:{p['id']}", gateway_order_id, p["id"], Money(p["amount"])
+                )
+        return None
+
+    def refund(self, gateway_payment_id: str, amount: Money, receipt: str) -> str:
+        try:
+            raw = self.client.payment.refund(
+                gateway_payment_id, {"amount": amount.paise, "receipt": receipt}
+            )
+        except Exception as exc:
+            raise GatewayUnavailable(str(exc)) from exc
+        return str(raw["id"])
 
 
 @dataclass
@@ -156,6 +187,35 @@ class CashfreeGateway:
             payment["cf_payment_id"],
             Money(int(payment["payment_amount"])),
         )
+
+    def fetch_capture(self, gateway_order_id: str) -> CapturedPayment | None:
+        try:
+            items = self.client.orders.payments(gateway_order_id)
+        except Exception as exc:
+            raise GatewayUnavailable(str(exc)) from exc
+        for p in items:
+            if p.get("payment_status") == "SUCCESS":
+                return CapturedPayment(
+                    self.name,
+                    f"recon:{p['cf_payment_id']}",
+                    gateway_order_id,
+                    str(p["cf_payment_id"]),
+                    Money(int(p["payment_amount"])),
+                )
+        return None
+
+    def refund(self, gateway_payment_id: str, amount: Money, receipt: str) -> str:
+        try:
+            raw = self.client.refunds.create(
+                {
+                    "refund_amount": amount.paise,
+                    "refund_id": receipt,
+                    "payment_id": gateway_payment_id,
+                }
+            )
+        except Exception as exc:
+            raise GatewayUnavailable(str(exc)) from exc
+        return str(raw["cf_refund_id"])
 
 
 # ---------------------------------------------------------------- Factory
@@ -205,6 +265,16 @@ def build_unlock_ledger(
     if gst_paise > 0:
         lines.append(LedgerLine(txn_id, order_id, "gst_payable", "C", gst_paise))
     return lines
+
+
+def build_refund_ledger(
+    txn_id: uuid.UUID, order_id: uuid.UUID, amount_paise: int
+) -> list[LedgerLine]:
+    """Money going back: D refunds (an expense against revenue) / C gateway_clearing."""
+    return [
+        LedgerLine(txn_id, order_id, "refunds", "D", amount_paise),
+        LedgerLine(txn_id, order_id, "gateway_clearing", "C", amount_paise),
+    ]
 
 
 def is_ledger_balanced(lines: list[LedgerLine]) -> bool:

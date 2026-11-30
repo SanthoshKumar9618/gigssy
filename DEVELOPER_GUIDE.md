@@ -537,6 +537,230 @@ docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "EXPLAIN SELECT i
 - *"Why encrypt the address but not the location?"* The pin must be searchable (`ST_DWithin`), so it stays in clear but is never sent before unlock. The street address is never searched, so it's AES-GCM encrypted with its own purpose label (`job_address`): a phone ciphertext can't be decrypted as an address.
 - *"How do modules check each other without imports?"* Jobs declares `ApplicantDirectory`, and the composition root builds it from Identity's badges. "Blocked by client" waits for Safety in Phase 4: the port already exists, so wiring it is one line.
 
+## 12. Phase 2b: Notifications (inbox, nearby fan-out, daily cap)
+
+```mermaid
+flowchart LR
+    POST["POST /v1/jobs"] -->|same transaction| OB[("ops.outbox<br/>JobPosted")]
+    OB -->|worker relay, every 1 s| H["notifications.nearby"]
+    H --> CAND["notify.preferences<br/>alert point within<br/>the user's radius (GiST)"]
+    CAND --> AUD["Identity: active freelancer<br/>+ matching skill"]
+    AUD --> INBOX[("notify.inbox<br/>UNIQUE (user, event)")]
+    INBOX -->|only new rows| CAP{"BR-19<br/>push on? quiet hours?<br/>&lt; 20 pushes today (IST)?"}
+    CAP -->|yes| PUSH["push (console now, FCM later)<br/>sets pushed_at"]
+    CAP -->|no| STAY["inbox only"]
+```
+
+What's new:
+- **Migration `0002_notify_alert_location`** adds `notify.preferences.alert_location` (where "jobs near me" is measured from, with its own GiST index) and `notify.inbox.pushed_at` (the daily cap counts pushes, not inbox rows).
+- **API:** `GET /v1/inbox?limit&before`, `POST /v1/inbox/read` (`{"item_ids": [...]}`, or `{}` for all), `GET|PUT /v1/me/notification-prefs` (radius, cap, quiet hours, `alert_lat`/`alert_lng`).
+- **Worker handlers:** `JobPosted` → nearby freelancers; `ApplicationSubmitted` → the client; `ApplicantAccepted` → the freelancer.
+- Jobs events now also carry `client_id` and `title`. Adding fields keeps the event at v1, because old consumers just ignore them.
+
+**Your hands-on steps.** First, the migration. Local Docker is already on `0002`; Supabase is not:
+
+```powershell
+cd backend; .venv\Scripts\alembic current
+```
+
+```powershell
+$env:DATABASE_URL = $env:SUPABASE_DATABASE_URL; .venv\Scripts\alembic upgrade head; Remove-Item Env:DATABASE_URL
+```
+
+(If `SUPABASE_DATABASE_URL` isn't set in your shell, copy it from `backend/.env`.) To practise rolling back, run this on local Docker only, then `upgrade head` again:
+
+```powershell
+.venv\Scripts\alembic downgrade -1
+```
+
+| # | Action (http://localhost:8080/docs) | You learn |
+|---|---|---|
+| 1 | Freelancer: `PUT /v1/me/notification-prefs` with `alert_lat: 12.97, alert_lng: 77.64` | Where alerts are measured from |
+| 2 | Client (another user): `POST /v1/jobs` near that point | The outbox row is written with the job |
+| 3 | Start the worker: `python -m gigssy.workers` (or `docker compose up worker`) | Relay → handler → inbox |
+| 4 | Freelancer: `GET /v1/inbox` → one `job_nearby` item | Inbox = source of truth |
+| 5 | Apply, then accept as the client, and check both inboxes | `application_new`, `application_accepted` |
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT type, title, pushed_at IS NOT NULL AS pushed, read_at FROM notify.inbox ORDER BY created_at DESC LIMIT 10;"
+```
+
+**Interview points from Phase 2b:**
+- *"How do you avoid a dual write (DB commit + push)?"* The job and its `JobPosted` event commit together (transactional outbox). The push happens later in the worker, after the inbox row is committed. If the push fails, the inbox still has it: "pushes are hints, the inbox is the truth".
+- *"At-least-once delivery means duplicates. How do you avoid double pushes?"* `notify.inbox` is `UNIQUE (user_id, source_event_id)`. The insert uses `ON CONFLICT DO NOTHING RETURNING id`, and only rows that are really new get a push. A redelivered event changes nothing (`test_redelivered_event_does_not_duplicate_inbox_or_push`).
+- *"Each user has their own radius. How is that still indexed?"* A per-row radius alone can't use the GiST index. So the query has two `ST_DWithin`s: one with a constant (the 25 km cap), which uses `preferences_alert_geo`, and then each user's own radius on that small set. Check it with `EXPLAIN` (section 11 shows how).
+- *"How do you enforce '20 pushes a day'?"* Count `job_nearby` rows with `pushed_at` since **midnight IST** (one query for the whole batch, never one per user). Above the cap, the inbox row is still written. Only the push is skipped.
+- *"What if the worker falls behind during a burst of URGENT posts?"* Doc 8 backpressure: if a `JobPosted` waited more than 2 minutes, the fan-out radius drops to 2 km. Fewer recipients, so it catches up faster.
+- *"Why ask Identity for skills instead of joining its tables?"* Module boundaries. Notifications owns `notify.*`. Identity answers "which of these users are active freelancers with this skill?" through a function the composition root passes in. It's one batched query (no N+1). Users with no skills chosen yet get every category.
+
+## 13. Phase 2c: Job expiry sweep (BR-17)
+
+**Rule:** an `open` job with **no filled slot** expires at its **start time**. Its pending applications become `cancelled`, a `JobExpired` event goes out, and the client gets a `job_expired` inbox item. A job with even one accepted person never expires.
+
+```mermaid
+flowchart LR
+    W["worker loop<br/>every 5 min"] --> F["SELECT due ids<br/>(index jobs_due_expiry)"]
+    F --> L["per job: own transaction<br/>SELECT … FOR UPDATE"]
+    L --> R{"Job.expire(now)<br/>still open + 0 filled?"}
+    R -->|yes| E["expired · pending → cancelled<br/>JobExpired → outbox"]
+    R -->|no, someone was accepted| S["skip (rollback, nothing changed)"]
+```
+
+- **Migration `0003_jobs_due_expiry_index`:** a partial index `(starts_at) WHERE status='open' AND filled_slots=0`.
+- **Fixed:** `workers/cron.py` had a bulk `UPDATE … SET status='expired' WHERE status IN ('open','filled')`. The DB trigger rejects `filled → expired`, it used the wrong time (`ends_at`), and it skipped the aggregate (no event, pending applications left hanging). It's gone. The sweep is the `ExpireDueJobs` use case, run from `python -m gigssy.workers`.
+
+**Your steps:** run `alembic upgrade head` again (local and Supabase, as in section 12). Then post a job, backdate it and start the worker:
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "UPDATE jobs.jobs SET starts_at = now() - interval '5 minutes', ends_at = now() + interval '3 hours' WHERE id = '<job id>';"
+```
+
+```powershell
+cd backend; .venv\Scripts\python -m gigssy.workers
+```
+
+The worker sweeps once at startup and prints `expired 1 unfilled job(s) (BR-17)`.
+
+**Interview points from Phase 2c:**
+- *"Why not one bulk UPDATE?"* It bypasses the domain: no event, no cascade to applications, and a different rule from the one the API enforces. Load the aggregate, call `expire()`, save, outbox. Same path as every other state change.
+- *"What if a client accepts while the sweep runs?"* The SELECT is only a hint. Each job is locked with `FOR UPDATE`, and the aggregate re-checks the rule under the lock. If the accept got there first, `filled_slots = 1` and the sweep skips it (`test_accept_that_lands_first_beats_the_sweep`).
+- *"Two workers both running the sweep?"* Safe without a distributed lock. The second one waits for the row lock, sees `expired`, and does nothing. That makes the job idempotent, which is cheaper than a leader election.
+- *"Why one transaction per job, not one per batch?"* A long batch transaction would hold many row locks (blocking accepts), and one bad row would roll back everything.
+
+
+## 14. Phase 2d (backend): Admin jobs API
+
+> From now on we build **backend first for every phase, then the frontend** (see [docs/BUILD_PHASES.md](docs/BUILD_PHASES.md)). So 2d is the API only; the admin web Jobs page waits for the frontend track (F2).
+
+| Endpoint | Who | What |
+|---|---|---|
+| `GET /admin/v1/jobs?status&q&client_id&cursor&limit` | reviewer, admin | Newest first, keyset pages, `status_counts` for filter chips |
+| `GET /admin/v1/jobs/{id}` | reviewer, admin | Applicants, **status history**, staff actions. No address or exact pin. |
+| `POST /admin/v1/jobs/{id}/cancel` `{"reason": "..."}` | **admin only** | Cancels with a reason. Writes the `JobCancelled` event and a `job.cancel` audit row in one transaction. |
+
+- **Migration `0004_jobs_status_history`:** a table plus an `AFTER INSERT OR UPDATE OF status` trigger, so every status change is recorded, whoever makes it. Existing jobs are backfilled (their `from_status` is NULL, because the real path is unknown).
+- `test_db_integration` now expects 44 tables (43 + `jobs.status_history`).
+
+**Your steps:** `alembic upgrade head` (local + Supabase). Then give yourself the admin role and log in again (roles are read at login):
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "INSERT INTO identity.user_roles (user_id, role) SELECT id, 'admin' FROM identity.users WHERE display_name = '<your name>' ON CONFLICT DO NOTHING;"
+```
+
+Then in Swagger: `GET /admin/v1/jobs`, open one, cancel one, and read the history:
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT job_id, from_status, to_status, changed_at FROM jobs.status_history ORDER BY id DESC LIMIT 10;"
+```
+
+**Interview points from Phase 2d:**
+- *"Why a trigger for history and not application code?"* Application code only records the changes that go through it. A trigger also catches the expiry sweep, a migration, or someone fixing data by hand in SQL. History you can't bypass is the point of an audit view.
+- *"Why not read history from the outbox?"* The outbox is a delivery queue, not a record. Published rows are purged after 7 days.
+- *"Why can reviewers view but not cancel?"* Least privilege. Reviewers decide KYC. Cancelling someone's job is a moderation action with money side effects (unlocks get refunded in Phase 3), so only admins can, and every cancel is audited with a reason.
+- *"Why doesn't the admin detail show the address?"* Staff don't need it to moderate, and every view of personal data would have to be audited as `pii.view`. Not returning it at all is simpler and safer (data minimisation, DPDP).
+
+## 15. B1/B2 backend leftovers (skills, consents, devices, staff user search, retention, partitions)
+
+| What | Endpoint / job |
+|---|---|
+| Skills | `PUT /v1/me/skills {"category_codes": [...]}`. Max 10, must be active categories, `[]` = all. `GET /v1/me` now returns `skills`. |
+| Consents (DPDP) | `GET/POST /v1/me/consents {"purpose","version"}`, `DELETE /v1/me/consents/{purpose}`. Terms/privacy can't be withdrawn. |
+| Push tokens | `POST /v1/me/devices` now really saves the token (it was a stub). |
+| Staff user search | `GET /admin/v1/users?q=` with a full phone (`+91…` or 10 digits) or a name; `GET /admin/v1/users/{id}` |
+| A user's jobs | `GET /admin/v1/jobs?client_id=` (posted), `GET /admin/v1/applications?freelancer_id=` (applied) |
+| KYC retention | `KycDecided` carries `media_ids` → Media sets `delete_after = decision + 30 days` → daily purge deletes the object, then marks the row `deleted` |
+| Partitions | The worker creates the **next 3 months** of `chat.messages` / `ops.audit_log` partitions daily |
+
+The worker now has a small scheduler (`PeriodicJob`): expiry every 5 min; partitions and KYC purge daily. Each runs once at startup.
+
+**Supabase:** migrated to `0004` on 30 Nov 2026 (44 tables). These leftovers need **no new migration**.
+
+**Real error we hit (worth knowing):** the first worker run failed with `updated partition constraint for default partition "audit_log_default" would be violated`. November 2026 audit rows were already in the DEFAULT partition, because the schema's first partition is December. Postgres won't create a partition for rows that sit in DEFAULT. Moving them would mean deleting from the append-only audit log (its trigger forbids that), so the job creates **future months only**.
+
+**Interview points:**
+- *"How do you search users by phone if phones are encrypted?"* We don't decrypt everything and grep. The phone is also stored as an HMAC (`phone_hash`, keyed with a secret pepper). Hash the searched number the same way and do an exact index lookup. No partial matching on numbers, and results show only `+91 ••••••3210`.
+- *"How do you implement data retention?"* Stamp the deadline when the clock starts (`delete_after`, set from the `KycDecided` event), with a partial index on it. A daily job deletes storage first, then marks the row. If the job crashes in between, the next run deletes again, which is harmless (idempotent).
+- *"Why create partitions ahead of time?"* Rows for a missing month go to DEFAULT, and after that you can't create that month's partition without moving rows. A daily, idempotent "ensure next 3 months" job means a missed run or two never matters.
+- *"Consent design?"* One active row per (user, purpose), via a partial unique index, tied to the notice version the user saw. A new version closes the old row, so history is kept. Withdrawing is as easy as granting (DPDP).
+
+## 16. Phase 3a: Pay to unlock (orders, signed webhooks, ledger, reconciliation)
+
+```mermaid
+sequenceDiagram
+    participant F as Freelancer app
+    participant API as Gigssy API
+    participant GW as Gateway (Razorpay / fake)
+    participant W as Worker
+    F->>API: POST /v1/unlocks {application_id} (+ Idempotency-Key)
+    API->>API: accepted? price in force? live order already?
+    API->>GW: create_order (outside any DB transaction)
+    API-->>F: order_id, gateway_order_id, ₹29
+    F->>GW: checkout (UPI/card)
+    Note over F: app callback is NOT trusted, it only starts polling
+    GW->>API: POST /v1/webhooks/{provider} + signature
+    API->>API: verify HMAC → one transaction: payment, order paid,<br/>ledger (D=C), unlock row, ContactUnlocked
+    F->>API: GET /v1/unlocks/{order_id} (every 2 s, ≤30 s)
+    W->>API: relay ContactUnlocked → Jobs: application 'unlocked' (address shown) + inbox
+    W->>GW: every 15 min: orders still 'created' → fetch_capture → same grant path
+```
+
+- **Migration `0005`** allows `gateway = 'fake'` in `payments.orders`, for local/test only. The app refuses to start outside local/test with `PAYMENT_GATEWAY=fake` or the default webhook secret, and it doesn't even register the fake gateway there.
+- **The fake gateway signs webhooks** (HMAC-SHA256, the same as Razorpay). Before this, the stub accepted any body, which would have broken BR-07.
+- **Prices:** the seeded unlock prices start **1 Dec 2026** (launch). Before that, `POST /v1/unlocks` answers `409 PRICE_NOT_SET`, by design. Tests add a temporary pre-launch price and remove it afterwards.
+- **Real Razorpay:** the adapter code is ready (`RazorpayGateway`, including `fetch_capture` for reconciliation). Set `PAYMENT_GATEWAY=razorpay`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET`, and run `pip install razorpay`.
+
+**Try it locally** (Swagger, after 1 Dec, or with a pre-launch price row): accept an applicant → as the freelancer, `POST /v1/unlocks` → copy `gateway_order_id`. Then sign a fake webhook in Python:
+
+```powershell
+cd backend; .venv\Scripts\python -c "import hmac,hashlib,json; b=json.dumps({'event':'payment.captured','event_id':'evt_1','order_id':'<gateway_order_id>','payment_id':'pay_1','amount_paise':2900}).encode(); print(b.decode()); print(hmac.new(b'whsec_test',b,hashlib.sha256).hexdigest())"
+```
+
+Send that body to `POST /v1/webhooks/fake` with header `X-Razorpay-Signature: <hex>`, then `GET /v1/unlocks/{order_id}`.
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT txn_id, account, direction, amount_paise FROM payments.ledger_entries ORDER BY id DESC LIMIT 6;"
+```
+
+**Interview points from Phase 3a:**
+- *"Why not trust the app's 'payment success' callback?"* The client is under the user's control and can be faked. Only the gateway's signed server-to-server webhook proves the money moved. The app just polls our API.
+- *"How do you get exactly-once unlocks with at-least-once webhooks?"* Unique keys at every layer: `webhook_events (gateway, event_id)` for the same delivery, `payments.gateway_payment_id` for the same payment arriving under a new event id or via reconciliation, and `unlocks.application_id` for one unlock ever. The inserts use `ON CONFLICT DO NOTHING RETURNING`, so a duplicate is a normal answer, not an exception. The tests send the same webhook 3 times plus a replay: 1 unlock, 1 payment, 1 event.
+- *"What if the webhook never comes?"* Reconciliation every 15 minutes asks the gateway about orders still `created`. A capture goes through the **same** grant function (one code path, one set of rules). After 24 h unpaid, the order is `expired`.
+- *"Why read the raw body in the webhook?"* The HMAC covers the exact bytes. Parsing to JSON and re-serialising changes spacing or key order, and the signature fails.
+- *"Why call the gateway outside the DB transaction?"* A slow vendor must never hold row locks or a pooled connection. If two taps race, `orders_one_live_unlock` keeps one order, and the extra gateway order simply expires unpaid.
+- *"Why double-entry?"* Every paid order posts balanced lines (D gateway_clearing = C revenue + C GST). `SUM(D) - SUM(C) = 0` per `txn_id` is a one-line check that catches money bugs. It's also the nightly check in 3b.
+- *"Why a 'fake' gateway in the DB check constraint?"* Honest data: dev orders say `fake`, not `razorpay`. Production can't produce them, because startup refuses the fake gateway. A downgrade re-adds the stricter rule as `NOT VALID`, because money history is never deleted.
+
+## 17. Phase 3b: Refunds, two-person approval, admin money views
+
+```mermaid
+flowchart LR
+    C["JobCancelled<br/>(client or staff)"] --> S["system refund<br/>source=system, status=approved"]
+    L["money arrives after the<br/>application closed (saga 2)"] --> S
+    A1["admin A: POST /admin/v1/refunds"] --> R["manual refund<br/>status=requested"]
+    R -->|"admin B approves<br/>(never A: TWO_PERSON_RULE + DB CHECK)"| AP["approved"]
+    S --> W{"worker, every minute<br/>one refund per transaction<br/>SKIP LOCKED"}
+    AP --> W
+    W -->|gateway ok| P["processed · ledger D refunds / C clearing<br/>order refunded · RefundIssued → inbox"]
+    W -->|gateway down| RT["attempts+1 → retry next minute"]
+    RT -->|5 failures| F["failed = admin queue<br/>POST /refunds/{id}/retry"]
+```
+
+- **Migration `0006`:** `refunds.source` ('manual' needs a requester, 'system' has none), `attempts`, `last_error`, at most one system refund per payment (so a redelivered `JobCancelled` does nothing), and an index for the worker's queue.
+- **Admin endpoints:** `GET /admin/v1/orders|unlocks|refunds|webhooks`, `GET /admin/v1/ledger/check`, `POST /admin/v1/refunds` (+ `/approve`, `/reject`, `/retry`), `GET /admin/v1/dead-letters`, `POST /admin/v1/dead-letters/{id}/replay`. Viewing is for any staff member; every money action and replay is **admin-only** and audited. The old stubs in the admin module are gone (they would have shadowed the real routes).
+- **Worker:** refunds every minute; ledger balance check daily (logs an error if any transaction has debits ≠ credits).
+
+**Your steps:** `alembic upgrade head` on Supabase (section 12 command). Two admin accounts are needed to try a manual refund. Cancel a job after an unlock, and watch:
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT source, status, attempts, amount_paise, reason FROM payments.refunds ORDER BY created_at DESC LIMIT 5;"
+```
+
+**Interview points from Phase 3b:**
+- *"How do you refund safely with retries?"* Our refund id goes to the gateway as the receipt (the idempotency key), so a crash after the gateway refunded but before we saved can't pay out twice on retry. One refund per transaction, locked with `FOR UPDATE SKIP LOCKED`, so two workers never take the same refund.
+- *"What's the two-person rule and where is it enforced?"* A refund needs one admin to request it and a different admin to approve it. It's checked in the use case (`TWO_PERSON_RULE`) **and** by a database `CHECK (approved_by <> requested_by)`, so even a direct SQL update can't break it.
+- *"What's a saga here?"* Cancelling a job can't roll back a payment. Instead, a compensating action runs later (a refund), driven by the `JobCancelled` event, and retried until it succeeds or a human takes over. The job stays cancelled either way.
+- *"What if a handler keeps failing?"* The relay parks the event in `ops.dead_letters`, so the queue keeps moving. An admin fixes the cause and replays it. Handlers are idempotent, so a replay is safe.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |

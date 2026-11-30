@@ -14,10 +14,13 @@ from gigssy.composition import build_container
 from gigssy.config import Settings, get_settings
 from gigssy.modules.admin.api.router import router as admin_router
 from gigssy.modules.chat.api.router import router as chat_router
+from gigssy.modules.identity.api.admin_router import admin_router as identity_admin_router
 from gigssy.modules.identity.api.router import router as identity_router
+from gigssy.modules.jobs.api.admin_router import admin_router as jobs_admin_router
 from gigssy.modules.jobs.api.router import router as jobs_router
 from gigssy.modules.media.api.router import router as media_router
 from gigssy.modules.notifications.api.router import router as notifications_router
+from gigssy.modules.payments.api.admin_router import admin_router as payments_admin_router
 from gigssy.modules.payments.api.router import router as payments_router
 from gigssy.modules.payments.domain.models import GatewayUnavailable
 from gigssy.modules.reviews.api.router import router as reviews_router
@@ -70,6 +73,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.media = container.media
     app.state.trust = container.trust
     app.state.jobs = container.jobs
+    app.state.notifications = container.notifications
+    app.state.payments = container.payments
     app.state.token_verifier = container.identity.tokens  # used by shared.auth
 
     app.add_middleware(
@@ -205,6 +210,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(admin_router)
     app.include_router(trust_admin_router)  # /admin/v1/kyc/*, /admin/v1/police-checks/*
+    app.include_router(jobs_admin_router)  # /admin/v1/jobs/*
+    app.include_router(identity_admin_router)  # /admin/v1/users (search, detail)
+    app.include_router(payments_admin_router)  # /admin/v1/orders|refunds|webhooks|ledger
     return app
 
 

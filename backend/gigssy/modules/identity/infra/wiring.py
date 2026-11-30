@@ -9,6 +9,7 @@ transactions between requests.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,7 @@ from gigssy.modules.identity.application.use_cases import (
     GetMe,
     InProcessIdentityGateway,
     Logout,
+    ManageConsents,
     OnKycDecidedUpdateBadge,
     OnKycSubmittedMarkInReview,
     OnPoliceCheckDecidedUpdateBadge,
@@ -23,15 +25,27 @@ from gigssy.modules.identity.application.use_cases import (
     RequestAccountDeletion,
     RequestOtp,
     RotateRefreshToken,
+    SetSkills,
     ToggleRoles,
     VerifyOtp,
+)
+from gigssy.modules.identity.infra.account_extras import (
+    SqlConsents,
+    SqlDevices,
+    SqlIdentityAdminRead,
+    SqlKnownCategories,
 )
 from gigssy.modules.identity.infra.adapters import (
     AesGcmPhoneCipher,
     ConsoleOtpSender,
     JwtAccessTokens,
 )
-from gigssy.modules.identity.infra.postgres import SqlIdentityUoW, SqlSessionStore, SqlUsers
+from gigssy.modules.identity.infra.postgres import (
+    SqlIdentityUoW,
+    SqlSessionStore,
+    SqlUsers,
+    job_alert_audience,
+)
 from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
 
 if TYPE_CHECKING:
@@ -51,6 +65,8 @@ class IdentityServices:
 
     def __post_init__(self) -> None:
         self.sessions = SqlSessionStore(self.session_factory, self.clock)
+        self.devices = SqlDevices(self.session_factory)
+        self.admin_read = SqlIdentityAdminRead(self.session_factory, self.cipher, self.pepper)
 
     def _uow(self) -> SqlIdentityUoW:
         return SqlIdentityUoW(self.session_factory)
@@ -76,6 +92,12 @@ class IdentityServices:
     def toggle_roles(self) -> ToggleRoles:
         return ToggleRoles(self._uow())
 
+    def set_skills(self) -> SetSkills:
+        return SetSkills(self._uow(), SqlKnownCategories(self.session_factory))
+
+    def consents(self) -> ManageConsents:
+        return ManageConsents(SqlConsents(self.session_factory))
+
     def request_deletion(self) -> RequestAccountDeletion:
         return RequestAccountDeletion(self._uow(), self.clock)
 
@@ -88,6 +110,11 @@ class IdentityServices:
 
     def on_police_check_decided(self, event: DomainEvent) -> None:
         OnPoliceCheckDecidedUpdateBadge(self._uow())(event)
+
+    def job_alert_audience(self, user_ids: list[uuid.UUID], category: str) -> set[uuid.UUID]:
+        """Read-side helper for Notifications' fan-out (wired in the composition root)."""
+        with self.session_factory() as session:
+            return job_alert_audience(session, user_ids, category)
 
     def gateway(self, session: Session) -> InProcessIdentityGateway:
         """Read-side gateway for other modules, bound to the caller's session."""

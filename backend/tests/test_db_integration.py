@@ -64,10 +64,14 @@ def test_readyz_is_ready_against_real_database() -> None:
 
 
 def test_schema_matches_doc_4() -> None:
+    # pg_class, not information_schema: we need to tell real tables from monthly partitions,
+    # because the worker adds partitions every month (gigssy.workers.maintenance).
     tables = asyncio.run(
         _fetch(
-            "select count(*) as n from information_schema.tables "
-            "where table_type = 'BASE TABLE' and table_schema = any($1::text[])",
+            "select count(*) filter (where not c.relispartition) as n, "
+            "count(*) filter (where c.relispartition) as partitions "
+            "from pg_class c join pg_namespace n on n.oid = c.relnamespace "
+            "where c.relkind in ('r', 'p') and n.nspname = any($1::text[])",
             GIGSSY_SCHEMAS,
         )
     )
@@ -78,8 +82,10 @@ def test_schema_matches_doc_4() -> None:
             GIGSSY_SCHEMAS,
         )
     )
-    # 37 tables + 6 monthly partitions of chat.messages and ops.audit_log
-    assert tables[0]["n"] == 43
+    # doc 4: 37 tables + jobs.status_history (migration 0004) = 38
+    assert tables[0]["n"] == 38
+    # doc 4 ships 6 partitions (2 months + DEFAULT, for 2 tables); the worker adds more
+    assert tables[0]["partitions"] >= 6
     assert schemas[0]["n"] == 11
 
 

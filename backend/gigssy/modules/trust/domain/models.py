@@ -79,6 +79,15 @@ class KycSubmission:
         events, self._events = self._events, []
         return events
 
+    def media_ids(self) -> str:
+        ids = (
+            self.front_media_id,
+            self.back_media_id,
+            self.selfie_media_id,
+            self.business_proof_media_id,
+        )
+        return ",".join(str(i) for i in ids if i is not None)
+
     def approve(self, reviewer_id: uuid.UUID, now: datetime) -> None:
         if self.status is not KycStatus.IN_REVIEW:
             raise Conflict("kyc submission already decided")
@@ -93,6 +102,7 @@ class KycSubmission:
                     "submission_id": str(self.id),
                     "user_id": str(self.user_id),
                     "outcome": "approved",
+                    "media_ids": self.media_ids(),  # starts Media's 30-day KYC retention
                     "reason_code": None,
                 },
             )
@@ -116,6 +126,7 @@ class KycSubmission:
                     "submission_id": str(self.id),
                     "user_id": str(self.user_id),
                     "outcome": "rejected",
+                    "media_ids": self.media_ids(),  # starts Media's 30-day KYC retention
                     "reason_code": reason.value,
                 },
             )

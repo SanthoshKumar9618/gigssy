@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import deque
 
 from gigssy.modules.media.domain.models import MediaFile
 from gigssy.shared.kernel import NotFound
@@ -25,7 +26,8 @@ class LocalObjectStore:
     """Dev/test stand-in for Google Cloud Storage (signed URLs never point to supabase.co)."""
 
     def __init__(self) -> None:
-        self.deleted: list[tuple[str, str]] = []
+        # Bounded: the worker runs for days; tests read the most recent deletes.
+        self.deleted: deque[tuple[str, str]] = deque(maxlen=1000)
 
     def signed_put(self, bucket: str, key: str, content_type: str, ttl_seconds: int = 600) -> str:
         return f"https://storage.googleapis.com/{bucket}/{key}?upload=1&ttl={ttl_seconds}"

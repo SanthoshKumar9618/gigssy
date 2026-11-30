@@ -1,12 +1,14 @@
-"""Singleton cron maintenance SQL / job definitions (doc 4 & 8)."""
+"""Singleton cron maintenance SQL / job definitions (doc 4 & 8).
+
+Job expiry (BR-17) is NOT plain SQL here any more: a bulk UPDATE would bypass the Job
+aggregate (no JobExpired event, pending applications left dangling) and the old statement
+also tried ``filled -> expired``, which the jobs_transition trigger rejects. It runs as the
+``ExpireDueJobs`` use case from the worker loop instead (see ``gigssy.workers.__main__``).
+"""
 
 from __future__ import annotations
 
 CRON_JOBS: dict[str, str] = {
-    "expire_past_jobs_5m": (
-        "UPDATE jobs.jobs SET status = 'expired' "
-        "WHERE status IN ('open', 'filled') AND ends_at < now();"
-    ),
     "purge_idempotency_keys_1h": (
         "DELETE FROM ops.idempotency_keys WHERE created_at < now() - interval '24 hours';"
     ),

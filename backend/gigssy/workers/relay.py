@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from gigssy.modules.notifications.application.dispatch import EventBus
@@ -114,3 +115,76 @@ class SqlOutboxRelay:
             if handled == 0:
                 break
         return total
+
+
+@dataclass
+class DeadLetters:
+    """Admin view + replay of ``ops.dead_letters`` (doc 3: "dead-letter list with replay").
+
+    Replay re-delivers the parked event to its handlers through the same bus. Handlers are
+    idempotent (each dedupes on the event id), so replaying something that partly succeeded
+    is safe. ``replayed_at`` is set only when the delivery succeeds."""
+
+    bus: EventBus
+    session_factory: sessionmaker[Session]
+
+    def list(self, only_open: bool, limit: int) -> list[dict[str, Any]]:
+        from sqlalchemy import text
+
+        with self.session_factory() as s:
+            rows = s.execute(
+                text(
+                    """
+                    SELECT id, handler, event_id, error, attempts, failed_at, replayed_at,
+                           payload
+                    FROM ops.dead_letters
+                    WHERE NOT :open OR replayed_at IS NULL
+                    ORDER BY failed_at DESC LIMIT :limit
+                    """
+                ),
+                {"open": only_open, "limit": limit},
+            ).mappings()
+            return [dict(r) for r in rows]
+
+    def replay(self, dead_letter_id: int) -> str:
+        """Returns 'replayed'; raises LookupError (unknown id) or the handler's error."""
+        from sqlalchemy import text
+
+        with self.session_factory() as s:
+            row = (
+                s.execute(
+                    text(
+                        "SELECT d.handler, d.event_id, d.payload, d.replayed_at, "
+                        "o.aggregate_id, o.occurred_at, o.event_version "
+                        "FROM ops.dead_letters d "
+                        "LEFT JOIN ops.outbox o ON o.event_id = d.event_id WHERE d.id = :id"
+                    ),
+                    {"id": dead_letter_id},
+                )
+                .mappings()
+                .first()
+            )
+        if row is None:
+            raise LookupError("dead letter")
+        if row["replayed_at"] is not None:
+            return "already_replayed"
+        payload = row["payload"]
+        if isinstance(payload, str):
+            payload = json.loads(payload)
+        event_type = str(row["handler"]).removeprefix("relay:")
+        event = DomainEvent(
+            type=event_type,
+            # The outbox row may already be purged (7 days); the payload is what handlers use.
+            aggregate_id=row["aggregate_id"] or row["event_id"],
+            payload=dict(payload),
+            version=int(row["event_version"] or 1),
+            event_id=row["event_id"],
+            occurred_at=row["occurred_at"] or datetime.now(UTC),
+        )
+        self.bus.deliver(event)  # raises if it still fails: stays parked, admin sees why
+        with self.session_factory.begin() as s:
+            s.execute(
+                text("UPDATE ops.dead_letters SET replayed_at = now() WHERE id = :id"),
+                {"id": dead_letter_id},
+            )
+        return "replayed"

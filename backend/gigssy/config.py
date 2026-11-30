@@ -51,6 +51,7 @@ class Settings:
     push_provider: str
     min_app_version: str
     cors_origins: tuple[str, ...]
+    razorpay_key_secret: str = ""  # Razorpay API secret (orders + reconciliation)
 
     @property
     def is_dev(self) -> bool:
@@ -71,6 +72,11 @@ class Settings:
         ]
         if self.sms_provider == "console":
             problems.append("SMS_PROVIDER=console")
+        # A known webhook secret = anyone can forge "payment.captured" and unlock for free.
+        if self.payment_gateway == "fake":
+            problems.append("PAYMENT_GATEWAY=fake")
+        if self.razorpay_webhook_secret == "whsec_test":
+            problems.append("RAZORPAY_WEBHOOK_SECRET")
         if problems:
             raise InsecureConfiguration(
                 f"APP_ENV={self.app_env} must not use dev values: {', '.join(problems)}"
@@ -101,4 +107,5 @@ def get_settings() -> Settings:
         push_provider=os.getenv("PUSH_PROVIDER", "console"),
         min_app_version=os.getenv("MIN_APP_VERSION", "1.0.0"),
         cors_origins=tuple(o.strip() for o in raw_origins.split(",") if o.strip()),
+        razorpay_key_secret=os.getenv("RAZORPAY_KEY_SECRET", ""),
     )

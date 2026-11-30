@@ -9,7 +9,15 @@ from datetime import datetime
 from typing import Protocol
 
 from gigssy.modules.jobs import ApplicationSummaryDTO, JobSummaryDTO
-from gigssy.modules.jobs.domain.models import Application, BoostRequired, Job, PayUnit, Urgency
+from gigssy.modules.jobs.domain.models import (
+    Application,
+    BoostRequired,
+    IllegalTransition,
+    Job,
+    PayUnit,
+    Urgency,
+)
+from gigssy.shared.audit import AuditEntry, AuditWriter
 from gigssy.shared.kernel import (
     Clock,
     DomainError,
@@ -19,7 +27,10 @@ from gigssy.shared.kernel import (
     NotFound,
     new_id,
 )
+from gigssy.shared.observability import get_logger
 from gigssy.shared.outbox import EventOutbox, InMemoryOutbox
+
+logger = get_logger(__name__)
 
 
 # ---------------------------------------------------------------- ports (DIP / ISP)
@@ -205,6 +216,8 @@ class PostJob:
                         job.id,
                         {
                             "job_id": str(job.id),
+                            "client_id": str(job.client_id),
+                            "title": job.title,
                             "category": job.category,
                             "city": job.city_code,
                             "area_label": job.area_label,
@@ -348,6 +361,104 @@ class RecordNoShow(_JobCommand):
         return self._run(
             job_id, lambda j: j.record_no_show(application_id, by_user, self.clock.now())
         )
+
+
+@dataclass
+class MarkUnlocked(_JobCommand):
+    """ContactUnlocked (Payments) -> the application becomes 'unlocked', which reveals the
+    address to that freelancer (doc 3 boundary rule 1). Idempotent: a redelivery is a no-op.
+
+    If the application moved on while the payment was in flight (withdrawn, job cancelled),
+    the move is illegal: we skip it and log. The money side is handled by the refund saga
+    (Phase 3b), never by un-cancelling a job.
+    """
+
+    def __call__(self, event: DomainEvent) -> None:
+        app_id = uuid.UUID(str(event.payload["application_id"]))
+        job_id = uuid.UUID(str(event.payload["job_id"]))
+        try:
+            self._run(job_id, lambda j: j.mark_unlocked(app_id, self.clock.now()))
+        except IllegalTransition:
+            logger.warning("unlock_after_application_closed", extra={"application_id": str(app_id)})
+
+
+class AuditedUnitOfWork(UnitOfWork, Protocol):
+    @property
+    def audit(self) -> AuditWriter: ...
+
+
+@dataclass(frozen=True)
+class StaffCancelCmd:
+    job_id: uuid.UUID
+    staff_id: uuid.UUID
+    reason: str
+    ip: str | None = None
+
+
+@dataclass
+class StaffCancelJob:
+    """Admin console: cancel any open/filled/in-progress job with a reason (doc 10).
+
+    The job change, its JobCancelled event and the ``job.cancel`` audit row are one
+    transaction: there is never a staff cancel without its audit trail."""
+
+    uow: AuditedUnitOfWork
+
+    def __call__(self, cmd: StaffCancelCmd) -> Job:
+        with self.uow:
+            job = self.uow.jobs.get_for_update(cmd.job_id)
+            previous = job.status.value
+            job.cancel_by_staff(cmd.reason)
+            self.uow.jobs.save(job)
+            self.uow.outbox.add(job.pull_events())
+            self.uow.audit.append(
+                AuditEntry(
+                    actor_id=cmd.staff_id,
+                    actor_kind="staff",
+                    action="job.cancel",
+                    entity_type="job",
+                    entity_id=job.id,
+                    data={"reason": cmd.reason.strip(), "previous_status": previous},
+                    ip=cmd.ip,
+                )
+            )
+            self.uow.commit()
+            return job
+
+
+class DueJobFinder(Protocol):
+    def due_for_expiry(self, now: datetime, limit: int) -> list[uuid.UUID]: ...
+
+
+@dataclass
+class ExpireDueJobs:
+    """BR-17 expiry sweep (doc 8: every 5 minutes, run by the worker).
+
+    The finder's SELECT is only a hint. Each job is then locked (``FOR UPDATE``) in its own
+    transaction and the aggregate re-checks the rule, so a client accepting at the same moment
+    always wins: the accept holds the lock, the sweep waits, sees a filled slot, and skips.
+    One transaction per job also means one bad row can't roll back the whole batch.
+    """
+
+    uow_factory: Callable[[], UnitOfWork]
+    finder: DueJobFinder
+    clock: Clock
+    batch_size: int = 200
+
+    def __call__(self) -> int:
+        now = self.clock.now()
+        expired = 0
+        for job_id in self.finder.due_for_expiry(now, self.batch_size):
+            uow = self.uow_factory()
+            with uow:
+                job = uow.jobs.get_for_update(job_id)
+                if not job.expire(now):
+                    continue  # no longer due; leaving the block rolls back (nothing changed)
+                uow.jobs.save(job)
+                uow.outbox.add(job.pull_events())
+                uow.commit()
+                expired += 1
+        return expired
 
 
 @dataclass

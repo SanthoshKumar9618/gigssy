@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from gigssy.modules.jobs import ApplicationFactsDTO
 from gigssy.modules.jobs.domain.models import (
     Application,
     ApplicationStatus,
@@ -31,6 +32,7 @@ from gigssy.modules.jobs.domain.models import (
     PayUnit,
     Urgency,
 )
+from gigssy.shared.audit import SqlAuditLog
 from gigssy.shared.kernel import Conflict, DomainError, GeoPoint, Money, NotFound
 from gigssy.shared.sql_outbox import SqlOutbox
 
@@ -242,6 +244,7 @@ class SqlJobsUoW:
 
     jobs: SqlJobs
     outbox: SqlOutbox
+    audit: SqlAuditLog  # staff actions commit together with the change they describe
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._factory = session_factory
@@ -254,6 +257,7 @@ class SqlJobsUoW:
         self._committed = False
         self.jobs = SqlJobs(self._session)
         self.outbox = SqlOutbox(self._session, aggregate_type="Job")
+        self.audit = SqlAuditLog(self._session)
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -269,6 +273,63 @@ class SqlJobsUoW:
         assert self._session is not None
         self._session.commit()
         self._committed = True
+
+
+def application_facts(
+    session_factory: sessionmaker[Session], application_id: uuid.UUID
+) -> ApplicationFactsDTO | None:
+    with session_factory() as s:
+        r = (
+            s.execute(
+                text(
+                    """
+                    SELECT a.id, a.job_id, a.freelancer_id, j.client_id, a.status,
+                           j.category_code, j.city_code
+                    FROM jobs.applications a JOIN jobs.jobs j ON j.id = a.job_id
+                    WHERE a.id = :id
+                    """
+                ),
+                {"id": application_id},
+            )
+            .mappings()
+            .first()
+        )
+    if r is None:
+        return None
+    return ApplicationFactsDTO(
+        r["id"],
+        r["job_id"],
+        r["freelancer_id"],
+        r["client_id"],
+        r["status"],
+        r["category_code"],
+        r["city_code"],
+    )
+
+
+@dataclass
+class SqlDueJobFinder:
+    """``DueJobFinder``: open, unfilled jobs whose start time has passed (BR-17).
+
+    Uses the partial index ``jobs_due_expiry`` (migration 0003), so each 5-minute sweep reads
+    only the handful of candidate rows, never the whole jobs table."""
+
+    session_factory: sessionmaker[Session]
+
+    def due_for_expiry(self, now: datetime, limit: int) -> list[uuid.UUID]:
+        with self.session_factory() as s:
+            rows = s.execute(
+                text(
+                    """
+                    SELECT id FROM jobs.jobs
+                    WHERE status = 'open' AND filled_slots = 0 AND starts_at <= :now
+                    ORDER BY starts_at
+                    LIMIT :limit
+                    """
+                ),
+                {"now": now, "limit": limit},
+            ).scalars()
+            return list(rows)
 
 
 @dataclass
@@ -617,6 +678,269 @@ class SqlJobsReadModel:
             )
             for r in rows
         ]
+
+    def _q(self, sql: str, params: dict[str, Any]) -> list[Any]:
+        with self.session_factory() as s:
+            return list(s.execute(text(sql), params).mappings().all())
+
+
+# ================================================================ admin console read side
+@dataclass(frozen=True)
+class AdminJobRow:
+    job_id: uuid.UUID
+    title: str
+    category: str
+    city_code: str
+    area_label: str
+    status: str
+    urgency: str
+    slots: int
+    filled_slots: int
+    applications_count: int
+    starts_at: datetime
+    created_at: datetime
+    client_id: uuid.UUID
+    client_name: str | None
+
+
+@dataclass(frozen=True)
+class AdminJobPage:
+    items: list[AdminJobRow]
+    next_cursor: str | None
+    status_counts: dict[str, int]
+
+
+@dataclass(frozen=True)
+class StatusChange:
+    from_status: str | None
+    to_status: str
+    changed_at: datetime
+
+
+@dataclass(frozen=True)
+class AdminApplicant:
+    application_id: uuid.UUID
+    freelancer_id: uuid.UUID
+    display_name: str | None
+    status: str
+    note: str | None
+    applied_at: datetime
+    decided_at: datetime | None
+    unlocked_at: datetime | None
+
+
+@dataclass(frozen=True)
+class AdminApplication:
+    application_id: uuid.UUID
+    job_id: uuid.UUID
+    job_title: str
+    job_status: str
+    status: str
+    applied_at: datetime
+    decided_at: datetime | None
+
+
+@dataclass(frozen=True)
+class AdminAction:
+    action: str
+    actor_id: uuid.UUID | None
+    data: dict[str, Any]
+    at: datetime
+
+
+@dataclass(frozen=True)
+class AdminJobDetail:
+    row: AdminJobRow
+    description: str
+    pay_paise: int
+    pay_unit: str
+    pay_note: str | None
+    ends_at: datetime
+    cancelled_at: datetime | None
+    completed_at: datetime | None
+    applicants: list[AdminApplicant]
+    history: list[StatusChange]
+    staff_actions: list[AdminAction]
+
+
+def _admin_cursor(created_at: datetime, job_id: uuid.UUID) -> str:
+    raw = json.dumps([created_at.isoformat(), str(job_id)]).encode()
+    return base64.urlsafe_b64encode(raw).decode()
+
+
+def _admin_decode(cursor: str) -> tuple[datetime, uuid.UUID]:
+    try:
+        at, job_id = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+        return datetime.fromisoformat(at), uuid.UUID(job_id)
+    except (ValueError, TypeError) as exc:
+        raise DomainError("invalid cursor") from exc
+
+
+_ADMIN_ROW_SQL = """
+    j.id, j.title, j.category_code, j.city_code, j.area_label, j.status, j.urgency, j.slots,
+    j.filled_slots, j.applications_count, j.starts_at, j.created_at, j.client_id,
+    p.display_name AS client_name
+"""
+
+
+def _admin_row(r: Any) -> AdminJobRow:
+    return AdminJobRow(
+        job_id=r["id"],
+        title=r["title"],
+        category=r["category_code"],
+        city_code=r["city_code"],
+        area_label=r["area_label"],
+        status=r["status"],
+        urgency=r["urgency"],
+        slots=int(r["slots"]),
+        filled_slots=int(r["filled_slots"]),
+        applications_count=int(r["applications_count"]),
+        starts_at=r["starts_at"],
+        created_at=r["created_at"],
+        client_id=r["client_id"],
+        client_name=r["client_name"],
+    )
+
+
+@dataclass
+class SqlJobsAdminReadModel:
+    """Staff views (doc 10, Phase 2 admin). No address and no exact pin: staff don't need
+    them to moderate a job, and showing them would be a PII view to audit."""
+
+    session_factory: sessionmaker[Session]
+
+    def list_jobs(
+        self,
+        status: str | None = None,
+        q: str | None = None,
+        client_id: uuid.UUID | None = None,
+        cursor: str | None = None,
+        limit: int = 50,
+    ) -> AdminJobPage:
+        after = _admin_decode(cursor) if cursor else None
+        rows = self._q(
+            f"""
+            SELECT {_ADMIN_ROW_SQL}
+            FROM jobs.jobs j
+            LEFT JOIN identity.public_profiles p ON p.id = j.client_id
+            WHERE (CAST(:status AS text) IS NULL OR j.status = :status)
+              AND (CAST(:q AS text) IS NULL OR j.title ILIKE '%' || :q || '%'
+                   OR j.area_label ILIKE '%' || :q || '%')
+              AND (CAST(:client AS uuid) IS NULL OR j.client_id = CAST(:client AS uuid))
+              AND (CAST(:after_at AS timestamptz) IS NULL
+                   OR (j.created_at, j.id) < (CAST(:after_at AS timestamptz),
+                                              CAST(:after_id AS uuid)))
+            ORDER BY j.created_at DESC, j.id DESC
+            LIMIT :limit
+            """,
+            {
+                "status": status,
+                "q": q.strip() if q and q.strip() else None,
+                "client": client_id,
+                "after_at": after[0] if after else None,
+                "after_id": after[1] if after else None,
+                "limit": limit + 1,
+            },
+        )
+        items = [_admin_row(r) for r in rows[:limit]]
+        next_cursor = (
+            _admin_cursor(items[-1].created_at, items[-1].job_id)
+            if len(rows) > limit and items
+            else None
+        )
+        counts = self._q("SELECT status, count(*) AS n FROM jobs.jobs GROUP BY status", {})
+        return AdminJobPage(items, next_cursor, {r["status"]: int(r["n"]) for r in counts})
+
+    def applications_of(self, freelancer_id: uuid.UUID, limit: int = 100) -> list[AdminApplication]:
+        rows = self._q(
+            """
+            SELECT a.id, a.job_id, j.title, j.status AS job_status, a.status, a.created_at,
+                   a.decided_at
+            FROM jobs.applications a JOIN jobs.jobs j ON j.id = a.job_id
+            WHERE a.freelancer_id = :f
+            ORDER BY a.created_at DESC
+            LIMIT :limit
+            """,
+            {"f": freelancer_id, "limit": limit},
+        )
+        return [
+            AdminApplication(
+                r["id"],
+                r["job_id"],
+                r["title"],
+                r["job_status"],
+                r["status"],
+                r["created_at"],
+                r["decided_at"],
+            )
+            for r in rows
+        ]
+
+    def job_detail(self, job_id: uuid.UUID) -> AdminJobDetail:
+        rows = self._q(
+            f"""
+            SELECT {_ADMIN_ROW_SQL}, j.description, j.pay_amount_paise, j.pay_unit, j.pay_note,
+                   j.ends_at, j.cancelled_at, j.completed_at
+            FROM jobs.jobs j
+            LEFT JOIN identity.public_profiles p ON p.id = j.client_id
+            WHERE j.id = :id
+            """,
+            {"id": job_id},
+        )
+        if not rows:
+            raise NotFound("job")
+        r = rows[0]
+        applicants = [
+            AdminApplicant(
+                application_id=a["id"],
+                freelancer_id=a["freelancer_id"],
+                display_name=a["display_name"],
+                status=a["status"],
+                note=a["note"],
+                applied_at=a["created_at"],
+                decided_at=a["decided_at"],
+                unlocked_at=a["unlocked_at"],
+            )
+            for a in self._q(
+                """
+                SELECT a.id, a.freelancer_id, p.display_name, a.status, a.note, a.created_at,
+                       a.decided_at, a.unlocked_at
+                FROM jobs.applications a
+                LEFT JOIN identity.public_profiles p ON p.id = a.freelancer_id
+                WHERE a.job_id = :id ORDER BY a.created_at
+                """,
+                {"id": job_id},
+            )
+        ]
+        history = [
+            StatusChange(h["from_status"], h["to_status"], h["changed_at"])
+            for h in self._q(
+                "SELECT from_status, to_status, changed_at FROM jobs.status_history "
+                "WHERE job_id = :id ORDER BY id",
+                {"id": job_id},
+            )
+        ]
+        actions = [
+            AdminAction(x["action"], x["actor_id"], dict(x["data"] or {}), x["created_at"])
+            for x in self._q(
+                "SELECT action, actor_id, data, created_at FROM ops.audit_log "
+                "WHERE entity_type = 'job' AND entity_id = :id ORDER BY created_at",
+                {"id": job_id},
+            )
+        ]
+        return AdminJobDetail(
+            row=_admin_row(r),
+            description=r["description"],
+            pay_paise=int(r["pay_amount_paise"]),
+            pay_unit=r["pay_unit"],
+            pay_note=r["pay_note"],
+            ends_at=r["ends_at"],
+            cancelled_at=r["cancelled_at"],
+            completed_at=r["completed_at"],
+            applicants=applicants,
+            history=history,
+            staff_actions=actions,
+        )
 
     def _q(self, sql: str, params: dict[str, Any]) -> list[Any]:
         with self.session_factory() as s:

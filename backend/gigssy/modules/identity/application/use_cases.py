@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import secrets
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
@@ -23,7 +24,7 @@ from gigssy.modules.identity.domain.models import (
     UserAccount,
     UserRole,
 )
-from gigssy.shared.kernel import Clock, DomainEvent, NotFound, new_id
+from gigssy.shared.kernel import Clock, DomainError, DomainEvent, NotFound, new_id
 from gigssy.shared.outbox import EventOutbox
 
 OTP_TTL = timedelta(minutes=5)
@@ -367,3 +368,64 @@ class InProcessIdentityGateway:
         """Only Payments' unlock path may call this (BR-06)."""
         user = self.users.get(user_id)
         return self.cipher.decrypt(user.phone_enc)
+
+
+# ---------------------------------------------------------------- skills
+@dataclass
+class SetSkills:
+    """PUT /me/skills. ``known_categories`` reads kernel.categories (active ones)."""
+
+    uow: IdentityUnitOfWork
+    known_categories: Callable[[], set[str]]
+
+    def __call__(self, user_id: uuid.UUID, codes: set[str]) -> UserAccount:
+        known = self.known_categories()
+        with self.uow:
+            user = self.uow.users.get(user_id)
+            user.set_skills(codes, known)
+            self.uow.users.save(user)
+            self.uow.commit()
+            return user
+
+
+# ---------------------------------------------------------------- consents (DPDP)
+CONSENT_PURPOSES = frozenset({"terms", "privacy", "kyc_processing", "location", "marketing"})
+
+
+@dataclass(frozen=True)
+class ConsentDTO:
+    purpose: str
+    version: str
+    granted_at: datetime
+    withdrawn_at: datetime | None
+
+
+class ConsentStore(Protocol):
+    def active(self, user_id: uuid.UUID) -> list[ConsentDTO]: ...
+
+    def grant(self, user_id: uuid.UUID, purpose: str, version: str) -> ConsentDTO: ...
+
+    def withdraw(self, user_id: uuid.UUID, purpose: str) -> bool: ...
+
+
+@dataclass
+class ManageConsents:
+    """DPDP Act: consent is per purpose, tied to the notice version the user saw, and can be
+    withdrawn as easily as it was given. History is kept: withdrawing sets ``withdrawn_at``,
+    granting again (e.g. a new notice version) adds a new row."""
+
+    store: ConsentStore
+
+    def list(self, user_id: uuid.UUID) -> list[ConsentDTO]:
+        return self.store.active(user_id)
+
+    def grant(self, user_id: uuid.UUID, purpose: str, version: str) -> ConsentDTO:
+        if purpose not in CONSENT_PURPOSES:
+            raise DomainError(f"unknown consent purpose {purpose!r}")
+        return self.store.grant(user_id, purpose, version)
+
+    def withdraw(self, user_id: uuid.UUID, purpose: str) -> None:
+        if purpose in {"terms", "privacy"}:
+            raise DomainError("terms and privacy can't be withdrawn; delete the account instead")
+        if not self.store.withdraw(user_id, purpose):
+            raise NotFound("consent")

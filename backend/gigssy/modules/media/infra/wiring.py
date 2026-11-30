@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from gigssy.modules.media.application.use_cases import (
@@ -11,7 +12,8 @@ from gigssy.modules.media.application.use_cases import (
     ObjectStore,
 )
 from gigssy.modules.media.infra.adapters import LocalObjectStore
-from gigssy.modules.media.infra.postgres import SqlMediaRepository
+from gigssy.modules.media.infra.postgres import SqlMediaRepository, SqlMediaRetention
+from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
@@ -23,6 +25,21 @@ if TYPE_CHECKING:
 class MediaServices:
     repo: SqlMediaRepository
     store: ObjectStore
+    clock: Clock = field(default_factory=SystemClock)
+
+    def __post_init__(self) -> None:
+        self.retention = SqlMediaRetention(self.repo.session_factory)
+
+    # -- worker
+    def on_kyc_decided(self, event: DomainEvent) -> None:
+        """KycDecided -> start the 30-day retention clock on that submission's files."""
+        raw = str(event.payload.get("media_ids") or "")
+        ids = [uuid.UUID(x) for x in raw.split(",") if x]
+        self.retention.schedule_kyc(ids, event.occurred_at)
+
+    def purge_expired(self) -> int:
+        """Daily: delete KYC files past their retention date."""
+        return self.retention.purge_due(self.store, self.clock.now())
 
     def create_upload_url(self) -> CreateSignedUploadUrl:
         return CreateSignedUploadUrl(self.repo, self.store)

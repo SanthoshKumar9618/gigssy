@@ -7,6 +7,7 @@ result to a response model. Business rules live in the domain and application la
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
@@ -76,6 +77,7 @@ class MeResponse(BaseModel):
     rating_avg: float | None
     rating_count: int
     jobs_done: int
+    skills: list[str] = []
 
 
 class RolesUpdateBody(BaseModel):
@@ -113,7 +115,26 @@ def _me(user: UserAccount, identity: IdentityServices) -> MeResponse:
         rating_avg=user.rating_avg,
         rating_count=user.rating_count,
         jobs_done=user.jobs_done,
+        skills=sorted(user.skills),
     )
+
+
+class SkillsBody(BaseModel):
+    category_codes: list[str] = Field(
+        ..., max_length=10, examples=[["event_staff", "delivery"]], description="[] = all"
+    )
+
+
+class ConsentBody(BaseModel):
+    purpose: str = Field(..., examples=["kyc_processing"])
+    version: str = Field(..., min_length=1, max_length=20, examples=["2026-11"])
+
+
+class ConsentOut(BaseModel):
+    purpose: str
+    version: str
+    granted_at: datetime
+    withdrawn_at: datetime | None
 
 
 # ---------------------------------------------------------------- auth
@@ -175,9 +196,33 @@ def request_deletion(user_id: CurrentUser, identity: Identity) -> dict[str, str]
 
 
 @router.post("/me/devices", status_code=204)
-def register_device(body: DeviceRegisterBody, user_id: CurrentUser) -> None:
-    """Push-token registration: persisted in Phase 2 with the Notifications module."""
-    return None
+def register_device(body: DeviceRegisterBody, user_id: CurrentUser, identity: Identity) -> None:
+    """Save this phone's push token (FCM). Re-registering the same token is harmless; a token
+    seen under a new account moves to that account."""
+    identity.devices.register(user_id, body.platform, body.push_token, body.app_version)
+
+
+@router.put("/me/skills", response_model=MeResponse)
+def set_skills(body: SkillsBody, user_id: CurrentUser, identity: Identity) -> MeResponse:
+    """Categories you work in (max 10). Job alerts use them; an empty list means all."""
+    return _me(identity.set_skills()(user_id, set(body.category_codes)), identity)
+
+
+@router.get("/me/consents", response_model=list[ConsentOut])
+def list_consents(user_id: CurrentUser, identity: Identity) -> list[ConsentOut]:
+    return [ConsentOut(**c.__dict__) for c in identity.consents().list(user_id)]
+
+
+@router.post("/me/consents", response_model=ConsentOut, status_code=201)
+def grant_consent(body: ConsentBody, user_id: CurrentUser, identity: Identity) -> ConsentOut:
+    """DPDP: record consent for one purpose and the notice version the user saw."""
+    return ConsentOut(**identity.consents().grant(user_id, body.purpose, body.version).__dict__)
+
+
+@router.delete("/me/consents/{purpose}", status_code=204)
+def withdraw_consent(purpose: str, user_id: CurrentUser, identity: Identity) -> None:
+    """Withdraw as easily as granted (DPDP). Terms/privacy can't be withdrawn (delete instead)."""
+    identity.consents().withdraw(user_id, purpose)
 
 
 @router.get("/me/data-export")

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
+from typing import Annotated, Any, Protocol
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
 from gigssy.modules.admin.application.use_cases import default_pilot_kpi_snapshot
-from gigssy.shared.auth import current_staff
-from gigssy.shared.kernel import new_id
+from gigssy.shared.auth import CurrentStaff, current_staff
+from gigssy.shared.kernel import Conflict, DomainError, Forbidden, NotFound
 
 # Every /admin/v1 endpoint requires a reviewer/admin token (doc 3: staff-only role).
 # Router-level dependency, so a new endpoint can't be added without it by accident.
@@ -21,14 +22,10 @@ class SuspendUserBody(BaseModel):
     duration_days: int | None = Field(default=None, ge=1, le=365)
 
 
-class RefundRequestBody(BaseModel):
-    payment_id: uuid.UUID
-    amount_paise: int = Field(..., gt=0)
-    reason: str
-
-
 # KYC review endpoints (/admin/v1/kyc/...) live in the Trust module's admin_router,
-# because Trust owns the decision and modules may not import each other (doc 2).
+# because Trust owns the decision and modules may not import each other (doc 2). Likewise
+# /admin/v1/jobs (Jobs), /admin/v1/users (Identity), /admin/v1/orders|refunds|webhooks|
+# unlocks|ledger (Payments). Dead letters are ops-wide: /admin/v1/dead-letters (workers).
 
 
 @router.get("/reports")
@@ -46,31 +43,6 @@ def suspend_user(user_id: uuid.UUID, body: SuspendUserBody) -> dict[str, str]:
     return {"user_id": str(user_id), "status": "suspended", "reason": body.reason}
 
 
-@router.get("/orders")
-def list_orders() -> dict[str, object]:
-    return {"items": []}
-
-
-@router.post("/refunds", status_code=201)
-def create_or_approve_refund(body: RefundRequestBody) -> dict[str, object]:
-    return {"refund_id": str(new_id()), "payment_id": str(body.payment_id), "status": "requested"}
-
-
-@router.get("/webhooks")
-def list_webhooks() -> dict[str, object]:
-    return {"items": []}
-
-
-@router.get("/dead-letters")
-def list_dead_letters() -> dict[str, object]:
-    return {"items": []}
-
-
-@router.post("/dead-letters/{dead_letter_id}/replay")
-def replay_dead_letter(dead_letter_id: int) -> dict[str, object]:
-    return {"id": dead_letter_id, "status": "requeued"}
-
-
 @router.get("/kpis")
 def get_kpis() -> dict[str, object]:
     snap = default_pilot_kpi_snapshot()
@@ -83,3 +55,45 @@ def get_kpis() -> dict[str, object]:
         "oldest_kyc_minutes": snap.oldest_kyc_minutes,
         "dead_letters_count": snap.dead_letters_count,
     }
+
+
+# ---------------------------------------------------------------- dead letters (ops-wide)
+class DeadLetterStore(Protocol):
+    """``gigssy.workers.relay.DeadLetters`` on the app container (modules never import workers)."""
+
+    def list(self, only_open: bool, limit: int) -> list[dict[str, Any]]: ...
+    def replay(self, dead_letter_id: int) -> str: ...
+
+
+def _dead_letters(request: Request) -> DeadLetterStore:
+    store: DeadLetterStore = request.app.state.container.dead_letters
+    return store
+
+
+@router.get("/dead-letters")
+def list_dead_letters(
+    request: Request,
+    only_open: bool = True,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[dict[str, Any]]:
+    """Events a handler could not process (bad payload, bug). ``only_open`` = not replayed."""
+    return _dead_letters(request).list(only_open, limit)
+
+
+@router.post("/dead-letters/{dead_letter_id}/replay")
+def replay_dead_letter(
+    dead_letter_id: int, request: Request, staff: CurrentStaff
+) -> dict[str, object]:
+    """Admin only. Re-delivers the event to its handlers (they are idempotent); if it fails
+    again it stays parked and the error is returned (409)."""
+    if "admin" not in staff.roles:
+        raise Forbidden("only admins can replay events")
+    try:
+        status = _dead_letters(request).replay(dead_letter_id)
+    except LookupError:
+        raise NotFound("dead letter") from None
+    except DomainError:
+        raise
+    except Exception as exc:
+        raise Conflict(f"replay failed again: {exc!r}"[:300]) from exc
+    return {"id": dead_letter_id, "status": status}
