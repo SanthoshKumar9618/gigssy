@@ -13,6 +13,13 @@ from gigssy.shared.kernel import Conflict, DomainError, DomainEvent
 _LAST4_RE = re.compile(r"^[0-9A-Z]{4}$")
 
 
+class KycMediaInvalid(DomainError):
+    """A referenced photo is missing, belongs to someone else, or is in the wrong slot."""
+
+    code = "KYC_MEDIA_INVALID"
+    http_status = 422
+
+
 class IdType(StrEnum):
     AADHAAR = "aadhaar"
     PAN = "pan"
@@ -123,6 +130,8 @@ class PoliceCheck:
     certificate_media_id: uuid.UUID | None = None
     valid_until: date | None = None
     reviewer_id: uuid.UUID | None = None
+    reviewer_note: str | None = None
+    requested_at: datetime | None = None
     decided_at: datetime | None = None
     _events: list[DomainEvent] = field(default_factory=list, repr=False)
 
@@ -130,7 +139,33 @@ class PoliceCheck:
         events, self._events = self._events, []
         return events
 
+    @property
+    def is_open(self) -> bool:
+        return self.status in {PoliceCheckStatus.REQUESTED, PoliceCheckStatus.IN_REVIEW}
+
+    def reject(self, reviewer_id: uuid.UUID, now: datetime, note: str | None = None) -> None:
+        if not self.is_open:
+            raise Conflict("police check already decided")
+        self.status = PoliceCheckStatus.REJECTED
+        self.reviewer_id = reviewer_id
+        self.reviewer_note = note
+        self.decided_at = now
+        self._events.append(
+            DomainEvent(
+                "PoliceCheckDecided",
+                self.id,
+                {
+                    "check_id": str(self.id),
+                    "user_id": str(self.user_id),
+                    "outcome": "rejected",
+                    "valid_until": None,
+                },
+            )
+        )
+
     def clear(self, reviewer_id: uuid.UUID, valid_until: date, now: datetime) -> None:
+        if not self.is_open:
+            raise Conflict("police check already decided")
         if valid_until <= now.date():
             raise DomainError("valid_until must be in the future")
         self.status = PoliceCheckStatus.CLEARED

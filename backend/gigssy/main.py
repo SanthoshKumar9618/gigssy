@@ -10,11 +10,11 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from gigssy.composition import build_container
 from gigssy.config import Settings, get_settings
 from gigssy.modules.admin.api.router import router as admin_router
 from gigssy.modules.chat.api.router import router as chat_router
 from gigssy.modules.identity.api.router import router as identity_router
-from gigssy.modules.identity.infra.wiring import build_identity
 from gigssy.modules.jobs.api.router import router as jobs_router
 from gigssy.modules.media.api.router import router as media_router
 from gigssy.modules.notifications.api.router import router as notifications_router
@@ -22,14 +22,9 @@ from gigssy.modules.payments.api.router import router as payments_router
 from gigssy.modules.payments.domain.models import GatewayUnavailable
 from gigssy.modules.reviews.api.router import router as reviews_router
 from gigssy.modules.safety.api.router import router as safety_router
+from gigssy.modules.trust.api.router import admin_router as trust_admin_router
 from gigssy.modules.trust.api.router import router as trust_router
-from gigssy.shared.db import (
-    check_db_ready,
-    create_async_db_engine,
-    create_session_factory,
-    create_sync_db_engine,
-    create_sync_session_factory,
-)
+from gigssy.shared.db import check_db_ready, create_async_db_engine, create_session_factory
 from gigssy.shared.errors import problem_from_error
 from gigssy.shared.kernel import DomainError
 from gigssy.shared.resilience import CircuitOpen
@@ -54,14 +49,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Creating engines does not connect; each pool opens connections on first use.
     engine = create_async_db_engine(cfg.database_url)
     session_factory = create_session_factory(engine)
-    sync_engine = create_sync_db_engine(cfg.database_url)
-    identity = build_identity(cfg, create_sync_session_factory(sync_engine))
+    container = build_container(cfg)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
         await engine.dispose()
-        sync_engine.dispose()
+        container.dispose()
 
     app = FastAPI(
         title="Gigssy API",
@@ -71,7 +65,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.db_engine = engine
     app.state.db_session_factory = session_factory
-    app.state.identity = identity
+    app.state.container = container
+    app.state.identity = container.identity
+    app.state.media = container.media
+    app.state.trust = container.trust
+    app.state.token_verifier = container.identity.tokens  # used by shared.auth
 
     app.add_middleware(
         CORSMiddleware,
@@ -205,6 +203,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(router, prefix="/v1")
 
     app.include_router(admin_router)
+    app.include_router(trust_admin_router)  # /admin/v1/kyc/*, /admin/v1/police-checks/*
     return app
 
 

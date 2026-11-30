@@ -1,10 +1,12 @@
-"""In-memory adapters for Trust module."""
+"""In-memory adapters for the Trust module (fast unit tests)."""
 
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from gigssy.modules.trust.domain.models import KycStatus, KycSubmission, PoliceCheck
+from gigssy.shared.audit import InMemoryAuditLog
 from gigssy.shared.kernel import NotFound
 from gigssy.shared.outbox import InMemoryOutbox
 
@@ -23,6 +25,14 @@ class InMemoryKycRepository:
             if row.user_id == user_id and row.status is KycStatus.IN_REVIEW:
                 return row
         return None
+
+    def latest_for_user(self, user_id: uuid.UUID) -> KycSubmission | None:
+        mine = [r for r in self.rows.values() if r.user_id == user_id]
+        return mine[-1] if mine else None
+
+    def review_queue(self, limit: int) -> list[KycSubmission]:
+        open_ = [r for r in self.rows.values() if r.status is KycStatus.IN_REVIEW]
+        return sorted(open_, key=lambda r: r.submitted_at or datetime.min)[:limit]
 
     def save(self, sub: KycSubmission) -> None:
         self.rows[sub.id] = sub
@@ -50,6 +60,7 @@ class InMemoryTrustUoW:
         self.kyc = InMemoryKycRepository()
         self.police = InMemoryPoliceRepository()
         self.outbox = InMemoryOutbox()
+        self.audit = InMemoryAuditLog()
         self.committed = False
 
     def __enter__(self) -> InMemoryTrustUoW:

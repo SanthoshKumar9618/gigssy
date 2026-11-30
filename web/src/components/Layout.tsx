@@ -1,5 +1,7 @@
-import { Link, NavLink, Outlet } from "react-router-dom";
+import type { ReactNode } from "react";
+import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
+import { isStaff, useAuth } from "../auth/AuthContext";
 
 export function PublicLayout() {
   return (
@@ -32,7 +34,48 @@ export function PublicLayout() {
   );
 }
 
+function CenteredCard({ children }: { children: ReactNode }) {
+  return (
+    <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: "1rem" }}>
+      <div className="card" style={{ maxWidth: 460, display: "grid", gap: "0.75rem" }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Staff-only shell: login required, then the reviewer/admin role (the API enforces it too). */
 export function AdminLayout() {
+  const { state, logout } = useAuth();
+  const location = useLocation();
+
+  if (state.status === "loading") {
+    return <CenteredCard>Checking your session…</CenteredCard>;
+  }
+  if (state.status === "anonymous") {
+    return <Navigate to="/admin/login" replace state={{ from: location.pathname }} />;
+  }
+  if (!isStaff(state.me)) {
+    return (
+      <CenteredCard>
+        <h1 style={{ margin: 0, fontSize: "1.2rem" }}>Not authorised</h1>
+        <p style={{ margin: 0 }}>
+          You're signed in as <strong>{state.me.display_name}</strong>, but this account has no{" "}
+          <span className="mono">reviewer</span> or <span className="mono">admin</span> role.
+        </p>
+        <p style={{ margin: 0, fontSize: "0.85rem", color: "var(--color-ink-muted)" }}>
+          Ask an admin to grant the role, then sign in again (roles are read at login).
+        </p>
+        <button type="button" className="btn btn-outline" onClick={() => void logout()}>
+          Sign out
+        </button>
+      </CenteredCard>
+    );
+  }
+  return <AdminShell name={state.me.display_name} roles={state.me.roles} onLogout={logout} />;
+}
+
+function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; onLogout: () => Promise<void> }) {
   const navItems = [
     { to: "/admin", label: "KPIs & Ops", end: true },
     { to: "/admin/kyc", label: "KYC Queue" },
@@ -78,7 +121,18 @@ export function AdminLayout() {
             </NavLink>
           ))}
         </nav>
-        <div style={{ marginTop: "auto", fontSize: "0.78rem", color: "#a8a499" }}>
+        <div style={{ marginTop: "auto", display: "grid", gap: "0.5rem", fontSize: "0.78rem", color: "#a8a499" }}>
+          <div>
+            <div style={{ color: "#ffffff", fontWeight: 600 }}>{name}</div>
+            <div className="mono">{roles.filter((r) => r === "reviewer" || r === "admin").join(" · ")}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onLogout()}
+            style={{ background: "transparent", border: "1px solid #5b574d", color: "#d6d1c4", padding: "0.35rem", borderRadius: "var(--radius-sm)", cursor: "pointer" }}
+          >
+            Sign out
+          </button>
           <Link to="/">← Public Web</Link>
         </div>
       </aside>

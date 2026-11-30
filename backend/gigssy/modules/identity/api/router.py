@@ -6,21 +6,18 @@ result to a response model. Business rules live in the domain and application la
 
 from __future__ import annotations
 
-import ipaddress
 import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from gigssy.modules.identity.application.use_cases import RequestOtpCmd, VerifyOtpCmd
 from gigssy.modules.identity.domain.models import UserAccount, UserRole
 from gigssy.modules.identity.infra.wiring import IdentityServices
-from gigssy.shared.kernel import Unauthorized
+from gigssy.shared.auth import CurrentUser, client_ip
 
 router = APIRouter(tags=["identity"])
-_bearer = HTTPBearer(auto_error=False)
 
 
 # ---------------------------------------------------------------- dependencies
@@ -30,33 +27,6 @@ def get_identity(request: Request) -> IdentityServices:
 
 
 Identity = Annotated[IdentityServices, Depends(get_identity)]
-
-
-def current_user_id(
-    identity: Identity,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-) -> uuid.UUID:
-    """Authenticate ``Authorization: Bearer <access_token>`` (JWT, 15 min)."""
-    if credentials is None or credentials.scheme.lower() != "bearer":
-        raise Unauthorized("missing bearer token")
-    user_id, _roles = identity.tokens.verify(credentials.credentials)
-    return user_id
-
-
-CurrentUser = Annotated[uuid.UUID, Depends(current_user_id)]
-
-
-def _client_ip(request: Request) -> str | None:
-    """Client IP for OTP rate limiting; None if it is not a real IP (e.g. test client).
-
-    Behind Cloudflare and Cloud Run, the real IP comes from the proxy headers; configure
-    uvicorn's ``--proxy-headers`` / ``--forwarded-allow-ips`` there (doc 9).
-    """
-    host = request.client.host if request.client else None
-    try:
-        return str(ipaddress.ip_address(host)) if host else None
-    except ValueError:
-        return None
 
 
 # ---------------------------------------------------------------- schemas
@@ -150,7 +120,7 @@ def _me(user: UserAccount, identity: IdentityServices) -> MeResponse:
 @router.post("/auth/otp/request", status_code=202, response_model=OtpRequestResponse)
 def request_otp(body: OtpRequestBody, request: Request, identity: Identity) -> OtpRequestResponse:
     """Send a 6-digit OTP. Limits: 3 per phone per 10 min, 10 per IP per hour (429)."""
-    identity.request_otp()(RequestOtpCmd(body.phone_e164, request_ip=_client_ip(request)))
+    identity.request_otp()(RequestOtpCmd(body.phone_e164, request_ip=client_ip(request)))
     return OtpRequestResponse(phone_last4=body.phone_e164[-4:])
 
 

@@ -31,3 +31,4 @@ docs/
 # Build / tool artifacts
 *.egg-info/
 .import_linter_cache/
+*.tsbuildinfo

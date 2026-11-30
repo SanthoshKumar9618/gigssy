@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Protocol
 
-from gigssy.modules.media import SignedUrlDTO
+from gigssy.modules.media import MediaFactsDTO, SignedUrlDTO
 from gigssy.modules.media.domain.models import (
     MediaFile,
     MediaPurpose,
@@ -76,6 +76,13 @@ class InProcessMediaGateway:
         return CreateSignedUploadUrl(self.repo, self.store)(
             owner_id, MediaPurpose(purpose), content_type, size_bytes
         )
+
+    def describe(self, media_id: uuid.UUID) -> MediaFactsDTO | None:
+        try:
+            record = self.repo.get(media_id)
+        except NotFound:
+            return None
+        return MediaFactsDTO(record.id, record.owner_id, record.purpose.value, record.status.value)
 
     def signed_read_url(self, media_id: uuid.UUID, ttl_seconds: int = 60) -> str:
         record = self.repo.get(media_id)

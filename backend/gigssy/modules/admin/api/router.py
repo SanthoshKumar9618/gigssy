@@ -4,19 +4,16 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from gigssy.modules.admin.application.use_cases import default_pilot_kpi_snapshot
+from gigssy.shared.auth import current_staff
 from gigssy.shared.kernel import new_id
 
-router = APIRouter(prefix="/admin/v1", tags=["admin"])
-
-
-class KycDecisionBody(BaseModel):
-    approve: bool
-    reject_reason: str | None = None
-    note: str | None = None
+# Every /admin/v1 endpoint requires a reviewer/admin token (doc 3: staff-only role).
+# Router-level dependency, so a new endpoint can't be added without it by accident.
+router = APIRouter(prefix="/admin/v1", tags=["admin"], dependencies=[Depends(current_staff)])
 
 
 class SuspendUserBody(BaseModel):
@@ -30,17 +27,8 @@ class RefundRequestBody(BaseModel):
     reason: str
 
 
-@router.get("/kyc/queue")
-def get_kyc_queue() -> dict[str, object]:
-    return {"items": [], "oldest_age_minutes": 0}
-
-
-@router.post("/kyc/{submission_id}/decision")
-def decide_kyc(submission_id: uuid.UUID, body: KycDecisionBody) -> dict[str, str]:
-    return {
-        "submission_id": str(submission_id),
-        "status": "approved" if body.approve else "rejected",
-    }
+# KYC review endpoints (/admin/v1/kyc/...) live in the Trust module's admin_router,
+# because Trust owns the decision and modules may not import each other (doc 2).
 
 
 @router.get("/reports")

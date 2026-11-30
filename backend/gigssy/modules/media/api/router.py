@@ -1,16 +1,26 @@
-"""Media FastAPI endpoints."""
+"""Media FastAPI endpoints (doc 3: signed direct-to-storage uploads)."""
 
 from __future__ import annotations
 
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from gigssy.modules.media.domain.models import MAX_MEDIA_BYTES, MediaPurpose
-from gigssy.shared.kernel import new_id
+from gigssy.modules.media.infra.wiring import MediaServices
+from gigssy.shared.auth import CurrentUser
 
 router = APIRouter(tags=["media"])
+
+
+def get_media(request: Request) -> MediaServices:
+    services: MediaServices = request.app.state.media
+    return services
+
+
+Media = Annotated[MediaServices, Depends(get_media)]
 
 
 class UploadUrlRequestBody(BaseModel):
@@ -19,11 +29,19 @@ class UploadUrlRequestBody(BaseModel):
     size_bytes: int = Field(..., ge=1, le=MAX_MEDIA_BYTES)
 
 
-@router.post("/media/upload-url", status_code=201)
-def create_upload_url(body: UploadUrlRequestBody) -> dict[str, object]:
-    media_id: uuid.UUID = new_id()
-    return {
-        "media_id": str(media_id),
-        "upload_url": f"https://storage.googleapis.com/gigssy-local/{body.purpose.value}/{media_id}",
-        "expires_in_seconds": 600,
-    }
+class UploadUrlResponse(BaseModel):
+    media_id: uuid.UUID
+    upload_url: str
+    expires_in_seconds: int
+
+
+@router.post("/media/upload-url", status_code=201, response_model=UploadUrlResponse)
+def create_upload_url(
+    body: UploadUrlRequestBody, user_id: CurrentUser, media: Media
+) -> UploadUrlResponse:
+    """Step 1 of any upload: get a 10-minute signed PUT URL. Image bytes never pass through
+    the API; the app uploads straight to the private bucket (doc 3)."""
+    dto = media.create_upload_url()(user_id, body.purpose, body.content_type, body.size_bytes)
+    return UploadUrlResponse(
+        media_id=dto.media_id, upload_url=dto.url, expires_in_seconds=dto.expires_in_seconds
+    )

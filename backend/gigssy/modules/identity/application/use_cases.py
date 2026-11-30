@@ -304,6 +304,34 @@ class OnKycDecidedUpdateBadge:
 
 
 @dataclass
+class OnKycSubmittedMarkInReview:
+    """Outbox event handler: badge shows 'in review' once KYC is submitted."""
+
+    uow: IdentityUnitOfWork
+
+    def __call__(self, event: DomainEvent) -> None:
+        with self.uow:
+            user = self.uow.users.get(uuid.UUID(str(event.payload["user_id"])))
+            user.mark_kyc_in_review()
+            self.uow.users.save(user)
+            self.uow.commit()
+
+
+@dataclass
+class OnPoliceCheckDecidedUpdateBadge:
+    """Outbox event handler: police badge follows Trust's decision."""
+
+    uow: IdentityUnitOfWork
+
+    def __call__(self, event: DomainEvent) -> None:
+        with self.uow:
+            user = self.uow.users.get(uuid.UUID(str(event.payload["user_id"])))
+            user.apply_police_decision(str(event.payload["outcome"]))
+            self.uow.users.save(user)
+            self.uow.commit()
+
+
+@dataclass
 class InProcessIdentityGateway:
     """Implements IdentityGateway for other modules inside the modular monolith."""
 

@@ -401,6 +401,100 @@ flowchart TB
 
 ---
 
+### 9.2 Trust / KYC: how verification flows
+
+```mermaid
+sequenceDiagram
+    participant App as 📱 App (user)
+    participant API as ⚙️ API
+    participant DB as 🐘 Postgres
+    participant W as 🔁 Worker
+    participant Rev as 🖥️ Reviewer
+    App->>API: POST /v1/media/upload-url ×3 (front, back, selfie)
+    API->>DB: media.files rows (owner, purpose)
+    App->>API: POST /v1/kyc/submissions
+    API->>DB: check each photo is yours + right slot; insert kyc_submissions + KycSubmitted (outbox)
+    W->>DB: relay KycSubmitted → identity.users.kyc_status = in_review
+    Rev->>API: GET /admin/v1/kyc/queue (oldest first)
+    Rev->>API: GET /admin/v1/kyc/{id} → 60 s image URLs
+    API->>DB: ops.audit_log 'pii.view'
+    Rev->>API: POST /admin/v1/kyc/{id}/decision
+    API->>DB: decision + KycDecided (outbox) + audit 'kyc.approve' in ONE transaction
+    W->>DB: relay KycDecided → kyc_status = verified (≈1 s)
+```
+
+**Your hands-on steps for Trust:**
+
+| # | Command / action | You learn |
+|---|---|---|
+| 1 | Terminal 1 (`backend/`, venv on): `uvicorn gigssy.main:app --reload --port 8080` | The API process |
+| 2 | Terminal 2 (`backend/`, venv on): `python -m gigssy.workers` and watch `[worker] relayed N event(s)` | **The worker is a separate process**: that is the "event-driven edge" of the architecture |
+| 3 | In http://localhost:8080/docs: log in, then `POST /v1/media/upload-url` with `kyc_id_front`, then `kyc_selfie` | Signed uploads |
+| 4 | `POST /v1/kyc/submissions` with both `media_id`s → `GET /v1/me` shows `kyc_status: in_review` | Async badge update |
+| 5 | Make yourself a reviewer (below), log in again, then `GET /admin/v1/kyc/queue` → `POST /admin/v1/kyc/{id}/decision` with `{"approve": true}` | Role-based access |
+| 6 | See the audit trail (below) | Append-only audit log |
+
+Note: reviewers can't approve their **own** KYC, so use two phone numbers, one user and one reviewer.
+
+Grant the reviewer role (staff roles are never self-service):
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "INSERT INTO identity.user_roles (user_id, role) SELECT id, 'reviewer' FROM identity.users WHERE display_name = 'YOUR NAME';"
+```
+
+Read the audit trail (try `UPDATE` or `DELETE` on it: the trigger refuses):
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT created_at, action, entity_type, actor_id FROM ops.audit_log ORDER BY id DESC LIMIT 10;"
+```
+
+See the outbox, the "to-do list" of events the worker relays:
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT seq, event_type, published_at FROM ops.outbox ORDER BY seq DESC LIMIT 10;"
+```
+
+**Interview points from Trust / KYC:**
+- *"How do modules talk if they can't import each other?"* Each module declares the port it needs (Trust's `MediaLookup`). Media publishes a gateway. One **composition root** (`gigssy/composition.py`, outside `modules/`) plugs one into the other. import-linter enforces it in CI. That's the customer-supplier pattern from doc 6.
+- *"What's the transactional outbox, and why not just call Identity directly?"* The decision, its `KycDecided` event and its audit row commit in **one** transaction. A worker relays the event later. If the worker is down, nothing is lost: the badge catches up when it restarts. A direct call could succeed for Trust and fail for Identity, leaving them out of sync forever.
+- *"What's a poison message?"* An event whose handler always fails. Without care it blocks the queue forever. Our relay parks it in `ops.dead_letters` for an admin to replay and moves on.
+- *"Why `FOR UPDATE SKIP LOCKED`?"* So you can run several workers. Each one grabs different rows, and none waits on another.
+- *"How do you stop someone verifying with stolen photos?"* Every `media_id` is checked for **owner** and **purpose** before the submission is accepted. A wrong owner gets the same "not found" as a missing file, so attackers can't probe which IDs exist.
+- *Bug we found in the smoke test:* the worker's `print` output vanished. When stdout isn't a terminal (Docker, a file), Python buffers it. Fix: `flush=True` (or `PYTHONUNBUFFERED=1`, which the Dockerfile already sets).
+
+### 9.3 Admin web console: KYC review (React)
+
+The staff console (`web/`, http://localhost:5173/admin) now talks to the real API: staff sign in with phone OTP, and only `reviewer` / `admin` accounts get in.
+
+```mermaid
+flowchart LR
+    L["/admin/login<br/>phone → OTP"] --> G{"AdminLayout guard"}
+    G -->|no session| L
+    G -->|signed in, not staff| NA["Not authorised page"]
+    G -->|reviewer / admin| Q["/admin/kyc<br/>queue polls every 30 s"]
+    Q -->|click Review| D["GET /admin/v1/kyc/{id}<br/>pii.view audited · images 60 s"]
+    D -->|Approve / Reject + reason| X["POST …/decision<br/>audited · KycDecided"]
+```
+
+**Web commands (in `web/`):**
+
+| # | Command | Why |
+|---|---|---|
+| 1 | `npm ci` | Installs **exactly** the versions in `package-lock.json` (what CI uses). `npm install` may update the lockfile; `npm ci` never does |
+| 2 | `npm run dev` | Dev server on :5173 with hot reload |
+| 3 | `npm test` | Vitest: 29 tests (token refresh, open-redirect guard, SLO colours) |
+| 4 | `npm run typecheck ; npm run lint` | TypeScript strict + ESLint, the same as CI |
+| 5 | `npm run build` | Production bundle in `dist/`, served by nginx in Docker |
+
+**Try it:** run the API (`uvicorn … --port 8080`), the worker, and `npm run dev`. Open http://localhost:5173/admin, sign in with your reviewer phone (the code is in the API terminal), review a submission, and approve it. The applicant's `GET /v1/me` turns `verified` within about 1 second.
+
+**Interview points from the console:**
+- *Where do you keep tokens in a browser?* The access token in **memory only** (gone on reload, unreadable from storage by injected script). The refresh token in **sessionStorage** (survives reload, dies with the tab). Every storage call is wrapped in try/catch, because privacy modes block storage.
+- *Why does the client share one refresh between parallel requests?* Three requests hit 401 together. Three refreshes would present the same refresh token three times, and the backend reads reuse as theft and revokes the session. One shared promise means one refresh.
+- *Why is "open submission" a mutation, not a query?* Opening writes a `pii.view` audit row. A query would re-run on window focus or StrictMode double-mount and write fake "views". It must be a deliberate click.
+- *What's an open redirect?* A login page that sends you to `?from=//evil.com` after sign-in. `safeAdminRedirect` only allows paths inside `/admin`, and the tests cover `//`, `/\`, and full URLs.
+- *Is hiding the menu enough for security?* No. The UI guard is convenience. The **API** enforces `reviewer` on every `/admin/v1` route (a router-level dependency), which the backend tests check.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |
@@ -413,3 +507,12 @@ flowchart TB
 | `rejected ... (fetch first)` on `git push` | GitHub has commits you don't (for example a README created on the website) | `git pull origin main --allow-unrelated-histories`, fix the conflict, then commit and push |
 | `refusing to delete the current branch` | You can't delete GitHub's **default** branch | Switch the default in GitHub Settings first |
 | `/readyz` returns 503 | The DB isn't running or `DATABASE_URL` is wrong | `docker compose ps`; check `DATABASE_URL` in `backend/.env` |
+| Many tests "skipped" | Docker Desktop stopped, so the DB tests skip themselves | Start Docker Desktop, then `docker compose up -d db` |
+| `npm install` fails with `ETARGET ... @types/react-dom@^18.3.12` | `package.json` asked for a version that never existed | Fixed to `^18.3.7`; `package-lock.json` now pins every version |
+| `Property 'env' does not exist on type 'ImportMeta'` | Vite's type declarations were missing | Added `web/src/vite-env.d.ts` |
+| `/admin/kyc` shows `{"detail":"Not Found"}` in dev | `vite.config.ts` proxied **all** `/admin` paths (including the console's own pages) to the API | Proxy only `/admin/v1` |
+| Admin console says "Not authorised" | Your account has no `reviewer` / `admin` role | Grant it in SQL (section 9.2), then **sign out and in** |
+| Badge stays `in_review` after approval | The worker isn't running, so events wait in `ops.outbox` | Run `python -m gigssy.workers` in a second terminal |
+| `403 FORBIDDEN` on `/admin/v1/...` | Your token has no `reviewer` role | Grant the role in SQL, then **log in again** (roles are read at login) |
+| `422 KYC_MEDIA_INVALID` | A `media_id` isn't yours, doesn't exist, or is in the wrong slot | Upload with the right `purpose` (`kyc_id_front`, `kyc_selfie`, …) |
+| Worker log is empty | Python buffers `print` when stdout isn't a terminal | Fixed with `flush=True`; in Docker, `PYTHONUNBUFFERED=1` |

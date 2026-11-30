@@ -16,6 +16,9 @@ from gigssy.modules.identity.application.use_cases import (
     GetMe,
     InProcessIdentityGateway,
     Logout,
+    OnKycDecidedUpdateBadge,
+    OnKycSubmittedMarkInReview,
+    OnPoliceCheckDecidedUpdateBadge,
     OtpSender,
     RequestAccountDeletion,
     RequestOtp,
@@ -29,7 +32,7 @@ from gigssy.modules.identity.infra.adapters import (
     JwtAccessTokens,
 )
 from gigssy.modules.identity.infra.postgres import SqlIdentityUoW, SqlSessionStore, SqlUsers
-from gigssy.shared.kernel import Clock, SystemClock
+from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
@@ -75,6 +78,16 @@ class IdentityServices:
 
     def request_deletion(self) -> RequestAccountDeletion:
         return RequestAccountDeletion(self._uow(), self.clock)
+
+    # -- outbox event handlers (run by the worker's relay); fresh UoW per event
+    def on_kyc_submitted(self, event: DomainEvent) -> None:
+        OnKycSubmittedMarkInReview(self._uow())(event)
+
+    def on_kyc_decided(self, event: DomainEvent) -> None:
+        OnKycDecidedUpdateBadge(self._uow())(event)
+
+    def on_police_check_decided(self, event: DomainEvent) -> None:
+        OnPoliceCheckDecidedUpdateBadge(self._uow())(event)
 
     def gateway(self, session: Session) -> InProcessIdentityGateway:
         """Read-side gateway for other modules, bound to the caller's session."""

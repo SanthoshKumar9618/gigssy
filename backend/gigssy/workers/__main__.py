@@ -1,41 +1,52 @@
-"""Worker process entrypoint (CMD: python -m gigssy.workers)."""
+"""Worker process entrypoint (CMD: python -m gigssy.workers).
+
+Relays ``ops.outbox`` to event handlers every second (doc 8). Example: a reviewer approves a
+KYC -> Trust writes ``KycDecided`` -> this loop delivers it -> Identity sets the badge.
+"""
 
 from __future__ import annotations
 
 import signal
 import time
 
+from gigssy.composition import build_container
 from gigssy.config import get_settings
-from gigssy.modules.notifications.application.dispatch import EventBus
 from gigssy.shared.observability import get_logger
-from gigssy.workers.relay import OutboxRelay
 
 logger = get_logger("gigssy.workers")
 
-
-def build_event_bus() -> EventBus:
-    def _alert_dead_letter(handler: str, event_id: object, err: str) -> None:
-        logger.error("event_dead_lettered", handler=handler, event_id=str(event_id), error=err)
-
-    return EventBus(on_dead_letter=_alert_dead_letter)
+POLL_INTERVAL_SECONDS = 1.0
 
 
 def main() -> None:
     cfg = get_settings()
+    cfg.assert_safe_for_environment()
+    container = build_container(cfg)
     running = True
 
     def _stop(*_args: object) -> None:
         nonlocal running
         running = False
 
-    signal.signal(signal.SIGTERM, _stop)
-    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGTERM, _stop)  # Cloud Run sends SIGTERM before stopping
+    signal.signal(signal.SIGINT, _stop)  # Ctrl+C locally
 
-    _relay = OutboxRelay(build_event_bus())
-    logger.info("worker_started", env=cfg.app_env)
-    while running:
-        time.sleep(1.0)
-    logger.info("worker_stopped")
+    print(
+        f"[worker] started (env={cfg.app_env}); relaying ops.outbox every {POLL_INTERVAL_SECONDS}s",
+        flush=True,  # unbuffered: without it `docker compose logs worker` stays empty
+    )
+    try:
+        while running:
+            try:
+                handled = container.relay.drain()
+                if handled:
+                    print(f"[worker] relayed {handled} event(s)", flush=True)
+            except Exception:  # DB blip: log and retry next tick, never crash the loop
+                logger.exception("outbox_relay_failed")
+            time.sleep(POLL_INTERVAL_SECONDS)
+    finally:
+        container.dispose()
+        print("[worker] stopped", flush=True)
 
 
 if __name__ == "__main__":

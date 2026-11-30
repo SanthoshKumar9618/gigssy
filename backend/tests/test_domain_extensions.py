@@ -24,6 +24,8 @@ from gigssy.modules.identity.infra.adapters import (
     JwtAccessTokens,
 )
 from gigssy.modules.jobs.domain.models import ApplicationStatus, Job, JobStatus
+from gigssy.modules.media.application.use_cases import InProcessMediaGateway
+from gigssy.modules.media.infra.adapters import InMemoryMediaRepository, LocalObjectStore
 from gigssy.modules.notifications.application.dispatch import EventBus
 from gigssy.modules.payments.domain.models import (
     RefundRequest,
@@ -138,9 +140,13 @@ def test_otp_kyc_decision_propagates_badge_to_identity() -> None:
         JwtAccessTokens("t" * 32, clock),
     )(VerifyOtpCmd("+919876543210", code, "Arjun"))
 
+    media = InProcessMediaGateway(InMemoryMediaRepository(), LocalObjectStore())
+    front = media.signed_upload_url(tokens.user_id, "kyc_id_front", "image/jpeg", 1000).media_id
+    selfie = media.signed_upload_url(tokens.user_id, "kyc_selfie", "image/jpeg", 1000).media_id
+
     trust_uow = InMemoryTrustUoW()
-    sub = SubmitKyc(trust_uow, clock)(
-        SubmitKycCmd(tokens.user_id, IdType.PAN, "AB12", new_id(), new_id())
+    sub = SubmitKyc(trust_uow, clock, media)(
+        SubmitKycCmd(tokens.user_id, IdType.PAN, "AB12", front, selfie)
     )
     DecideKyc(trust_uow, clock)(DecideKycCmd(sub.id, uuid.uuid4(), approve=True))
     kyc_decided = [e for e in trust_uow.outbox.events if e.type == "KycDecided"][0]

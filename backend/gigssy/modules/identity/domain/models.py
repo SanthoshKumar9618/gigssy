@@ -144,14 +144,22 @@ class UserAccount:
             )
         )
 
+    def mark_kyc_in_review(self) -> None:
+        """React to Trust KycSubmitted: show 'in review' while a reviewer looks at it."""
+        if self.kyc_status is not KycBadgeStatus.VERIFIED:
+            self.kyc_status = KycBadgeStatus.IN_REVIEW
+
     def apply_police_decision(self, outcome: str) -> None:
-        target = PoliceBadgeStatus.CLEARED if outcome == "cleared" else PoliceBadgeStatus(outcome)
-        self.police_status = target
+        """React to Trust PoliceCheckDecided ('cleared' | 'rejected' | 'expired')."""
+        self.police_status = PoliceBadgeStatus(outcome)
 
     def set_roles(self, roles: set[UserRole]) -> None:
-        if not roles or not roles.issubset({UserRole.FREELANCER, UserRole.CLIENT}):
+        """Toggle "Find work" / "Need help". Staff roles are granted by admins, never here,
+        and are kept as they are (toggling must never remove 'reviewer' or 'admin')."""
+        app_roles = {UserRole.FREELANCER, UserRole.CLIENT}
+        if not roles or not roles.issubset(app_roles):
             raise DomainError("user may only toggle freelancer/client roles")
-        self.roles = set(roles)
+        self.roles = set(roles) | (self.roles - app_roles)
 
     def request_deletion(self, now: datetime) -> None:
         if self.status is AccountStatus.DELETION_PENDING:
