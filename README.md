@@ -13,6 +13,10 @@ Own product. Two-sided hyperlocal same-day gig marketplace (`docs/` + `backend/`
 | [`docs/`](docs/) | PDF exports | Architecture specs (01–10) and client-facing documents; see [`docs/README.md`](docs/README.md) |
 | [`.github/`](.github/) | GitHub Actions | CI/CD workflows for `backend`, `web`, and `app` |
 
+## New here? Start with the Developer Guide
+
+📘 **[DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md)** covers the commands you run yourself (venv, Docker, Alembic, Supabase, backend, Git), five per topic, each with why it exists, plus diagrams, interview questions, the Phase 1 plan and fixes for real errors.
+
 ## Quick Start (Local Stack)
 
 ```bash
