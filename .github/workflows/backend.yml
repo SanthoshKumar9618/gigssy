@@ -1,0 +1,71 @@
+name: backend
+
+on:
+  pull_request:
+    paths: ["backend/**"]
+  push:
+    branches: [main]
+    paths: ["backend/**"]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write          # Workload Identity Federation to Google Cloud, no JSON keys
+
+env:
+  REGION: asia-south1
+  IMAGE: asia-south1-docker.pkg.dev/${{ vars.GCP_PROJECT }}/gigssy/api
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      db:
+        image: postgis/postgis:16-3.4
+        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: gigssy }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e ".[dev]"
+      - run: ruff check . && ruff format --check .
+      - run: lint-imports
+      - run: mypy --strict gigssy/shared gigssy/modules/*/domain gigssy/modules/*/application
+      - name: Apply schema through Alembic (same path as local and the Cloud Run migrate job)
+        run: alembic upgrade head
+        env: { DATABASE_URL: "postgresql+asyncpg://postgres:test@localhost:5432/gigssy" }
+      - run: pytest -q --cov=gigssy --cov-fail-under=80
+        env: { DATABASE_URL: "postgresql+asyncpg://postgres:test@localhost:5432/gigssy" }
+      - run: pip-audit
+
+  build-and-deploy:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'production' || 'staging' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - run: gcloud auth configure-docker asia-south1-docker.pkg.dev --quiet
+      - run: docker build -t "$IMAGE:${{ github.sha }}" backend && docker push "$IMAGE:${{ github.sha }}"
+      - name: Migrate database (Alembic, expand-only)
+        run: gcloud run jobs execute migrate --region "$REGION" --wait --args="--image=$IMAGE:${{ github.sha }}"
+      - name: Deploy API with no traffic, smoke test, then shift
+        run: |
+          TAG="c${GITHUB_SHA::7}"
+          gcloud run deploy api --image "$IMAGE:${{ github.sha }}" --region "$REGION" --no-traffic --tag "$TAG"
+          TAG_URL=$(gcloud run services describe api --region "$REGION" --format "value(status.traffic.filter(tag:$TAG).url)")
+          curl -fsS "${TAG_URL}/healthz"
+          gcloud run services update-traffic api --region "$REGION" --to-tags "$TAG=10"
+      - name: Deploy worker
+        run: gcloud run deploy worker --image "$IMAGE:${{ github.sha }}" --region "$REGION" --command python --args="-m,gigssy.workers"

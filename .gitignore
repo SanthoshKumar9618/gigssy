@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+
+# Node / Web / Expo
+node_modules/
+dist/
+.expo/
+web-build/
+
+# Env & local secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Docs & PDFs
+docs/
+*.pdf
+*.doc
+*.docx
+
+# Build / tool artifacts
+*.egg-info/
+.import_linter_cache/

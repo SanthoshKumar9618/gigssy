@@ -1,0 +1,151 @@
+"""Trust bounded context: KYC submission & police check aggregates (no full Aadhaar stored)."""
+
+from __future__ import annotations
+
+import re
+import uuid
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from enum import StrEnum
+
+from gigssy.shared.kernel import Conflict, DomainError, DomainEvent
+
+_LAST4_RE = re.compile(r"^[0-9A-Z]{4}$")
+
+
+class IdType(StrEnum):
+    AADHAAR = "aadhaar"
+    PAN = "pan"
+    DRIVING_LICENCE = "driving_licence"
+    VOTER_ID = "voter_id"
+
+
+class KycStatus(StrEnum):
+    IN_REVIEW = "in_review"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    SUPERSEDED = "superseded"
+
+
+class RejectReason(StrEnum):
+    BLURRY = "blurry"
+    MISMATCH_FACE = "mismatch_face"
+    MISMATCH_NAME = "mismatch_name"
+    EXPIRED_ID = "expired_id"
+    TAMPERED = "tampered"
+    OTHER = "other"
+
+
+class PoliceCheckStatus(StrEnum):
+    REQUESTED = "requested"
+    IN_REVIEW = "in_review"
+    CLEARED = "cleared"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
+
+
+@dataclass
+class KycSubmission:
+    """Aggregate root for KYC verification. Stores only id_last4 & media refs (UIDAI rule)."""
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    id_type: IdType
+    id_last4: str
+    front_media_id: uuid.UUID
+    selfie_media_id: uuid.UUID
+    back_media_id: uuid.UUID | None = None
+    business_proof_media_id: uuid.UUID | None = None
+    status: KycStatus = KycStatus.IN_REVIEW
+    reviewer_id: uuid.UUID | None = None
+    reject_reason: RejectReason | None = None
+    reviewer_note: str | None = None
+    submitted_at: datetime | None = None
+    decided_at: datetime | None = None
+    _events: list[DomainEvent] = field(default_factory=list, repr=False)
+
+    def __post_init__(self) -> None:
+        if not _LAST4_RE.match(self.id_last4):
+            raise DomainError("id_last4 must be 4 uppercase alphanumeric characters")
+
+    def pull_events(self) -> list[DomainEvent]:
+        events, self._events = self._events, []
+        return events
+
+    def approve(self, reviewer_id: uuid.UUID, now: datetime) -> None:
+        if self.status is not KycStatus.IN_REVIEW:
+            raise Conflict("kyc submission already decided")
+        self.status = KycStatus.APPROVED
+        self.reviewer_id = reviewer_id
+        self.decided_at = now
+        self._events.append(
+            DomainEvent(
+                "KycDecided",
+                self.id,
+                {
+                    "submission_id": str(self.id),
+                    "user_id": str(self.user_id),
+                    "outcome": "approved",
+                    "reason_code": None,
+                },
+            )
+        )
+
+    def reject(
+        self, reviewer_id: uuid.UUID, reason: RejectReason, now: datetime, note: str | None = None
+    ) -> None:
+        if self.status is not KycStatus.IN_REVIEW:
+            raise Conflict("kyc submission already decided")
+        self.status = KycStatus.REJECTED
+        self.reviewer_id = reviewer_id
+        self.reject_reason = reason
+        self.reviewer_note = note
+        self.decided_at = now
+        self._events.append(
+            DomainEvent(
+                "KycDecided",
+                self.id,
+                {
+                    "submission_id": str(self.id),
+                    "user_id": str(self.user_id),
+                    "outcome": "rejected",
+                    "reason_code": reason.value,
+                },
+            )
+        )
+
+
+@dataclass
+class PoliceCheck:
+    id: uuid.UUID
+    user_id: uuid.UUID
+    status: PoliceCheckStatus = PoliceCheckStatus.REQUESTED
+    certificate_media_id: uuid.UUID | None = None
+    valid_until: date | None = None
+    reviewer_id: uuid.UUID | None = None
+    decided_at: datetime | None = None
+    _events: list[DomainEvent] = field(default_factory=list, repr=False)
+
+    def pull_events(self) -> list[DomainEvent]:
+        events, self._events = self._events, []
+        return events
+
+    def clear(self, reviewer_id: uuid.UUID, valid_until: date, now: datetime) -> None:
+        if valid_until <= now.date():
+            raise DomainError("valid_until must be in the future")
+        self.status = PoliceCheckStatus.CLEARED
+        self.reviewer_id = reviewer_id
+        self.valid_until = valid_until
+        self.decided_at = now
+        self._events.append(
+            DomainEvent(
+                "PoliceCheckDecided",
+                self.id,
+                {
+                    "check_id": str(self.id),
+                    "user_id": str(self.user_id),
+                    "outcome": "cleared",
+                    "valid_until": valid_until.isoformat(),
+                },
+            )
+        )

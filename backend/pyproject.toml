@@ -1,0 +1,108 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gigssy"
+version = "0.1.0"
+description = "Gigssy modular monolith backend (FastAPI + background workers)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "gunicorn>=23.0.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "sqlalchemy[asyncio]>=2.0.35",
+    "asyncpg>=0.30.0",
+    "alembic>=1.14.0",
+    "procrastinate>=2.14.0",
+    "structlog>=24.4.0",
+    "httpx>=0.27.2",
+    "pyjwt>=2.9.0",
+    "cryptography>=43.0.0",
+    "opentelemetry-api>=1.28.0",
+    "opentelemetry-sdk>=1.28.0",
+    "opentelemetry-instrumentation-fastapi>=0.49b0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "mypy>=1.13.0",
+    "ruff>=0.7.0",
+    "import-linter>=2.1",
+    "pip-audit>=2.7.3",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["gigssy*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_configs = true
+
+[tool.importlinter]
+root_package = "gigssy"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Domain layers are pure (no FastAPI, SQLAlchemy, or cross-module deps)"
+type = "forbidden"
+source_modules = [
+    "gigssy.modules.identity.domain",
+    "gigssy.modules.trust.domain",
+    "gigssy.modules.jobs.domain",
+    "gigssy.modules.payments.domain",
+    "gigssy.modules.chat.domain",
+    "gigssy.modules.reviews.domain",
+    "gigssy.modules.safety.domain",
+    "gigssy.modules.notifications.domain",
+    "gigssy.modules.media.domain",
+    "gigssy.modules.admin.domain",
+]
+forbidden_modules = [
+    "fastapi",
+    "pydantic",
+    "sqlalchemy",
+    "httpx",
+    "gigssy.modules",
+]
+
+[[tool.importlinter.contracts]]
+name = "Modules cannot import each other's internals (public __init__ only)"
+type = "independence"
+modules = [
+    "gigssy.modules.identity",
+    "gigssy.modules.trust",
+    "gigssy.modules.media",
+    "gigssy.modules.jobs",
+    "gigssy.modules.payments",
+    "gigssy.modules.chat",
+    "gigssy.modules.reviews",
+    "gigssy.modules.safety",
+    "gigssy.modules.notifications",
+    "gigssy.modules.admin",
+]
+ignore_imports = [
+    "gigssy.modules.chat.application.use_cases -> gigssy.modules.jobs",
+    "gigssy.modules.chat.application.use_cases -> gigssy.modules.payments",
+]

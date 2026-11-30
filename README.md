@@ -1,0 +1,25 @@
+# Gigssy Monorepo
+
+Two-sided hyperlocal same-day gig marketplace (`docs/` + `backend/` + `web/` + `app/`).
+
+## Repository Layout
+
+| Directory | Stack | Purpose |
+|---|---|---|
+| [`backend/`](backend/) | Python 3.12+, FastAPI, SQLAlchemy 2.0, Alembic | Modular monolith (10 bounded-context modules + workers) |
+| [`backend/sql/`](backend/sql/) | PostgreSQL 16 + PostGIS | **Single source of truth** for the 11-schema DDL (`gigssy_schema.sql`), used by Alembic, Docker, CI and `docker-compose` |
+| [`web/`](web/) | React 18, TypeScript, Vite | Public web portal + Staff Admin & Ops Console (`/admin/*`) |
+| [`app/`](app/) | Expo, React Native, Expo Router (TypeScript) | Mobile app for Freelancers ("Find work") & Clients ("Need help") |
+| [`docs/`](docs/) | PDF exports | Architecture specs (01–10) and client-facing documents; see [`docs/README.md`](docs/README.md) |
+| [`.github/`](.github/) | GitHub Actions | CI/CD workflows for `backend`, `web`, and `app` |
+
+## Quick Start (Local Stack)
+
+```bash
+docker compose up --build
+```
+
+- Postgres + PostGIS: `localhost:5432` (dev credentials in `docker-compose.yml` — local only)
+- Backend API: `http://localhost:8080/healthz` and `http://localhost:8080/docs`
+- Web Frontend (`--profile web`): `http://localhost:5173` (or `cd web && npm install && npm run dev`)
+- Mobile App: `cd app && npm install && npx expo start`

@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "Gigssy",
+    "slug": "gigssy",
+    "scheme": "gigssy",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/gigssy-project-id"
+    },
+    "ios": {
+      "bundleIdentifier": "com.gigssy.app",
+      "supportsTablet": false
+    },
+    "android": {
+      "package": "com.gigssy.app"
+    },
+    "plugins": ["expo-router", "expo-updates"],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

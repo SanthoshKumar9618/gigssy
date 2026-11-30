@@ -1,0 +1,160 @@
+"""Identity bounded context: UserAccount aggregate, OTP challenge, sessions, consents."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+
+from gigssy.shared.kernel import Conflict, DomainError, DomainEvent, Forbidden
+
+
+class UserRole(StrEnum):
+    FREELANCER = "freelancer"
+    CLIENT = "client"
+    REVIEWER = "reviewer"
+    ADMIN = "admin"
+
+
+class AccountStatus(StrEnum):
+    ACTIVE = "active"
+    SUSPENDED = "suspended"
+    DELETION_PENDING = "deletion_pending"
+    DELETED = "deleted"
+
+
+class KycBadgeStatus(StrEnum):
+    NONE = "none"
+    IN_REVIEW = "in_review"
+    VERIFIED = "verified"
+    REJECTED = "rejected"
+
+
+class PoliceBadgeStatus(StrEnum):
+    NONE = "none"
+    IN_REVIEW = "in_review"
+    CLEARED = "cleared"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
+
+
+class ConsentPurpose(StrEnum):
+    TERMS = "terms"
+    PRIVACY = "privacy"
+    KYC_PROCESSING = "kyc_processing"
+    LOCATION = "location"
+    MARKETING = "marketing"
+
+
+class InvalidOtp(DomainError):
+    code = "INVALID_OTP"
+    http_status = 401
+
+
+class OtpRateLimited(DomainError):
+    code = "OTP_RATE_LIMITED"
+    http_status = 429
+
+
+class RefreshTokenReused(Forbidden):
+    code = "SESSION_REVOKED"
+
+
+@dataclass
+class OtpChallenge:
+    id: uuid.UUID
+    phone_hash: bytes
+    code_hash: bytes
+    expires_at: datetime
+    attempts: int = 0
+    consumed_at: datetime | None = None
+
+    def verify(self, code: str, now: datetime, pepper: bytes) -> None:
+        if self.consumed_at is not None:
+            raise InvalidOtp("otp already used")
+        if now > self.expires_at:
+            raise InvalidOtp("otp expired")
+        if self.attempts >= 5:
+            raise OtpRateLimited("too many otp attempts")
+        self.attempts += 1
+        candidate = hmac.new(pepper, code.encode("utf-8"), hashlib.sha256).digest()
+        if not hmac.compare_digest(candidate, self.code_hash):
+            raise InvalidOtp("otp mismatch")
+        self.consumed_at = now
+
+
+@dataclass
+class UserAccount:
+    """Aggregate root for Identity (doc 6). Badges change only via Trust events (BR-10)."""
+
+    id: uuid.UUID
+    phone_hash: bytes
+    phone_enc: bytes
+    display_name: str
+    home_city_code: str | None = None
+    avatar_media_id: uuid.UUID | None = None
+    bio: str | None = None
+    status: AccountStatus = AccountStatus.ACTIVE
+    kyc_status: KycBadgeStatus = KycBadgeStatus.NONE
+    police_status: PoliceBadgeStatus = PoliceBadgeStatus.NONE
+    roles: set[UserRole] = field(default_factory=lambda: {UserRole.FREELANCER, UserRole.CLIENT})
+    skills: set[str] = field(default_factory=set)
+    rating_avg: float | None = None
+    rating_count: int = 0
+    jobs_done: int = 0
+    version: int = 1
+    _events: list[DomainEvent] = field(default_factory=list, repr=False)
+
+    def __post_init__(self) -> None:
+        if not 2 <= len(self.display_name.strip()) <= 80:
+            raise DomainError("display_name must be 2..80 chars")
+
+    def pull_events(self) -> list[DomainEvent]:
+        events, self._events = self._events, []
+        return events
+
+    def apply_kyc_decision(self, outcome: str) -> None:
+        """React to Trust KycDecided event (BR-10)."""
+        target = KycBadgeStatus.VERIFIED if outcome == "approved" else KycBadgeStatus.REJECTED
+        if self.kyc_status == target:
+            return
+        self.kyc_status = target
+        self._events.append(
+            DomainEvent(
+                "BadgeChanged", self.id, {"user_id": str(self.id), "kyc_status": target.value}
+            )
+        )
+
+    def apply_police_decision(self, outcome: str) -> None:
+        target = PoliceBadgeStatus.CLEARED if outcome == "cleared" else PoliceBadgeStatus(outcome)
+        self.police_status = target
+
+    def set_roles(self, roles: set[UserRole]) -> None:
+        if not roles or not roles.issubset({UserRole.FREELANCER, UserRole.CLIENT}):
+            raise DomainError("user may only toggle freelancer/client roles")
+        self.roles = set(roles)
+
+    def request_deletion(self, now: datetime) -> None:
+        if self.status is AccountStatus.DELETION_PENDING:
+            raise Conflict("deletion already requested")
+        self.status = AccountStatus.DELETION_PENDING
+        self._events.append(
+            DomainEvent(
+                "AccountDeletionRequested",
+                self.id,
+                {"user_id": str(self.id), "requested_at": now.isoformat()},
+            )
+        )
+
+    def anonymise(self, random_hash: bytes) -> None:
+        """DPDP right to erasure after 7-day undo window (doc 4)."""
+        self.display_name = "Deleted user"
+        self.phone_hash = random_hash
+        self.phone_enc = b""
+        self.bio = None
+        self.avatar_media_id = None
+        self.skills.clear()
+        self.status = AccountStatus.DELETED

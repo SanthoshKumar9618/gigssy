@@ -1,0 +1,199 @@
+"""FastAPI application factory mounting all 10 modular-monolith routers."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import structlog
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from gigssy.config import Settings, get_settings
+from gigssy.modules.admin.api.router import router as admin_router
+from gigssy.modules.chat.api.router import router as chat_router
+from gigssy.modules.identity.api.router import router as identity_router
+from gigssy.modules.jobs.api.router import router as jobs_router
+from gigssy.modules.media.api.router import router as media_router
+from gigssy.modules.notifications.api.router import router as notifications_router
+from gigssy.modules.payments.api.router import router as payments_router
+from gigssy.modules.payments.domain.models import GatewayUnavailable
+from gigssy.modules.reviews.api.router import router as reviews_router
+from gigssy.modules.safety.api.router import router as safety_router
+from gigssy.modules.trust.api.router import router as trust_router
+from gigssy.shared.db import check_db_ready, create_async_db_engine, create_session_factory
+from gigssy.shared.errors import problem_from_error
+from gigssy.shared.kernel import DomainError
+from gigssy.shared.resilience import CircuitOpen
+
+PAYMENT_RETRY_AFTER_SECONDS = 60
+
+log = structlog.get_logger(__name__)
+
+
+def _parse_semver(version: str) -> tuple[int, ...]:
+    parts: list[int] = []
+    for token in version.split(".")[:3]:
+        digits = "".join(ch for ch in token if ch.isdigit())
+        parts.append(int(digits or "0"))
+    return tuple(parts)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Build and wire the Gigssy FastAPI application."""
+    cfg = settings or get_settings()
+    # Creating the engine does not connect; the pool opens connections on first use.
+    engine = create_async_db_engine(cfg.database_url)
+    session_factory = create_session_factory(engine)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        await engine.dispose()
+
+    app = FastAPI(
+        title="Gigssy API",
+        version="0.1.0",
+        description="Hyperlocal same-day gig marketplace modular monolith",
+        lifespan=lifespan,
+    )
+    app.state.db_engine = engine
+    app.state.db_session_factory = session_factory
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(cfg.cors_origins),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.middleware("http")
+    async def enforce_min_app_version(request: Request, call_next: object) -> JSONResponse:
+        client_ver = request.headers.get("X-App-Version")
+        if client_ver and _parse_semver(client_ver) < _parse_semver(cfg.min_app_version):
+            return JSONResponse(
+                status_code=426,
+                content={
+                    "type": "https://api.gigssy.com/errors/upgrade_required",
+                    "title": "Upgrade Required",
+                    "status": 426,
+                    "code": "UPGRADE_REQUIRED",
+                    "detail": f"Minimum supported app version is {cfg.min_app_version}",
+                },
+            )
+        return await call_next(request)  # type: ignore[operator, no-any-return]
+
+    @app.exception_handler(DomainError)
+    async def handle_domain_error(_: Request, exc: DomainError) -> JSONResponse:
+        problem = problem_from_error(exc)
+        return JSONResponse(
+            status_code=problem.status,
+            content=problem.to_dict(),
+            media_type="application/problem+json",
+        )
+
+    @app.exception_handler(GatewayUnavailable)
+    @app.exception_handler(CircuitOpen)
+    async def handle_payment_unavailable(_: Request, exc: Exception) -> JSONResponse:
+        """Doc 5: a gateway outage or open breaker is 503 PAYMENT_UNAVAILABLE, never a 500."""
+        return JSONResponse(
+            status_code=503,
+            content={
+                "type": "https://api.gigssy.com/errors/payment_unavailable",
+                "title": "Payment Unavailable",
+                "status": 503,
+                "code": "PAYMENT_UNAVAILABLE",
+                "detail": "Payments are busy, try again in a minute",
+            },
+            media_type="application/problem+json",
+            headers={"Retry-After": str(PAYMENT_RETRY_AFTER_SECONDS)},
+        )
+
+    @app.get("/healthz", tags=["ops"])
+    def healthz() -> dict[str, str]:
+        return {"status": "ok", "env": cfg.app_env}
+
+    @app.get("/readyz", tags=["ops"])
+    async def readyz() -> JSONResponse:
+        """Doc 9: Cloud Run startup probe. Ready only when Postgres answers SELECT 1."""
+        try:
+            await check_db_ready(session_factory)
+        except Exception as exc:  # any driver/network error means "not ready"
+            log.warning("readyz.database_unreachable", error=type(exc).__name__)
+            return JSONResponse(
+                status_code=503,
+                content={"status": "not_ready", "checks": {"database": "unreachable"}},
+            )
+        return JSONResponse(content={"status": "ready", "checks": {"database": "ok"}})
+
+    @app.get("/v1/meta", tags=["kernel"])
+    def meta() -> dict[str, object]:
+        return {
+            "min_app_version": cfg.min_app_version,
+            "cities": [{"code": "BLR", "name": "Bengaluru", "is_live": True}],
+            "categories": [
+                {
+                    "code": "driving",
+                    "name": "Driving",
+                    "requires_police_check": True,
+                    "unlock_paise": 4900,
+                },
+                {
+                    "code": "tuition",
+                    "name": "Tuition",
+                    "requires_police_check": True,
+                    "unlock_paise": 4900,
+                },
+                {
+                    "code": "event_staff",
+                    "name": "Event staff",
+                    "requires_police_check": False,
+                    "unlock_paise": 2900,
+                },
+                {
+                    "code": "delivery",
+                    "name": "Delivery",
+                    "requires_police_check": False,
+                    "unlock_paise": 2900,
+                },
+                {
+                    "code": "senior_tech",
+                    "name": "Senior tech mentorship",
+                    "requires_police_check": True,
+                    "unlock_paise": 4900,
+                },
+                {
+                    "code": "dog_walking",
+                    "name": "Dog walking",
+                    "requires_police_check": False,
+                    "unlock_paise": 2900,
+                },
+                {
+                    "code": "other",
+                    "name": "Other",
+                    "requires_police_check": False,
+                    "unlock_paise": 2900,
+                },
+            ],
+        }
+
+    for router in (
+        identity_router,
+        trust_router,
+        media_router,
+        jobs_router,
+        payments_router,
+        chat_router,
+        reviews_router,
+        safety_router,
+        notifications_router,
+    ):
+        app.include_router(router, prefix="/v1")
+
+    app.include_router(admin_router)
+    return app
+
+
+app = create_app()

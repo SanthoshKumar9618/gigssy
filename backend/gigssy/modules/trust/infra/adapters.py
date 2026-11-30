@@ -1,0 +1,65 @@
+"""In-memory adapters for Trust module."""
+
+from __future__ import annotations
+
+import uuid
+
+from gigssy.modules.trust.domain.models import KycStatus, KycSubmission, PoliceCheck
+from gigssy.shared.kernel import NotFound
+from gigssy.shared.outbox import InMemoryOutbox
+
+
+class InMemoryKycRepository:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, KycSubmission] = {}
+
+    def get_for_update(self, submission_id: uuid.UUID) -> KycSubmission:
+        if submission_id not in self.rows:
+            raise NotFound("kyc_submission")
+        return self.rows[submission_id]
+
+    def open_for_user(self, user_id: uuid.UUID) -> KycSubmission | None:
+        for row in self.rows.values():
+            if row.user_id == user_id and row.status is KycStatus.IN_REVIEW:
+                return row
+        return None
+
+    def save(self, sub: KycSubmission) -> None:
+        self.rows[sub.id] = sub
+
+
+class InMemoryPoliceRepository:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, PoliceCheck] = {}
+
+    def get(self, check_id: uuid.UUID) -> PoliceCheck:
+        if check_id not in self.rows:
+            raise NotFound("police_check")
+        return self.rows[check_id]
+
+    def latest_for_user(self, user_id: uuid.UUID) -> PoliceCheck | None:
+        matches = [r for r in self.rows.values() if r.user_id == user_id]
+        return matches[-1] if matches else None
+
+    def save(self, check: PoliceCheck) -> None:
+        self.rows[check.id] = check
+
+
+class InMemoryTrustUoW:
+    def __init__(self) -> None:
+        self.kyc = InMemoryKycRepository()
+        self.police = InMemoryPoliceRepository()
+        self.outbox = InMemoryOutbox()
+        self.committed = False
+
+    def __enter__(self) -> InMemoryTrustUoW:
+        self.committed = False
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if not self.committed:
+            self.outbox.discard()
+
+    def commit(self) -> None:
+        self.outbox.flush()
+        self.committed = True

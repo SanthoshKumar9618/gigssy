@@ -1,0 +1,56 @@
+# Local stack ONLY (dev credentials — never use in staging/prod).
+#   Database only:  docker compose up -d db     then  cd backend && alembic upgrade head
+#   Full stack:     docker compose up --build   (migrate runs Alembic before api/worker start)
+# Host port defaults to 5432; set GIGSSY_DB_PORT in a root .env if 5432 is taken on your machine.
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: gigssy
+      POSTGRES_PASSWORD: gigssy
+      POSTGRES_DB: gigssy
+    ports: ["${GIGSSY_DB_PORT:-5432}:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gigssy -d gigssy"]
+      interval: 5s
+      retries: 10
+
+  # Schema is applied by Alembic (migration 0001 = backend/sql/gigssy_schema.sql), never by hand
+  # (doc 10, Phase 0 exit). Mirrors the Cloud Run 'migrate' job that runs before each deploy.
+  migrate:
+    build: ./backend
+    command: ["alembic", "upgrade", "head"]
+    environment: &env
+      DATABASE_URL: postgresql+asyncpg://gigssy:gigssy@db:5432/gigssy
+      APP_ENV: local
+      PAYMENT_GATEWAY: fake
+      SMS_PROVIDER: console
+      PUSH_PROVIDER: console
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    build: ./backend
+    environment: *env
+    ports: ["8080:8080"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    build: ./backend
+    command: ["python", "-m", "gigssy.workers"]
+    environment: *env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    build: ./web
+    ports: ["5173:80"]
+    depends_on:
+      - api
+    profiles: ["web"]
+
+volumes:
+  pgdata:

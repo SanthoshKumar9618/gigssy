@@ -1,0 +1,39 @@
+name: mobile
+
+on:
+  pull_request:
+    paths: ["app/**"]
+  push:
+    branches: [main]
+    paths: ["app/**"]
+    tags: ["app-v*"]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: app } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install
+      - run: npx tsc --noEmit && npx eslint . && npx jest --ci
+
+  ship:
+    needs: check
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: app } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - uses: expo/expo-github-action@v8
+        with: { eas-version: latest, token: "${{ secrets.EXPO_TOKEN }}" }
+      - run: npm install
+      - name: JS-only change on main -> OTA update to preview channel
+        if: github.ref == 'refs/heads/main'
+        run: eas update --channel preview --message "${{ github.sha }}" --non-interactive
+      - name: Tagged release -> store builds + submit
+        if: startsWith(github.ref, 'refs/tags/app-v')
+        run: eas build --platform all --profile production --auto-submit --non-interactive

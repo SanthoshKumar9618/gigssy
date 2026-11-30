@@ -1,0 +1,1 @@
+"""Safety API router."""

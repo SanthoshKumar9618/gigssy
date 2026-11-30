@@ -1,0 +1,294 @@
+"""Jobs bounded context: Job aggregate root, Application entity, state machines."""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from enum import StrEnum
+
+from gigssy.shared.kernel import Conflict, DomainError, DomainEvent, Money
+
+
+# ---------------------------------------------------------------- errors
+class SlotsFull(DomainError):
+    code = "SLOTS_FULL"
+    http_status = 409
+
+
+class IllegalTransition(DomainError):
+    code = "ILLEGAL_TRANSITION"
+    http_status = 409
+
+
+class NotJobOwner(DomainError):
+    code = "NOT_JOB_OWNER"
+    http_status = 403
+
+
+class BoostRequired(DomainError):
+    """BR-18: the URGENT tag is only set by a paid boost, never on create."""
+
+    code = "BOOST_REQUIRED"
+    http_status = 422
+
+
+# ---------------------------------------------------------------- State pattern
+class JobStatus(StrEnum):
+    OPEN = "open"
+    FILLED = "filled"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
+
+    def can_go_to(self, target: JobStatus) -> bool:
+        return target in _JOB_TRANSITIONS[self]
+
+
+_JOB_TRANSITIONS: dict[JobStatus, set[JobStatus]] = {
+    JobStatus.OPEN: {
+        JobStatus.FILLED,
+        JobStatus.CANCELLED,
+        JobStatus.EXPIRED,
+        JobStatus.IN_PROGRESS,
+    },
+    JobStatus.FILLED: {JobStatus.OPEN, JobStatus.IN_PROGRESS, JobStatus.CANCELLED},
+    JobStatus.IN_PROGRESS: {JobStatus.COMPLETED, JobStatus.CANCELLED},
+    JobStatus.COMPLETED: set(),
+    JobStatus.CANCELLED: set(),
+    JobStatus.EXPIRED: set(),
+}  # mirrors the jobs.enforce_job_transition() trigger in doc 4
+
+
+class ApplicationStatus(StrEnum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    WITHDRAWN = "withdrawn"
+    UNLOCKED = "unlocked"
+    COMPLETED = "completed"
+    NO_SHOW = "no_show"
+    CANCELLED = "cancelled"
+
+    def can_go_to(self, target: ApplicationStatus) -> bool:
+        return target in _APP_TRANSITIONS[self]
+
+
+_APP_TRANSITIONS: dict[ApplicationStatus, set[ApplicationStatus]] = {
+    ApplicationStatus.PENDING: {
+        ApplicationStatus.ACCEPTED,
+        ApplicationStatus.DECLINED,
+        ApplicationStatus.WITHDRAWN,
+        ApplicationStatus.CANCELLED,
+    },
+    ApplicationStatus.ACCEPTED: {
+        ApplicationStatus.UNLOCKED,
+        ApplicationStatus.WITHDRAWN,
+        ApplicationStatus.CANCELLED,
+    },
+    ApplicationStatus.UNLOCKED: {
+        ApplicationStatus.COMPLETED,
+        ApplicationStatus.NO_SHOW,
+        ApplicationStatus.WITHDRAWN,  # BR-13: allowed, no refund, slot reopens
+        ApplicationStatus.CANCELLED,
+    },
+    ApplicationStatus.DECLINED: set(),
+    ApplicationStatus.WITHDRAWN: set(),
+    ApplicationStatus.COMPLETED: set(),
+    ApplicationStatus.NO_SHOW: set(),
+    ApplicationStatus.CANCELLED: set(),
+}
+
+SLOT_HOLDING = {ApplicationStatus.ACCEPTED, ApplicationStatus.UNLOCKED}
+
+
+class Urgency(StrEnum):
+    NORMAL = "normal"
+    TODAY = "today"
+    URGENT = "urgent"
+
+
+class PayUnit(StrEnum):
+    HOUR = "hour"
+    HALF_DAY = "half_day"
+    DAY = "day"
+    FIXED = "fixed"
+
+
+# ---------------------------------------------------------------- entities
+@dataclass
+class Application:
+    id: uuid.UUID
+    job_id: uuid.UUID
+    freelancer_id: uuid.UUID
+    status: ApplicationStatus = ApplicationStatus.PENDING
+    decided_at: datetime | None = None
+    unlocked_at: datetime | None = None
+
+    def _move(self, target: ApplicationStatus) -> None:
+        if not self.status.can_go_to(target):
+            raise IllegalTransition(f"application {self.status.value} -> {target.value}")
+        self.status = target
+
+
+@dataclass
+class Job:
+    """Aggregate root. Owns its applications; all slot rules live here."""
+
+    id: uuid.UUID
+    client_id: uuid.UUID
+    category: str
+    pay: Money
+    slots: int
+    starts_at: datetime
+    ends_at: datetime
+    status: JobStatus = JobStatus.OPEN
+    applications: dict[uuid.UUID, Application] = field(default_factory=dict)
+    version: int = 1
+    city_code: str = "BLR"
+    title: str = "Same-day gig"
+    area_label: str = "Indiranagar"
+    urgency: Urgency = Urgency.NORMAL
+    pay_unit: PayUnit = PayUnit.FIXED
+    _events: list[DomainEvent] = field(default_factory=list, repr=False)
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.slots <= 20:
+            raise DomainError("slots must be 1..20")
+        if self.ends_at <= self.starts_at:
+            raise DomainError("job must end after it starts")
+
+    # -- queries
+    @property
+    def filled_slots(self) -> int:
+        return sum(1 for a in self.applications.values() if a.status in SLOT_HOLDING)
+
+    def pull_events(self) -> list[DomainEvent]:
+        events, self._events = self._events, []
+        return events
+
+    # -- commands
+    def add_application(self, app_id: uuid.UUID, freelancer_id: uuid.UUID) -> Application:
+        if self.status is not JobStatus.OPEN:
+            raise Conflict("job is not open")
+        if freelancer_id == self.client_id:
+            raise DomainError("cannot apply to your own job")
+        if any(a.freelancer_id == freelancer_id for a in self.applications.values()):
+            raise Conflict("already applied")
+        app = Application(app_id, self.id, freelancer_id)
+        self.applications[app_id] = app
+        self._record(
+            "ApplicationSubmitted",
+            {"application_id": str(app_id), "freelancer_id": str(freelancer_id)},
+        )
+        return app
+
+    def accept(self, application_id: uuid.UUID, by_user: uuid.UUID, now: datetime) -> Application:
+        if by_user != self.client_id:
+            raise NotJobOwner()
+        if self.status is not JobStatus.OPEN:
+            raise SlotsFull() if self.status is JobStatus.FILLED else Conflict("job is not open")
+        if self.filled_slots >= self.slots:
+            raise SlotsFull()
+        app = self._app(application_id)
+        app._move(ApplicationStatus.ACCEPTED)
+        app.decided_at = now
+        self._record(
+            "ApplicantAccepted",
+            {"application_id": str(app.id), "freelancer_id": str(app.freelancer_id)},
+        )
+        if self.filled_slots == self.slots:
+            self._move(JobStatus.FILLED)
+        return app
+
+    def decline(self, application_id: uuid.UUID, by_user: uuid.UUID, now: datetime) -> Application:
+        if by_user != self.client_id:
+            raise NotJobOwner()
+        app = self._app(application_id)
+        app._move(ApplicationStatus.DECLINED)
+        app.decided_at = now
+        return app
+
+    def mark_unlocked(self, application_id: uuid.UUID, now: datetime | None = None) -> None:
+        """Called when Payments reports ContactUnlocked. Idempotent."""
+        app = self._app(application_id)
+        if app.status is ApplicationStatus.UNLOCKED:
+            return
+        app._move(ApplicationStatus.UNLOCKED)
+        app.unlocked_at = now
+
+    def withdraw(self, application_id: uuid.UUID, by_user: uuid.UUID) -> None:
+        app = self._app(application_id)
+        if by_user != app.freelancer_id:
+            raise DomainError("only the applicant can withdraw")
+        held_slot = app.status in SLOT_HOLDING
+        after_unlock = app.status is ApplicationStatus.UNLOCKED
+        app._move(ApplicationStatus.WITHDRAWN)
+        self._record(
+            "ApplicationWithdrawn",
+            {
+                "application_id": str(app.id),
+                "freelancer_id": str(app.freelancer_id),
+                "held_slot": str(held_slot).lower(),
+                # BR-13: withdrawing after unlock forfeits the fee; Payments must not refund.
+                "after_unlock": str(after_unlock).lower(),
+            },
+        )
+        if held_slot and self.status is JobStatus.FILLED:
+            self._move(JobStatus.OPEN)  # free the slot again
+
+    def cancel(self, by_user: uuid.UUID, reason: str = "client_cancelled") -> None:
+        if by_user != self.client_id:
+            raise NotJobOwner()
+        self._move(JobStatus.CANCELLED)
+        affected: list[str] = []
+        for app in self.applications.values():
+            if app.status.can_go_to(ApplicationStatus.CANCELLED):
+                if app.status is ApplicationStatus.UNLOCKED:
+                    affected.append(str(app.id))
+                app._move(ApplicationStatus.CANCELLED)
+        self._record(
+            "JobCancelled", {"reason": reason, "affected_application_ids": ",".join(affected)}
+        )
+
+    def record_no_show(self, application_id: uuid.UUID, by_user: uuid.UUID, now: datetime) -> None:
+        """BR-14: Client may mark a no-show only after start time + 30 min."""
+        if by_user != self.client_id:
+            raise NotJobOwner()
+        if now < self.starts_at + timedelta(minutes=30):
+            raise Conflict("cannot mark no-show before start + 30 minutes")
+        app = self._app(application_id)
+        app._move(ApplicationStatus.NO_SHOW)
+        self._record(
+            "NoShowRecorded",
+            {"application_id": str(app.id), "freelancer_id": str(app.freelancer_id)},
+        )
+
+    def complete(self, by_user: uuid.UUID) -> None:
+        if by_user != self.client_id:
+            raise NotJobOwner()
+        if self.status in {JobStatus.OPEN, JobStatus.FILLED}:
+            self._move(JobStatus.IN_PROGRESS)
+        self._move(JobStatus.COMPLETED)
+        completed_apps: list[str] = []
+        for app in self.applications.values():
+            if app.status is ApplicationStatus.UNLOCKED:
+                app._move(ApplicationStatus.COMPLETED)
+                completed_apps.append(str(app.id))
+        self._record("GigCompleted", {"application_ids": ",".join(completed_apps)})
+
+    # -- internals
+    def _app(self, application_id: uuid.UUID) -> Application:
+        try:
+            return self.applications[application_id]
+        except KeyError:
+            raise DomainError("application not on this job") from None
+
+    def _move(self, target: JobStatus) -> None:
+        if not self.status.can_go_to(target):
+            raise IllegalTransition(f"job {self.status.value} -> {target.value}")
+        self.status = target
+
+    def _record(self, type_: str, payload: dict[str, str]) -> None:
+        self._events.append(DomainEvent(type_, self.id, {"job_id": str(self.id), **payload}))
