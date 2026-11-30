@@ -7,13 +7,18 @@ import hmac
 import secrets
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Protocol
 
 from gigssy.modules.identity import PublicProfileDTO, UserBadgeStatusDTO
 from gigssy.modules.identity.domain.models import (
+    OTP_IP_WINDOW,
+    OTP_LIMIT_PER_IP,
+    OTP_LIMIT_PER_PHONE,
+    OTP_PHONE_WINDOW,
     AccountStatus,
     OtpChallenge,
+    OtpRateLimited,
     RefreshTokenReused,
     UserAccount,
     UserRole,
@@ -21,7 +26,10 @@ from gigssy.modules.identity.domain.models import (
 from gigssy.shared.kernel import Clock, DomainEvent, NotFound, new_id
 from gigssy.shared.outbox import EventOutbox
 
+OTP_TTL = timedelta(minutes=5)
 
+
+# ---------------------------------------------------------------- ports
 class UserRepository(Protocol):
     def get(self, user_id: uuid.UUID) -> UserAccount: ...
     def get_by_phone_hash(self, phone_hash: bytes) -> UserAccount | None: ...
@@ -31,10 +39,28 @@ class UserRepository(Protocol):
 class OtpChallengeRepository(Protocol):
     def latest_for_phone(self, phone_hash: bytes) -> OtpChallenge: ...
     def save(self, challenge: OtpChallenge) -> None: ...
+    def count_for_phone_since(self, phone_hash: bytes, since: datetime) -> int: ...
+    def count_for_ip_since(self, request_ip: str, since: datetime) -> int: ...
 
 
 class OtpSender(Protocol):
     def send(self, phone_e164: str, code: str) -> None: ...
+
+
+class PhoneCipher(Protocol):
+    """Reversible encryption for phone numbers at rest (doc 4: phone_enc, AES-GCM)."""
+
+    def encrypt(self, plaintext: str) -> bytes: ...
+    def decrypt(self, ciphertext: bytes) -> str: ...
+
+
+class AccessTokenIssuer(Protocol):
+    """Short-lived bearer tokens (doc 3: JWT, 15 min)."""
+
+    @property
+    def ttl_seconds(self) -> int: ...
+
+    def issue(self, user_id: uuid.UUID, roles: frozenset[str]) -> str: ...
 
 
 class SessionStore(Protocol):
@@ -43,25 +69,40 @@ class SessionStore(Protocol):
     ) -> uuid.UUID: ...
     def rotate_session(self, old_hash: bytes, new_hash: bytes) -> tuple[uuid.UUID, uuid.UUID]: ...
     def revoke_family(self, family_id: uuid.UUID) -> None: ...
+    def revoke_by_token(self, token_hash: bytes) -> None: ...
 
 
 class IdentityUnitOfWork(Protocol):
-    users: UserRepository
-    challenges: OtpChallengeRepository
-    outbox: EventOutbox
+    # Read-only properties (not plain attributes) so implementations may expose narrower
+    # types, e.g. SqlUsers: Protocol attributes are invariant, properties are covariant.
+    @property
+    def users(self) -> UserRepository: ...
+    @property
+    def challenges(self) -> OtpChallengeRepository: ...
+    @property
+    def outbox(self) -> EventOutbox: ...
 
     def __enter__(self) -> IdentityUnitOfWork: ...
     def __exit__(self, *exc: object) -> None: ...
     def commit(self) -> None: ...
 
 
+# ---------------------------------------------------------------- helpers
 def hash_phone(phone_e164: str, pepper: bytes) -> bytes:
+    """Deterministic HMAC for lookups (``users.phone_hash``). Not reversible."""
     return hmac.new(pepper, phone_e164.strip().encode("utf-8"), hashlib.sha256).digest()
 
 
+def hash_refresh_token(raw: str) -> bytes:
+    """Only the SHA-256 of a refresh token is stored; the raw token lives on the device."""
+    return hashlib.sha256(raw.encode("utf-8")).digest()
+
+
+# ---------------------------------------------------------------- commands / DTOs
 @dataclass(frozen=True)
 class RequestOtpCmd:
     phone_e164: str
+    request_ip: str | None = None
 
 
 @dataclass(frozen=True)
@@ -77,8 +118,21 @@ class TokenPairDTO:
     user_id: uuid.UUID
     access_token: str
     refresh_token: str
+    expires_in: int = 900
 
 
+def _issue_pair(
+    tokens: AccessTokenIssuer, user_id: uuid.UUID, roles: frozenset[str], refresh_raw: str
+) -> TokenPairDTO:
+    return TokenPairDTO(
+        user_id=user_id,
+        access_token=tokens.issue(user_id, roles),
+        refresh_token=refresh_raw,
+        expires_in=tokens.ttl_seconds,
+    )
+
+
+# ---------------------------------------------------------------- use cases
 @dataclass
 class RequestOtp:
     uow: IdentityUnitOfWork
@@ -87,6 +141,7 @@ class RequestOtp:
     pepper: bytes
 
     def __call__(self, cmd: RequestOtpCmd) -> uuid.UUID:
+        now = self.clock.now()
         code = f"{secrets.randbelow(900000) + 100000}"
         phone_h = hash_phone(cmd.phone_e164, self.pepper)
         code_h = hmac.new(self.pepper, code.encode("utf-8"), hashlib.sha256).digest()
@@ -94,11 +149,26 @@ class RequestOtp:
             id=new_id(),
             phone_hash=phone_h,
             code_hash=code_h,
-            expires_at=self.clock.now() + timedelta(minutes=5),
+            expires_at=now + OTP_TTL,
+            requested_at=now,
+            request_ip=cmd.request_ip,
         )
         with self.uow:
+            # Doc 3 abuse limits, checked inside the same transaction as the insert.
+            if (
+                self.uow.challenges.count_for_phone_since(phone_h, now - OTP_PHONE_WINDOW)
+                >= OTP_LIMIT_PER_PHONE
+            ):
+                raise OtpRateLimited("too many OTP requests for this phone; try in 10 minutes")
+            if (
+                cmd.request_ip is not None
+                and self.uow.challenges.count_for_ip_since(cmd.request_ip, now - OTP_IP_WINDOW)
+                >= OTP_LIMIT_PER_IP
+            ):
+                raise OtpRateLimited("too many OTP requests from this network; try later")
             self.uow.challenges.save(challenge)
             self.uow.commit()
+        # Sent after commit: never call a vendor inside a DB transaction (doc 4).
         self.sender.send(cmd.phone_e164, code)
         return challenge.id
 
@@ -109,20 +179,27 @@ class VerifyOtp:
     sessions: SessionStore
     clock: Clock
     pepper: bytes
+    cipher: PhoneCipher
+    tokens: AccessTokenIssuer
 
     def __call__(self, cmd: VerifyOtpCmd) -> TokenPairDTO:
         phone_h = hash_phone(cmd.phone_e164, self.pepper)
         with self.uow:
             challenge = self.uow.challenges.latest_for_phone(phone_h)
-            challenge.verify(cmd.code, self.clock.now(), self.pepper)
-            self.uow.challenges.save(challenge)
+            try:
+                challenge.verify(cmd.code, self.clock.now(), self.pepper)
+            finally:
+                # Persist the attempt counter even when the code is wrong (brute-force guard).
+                self.uow.challenges.save(challenge)
+                self.uow.commit()
 
+        with self.uow:
             user = self.uow.users.get_by_phone_hash(phone_h)
             if user is None:
                 user = UserAccount(
                     id=new_id(),
                     phone_hash=phone_h,
-                    phone_enc=cmd.phone_e164.encode("utf-8"),
+                    phone_enc=self.cipher.encrypt(cmd.phone_e164),
                     display_name=cmd.display_name,
                     home_city_code=cmd.city_code,
                 )
@@ -139,26 +216,47 @@ class VerifyOtp:
             self.uow.commit()
 
         refresh_raw = secrets.token_urlsafe(32)
-        refresh_h = hashlib.sha256(refresh_raw.encode("utf-8")).digest()
-        self.sessions.create_session(user.id, new_id(), refresh_h)
-        return TokenPairDTO(
-            user_id=user.id, access_token=f"jwt:{user.id}", refresh_token=refresh_raw
+        self.sessions.create_session(user.id, new_id(), hash_refresh_token(refresh_raw))
+        return _issue_pair(
+            self.tokens, user.id, frozenset(r.value for r in user.roles), refresh_raw
         )
 
 
 @dataclass
 class RotateRefreshToken:
+    """Doc 3: refresh tokens rotate on every use; reusing an old one revokes the family."""
+
     sessions: SessionStore
+    uow: IdentityUnitOfWork
+    tokens: AccessTokenIssuer
 
     def __call__(self, refresh_token: str) -> TokenPairDTO:
-        old_h = hashlib.sha256(refresh_token.encode("utf-8")).digest()
         new_raw = secrets.token_urlsafe(32)
-        new_h = hashlib.sha256(new_raw.encode("utf-8")).digest()
-        try:
-            user_id, _ = self.sessions.rotate_session(old_h, new_h)
-        except RefreshTokenReused:
-            raise
-        return TokenPairDTO(user_id=user_id, access_token=f"jwt:{user_id}", refresh_token=new_raw)
+        user_id, _ = self.sessions.rotate_session(
+            hash_refresh_token(refresh_token), hash_refresh_token(new_raw)
+        )
+        with self.uow:
+            user = self.uow.users.get(user_id)
+        if user.status is not AccountStatus.ACTIVE:
+            raise RefreshTokenReused("account is not active")
+        return _issue_pair(self.tokens, user_id, frozenset(r.value for r in user.roles), new_raw)
+
+
+@dataclass
+class Logout:
+    sessions: SessionStore
+
+    def __call__(self, refresh_token: str) -> None:
+        self.sessions.revoke_by_token(hash_refresh_token(refresh_token))
+
+
+@dataclass
+class GetMe:
+    uow: IdentityUnitOfWork
+
+    def __call__(self, user_id: uuid.UUID) -> UserAccount:
+        with self.uow:
+            return self.uow.users.get(user_id)
 
 
 @dataclass
@@ -210,6 +308,7 @@ class InProcessIdentityGateway:
     """Implements IdentityGateway for other modules inside the modular monolith."""
 
     users: UserRepository
+    cipher: PhoneCipher
 
     def get_badges(self, user_id: uuid.UUID) -> UserBadgeStatusDTO:
         user = self.users.get(user_id)
@@ -237,5 +336,6 @@ class InProcessIdentityGateway:
         )
 
     def phone_for_unlocked_party(self, user_id: uuid.UUID) -> str:
+        """Only Payments' unlock path may call this (BR-06)."""
         user = self.users.get(user_id)
-        return user.phone_enc.decode("utf-8")
+        return self.cipher.decrypt(user.phone_enc)

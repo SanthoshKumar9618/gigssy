@@ -17,9 +17,11 @@ from gigssy.modules.identity.application.use_cases import (
 )
 from gigssy.modules.identity.domain.models import KycBadgeStatus
 from gigssy.modules.identity.infra.adapters import (
+    AesGcmPhoneCipher,
     ConsoleOtpSender,
     InMemoryIdentityUoW,
     InMemorySessionStore,
+    JwtAccessTokens,
 )
 from gigssy.modules.jobs.domain.models import ApplicationStatus, Job, JobStatus
 from gigssy.modules.notifications.application.dispatch import EventBus
@@ -45,6 +47,7 @@ from gigssy.shared.outbox import InMemoryOutbox
 from gigssy.shared.resilience import TransientError
 
 T0 = datetime(2026, 12, 6, 3, 30, tzinfo=UTC)
+TEST_PII_KEY = "dGVzdC1vbmx5LXBpaS1rZXktMzItYnl0ZXMtbG9uZyE="  # 32 bytes, tests only
 
 
 class FixedClock:
@@ -126,9 +129,14 @@ def test_otp_kyc_decision_propagates_badge_to_identity() -> None:
 
     RequestOtp(id_uow, sender, clock, pepper)(RequestOtpCmd("+919876543210"))
     _, code = sender.sent[-1]
-    tokens = VerifyOtp(id_uow, sessions, clock, pepper)(
-        VerifyOtpCmd("+919876543210", code, "Arjun")
-    )
+    tokens = VerifyOtp(
+        id_uow,
+        sessions,
+        clock,
+        pepper,
+        AesGcmPhoneCipher(TEST_PII_KEY),
+        JwtAccessTokens("t" * 32, clock),
+    )(VerifyOtpCmd("+919876543210", code, "Arjun"))
 
     trust_uow = InMemoryTrustUoW()
     sub = SubmitKyc(trust_uow, clock)(

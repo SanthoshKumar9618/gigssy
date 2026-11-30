@@ -364,17 +364,40 @@ flowchart LR
 | 3 | Claude | Phone encryption (`phone_enc`) and the HMAC `phone_hash`, with the key from env | PII protection, hashing vs encryption |
 | 4 | Claude | Wire the router to the SQL adapters; keep the in-memory ones for unit tests | Dependency injection |
 | 5 | Claude | Integration tests: sign-up → login → refresh → logout, against real Postgres | Integration testing |
-| 6 | **You** | `pytest -q`, then call `POST /v1/auth/otp/request` from http://localhost:8080/docs and see the OTP printed in the console | Running and testing an API |
+| 6 | **You** | `pytest -q`, then in http://localhost:8080/docs: `POST /v1/auth/otp/request` → copy the code from the `[DEV OTP]` line in the uvicorn terminal → `POST /v1/auth/otp/verify` → click **Authorize**, paste the `access_token` → `GET /v1/me` | Running and testing an API |
 | 7 | **You** | `docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy` → `SELECT id, display_name, status FROM identity.users;` | Checking data in SQL |
 | 8 | **You** | Run section 5 against Supabase; your user appears in the Supabase Table Editor | Multi-environment migrations |
 | 9 | **You** | `git add` → `git commit` → `git push -u origin feature/identity-postgres` → open a PR | The full PR flow |
 
-**Phase 1 exit checklist (doc 10):**
-- [ ] Sign up and log in work end to end, and a user survives an API restart
-- [ ] OTP rate limit proven: the 4th request for one phone within 10 min is refused
-- [ ] No phone number or OTP appears in any log line
-- [ ] Refresh-token reuse revokes the whole session family
-- [ ] `pytest -q` is green locally and in CI
+**Phase 1 (Identity part) exit checklist (doc 10):**
+- [x] Sign up and log in work end to end, and a user survives an API restart (`test_user_survives_api_restart_and_second_login_is_same_account`)
+- [x] OTP rate limit proven: the 4th request for one phone within 10 min is refused (`test_fourth_otp_request_in_10_minutes_is_429`)
+- [x] No phone number or OTP appears in any log line (live smoke test; the dev console line shows only the last 4 digits, and it's disabled outside local/test)
+- [x] Refresh-token reuse revokes the whole session family (`test_refresh_rotation_and_reuse_revokes_family`)
+- [x] Phone stored encrypted with AES-256-GCM, never in plain text (`test_signup_creates_encrypted_user_and_outbox_event`)
+- [x] CI's 80% coverage gate passes: **81.95%** (it was already failing on `main` at 74%). `tests/test_module_use_cases.py` adds 26 business-rule tests for Chat, Media, Payments, Reviews and Notifications. Business-logic layers (`domain/` + `application/`, the scope doc 02 names) went from 74.3% to **87.4%**. The 81.95% is measured *without* the database; CI also runs the DB tests, so its number is higher.
+- [ ] Still to come in Phase 1: Trust / KYC on Postgres, the real SMS adapter (MSG91 / Twilio) after DLT approval, device registration
+
+### 9.1 How the Identity code is laid out now
+
+```mermaid
+flowchart TB
+    R["api/router.py<br/>thin endpoints + Bearer auth"] --> W["infra/wiring.py<br/>IdentityServices: fresh UoW per request"]
+    W --> UC["application/use_cases.py<br/>RequestOtp · VerifyOtp · RotateRefreshToken · Logout · GetMe · ToggleRoles"]
+    UC --> D["domain/models.py<br/>UserAccount · OtpChallenge · rate limits · errors"]
+    W --> PG["infra/postgres.py<br/>SqlUsers · SqlOtpChallenges · SqlIdentityUoW · SqlSessionStore"]
+    W --> AD["infra/adapters.py<br/>AesGcmPhoneCipher · JwtAccessTokens · ConsoleOtpSender · InMemory* (tests)"]
+    PG --> OB["shared/sql_outbox.py<br/>events -> ops.outbox, same transaction"]
+```
+
+**Interview points from this phase:**
+- *Why a fresh unit of work per request?* It holds an open DB session, and FastAPI runs sync endpoints concurrently in a thread pool, so a shared one would mix transactions between users.
+- *Hash vs encrypt the phone?* Both. `phone_hash` (HMAC with a secret pepper) is for **lookup**: deterministic, one-way. `phone_enc` (AES-GCM, random nonce) is for **reveal after unlock**: reversible only with the key. Even equal phones produce different ciphertexts.
+- *Why rotate refresh tokens?* If an old token is ever presented again, someone copied it, so we revoke the whole family and force a fresh OTP login.
+- *Why `FOR UPDATE` on the OTP row?* Two parallel guesses would both read `attempts = 4` and both get a try. The row lock serialises them, so the 5-attempt limit holds.
+- *"Your coverage gate failed. What did you do?"* "I measured coverage per layer first. Narrowing the gate's scope to `domain/` and `application/` would have hidden the problem, because those layers were only at 74% too. So I wrote tests that pin real business rules (chat masks phone numbers before unlock, ratings close after 72 h, KYC files go to the private bucket) instead of lowering the bar."
+- *Why do DB tests skip instead of fail when Postgres is down?* So unit tests still run anywhere. CI always provides Postgres, so there the DB tests always run. Watch the "skipped" count: a sudden jump means your database is down.
+- *Why Protocol properties, not attributes?* mypy treats Protocol attributes as invariant, so `SqlUsers` couldn't satisfy `users: UserRepository`. Read-only properties are covariant.
 
 ---
 

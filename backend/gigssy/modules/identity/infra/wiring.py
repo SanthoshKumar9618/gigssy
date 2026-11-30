@@ -1,0 +1,101 @@
+"""Composition root for Identity: builds use cases with real adapters (doc 5, DIP).
+
+``main.create_app`` calls ``build_identity`` once and stores the result on ``app.state``.
+Stateless, thread-safe parts (clock, cipher, token issuer, session store, OTP sender) are
+shared. A unit of work holds an open DB session, so every request gets a **fresh** one:
+FastAPI runs sync endpoints concurrently in a thread pool, and sharing one would mix
+transactions between requests.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from gigssy.modules.identity.application.use_cases import (
+    GetMe,
+    InProcessIdentityGateway,
+    Logout,
+    OtpSender,
+    RequestAccountDeletion,
+    RequestOtp,
+    RotateRefreshToken,
+    ToggleRoles,
+    VerifyOtp,
+)
+from gigssy.modules.identity.infra.adapters import (
+    AesGcmPhoneCipher,
+    ConsoleOtpSender,
+    JwtAccessTokens,
+)
+from gigssy.modules.identity.infra.postgres import SqlIdentityUoW, SqlSessionStore, SqlUsers
+from gigssy.shared.kernel import Clock, SystemClock
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session, sessionmaker
+
+    from gigssy.config import Settings
+
+
+@dataclass
+class IdentityServices:
+    session_factory: sessionmaker[Session]
+    pepper: bytes
+    cipher: AesGcmPhoneCipher
+    tokens: JwtAccessTokens
+    sender: OtpSender
+    clock: Clock = field(default_factory=SystemClock)
+
+    def __post_init__(self) -> None:
+        self.sessions = SqlSessionStore(self.session_factory, self.clock)
+
+    def _uow(self) -> SqlIdentityUoW:
+        return SqlIdentityUoW(self.session_factory)
+
+    # -- use cases, one fresh instance per request
+    def request_otp(self) -> RequestOtp:
+        return RequestOtp(self._uow(), self.sender, self.clock, self.pepper)
+
+    def verify_otp(self) -> VerifyOtp:
+        return VerifyOtp(
+            self._uow(), self.sessions, self.clock, self.pepper, self.cipher, self.tokens
+        )
+
+    def rotate_refresh(self) -> RotateRefreshToken:
+        return RotateRefreshToken(self.sessions, self._uow(), self.tokens)
+
+    def logout(self) -> Logout:
+        return Logout(self.sessions)
+
+    def get_me(self) -> GetMe:
+        return GetMe(self._uow())
+
+    def toggle_roles(self) -> ToggleRoles:
+        return ToggleRoles(self._uow())
+
+    def request_deletion(self) -> RequestAccountDeletion:
+        return RequestAccountDeletion(self._uow(), self.clock)
+
+    def gateway(self, session: Session) -> InProcessIdentityGateway:
+        """Read-side gateway for other modules, bound to the caller's session."""
+        return InProcessIdentityGateway(SqlUsers(session), self.cipher)
+
+
+def _build_sender(settings: Settings) -> OtpSender:
+    if settings.sms_provider == "console":
+        return ConsoleOtpSender(echo=settings.app_env != "test")
+    raise NotImplementedError(
+        f"SMS_PROVIDER={settings.sms_provider!r} adapter not built yet (MSG91/Twilio, Phase 1)"
+    )
+
+
+def build_identity(settings: Settings, session_factory: sessionmaker[Session]) -> IdentityServices:
+    clock = SystemClock()
+    return IdentityServices(
+        session_factory=session_factory,
+        pepper=settings.phone_pepper.encode("utf-8"),
+        cipher=AesGcmPhoneCipher(settings.pii_key_b64),
+        tokens=JwtAccessTokens(settings.jwt_secret, clock),
+        sender=_build_sender(settings),
+        clock=clock,
+    )

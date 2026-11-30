@@ -21,6 +21,19 @@ def _load_dotenv_if_present() -> None:
         os.environ.setdefault(key.strip(), value.strip().strip("'\""))
 
 
+DEV_ENVS = frozenset({"local", "test"})
+
+# Development-only secrets. They make `docker compose up` work offline, and are refused
+# outside DEV_ENVS so a misconfigured staging/prod never runs on publicly known keys.
+_DEV_JWT_SECRET = "dev-only-jwt-secret-change-me-32+bytes"
+_DEV_PHONE_PEPPER = "dev-only-phone-pepper-change-me"
+_DEV_PII_KEY = "ZGV2LW9ubHktcGlpLWtleS0zMi1ieXRlcy0hISEhISE="  # base64 of 32 dev bytes
+
+
+class InsecureConfiguration(RuntimeError):
+    """A development default or console adapter was configured outside local/test."""
+
+
 @dataclass(frozen=True)
 class Settings:
     """Runtime settings for API and worker processes."""
@@ -28,6 +41,8 @@ class Settings:
     app_env: str
     database_url: str
     jwt_secret: str
+    phone_pepper: str
+    pii_key_b64: str
     admin_jwt_audience: str
     payment_gateway: str
     razorpay_key_id: str
@@ -36,6 +51,30 @@ class Settings:
     push_provider: str
     min_app_version: str
     cors_origins: tuple[str, ...]
+
+    @property
+    def is_dev(self) -> bool:
+        return self.app_env in DEV_ENVS
+
+    def assert_safe_for_environment(self) -> None:
+        """Refuse to start staging/production with dev secrets or console adapters."""
+        if self.is_dev:
+            return
+        problems = [
+            name
+            for name, value, dev in (
+                ("JWT_SECRET", self.jwt_secret, _DEV_JWT_SECRET),
+                ("PHONE_PEPPER", self.phone_pepper, _DEV_PHONE_PEPPER),
+                ("PII_KEY", self.pii_key_b64, _DEV_PII_KEY),
+            )
+            if value == dev
+        ]
+        if self.sms_provider == "console":
+            problems.append("SMS_PROVIDER=console")
+        if problems:
+            raise InsecureConfiguration(
+                f"APP_ENV={self.app_env} must not use dev values: {', '.join(problems)}"
+            )
 
 
 @lru_cache(maxsize=1)
@@ -51,7 +90,9 @@ def get_settings() -> Settings:
             "DATABASE_URL",
             "postgresql+asyncpg://gigssy:gigssy@localhost:5432/gigssy",
         ),
-        jwt_secret=os.getenv("JWT_SECRET", "dev-only-jwt-secret-change-me"),
+        jwt_secret=os.getenv("JWT_SECRET", _DEV_JWT_SECRET),
+        phone_pepper=os.getenv("PHONE_PEPPER", _DEV_PHONE_PEPPER),
+        pii_key_b64=os.getenv("PII_KEY", _DEV_PII_KEY),
         admin_jwt_audience=os.getenv("ADMIN_JWT_AUDIENCE", "gigssy-admin"),
         payment_gateway=os.getenv("PAYMENT_GATEWAY", "fake"),
         razorpay_key_id=os.getenv("RAZORPAY_KEY_ID", "rzp_test_local"),

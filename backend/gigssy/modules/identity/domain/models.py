@@ -6,7 +6,7 @@ import hashlib
 import hmac
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 
 from gigssy.shared.kernel import Conflict, DomainError, DomainEvent, Forbidden
@@ -63,6 +63,20 @@ class RefreshTokenReused(Forbidden):
     code = "SESSION_REVOKED"
 
 
+class SessionInvalid(DomainError):
+    """Refresh token unknown or expired: the app must log in again with OTP."""
+
+    code = "SESSION_INVALID"
+    http_status = 401
+
+
+# Doc 3: OTP request limits (3 per phone per 10 min, 10 per IP per hour).
+OTP_LIMIT_PER_PHONE = 3
+OTP_PHONE_WINDOW = timedelta(minutes=10)
+OTP_LIMIT_PER_IP = 10
+OTP_IP_WINDOW = timedelta(hours=1)
+
+
 @dataclass
 class OtpChallenge:
     id: uuid.UUID
@@ -71,6 +85,8 @@ class OtpChallenge:
     expires_at: datetime
     attempts: int = 0
     consumed_at: datetime | None = None
+    requested_at: datetime | None = None
+    request_ip: str | None = None
 
     def verify(self, code: str, now: datetime, pepper: bytes) -> None:
         if self.consumed_at is not None:

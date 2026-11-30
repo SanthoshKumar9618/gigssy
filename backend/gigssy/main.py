@@ -14,6 +14,7 @@ from gigssy.config import Settings, get_settings
 from gigssy.modules.admin.api.router import router as admin_router
 from gigssy.modules.chat.api.router import router as chat_router
 from gigssy.modules.identity.api.router import router as identity_router
+from gigssy.modules.identity.infra.wiring import build_identity
 from gigssy.modules.jobs.api.router import router as jobs_router
 from gigssy.modules.media.api.router import router as media_router
 from gigssy.modules.notifications.api.router import router as notifications_router
@@ -22,7 +23,13 @@ from gigssy.modules.payments.domain.models import GatewayUnavailable
 from gigssy.modules.reviews.api.router import router as reviews_router
 from gigssy.modules.safety.api.router import router as safety_router
 from gigssy.modules.trust.api.router import router as trust_router
-from gigssy.shared.db import check_db_ready, create_async_db_engine, create_session_factory
+from gigssy.shared.db import (
+    check_db_ready,
+    create_async_db_engine,
+    create_session_factory,
+    create_sync_db_engine,
+    create_sync_session_factory,
+)
 from gigssy.shared.errors import problem_from_error
 from gigssy.shared.kernel import DomainError
 from gigssy.shared.resilience import CircuitOpen
@@ -43,14 +50,18 @@ def _parse_semver(version: str) -> tuple[int, ...]:
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build and wire the Gigssy FastAPI application."""
     cfg = settings or get_settings()
-    # Creating the engine does not connect; the pool opens connections on first use.
+    cfg.assert_safe_for_environment()  # refuse dev secrets / console SMS outside local+test
+    # Creating engines does not connect; each pool opens connections on first use.
     engine = create_async_db_engine(cfg.database_url)
     session_factory = create_session_factory(engine)
+    sync_engine = create_sync_db_engine(cfg.database_url)
+    identity = build_identity(cfg, create_sync_session_factory(sync_engine))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
         await engine.dispose()
+        sync_engine.dispose()
 
     app = FastAPI(
         title="Gigssy API",
@@ -60,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.db_engine = engine
     app.state.db_session_factory = session_factory
+    app.state.identity = identity
 
     app.add_middleware(
         CORSMiddleware,

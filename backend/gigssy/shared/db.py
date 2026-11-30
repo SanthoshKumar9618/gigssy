@@ -1,11 +1,69 @@
-"""Postgres async engine and session configuration (doc 4 timeouts & pool)."""
+"""Postgres engines and session factories (doc 4 timeouts & pool).
+
+Two drivers, one DATABASE_URL:
+- async (asyncpg): /readyz probe and Alembic.
+- sync (psycopg 3): module repositories. Every module port is synchronous
+  (``with uow: ...``, doc 5), and FastAPI runs sync endpoints in a thread pool.
+"""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from sqlalchemy import Engine
     from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+    from sqlalchemy.orm import Session, sessionmaker
+
+# Doc 4: keep transactions under 100 ms; never wait long on a lock or an idle transaction.
+_SESSION_LIMITS_MS = {
+    "statement_timeout": 3000,
+    "lock_timeout": 3000,
+    "idle_in_transaction_session_timeout": 10000,
+}
+
+
+def to_sync_url(database_url: str) -> str:
+    """Convert the app's asyncpg URL to the psycopg 3 dialect.
+
+    ``postgresql+asyncpg://...?ssl=require`` -> ``postgresql+psycopg://...?sslmode=require``
+    """
+    url = database_url.replace("postgresql+asyncpg://", "postgresql+psycopg://", 1)
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+psycopg://", 1)
+    return url.replace("ssl=require", "sslmode=require")
+
+
+def create_sync_db_engine(database_url: str) -> Engine:
+    """Create the synchronous engine used by repositories and units of work."""
+    from sqlalchemy import create_engine, event
+
+    engine = create_engine(
+        to_sync_url(database_url),
+        pool_pre_ping=True,
+        pool_size=10,
+        max_overflow=10,
+        connect_args={"connect_timeout": 5},
+    )
+
+    @event.listens_for(engine, "connect")
+    def _apply_session_limits(dbapi_conn: Any, _record: Any) -> None:
+        # Set per connection with SET (not the `options` startup parameter), because
+        # connection poolers such as Supabase's may reject unknown startup parameters.
+        autocommit = dbapi_conn.autocommit
+        dbapi_conn.autocommit = True
+        with dbapi_conn.cursor() as cur:
+            for name, value in _SESSION_LIMITS_MS.items():
+                cur.execute(f"SET {name} = {int(value)}")
+        dbapi_conn.autocommit = autocommit
+
+    return engine
+
+
+def create_sync_session_factory(engine: Engine) -> sessionmaker[Session]:
+    from sqlalchemy.orm import sessionmaker
+
+    return sessionmaker(engine, expire_on_commit=False)
 
 
 def create_async_db_engine(database_url: str) -> AsyncEngine:
@@ -19,11 +77,7 @@ def create_async_db_engine(database_url: str) -> AsyncEngine:
         max_overflow=10,
         connect_args={
             "timeout": 5,  # seconds to establish a connection; fail fast for /readyz
-            "server_settings": {
-                "statement_timeout": "3000",
-                "lock_timeout": "3000",
-                "idle_in_transaction_session_timeout": "10000",
-            },
+            "server_settings": {k: str(v) for k, v in _SESSION_LIMITS_MS.items()},
         },
     )
 

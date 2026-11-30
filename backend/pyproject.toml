@@ -16,6 +16,7 @@ dependencies = [
     "pydantic-settings>=2.6.0",
     "sqlalchemy[asyncio]>=2.0.35",
     "asyncpg>=0.30.0",
+    "psycopg[binary]>=3.2.0",
     "alembic>=1.14.0",
     "procrastinate>=2.14.0",
     "structlog>=24.4.0",
