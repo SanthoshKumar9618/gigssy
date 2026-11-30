@@ -1,6 +1,6 @@
 # Gigssy Monorepo
 
-Two-sided hyperlocal same-day gig marketplace (`docs/` + `backend/` + `web/` + `app/`).
+Own product. Two-sided hyperlocal same-day gig marketplace (`docs/` + `backend/` + `web/` + `app/`).
 
 ## Repository Layout
 
@@ -19,7 +19,8 @@ Two-sided hyperlocal same-day gig marketplace (`docs/` + `backend/` + `web/` + `
 docker compose up --build
 ```
 
-- Postgres + PostGIS: `localhost:5432` (dev credentials in `docker-compose.yml` — local only)
-- Backend API: `http://localhost:8080/healthz` and `http://localhost:8080/docs`
+- Postgres + PostGIS: `localhost:${GIGSSY_DB_PORT:-5432}` (dev credentials in `docker-compose.yml`, local only). Set `GIGSSY_DB_PORT` in a root `.env` if 5432 is taken.
+- Database only: `docker compose up -d db`, then `cd backend && alembic upgrade head` (see [`backend/README.md`](backend/README.md#database))
+- Backend API: `http://localhost:8080/healthz`, `http://localhost:8080/readyz` (checks the DB) and `http://localhost:8080/docs`
 - Web Frontend (`--profile web`): `http://localhost:5173` (or `cd web && npm install && npm run dev`)
 - Mobile App: `cd app && npm install && npx expo start`
