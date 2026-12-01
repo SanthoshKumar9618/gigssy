@@ -13,6 +13,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from gigssy.modules.identity.application.deletion import AccountDeletion
 from gigssy.modules.identity.application.use_cases import (
     GetMe,
     InProcessIdentityGateway,
@@ -102,6 +103,19 @@ class IdentityServices:
     def request_deletion(self) -> RequestAccountDeletion:
         return RequestAccountDeletion(self._uow(), self.clock)
 
+    def record_export(self, user_id: uuid.UUID) -> None:
+        """Audit: a DPDP data export was handed out (who, when)."""
+        from gigssy.shared.audit import AuditEntry, SqlAuditLog
+
+        with self.session_factory.begin() as s:
+            SqlAuditLog(s).append(
+                AuditEntry(user_id, "user", "data.export", "user", user_id, {}, None)
+            )
+
+    def deletion(self) -> AccountDeletion:
+        """DPDP erasure: request / cancel / start due / erase identity / steps / export."""
+        return AccountDeletion(self._uow(), self.clock)
+
     # -- outbox event handlers (run by the worker's relay); fresh UoW per event
     def on_kyc_submitted(self, event: DomainEvent) -> None:
         OnKycSubmittedMarkInReview(self._uow())(event)
@@ -111,6 +125,20 @@ class IdentityServices:
 
     def on_police_check_decided(self, event: DomainEvent) -> None:
         OnPoliceCheckDecidedUpdateBadge(self._uow())(event)
+
+    def set_rating(self, user_id: uuid.UUID, average: float | None, count: int) -> None:
+        with self._uow() as uow:
+            user = uow.users.get(user_id)
+            user.set_public_stats(average, count)
+            uow.users.save(user)
+            uow.commit()
+
+    def set_jobs_done(self, user_id: uuid.UUID, jobs_done: int) -> None:
+        with self._uow() as uow:
+            user = uow.users.get(user_id)
+            user.set_public_stats(user.rating_avg, user.rating_count, jobs_done)
+            uow.users.save(user)
+            uow.commit()
 
     def on_safety_decision(self, event: DomainEvent) -> None:
         """UserSuspended / UserReinstated -> account status."""

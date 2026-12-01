@@ -29,6 +29,9 @@ class InboxType:
     REFUND_ISSUED = "refund_issued"
     ACCOUNT_WARNING = "account_warning"
     ACCOUNT_SUSPENDED = "account_suspended"
+    RATE_GIG = "rate_gig"
+    NO_SHOW = "no_show"
+    APPLY_BANNED = "apply_banned"
 
 
 def ist_day_start(now: datetime) -> datetime:

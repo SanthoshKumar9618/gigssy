@@ -24,6 +24,7 @@ from gigssy.modules.identity.domain.models import (
     UserRole,
 )
 from gigssy.modules.identity.infra.adapters import REFRESH_TOKEN_TTL
+from gigssy.modules.identity.infra.deletion import SqlDeletions
 from gigssy.shared.kernel import Clock, Conflict, NotFound, SystemClock, new_id
 from gigssy.shared.sql_outbox import SqlOutbox
 
@@ -310,6 +311,7 @@ class SqlIdentityUoW:
     users: SqlUsers
     challenges: SqlOtpChallenges
     outbox: SqlOutbox
+    deletions: SqlDeletions
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._factory = session_factory
@@ -323,6 +325,7 @@ class SqlIdentityUoW:
         self.users = SqlUsers(self._session)
         self.challenges = SqlOtpChallenges(self._session)
         self.outbox = SqlOutbox(self._session, aggregate_type="UserAccount")
+        self.deletions = SqlDeletions(self._session)
         return self
 
     def __exit__(self, *exc: object) -> None:

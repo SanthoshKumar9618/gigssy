@@ -70,9 +70,21 @@ class SafetyStore(Protocol):
     def open_reports(self, limit: int, since_24h: datetime) -> list[dict[str, Any]]: ...
 
 
+class StrikesStore(Protocol):
+    def add(
+        self, strike_id: uuid.UUID, user_id: uuid.UUID, job_id: uuid.UUID, application_id: uuid.UUID
+    ) -> bool: ...
+    def count_since(self, user_id: uuid.UUID, since: datetime) -> int: ...
+    def ban(self, ban_id: uuid.UUID, user_id: uuid.UUID, reason: str, until: datetime) -> None: ...
+    def active_ban_until(self, user_id: uuid.UUID, now: datetime) -> datetime | None: ...
+    def lift_bans(self, user_id: uuid.UUID, at: datetime, by: uuid.UUID) -> int: ...
+
+
 class SafetyUnitOfWork(Protocol):
     @property
     def safety(self) -> SafetyStore: ...
+    @property
+    def strikes(self) -> StrikesStore: ...
     @property
     def outbox(self) -> Any: ...
     @property
@@ -331,3 +343,75 @@ class ExpireSuspensions:
                 done += 1
             uow.commit()
         return done
+
+
+# ---------------------------------------------------------------- BR-15 no-shows
+NO_SHOW_WINDOW = timedelta(days=30)
+BAN_AFTER = 2  # two no-shows in 30 days -> 7-day apply ban
+REVIEW_AFTER = 3  # three -> human review
+BAN_LENGTH = timedelta(days=7)
+
+
+@dataclass
+class NoShowPolicy:
+    """NoShowRecorded (Jobs) -> strike; 2 in 30 days -> apply ban; 3 -> admin review.
+    Idempotent: one strike per application (UNIQUE), so a redelivered event changes nothing."""
+
+    uow_factory: UowFactory
+    clock: Clock
+
+    def __call__(self, event: DomainEvent) -> str:
+        p = event.payload
+        user_id = uuid.UUID(str(p["freelancer_id"]))
+        app_id = uuid.UUID(str(p["application_id"]))
+        job_id = uuid.UUID(str(p["job_id"]))
+        now = self.clock.now()
+        with self.uow_factory() as uow:
+            if not uow.strikes.add(new_id(), user_id, job_id, app_id):
+                return "duplicate"
+            count = uow.strikes.count_since(user_id, now - NO_SHOW_WINDOW)
+            outcome = "strike"
+            if count == BAN_AFTER:
+                until = now + BAN_LENGTH
+                uow.strikes.ban(new_id(), user_id, "BR-15: 2 no-shows in 30 days", until)
+                uow.outbox.add(
+                    [_event("ApplyBanned", user_id, user_id=user_id, until=until.isoformat())]
+                )
+                outcome = "banned"
+            elif count >= REVIEW_AFTER and p.get("client_id"):
+                # Into the staff reports queue, filed in the name of the client who saw it.
+                uow.safety.insert_report(
+                    new_id(),
+                    uuid.UUID(str(p["client_id"])),
+                    user_id,
+                    job_id,
+                    "no_show",
+                    f"BR-15: no-show number {count} in 30 days, needs review",
+                )
+                outcome = "review"
+            uow.commit()
+            return outcome
+
+
+@dataclass
+class ApplyBans:
+    uow_factory: UowFactory
+    clock: Clock
+
+    def banned(self, user_id: uuid.UUID) -> bool:
+        with self.uow_factory() as uow:
+            return uow.strikes.active_ban_until(user_id, self.clock.now()) is not None
+
+    def lift(self, staff_id: uuid.UUID, user_id: uuid.UUID, note: str, ip: str | None) -> int:
+        now = self.clock.now()
+        with self.uow_factory() as uow:
+            lifted = uow.strikes.lift_bans(user_id, now, staff_id)
+            if not lifted:
+                raise Conflict("this user has no active apply ban")
+            uow.audit.append(
+                AuditEntry(
+                    staff_id, "staff", "user.lift_apply_ban", "user", user_id, {"note": note}, ip
+                )
+            )
+            uow.commit()
+            return lifted

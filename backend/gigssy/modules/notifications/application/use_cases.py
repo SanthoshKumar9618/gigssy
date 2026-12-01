@@ -351,3 +351,41 @@ def account_suspended_handler(store: NotifyStore, push: PushSender, clock: Clock
             "You can't post or apply for now. Contact support if you think this is a mistake."
         ),
     )
+
+
+def rate_gig_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.RATE_GIG,
+        title=lambda p: f"How was {p.get('title') or 'the gig'}?",
+        body=lambda _p: "Rate the other side within 72 hours. Ratings keep Gigssy safe.",
+    )
+
+
+def no_show_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="freelancer_id",
+        type_=InboxType.NO_SHOW,
+        title=lambda p: f"Marked as no-show: {p.get('title') or 'gig'}",
+        body=lambda _p: (
+            "Two no-shows in 30 days pause applying for 7 days. Contact support if this is wrong."
+        ),
+    )
+
+
+def apply_banned_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.APPLY_BANNED,
+        title=lambda _p: "Applying is paused for 7 days",
+        body=lambda _p: "Two no-shows in 30 days. Your current gigs and chats still work.",
+    )

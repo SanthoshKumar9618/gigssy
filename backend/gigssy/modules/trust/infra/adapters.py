@@ -3,9 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
-from gigssy.modules.trust.domain.models import KycStatus, KycSubmission, PoliceCheck
+from gigssy.modules.trust.domain.models import (
+    KycStatus,
+    KycSubmission,
+    PoliceCheck,
+    PoliceCheckStatus,
+)
 from gigssy.shared.audit import InMemoryAuditLog
 from gigssy.shared.kernel import NotFound
 from gigssy.shared.outbox import InMemoryOutbox
@@ -53,6 +58,26 @@ class InMemoryPoliceRepository:
 
     def save(self, check: PoliceCheck) -> None:
         self.rows[check.id] = check
+
+    def review_queue(self, limit: int) -> list[PoliceCheck]:
+        return [r for r in self.rows.values() if r.is_open][:limit]
+
+    def due_for_expiry(self, today: date, limit: int) -> list[PoliceCheck]:
+        return [
+            r
+            for r in self.rows.values()
+            if r.status is PoliceCheckStatus.CLEARED and r.valid_until and r.valid_until < today
+        ][:limit]
+
+    def has_other_valid(self, user_id: uuid.UUID, exclude: uuid.UUID, today: date) -> bool:
+        return any(
+            r.user_id == user_id
+            and r.id != exclude
+            and r.status is PoliceCheckStatus.CLEARED
+            and r.valid_until is not None
+            and r.valid_until >= today
+            for r in self.rows.values()
+        )
 
 
 class InMemoryTrustUoW:

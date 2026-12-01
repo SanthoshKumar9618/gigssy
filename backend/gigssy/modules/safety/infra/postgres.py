@@ -282,8 +282,67 @@ class SqlSafety:
         ]
 
 
+class SqlStrikes:
+    """BR-15: no-show strikes and the apply bans they trigger."""
+
+    def __init__(self, session: Session) -> None:
+        self._s = session
+
+    def add(
+        self, strike_id: uuid.UUID, user_id: uuid.UUID, job_id: uuid.UUID, application_id: uuid.UUID
+    ) -> bool:
+        """False = this application's no-show was already counted (redelivered event)."""
+        row = self._s.execute(
+            text(
+                "INSERT INTO safety.strikes (id, user_id, kind, job_id, application_id) "
+                "VALUES (:id, :u, 'no_show', :j, :a) "
+                "ON CONFLICT (application_id) DO NOTHING RETURNING id"
+            ),
+            {"id": strike_id, "u": user_id, "j": job_id, "a": application_id},
+        ).first()
+        return row is not None
+
+    def count_since(self, user_id: uuid.UUID, since: datetime) -> int:
+        return int(
+            self._s.execute(
+                text("SELECT count(*) FROM safety.strikes WHERE user_id = :u AND created_at >= :s"),
+                {"u": user_id, "s": since},
+            ).scalar_one()
+        )
+
+    def ban(self, ban_id: uuid.UUID, user_id: uuid.UUID, reason: str, until: datetime) -> None:
+        self._s.execute(
+            text(
+                "INSERT INTO safety.apply_bans (id, user_id, reason, until) "
+                "VALUES (:id, :u, :r, :until)"
+            ),
+            {"id": ban_id, "u": user_id, "r": reason, "until": until},
+        )
+
+    def active_ban_until(self, user_id: uuid.UUID, now: datetime) -> datetime | None:
+        until: datetime | None = self._s.execute(
+            text(
+                "SELECT max(until) FROM safety.apply_bans WHERE user_id = :u "
+                "AND lifted_at IS NULL AND until > :now"
+            ),
+            {"u": user_id, "now": now},
+        ).scalar_one()
+        return until
+
+    def lift_bans(self, user_id: uuid.UUID, at: datetime, by: uuid.UUID) -> int:
+        result = self._s.execute(
+            text(
+                "UPDATE safety.apply_bans SET lifted_at = :at, lifted_by = :by "
+                "WHERE user_id = :u AND lifted_at IS NULL AND until > :at"
+            ),
+            {"u": user_id, "at": at, "by": by},
+        )
+        return int(getattr(result, "rowcount", 0) or 0)
+
+
 class SqlSafetyUoW:
     safety: SqlSafety
+    strikes: SqlStrikes
     outbox: SqlOutbox
     audit: SqlAuditLog
 
@@ -297,6 +356,7 @@ class SqlSafetyUoW:
         self._session.begin()
         self._committed = False
         self.safety = SqlSafety(self._session)
+        self.strikes = SqlStrikes(self._session)
         self.outbox = SqlOutbox(self._session, aggregate_type="Safety")
         self.audit = SqlAuditLog(self._session)
         return self

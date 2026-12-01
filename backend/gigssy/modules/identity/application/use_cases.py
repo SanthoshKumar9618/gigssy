@@ -238,7 +238,9 @@ class RotateRefreshToken:
         )
         with self.uow:
             user = self.uow.users.get(user_id)
-        if user.status is not AccountStatus.ACTIVE:
+        # A pending deletion may still refresh: the user must be able to open the app and
+        # press "cancel deletion" during the 7-day undo window.
+        if user.status not in {AccountStatus.ACTIVE, AccountStatus.DELETION_PENDING}:
             raise RefreshTokenReused("account is not active")
         return _issue_pair(self.tokens, user_id, frozenset(r.value for r in user.roles), new_raw)
 

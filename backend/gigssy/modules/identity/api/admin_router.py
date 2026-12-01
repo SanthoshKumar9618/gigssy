@@ -89,3 +89,14 @@ def user_detail(user_id: uuid.UUID, identity: Identity) -> AdminUserDetailOut:
         ],
         devices=d.devices,
     )
+
+
+@admin_router.get("/deletion-requests")
+def deletion_requests(
+    identity: Identity,
+    status: Annotated[str | None, Query(pattern=r"^[a-z_]{3,20}$")] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[dict[str, object]]:
+    """DPDP erasure tracker: which modules finished (``steps``) and which requests are
+    ``stuck`` (in progress for over an hour: replay the dead letter after fixing the cause)."""
+    return identity.deletion().admin_list(status, limit)

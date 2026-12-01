@@ -195,3 +195,26 @@ class PoliceCheck:
                 },
             )
         )
+
+    def expire(self, today: date, *, still_cleared_elsewhere: bool) -> None:
+        """A clearance is valid THROUGH ``valid_until``; the day after, it stops counting.
+        The badge event is raised only if the user has no newer valid clearance (a renewal),
+        so expiring an old certificate never downgrades a renewed one."""
+        if self.status is not PoliceCheckStatus.CLEARED:
+            raise Conflict("only a cleared check can expire")
+        if self.valid_until is None or today <= self.valid_until:
+            raise DomainError("this clearance is still valid")
+        self.status = PoliceCheckStatus.EXPIRED
+        if not still_cleared_elsewhere:
+            self._events.append(
+                DomainEvent(
+                    "PoliceCheckDecided",
+                    self.id,
+                    {
+                        "check_id": str(self.id),
+                        "user_id": str(self.user_id),
+                        "outcome": "expired",
+                        "valid_until": self.valid_until.isoformat(),
+                    },
+                )
+            )

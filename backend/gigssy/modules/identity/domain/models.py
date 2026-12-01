@@ -173,6 +173,15 @@ class UserAccount:
             raise DomainError(f"unknown categories: {', '.join(unknown)}")
         self.skills = set(codes)
 
+    def set_public_stats(
+        self, rating_avg: float | None, rating_count: int, jobs_done: int | None = None
+    ) -> None:
+        """Denormalised read fields (doc 4), recomputed from Reviews / Jobs, never +1."""
+        self.rating_avg = rating_avg
+        self.rating_count = rating_count
+        if jobs_done is not None:
+            self.jobs_done = jobs_done
+
     def apply_suspension(self) -> None:
         """React to Safety's UserSuspended. A deleted / deleting account stays as it is."""
         if self.status is AccountStatus.ACTIVE:
@@ -194,6 +203,12 @@ class UserAccount:
                 {"user_id": str(self.id), "requested_at": now.isoformat()},
             )
         )
+
+    def cancel_deletion(self) -> None:
+        """The user changed their mind inside the 7-day undo window."""
+        if self.status is not AccountStatus.DELETION_PENDING:
+            raise Conflict("no deletion is pending")
+        self.status = AccountStatus.ACTIVE
 
     def anonymise(self, random_hash: bytes) -> None:
         """DPDP right to erasure after 7-day undo window (doc 4)."""

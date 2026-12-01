@@ -7,6 +7,7 @@ The schema's partial unique indexes back the domain rules at the database level:
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
@@ -205,6 +206,39 @@ class SqlPoliceRepository:
             .first()
         )
         return None if row is None else _police(row)
+
+    def review_queue(self, limit: int) -> list[PoliceCheck]:
+        rows = self._s.execute(
+            text(
+                f"SELECT {_POLICE_COLUMNS} FROM trust.police_checks "
+                "WHERE status IN ('requested','in_review') ORDER BY requested_at ASC LIMIT :n"
+            ),
+            {"n": limit},
+        ).mappings()
+        return [_police(r) for r in rows]
+
+    def due_for_expiry(self, today: date, limit: int) -> list[PoliceCheck]:
+        """Uses the partial index ``police_expiry`` (cleared rows by valid_until)."""
+        rows = self._s.execute(
+            text(
+                f"SELECT {_POLICE_COLUMNS} FROM trust.police_checks "
+                "WHERE status = 'cleared' AND valid_until < :today "
+                "ORDER BY valid_until LIMIT :n FOR UPDATE SKIP LOCKED"
+            ),
+            {"today": today, "n": limit},
+        ).mappings()
+        return [_police(r) for r in rows]
+
+    def has_other_valid(self, user_id: uuid.UUID, exclude: uuid.UUID, today: date) -> bool:
+        return bool(
+            self._s.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM trust.police_checks WHERE user_id = :u "
+                    "AND id <> :x AND status = 'cleared' AND valid_until >= :today)"
+                ),
+                {"u": user_id, "x": exclude, "today": today},
+            ).scalar_one()
+        )
 
     def save(self, check: PoliceCheck) -> None:
         try:

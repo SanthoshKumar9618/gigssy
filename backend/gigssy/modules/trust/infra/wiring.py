@@ -9,13 +9,16 @@ from typing import TYPE_CHECKING, Protocol
 from gigssy.modules.trust.application.use_cases import (
     DecideKyc,
     DecidePoliceCheck,
+    ExpirePoliceClearances,
     GetMyKyc,
     GetMyPoliceCheck,
     KycReviewQueue,
     MediaLookup,
+    PoliceReviewQueue,
     RequestPoliceCheck,
     SubmitKyc,
     ViewKycSubmission,
+    ViewPoliceCheck,
 )
 from gigssy.modules.trust.infra.postgres import SqlTrustUoW
 from gigssy.shared.kernel import Clock, SystemClock
@@ -62,6 +65,36 @@ class TrustServices:
 
     def my_police_check(self) -> GetMyPoliceCheck:
         return GetMyPoliceCheck(self._uow())
+
+    def police_queue(self) -> PoliceReviewQueue:
+        return PoliceReviewQueue(self._uow())
+
+    def view_police_check(self) -> ViewPoliceCheck:
+        return ViewPoliceCheck(self._uow())
+
+    def expire_police_clearances(self) -> ExpirePoliceClearances:
+        """Worker, daily."""
+        return ExpirePoliceClearances(self._uow(), self.clock)
+
+    # -- DPDP (Phase 4d): export only; the ID images themselves are erased by Media.
+    def export_for(self, user_id: uuid.UUID) -> dict[str, object]:
+        from sqlalchemy import text
+
+        with self.session_factory() as s:
+
+            def q(sql: str) -> list[dict[str, object]]:
+                return [dict(r) for r in s.execute(text(sql), {"u": user_id}).mappings()]
+
+            return {
+                "kyc_submissions": q(
+                    "SELECT id_type, id_last4, status, reject_reason, submitted_at, decided_at "
+                    "FROM trust.kyc_submissions WHERE user_id = :u ORDER BY submitted_at"
+                ),
+                "police_checks": q(
+                    "SELECT status, valid_until, requested_at, decided_at "
+                    "FROM trust.police_checks WHERE user_id = :u ORDER BY requested_at"
+                ),
+            }
 
 
 def build_trust(session_factory: sessionmaker[Session], media: SignedReader) -> TrustServices:

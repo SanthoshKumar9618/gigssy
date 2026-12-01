@@ -132,3 +132,15 @@ def unsuspend_user(
 @admin_router.get("/users/{user_id}/suspensions")
 def suspension_history(user_id: uuid.UUID, safety: Safety) -> list[dict[str, Any]]:
     return safety.staff().history(user_id)
+
+
+@admin_router.post("/users/{user_id}/lift-apply-ban")
+def lift_apply_ban(
+    user_id: uuid.UUID, body: LiftBody, staff: CurrentStaff, safety: Safety
+) -> dict[str, object]:
+    """BR-15 bans end on their own after 7 days; an admin may end one early (audited)."""
+    s = _admin(staff)
+    return {
+        "user_id": str(user_id),
+        "lifted": safety.apply_bans().lift(s.user_id, user_id, body.note, s.ip),
+    }

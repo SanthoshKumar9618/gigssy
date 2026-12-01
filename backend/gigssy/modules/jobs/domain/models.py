@@ -311,6 +311,11 @@ class Job:
             "NoShowRecorded",
             {"application_id": str(app.id), "freelancer_id": str(app.freelancer_id)},
         )
+        # The no-show no longer holds a slot. A full job reopens so the client can hire a
+        # replacement the same day (same as a withdrawal, BR-13). Without this the row broke
+        # the DB rule "filled => every slot taken", caught by the Phase 4b test.
+        if self.status is JobStatus.FILLED and self.filled_slots < self.slots:
+            self._move(JobStatus.OPEN)
 
     def complete(self, by_user: uuid.UUID) -> None:
         if by_user != self.client_id:
@@ -320,11 +325,16 @@ class Job:
         self._move(JobStatus.COMPLETED)
         self.completed_at = datetime.now(UTC)
         completed_apps: list[str] = []
+        freelancers: list[str] = []
         for app in self.applications.values():
             if app.status is ApplicationStatus.UNLOCKED:
                 app._move(ApplicationStatus.COMPLETED)
                 completed_apps.append(str(app.id))
-        self._record("GigCompleted", {"application_ids": ",".join(completed_apps)})
+                freelancers.append(str(app.freelancer_id))
+        self._record(
+            "GigCompleted",
+            {"application_ids": ",".join(completed_apps), "freelancer_ids": ",".join(freelancers)},
+        )
 
     # -- internals
     def _app(self, application_id: uuid.UUID) -> Application:

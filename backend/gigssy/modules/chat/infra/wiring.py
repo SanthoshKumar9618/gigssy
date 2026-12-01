@@ -50,6 +50,39 @@ class ChatServices:
         """For Notifications: push a chat message only if the recipient is offline."""
         return self.presence.seen_within(user_id, OFFLINE_AFTER_SECONDS)
 
+    # -- DPDP (Phase 4d)
+    def erase_user(self, user_id: uuid.UUID, keep_bodies: bool) -> None:
+        """Their messages lose the sender; the text is kept only while a report about them is
+        open (evidence, doc 4), otherwise replaced. Presence row deleted."""
+        from sqlalchemy import text
+
+        with self.session_factory.begin() as s:
+            s.execute(
+                text(
+                    "UPDATE chat.messages SET sender_id = NULL, "
+                    "body = CASE WHEN CAST(:keep AS boolean) "
+                    "THEN body ELSE '[message deleted]' END WHERE sender_id = :u"
+                ),
+                {"u": user_id, "keep": keep_bodies},
+            )
+            s.execute(text("DELETE FROM chat.presence WHERE user_id = :u"), {"u": user_id})
+
+    def export_for(self, user_id: uuid.UUID) -> dict[str, object]:
+        from sqlalchemy import text
+
+        with self.session_factory() as s:
+            sent = [
+                dict(r)
+                for r in s.execute(
+                    text(
+                        "SELECT conversation_id, body, created_at FROM chat.messages "
+                        "WHERE sender_id = :u ORDER BY created_at"
+                    ),
+                    {"u": user_id},
+                ).mappings()
+            ]
+        return {"messages_sent": sent}
+
 
 def build_chat(
     session_factory: sessionmaker[Session],

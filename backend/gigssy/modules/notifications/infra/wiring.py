@@ -24,7 +24,10 @@ from gigssy.modules.notifications.application.use_cases import (
     account_warning_handler,
     application_accepted_handler,
     application_new_handler,
+    apply_banned_handler,
     job_expired_handler,
+    no_show_handler,
+    rate_gig_handler,
     refund_issued_handler,
     unlock_granted_handler,
 )
@@ -98,6 +101,31 @@ class NotificationsServices:
         if self.store.get_prefs(user_id).push_enabled:
             self.push.try_send(user_id, "New message", "Open Gigssy to read and reply.")
 
+    def on_gig_completed(self, event: DomainEvent) -> None:
+        """Ask BOTH sides to rate: the client and every freelancer who completed it."""
+        p = event.payload
+        people = [str(p.get("client_id") or "")]
+        people += [f for f in str(p.get("freelancer_ids") or "").split(",") if f]
+        handler = rate_gig_handler(self.store, self.push, self.clock)
+        for person in filter(None, people):
+            # same event id; the inbox dedupes per (user, event), so each person gets one item
+            handler(
+                DomainEvent(
+                    event.type,
+                    event.aggregate_id,
+                    {**p, "user_id": person},
+                    event.version,
+                    event.event_id,
+                    event.occurred_at,
+                )
+            )
+
+    def on_no_show_recorded(self, event: DomainEvent) -> None:
+        no_show_handler(self.store, self.push, self.clock)(event)
+
+    def on_apply_banned(self, event: DomainEvent) -> None:
+        apply_banned_handler(self.store, self.push, self.clock)(event)
+
     def on_user_warned(self, event: DomainEvent) -> None:
         account_warning_handler(self.store, self.push, self.clock)(event)
 
@@ -107,6 +135,40 @@ class NotificationsServices:
     def on_refund_issued(self, event: DomainEvent) -> None:
         handler: NotifyOneUser = refund_issued_handler(self.store, self.push, self.clock)
         handler(event)
+
+    # -- DPDP (Phase 4d)
+    def erase_user(self, user_id: uuid.UUID) -> None:
+        """Inbox and preferences (which hold their alert location) deleted."""
+        from sqlalchemy import text
+
+        with self.session_factory.begin() as s:
+            s.execute(text("DELETE FROM notify.inbox WHERE user_id = :u"), {"u": user_id})
+            s.execute(text("DELETE FROM notify.preferences WHERE user_id = :u"), {"u": user_id})
+
+    def export_for(self, user_id: uuid.UUID) -> dict[str, object]:
+        from sqlalchemy import text
+
+        with self.session_factory() as s:
+            inbox = [
+                dict(r)
+                for r in s.execute(
+                    text(
+                        "SELECT type, title, body, read_at, created_at FROM notify.inbox "
+                        "WHERE user_id = :u ORDER BY created_at"
+                    ),
+                    {"u": user_id},
+                ).mappings()
+            ]
+        prefs = self.store.get_prefs(user_id)
+        loc = prefs.alert_location
+        return {
+            "inbox": inbox,
+            "notification_preferences": {
+                "push_enabled": prefs.push_enabled,
+                "job_alert_radius_km": prefs.job_alert_radius_km,
+                "alert_location": {"lat": loc.lat, "lng": loc.lng} if loc else None,
+            },
+        }
 
 
 def build_notifications(

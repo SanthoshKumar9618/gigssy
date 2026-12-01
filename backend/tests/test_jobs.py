@@ -77,7 +77,7 @@ def _user(client: Any, name: str, *, kyc: bool = True, police: bool = False) -> 
 
 
 def _spot() -> tuple[float, float]:
-    """A random point no other test uses, so the feed only sees this test's jobs."""
+    """A random point; other runs' jobs may still be nearby, so asserts filter to our jobs."""
     return round(random.uniform(15.0, 25.0), 5), round(random.uniform(70.0, 80.0), 5)
 
 
@@ -166,10 +166,13 @@ def test_feed_shows_nearby_jobs_today_first_without_address() -> None:
         feed = client.get(
             "/v1/jobs", params={"lat": lat, "lng": lng, "radius_km": 5}, headers=viewer["auth"]
         ).json()
-    ids = [i["job_id"] for i in feed["items"]]
+    # Old jobs from earlier runs can sit near this random spot, so check OUR jobs only
+    # (this used to be an exact-list assert, which made the test flaky as the DB grew).
+    mine = {near_normal, far_today, out_of_range}
+    ids = [i["job_id"] for i in feed["items"] if i["job_id"] in mine]
     assert ids == [far_today, near_normal]  # TODAY outranks distance; 22 km is excluded
     assert out_of_range not in ids
-    item = feed["items"][1]
+    item = next(i for i in feed["items"] if i["job_id"] == near_normal)
     assert item["distance_km"] == pytest.approx(0.2, abs=0.1)
     assert item["client_name"] == "Kavya Client" and item["client_verified"] is True
     assert "address" not in item and "lat" not in item  # area_label only in the feed
@@ -183,7 +186,7 @@ def test_feed_cursor_pages_without_duplicates() -> None:
         viewer = _user(client, "Arun Freelancer")
         seen: list[str] = []
         cursor = None
-        for _ in range(5):
+        for _ in range(50):  # leftover jobs nearby may add pages; ours must all appear once
             params: dict[str, Any] = {"lat": lat, "lng": lng, "radius_km": 2, "limit": 2}
             if cursor:
                 params["cursor"] = cursor
@@ -192,7 +195,8 @@ def test_feed_cursor_pages_without_duplicates() -> None:
             cursor = page["next_cursor"]
             if not cursor:
                 break
-    assert len(seen) == len(set(seen)) == 5 and set(seen) == posted
+    assert len(seen) == len(set(seen))  # no job twice across pages (the cursor's job)
+    assert {j for j in seen if j in posted} == posted
 
 
 def test_feed_uses_gist_index_with_20k_jobs() -> None:

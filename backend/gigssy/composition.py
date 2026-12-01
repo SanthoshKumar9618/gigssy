@@ -11,6 +11,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from gigssy.modules.chat.infra.wiring import ChatServices, build_chat
@@ -25,9 +26,11 @@ from gigssy.modules.notifications.infra.wiring import (
 )
 from gigssy.modules.payments.application.unlocks import ApplicationFacts
 from gigssy.modules.payments.infra.wiring import PaymentsServices, build_payments
+from gigssy.modules.reviews.infra.wiring import ReviewsServices, build_reviews
 from gigssy.modules.safety.infra.wiring import SafetyServices, build_safety
 from gigssy.modules.trust.infra.wiring import TrustServices, build_trust
 from gigssy.shared.db import create_sync_db_engine, create_sync_session_factory
+from gigssy.shared.kernel import DomainEvent
 from gigssy.workers.maintenance import PartitionMaintenance
 from gigssy.workers.relay import DeadLetters, SqlOutboxRelay
 
@@ -48,6 +51,8 @@ class Container:
     payments: PaymentsServices
     chat: ChatServices
     safety: SafetyServices
+    reviews: ReviewsServices
+    data_export: DataExporter
     bus: EventBus
     relay: SqlOutboxRelay
     partitions: PartitionMaintenance
@@ -79,6 +84,7 @@ class IdentityBackedApplicantDirectory:
             suspended=badges.suspended,
             blocked_by_client=user_id != client_id
             and self.safety.blocked_between(client_id, user_id),
+            apply_banned=self.safety.apply_banned(user_id),
         )
 
 
@@ -96,6 +102,118 @@ def _facts_from_jobs(jobs: JobsServices) -> Callable[[uuid.UUID], ApplicationFac
     return lookup
 
 
+@dataclass
+class PublicStatsUpdater:
+    """Identity's denormalised ``rating_avg`` / ``rating_count`` / ``jobs_done`` (doc 4),
+    recomputed from the owning module on each event (never +1: redelivery-safe)."""
+
+    identity: IdentityServices
+    reviews: ReviewsServices
+    jobs: JobsServices
+
+    def on_rating_submitted(self, event: DomainEvent) -> None:
+        ratee = uuid.UUID(str(event.payload["ratee_id"]))
+        avg, count = self.reviews.ratings().summary(ratee)
+        self.identity.set_rating(ratee, avg, count)
+
+    def on_gig_completed(self, event: DomainEvent) -> None:
+        for raw in str(event.payload.get("freelancer_ids") or "").split(","):
+            if raw:
+                fid = uuid.UUID(raw)
+                self.identity.set_jobs_done(fid, self.jobs.completed_gigs(fid))
+
+
+ERASURE_STEPS = ["identity", "jobs", "chat", "notifications", "safety", "media", "reviews"]
+
+
+@dataclass
+class ErasureSaga:
+    """DPDP right to erasure (doc 4): ``AccountErasureDue`` -> every module erases ITS OWN
+    data, then records a completion flag on the request (doc 8: "per-module completion
+    flags"). Each step is idempotent, so a failed step is simply replayed from the dead
+    letters; the request turns 'completed' when all flags are in."""
+
+    identity: IdentityServices
+    jobs: JobsServices
+    chat: ChatServices
+    notifications: NotificationsServices
+    safety: SafetyServices
+    media: MediaServices
+    reviews: ReviewsServices
+
+    def steps(self) -> dict[str, Callable[[uuid.UUID], None]]:
+        return {
+            "identity": lambda u: self.identity.deletion().erase_identity(u),
+            "jobs": self.jobs.erase_user,
+            "chat": lambda u: self.chat.erase_user(
+                u, keep_bodies=self.safety.has_open_report_against(u)
+            ),
+            "notifications": self.notifications.erase_user,
+            "safety": self.safety.erase_user,
+            "media": self.media.erase_user,
+            "reviews": self.reviews.erase_user,
+        }
+
+    def handler(self, step: str) -> Callable[[DomainEvent], None]:
+        fn = self.steps()[step]
+
+        def run(event: DomainEvent) -> None:
+            user_id = uuid.UUID(str(event.payload["user_id"]))
+            fn(user_id)
+            self.identity.deletion().mark_step(
+                uuid.UUID(str(event.payload["request_id"])), step, ERASURE_STEPS
+            )
+
+        return run
+
+
+@dataclass
+class DataExporter:
+    """DPDP right of access: everything Gigssy holds about the caller, one section per
+    module (each module reads only its own tables). The export itself is audited."""
+
+    identity: IdentityServices
+    trust: TrustServices
+    jobs: JobsServices
+    payments: PaymentsServices
+    chat: ChatServices
+    notifications: NotificationsServices
+    safety: SafetyServices
+    media: MediaServices
+    reviews: ReviewsServices
+
+    def __call__(self, user_id: uuid.UUID) -> dict[str, object]:
+        me = self.identity.get_me()(user_id)
+        phone = self.identity.cipher.decrypt(me.phone_enc) if me.phone_enc else None
+        out: dict[str, object] = {
+            "generated_at": datetime.now(UTC).isoformat(),
+            "profile": {
+                "user_id": str(me.id),
+                "display_name": me.display_name,
+                "phone": phone,  # their own number, in full
+                "home_city_code": me.home_city_code,
+                "bio": me.bio,
+                "status": me.status.value,
+                "kyc_status": me.kyc_status.value,
+                "police_status": me.police_status.value,
+                "rating_avg": me.rating_avg,
+                "rating_count": me.rating_count,
+                "jobs_done": me.jobs_done,
+            },
+            "account": self.identity.deletion().export(user_id),
+            "verification": self.trust.export_for(user_id),
+            "jobs": self.jobs.export_for(user_id),
+            "payments": self.payments.export_for(user_id),
+            "chat": self.chat.export_for(user_id),
+            "notifications": self.notifications.export_for(user_id),
+            "safety": self.safety.export_for(user_id),
+            "media": self.media.export_for(user_id),
+            "reviews": self.reviews.export_for(user_id),
+        }
+        self.identity.record_export(user_id)
+        return out
+
+
 def build_event_bus(
     identity: IdentityServices,
     media: MediaServices,
@@ -103,6 +221,9 @@ def build_event_bus(
     payments: PaymentsServices,
     chat: ChatServices,
     notifications: NotificationsServices,
+    safety: SafetyServices,
+    stats: PublicStatsUpdater,
+    erasure: ErasureSaga,
 ) -> EventBus:
     """Doc 2 event table: who reacts to which event. Producers never know their consumers."""
     bus = EventBus()
@@ -130,6 +251,16 @@ def build_event_bus(
         "UserSuspended", "notifications.account_suspended", notifications.on_user_suspended
     )
     bus.subscribe("UserWarned", "notifications.account_warning", notifications.on_user_warned)
+    # Phase 4b: ratings, profile numbers, BR-15 no-shows
+    bus.subscribe("RatingSubmitted", "identity.rating_summary", stats.on_rating_submitted)
+    bus.subscribe("GigCompleted", "identity.jobs_done", stats.on_gig_completed)
+    bus.subscribe("GigCompleted", "notifications.rate_gig", notifications.on_gig_completed)
+    bus.subscribe("NoShowRecorded", "safety.no_show_policy", safety.on_no_show_recorded)
+    bus.subscribe("NoShowRecorded", "notifications.no_show", notifications.on_no_show_recorded)
+    bus.subscribe("ApplyBanned", "notifications.apply_banned", notifications.on_apply_banned)
+    # Phase 4d: DPDP erasure, one handler per module (each one a completion flag)
+    for step in ERASURE_STEPS:
+        bus.subscribe("AccountErasureDue", f"erase.{step}", erasure.handler(step))
     bus.subscribe(
         "ContactUnlocked", "notifications.unlock_granted", notifications.on_contact_unlocked
     )
@@ -156,7 +287,15 @@ def build_container(settings: Settings) -> Container:
     payments = build_payments(settings, session_factory, _facts_from_jobs(jobs))
     chat = build_chat(session_factory, payments.is_unlocked, safety.blocked_between)
     notifications.online = chat.is_online
-    bus = build_event_bus(identity, media, jobs, payments, chat, notifications)
+    reviews = build_reviews(session_factory, jobs.rating_facts)
+    stats = PublicStatsUpdater(identity, reviews, jobs)
+    erasure = ErasureSaga(identity, jobs, chat, notifications, safety, media, reviews)
+    bus = build_event_bus(
+        identity, media, jobs, payments, chat, notifications, safety, stats, erasure
+    )
+    data_export = DataExporter(
+        identity, trust, jobs, payments, chat, notifications, safety, media, reviews
+    )
     return Container(
         sync_engine=engine,
         identity=identity,
@@ -167,6 +306,8 @@ def build_container(settings: Settings) -> Container:
         payments=payments,
         chat=chat,
         safety=safety,
+        reviews=reviews,
+        data_export=data_export,
         bus=bus,
         relay=SqlOutboxRelay(bus, session_factory),
         partitions=PartitionMaintenance(session_factory),

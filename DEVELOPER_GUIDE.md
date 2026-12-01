@@ -840,10 +840,112 @@ flowchart LR
 - *"Two suspensions overlap and one is lifted. Is the user active?"* No. They're reinstated only when the **last** active suspension ends. The test covers a timed suspension running out via the worker.
 - *"Why don't reporters see the outcome?"* Feedback such as "this person is now hidden" would teach people how to game the system. Support handles appeals.
 
+## 21. Phase 4b: Ratings (BR-16) and no-show strikes (BR-15)
+
+| Endpoint | Who |
+|---|---|
+| `POST /v1/jobs/{id}/ratings {ratee_id, stars 1-5, comment}` | client ↔ each freelancer who **completed** the gig, within 72 h, once |
+| `GET /v1/jobs/{id}/ratings/pending` | who you can still rate on that gig |
+| `GET /v1/users/{id}/ratings` | average, count, latest ratings with the rater's name |
+| `POST /admin/v1/users/{id}/lift-apply-ban {note}` | admin (audited): end a BR-15 ban early |
+
+```mermaid
+flowchart LR
+    C["client: POST /jobs/{id}/complete"] --> GC["GigCompleted<br/>(+ freelancer_ids)"]
+    GC --> JD["Identity: jobs_done = count from Jobs"]
+    GC --> RG["inbox to both sides: rate your gig"]
+    R["POST /jobs/{id}/ratings"] --> RS["RatingSubmitted"] --> RA["Identity: rating_avg/count = summary from Reviews"]
+    NS["client: POST /jobs/{id}/no-show<br/>(after start + 30 min)"] --> NSR["NoShowRecorded"]
+    NSR --> ST{"Safety strikes in 30 days"}
+    ST -->|2| BAN["7-day apply ban (APPLY_BANNED)"]
+    ST -->|3+| REV["report into staff queue"]
+```
+
+- **Migration `0009`:** `safety.strikes` (one per application) and `safety.apply_bans`. The schema test now expects 41 tables.
+- **Bug found and fixed:** recording a no-show on a **full** job freed the slot but left the job `filled`. The database rule "filled ⇒ every slot taken" rejected the update. A full job now goes back to `open`, so the client can hire a replacement (the same rule as a withdrawal). There's a regression test.
+- **Gotcha:** Alembic revision ids must fit in **32 characters** (`alembic_version.version_num` is `varchar(32)`). `0009_safety_strikes_and_apply_bans` failed at 34, so it was renamed `0009_strikes_and_apply_bans`.
+
+**Interview points from Phase 4b:**
+- *"Why recompute averages instead of `count + 1`?"* Events are delivered at least once. `+1` on a redelivery double counts, while "ask Reviews for the real average" is idempotent. The same goes for `jobs_done`.
+- *"Why isn't a no-show just a 1-star rating?"* They mean different things. A rating is an opinion; a no-show is a fact with a rule attached (BR-15). Mixing them would let one bad day ruin a rating, and would hide the pattern the rule is meant to catch.
+- *"Why an apply ban and not a suspension?"* It's proportionate. The freelancer can still finish current gigs, chat and get paid; only new applications stop for 7 days. Suspension is for safety problems.
+- *"Your DB constraint caught a bug. Isn't that bad?"* It's the point of defence in depth: the domain should prevent it, and the database refuses it if the domain fails. Without that rule, a "filled" job with 0 people would have silently left the feed.
+
+## 22. Phase 4c: Police-check gate, end to end
+
+```mermaid
+flowchart LR
+    U["freelancer: upload certificate<br/>POST /v1/police-checks"] --> Q["GET /admin/v1/police-checks/queue"]
+    Q --> V["GET /admin/v1/police-checks/{id}<br/>60 s URL · pii.view audited"]
+    V --> D["POST .../decision {clear, valid_until}"]
+    D --> B["badge: cleared → may apply to driving / tuition / senior tech"]
+    B --> E{"daily worker:<br/>valid_until passed?"}
+    E -->|yes, no newer clearance| X["badge: expired → POLICE_CHECK_REQUIRED again"]
+    E -->|yes, but renewed| K["old check expired, badge stays cleared"]
+```
+
+- **The gap that was fixed:** before 4c, nothing ever expired a clearance. The badge said `cleared` forever, so an outdated certificate kept unlocking police-gated categories.
+- **New endpoints:** `GET /admin/v1/police-checks/queue` (oldest first, no certificate in the list), `GET /admin/v1/police-checks/{id}` (signed URL, and every open is audited, like KYC).
+- **Which categories are gated** comes from `kernel.categories.requires_police_check` (seeded: driving, tuition, senior_tech).
+
+**Also fixed: the flaky test from Phase 3b.** `test_feed_shows_nearby_jobs_today_first_without_address` put jobs at a random point and expected the feed to contain *exactly* those jobs. The Docker DB keeps every old test's jobs, so as it grew, an old job sometimes landed within 5 km and the exact-list check failed. Both feed tests now check order, no duplicates, and exclusion **for their own jobs only**.
+
+**Interview points from Phase 4c:**
+- *"How do you expire something time-based?"* Store the deadline (`valid_until`) with a partial index on it, and have a daily job move rows past it to `expired`. That emits the same event as a human decision, so every consumer (here, Identity's badge) reacts with no special code.
+- *"Renewal edge case?"* Before downgrading the badge, check whether the user holds **another** valid clearance. Expiring yesterday's certificate must not undo today's renewal.
+- *"Your test was flaky. How did you find out why?"* It passed alone but failed in the full run, so the cause was shared state rather than the code. Random coordinates plus a database that's never wiped meant leftover rows sometimes fell inside the search radius. The fix: assert on what the test owns, not on the whole result.
+
+## 23. Phase 4d: DPDP right to erasure and right of access
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant ID as Identity
+    participant W as Worker (hourly)
+    participant M as Each module
+    U->>ID: POST /v1/me/deletion-request
+    ID-->>U: deletion_pending, erase_after = +7 days
+    opt within 7 days
+        U->>ID: POST /v1/me/deletion-request/cancel → active again
+    end
+    W->>ID: due requests → in_progress
+    ID->>M: AccountErasureDue (one event)
+    M->>M: identity · jobs · chat · notifications · safety · media · reviews<br/>(each erases ITS OWN data)
+    M->>ID: completion flag per step → all 7 = completed
+```
+
+| What happens to | After erasure |
+|---|---|
+| Profile | "Deleted user", phone wiped + hash randomised (the same number can sign up again as a **new** account), bio/avatar/skills cleared |
+| Devices / sessions / consents | deleted / revoked / withdrawn (consent history kept as proof) |
+| Their jobs | open ones cancelled (freelancers who paid get the unlock fee back via the BR-12 saga), street address replaced with `[erased]` |
+| Their applications | withdrawn |
+| Chat | their messages lose the sender. The text becomes `[message deleted]`, unless a report about them is **open** (then it's kept as evidence) |
+| Inbox, alert preferences, blocks, presence | deleted |
+| Files (KYC, avatar, 360°, certificate) | deleted from storage now |
+| Ratings | stars kept (other people's averages); their comments removed |
+| Payments, ledger, audit log, reports | **kept** with the anonymous id (financial and safety records must be retained by law) |
+
+- **Endpoints:** `POST /v1/me/deletion-request`, `POST /v1/me/deletion-request/cancel`, `GET /v1/me/data-export` (JSON, one section per module, audited as `data.export`), `GET /admin/v1/deletion-requests?status=` (per-module `steps`, `stuck` = in progress for over 1 h).
+- **Migration `0010`:** `erase_after`, `steps` (jsonb), `started_at`, status `cancelled`, one open request per user.
+- A user with a pending deletion can still refresh their session, so they can open the app and press "cancel".
+
+**Bugs hit while building (both the same kind):** Postgres couldn't work out the type of a bare parameter used inside `CASE WHEN :keep …` and `jsonb_build_object(…, :at)` (`IndeterminateDatatype`). The fix is an explicit `CAST(:x AS boolean / text)`. Because the first failing step stopped the remaining steps for that event, the test showed four modules "not erased", but the cause was one cast in the step-recording code. Calling each module's erase function directly found it in one go.
+
+**Open item:** one `test_dpdp.py` run failed once and then passed 5 times in a row. The cause isn't known yet (a leftover worker was ruled out).
+
+**Interview points from Phase 4d:**
+- *"Why anonymise instead of deleting the user row?"* Payments, ledger and audit rows must be kept by law and reference the user id. Anonymising removes the person and keeps the records consistent. Deleting the row would break foreign keys or force deleting financial history.
+- *"How do 7 modules erase without breaking module boundaries?"* One event, `AccountErasureDue`. Each module erases **its own** tables and records a completion flag. Identity owns the request and marks it completed when all flags are in. A failed step is dead-lettered and replayed; every step is idempotent.
+- *"Why a 7-day undo?"* Accidental or coerced deletions are real, and erasure can't be undone. A short grace period is the usual balance, and DPDP allows a reasonable time to act.
+- *"What goes in a data export?"* Everything about the person, including their own phone and job addresses in full, but **not** reports other people filed about them, which would expose the reporters.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |
 |---|---|---|
+| `IndeterminateDatatype: could not determine data type of parameter $N` | A bare `:param` used where Postgres can't infer a type (inside `CASE WHEN`, `jsonb_build_object`) | Add `CAST(:param AS boolean/text/...)` |
+| `value too long for type character varying(32)` on `alembic upgrade` | Revision id longer than 32 chars | Shorten the `revision` string (and the file name) |
 | `port is already allocated` / port 5432 busy | Another project's Postgres (`ecommerces-postgres-1`) uses 5432 | `GIGSSY_DB_PORT=5434` in the root `.env`; `DATABASE_URL` uses `localhost:5434` |
 | `KeyError: 'qualname'` from Alembic | `alembic.ini` logger sections were missing `qualname` | Fixed in `alembic.ini` |
 | `cannot insert multiple commands into a prepared statement` | asyncpg sends SQL as prepared statements, which allow one command each | The migration now runs the schema file through asyncpg's simple-query path |

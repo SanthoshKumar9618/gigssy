@@ -25,13 +25,16 @@ from gigssy.modules.jobs.application.use_cases import (
     default_apply_rules,
 )
 from gigssy.modules.jobs.infra.postgres import (
+    RatingFacts,
     SqlCategoryRules,
     SqlDueJobFinder,
     SqlJobsAdminReadModel,
     SqlJobsReadModel,
     SqlJobsUoW,
     application_facts,
+    completed_gigs,
     pano_access,
+    rating_facts,
     set_pano,
 )
 from gigssy.shared.crypto import AesGcmCipher
@@ -87,6 +90,12 @@ class JobsServices:
     def application_facts(self, application_id: uuid.UUID) -> ApplicationFactsDTO | None:
         return application_facts(self.session_factory, application_id)
 
+    def rating_facts(self, job_id: uuid.UUID) -> RatingFacts | None:
+        return rating_facts(self.session_factory, job_id)
+
+    def completed_gigs(self, freelancer_id: uuid.UUID) -> int:
+        return completed_gigs(self.session_factory, freelancer_id)
+
     def on_contact_unlocked(self, event: DomainEvent) -> None:
         MarkUnlocked(self._uow(), self.clock)(event)
 
@@ -104,6 +113,79 @@ class JobsServices:
     def expire_due(self) -> ExpireDueJobs:
         """BR-17 sweep, run by the worker every 5 minutes."""
         return ExpireDueJobs(self._uow, SqlDueJobFinder(self.session_factory), self.clock)
+
+    # -- DPDP (Phase 4d): erase / export this user's Jobs data
+    def erase_user(self, user_id: uuid.UUID) -> None:
+        """Their open jobs are cancelled (JobCancelled -> refunds for anyone who paid), their
+        open applications withdrawn, and the street address on every job they posted erased.
+        Re-running is harmless: closed jobs and applications are skipped."""
+        from sqlalchemy import text
+
+        from gigssy.modules.jobs.application.use_cases import ApplicationCmd
+
+        with self.session_factory() as s:
+            jobs = (
+                s.execute(
+                    text(
+                        "SELECT id FROM jobs.jobs WHERE client_id = :u "
+                        "AND status IN ('open','filled','in_progress')"
+                    ),
+                    {"u": user_id},
+                )
+                .scalars()
+                .all()
+            )
+            apps = (
+                s.execute(
+                    text(
+                        "SELECT id FROM jobs.applications WHERE freelancer_id = :u "
+                        "AND status IN ('pending','accepted','unlocked')"
+                    ),
+                    {"u": user_id},
+                )
+                .scalars()
+                .all()
+            )
+        for job_id in jobs:
+            self.cancel()(job_id, user_id, "client_cancelled: account deleted")
+        for app_id in apps:
+            self.withdraw()(ApplicationCmd(app_id, user_id))
+        with self.session_factory.begin() as s:
+            s.execute(
+                text("UPDATE jobs.jobs SET address_enc = :enc WHERE client_id = :u"),
+                {"enc": self.cipher.encrypt("[erased: account deleted]"), "u": user_id},
+            )
+
+    def export_for(self, user_id: uuid.UUID) -> dict[str, object]:
+        from sqlalchemy import text
+
+        with self.session_factory() as s:
+            posted = [
+                dict(r)
+                for r in s.execute(
+                    text(
+                        "SELECT id, title, category_code, status, starts_at, area_label, "
+                        "address_enc, created_at FROM jobs.jobs WHERE client_id = :u "
+                        "ORDER BY created_at"
+                    ),
+                    {"u": user_id},
+                ).mappings()
+            ]
+            applied = [
+                dict(r)
+                for r in s.execute(
+                    text(
+                        "SELECT a.id, a.job_id, j.title, a.status, a.note, a.created_at "
+                        "FROM jobs.applications a JOIN jobs.jobs j ON j.id = a.job_id "
+                        "WHERE a.freelancer_id = :u ORDER BY a.created_at"
+                    ),
+                    {"u": user_id},
+                ).mappings()
+            ]
+        for p in posted:  # their own address, decrypted for them
+            enc = p.pop("address_enc")
+            p["address"] = self.cipher.decrypt(bytes(enc)) if enc else None
+        return {"jobs_posted": posted, "applications": applied}
 
 
 def build_jobs(

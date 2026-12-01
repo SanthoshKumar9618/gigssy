@@ -190,9 +190,21 @@ def update_roles(body: RolesUpdateBody, user_id: CurrentUser, identity: Identity
 
 @router.post("/me/deletion-request", status_code=202)
 def request_deletion(user_id: CurrentUser, identity: Identity) -> dict[str, str]:
-    """DPDP right to erasure: account goes to deletion_pending; erased after a 7-day undo window."""
-    identity.request_deletion()(user_id)
-    return {"status": "deletion_pending", "undo_window_days": "7"}
+    """DPDP right to erasure: account goes to deletion_pending and is erased after a 7-day
+    undo window. Asking again returns the same request."""
+    v = identity.deletion().request(user_id)
+    return {
+        "request_id": str(v.request_id),
+        "status": "deletion_pending",
+        "erase_after": v.erase_after.isoformat(),
+        "undo_window_days": "7",
+    }
+
+
+@router.post("/me/deletion-request/cancel", status_code=204)
+def cancel_deletion(user_id: CurrentUser, identity: Identity) -> None:
+    """Undo, any time before ``erase_after``. The account is active again."""
+    identity.deletion().cancel(user_id)
 
 
 @router.post("/me/devices", status_code=204)
@@ -226,9 +238,13 @@ def withdraw_consent(purpose: str, user_id: CurrentUser, identity: Identity) -> 
 
 
 @router.get("/me/data-export")
-def export_my_data(user_id: CurrentUser) -> dict[str, object]:
-    """DPDP data export: full assembly across modules lands in Phase 4 (doc 10)."""
-    return {"format": "json", "status": "not_implemented_yet", "phase": 4}
+def export_my_data(user_id: CurrentUser, request: Request) -> dict[str, object]:
+    """DPDP right of access: everything Gigssy holds about you, as JSON, one section per
+    module. Audited (``data.export``). Assembled by the app's composition root, because no
+    single module may read the others' data."""
+    exporter = request.app.state.container.data_export
+    result: dict[str, object] = exporter(user_id)
+    return result
 
 
 # ---------------------------------------------------------------- public

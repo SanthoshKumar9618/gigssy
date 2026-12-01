@@ -83,6 +83,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.payments = container.payments
     app.state.chat = container.chat
     app.state.safety = container.safety
+    app.state.reviews = container.reviews
     app.state.token_verifier = container.identity.tokens  # used by shared.auth
 
     app.add_middleware(

@@ -13,6 +13,8 @@ interval:
 * refunds: approved refunds go to the gateway every minute (5 failures -> admin queue)
 * ledger balance check (debits = credits per transaction): daily; logs an error if not 0
 * timed suspensions that ran out are lifted (user reinstated): every 5 minutes
+* police clearances past valid_until expire (badge -> 'expired'): daily
+* DPDP: accounts past the 7-day undo window start erasure (AccountErasureDue): hourly
 
 Several worker instances may run these at once safely: the expiry sweep re-checks each job
 under a row lock, partition creation checks "exists" first, and the purge uses
@@ -67,6 +69,10 @@ def periodic_jobs(c: Container) -> list[PeriodicJob]:
         PeriodicJob("refunds sent to gateway", MINUTE, lambda: c.payments.process_refunds()()),
         PeriodicJob("UNBALANCED ledger transactions", DAY, c.payments.check_ledger),
         PeriodicJob("suspensions ended", 5 * MINUTE, lambda: c.safety.expire_suspensions()()),
+        PeriodicJob("police clearances expired", DAY, lambda: c.trust.expire_police_clearances()()),
+        PeriodicJob(
+            "account erasures started", 60 * MINUTE, lambda: c.identity.deletion().start_due()
+        ),
     ]
 
 

@@ -229,6 +229,58 @@ def decide_kyc(
     return _kyc_status(sub)
 
 
+class PoliceQueueItem(BaseModel):
+    check_id: uuid.UUID
+    user_id: uuid.UUID
+    status: str
+    has_certificate: bool
+    requested_at: datetime | None
+
+
+class PoliceCheckDetail(BaseModel):
+    check_id: uuid.UUID
+    user_id: uuid.UUID
+    status: str
+    certificate_url: str | None = Field(description="60-second signed URL; every open is audited")
+    urls_expire_in_seconds: int = REVIEW_URL_TTL_SECONDS
+    valid_until: date | None
+
+
+@admin_router.get("/police-checks/queue", response_model=list[PoliceQueueItem])
+def police_queue(
+    staff: CurrentStaff, trust: Trust, limit: Annotated[int, Query(ge=1, le=200)] = 50
+) -> list[PoliceQueueItem]:
+    """Waiting police checks, oldest first. No certificate here: opening one is audited."""
+    return [
+        PoliceQueueItem(
+            check_id=c.id,
+            user_id=c.user_id,
+            status=c.status.value,
+            has_certificate=c.certificate_media_id is not None,
+            requested_at=c.requested_at,
+        )
+        for c in trust.police_queue()(limit)
+    ]
+
+
+@admin_router.get("/police-checks/{check_id}", response_model=PoliceCheckDetail)
+def view_police_check(check_id: uuid.UUID, staff: CurrentStaff, trust: Trust) -> PoliceCheckDetail:
+    """Opens the certificate (60 s signed URL). Writes a ``pii.view`` audit row first."""
+    c = trust.view_police_check()(check_id, staff.user_id, staff.ip)
+    url = (
+        trust.media.signed_read_url(c.certificate_media_id, ttl_seconds=REVIEW_URL_TTL_SECONDS)
+        if c.certificate_media_id
+        else None
+    )
+    return PoliceCheckDetail(
+        check_id=c.id,
+        user_id=c.user_id,
+        status=c.status.value,
+        certificate_url=url,
+        valid_until=c.valid_until,
+    )
+
+
 @admin_router.post("/police-checks/{check_id}/decision", response_model=PoliceCheckResponse)
 def decide_police_check(
     check_id: uuid.UUID, body: PoliceDecisionBody, staff: CurrentStaff, trust: Trust

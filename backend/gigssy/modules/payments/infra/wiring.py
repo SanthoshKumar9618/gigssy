@@ -109,6 +109,28 @@ class PaymentsServices:
             logger.error("ledger_unbalanced", extra={"txns": len(bad)})
         return len(bad)
 
+    # -- DPDP (Phase 4d): export only. Orders, payments and the ledger are financial records
+    # the law requires us to keep; after erasure they point at an anonymous user id.
+    def export_for(self, user_id: uuid.UUID) -> dict[str, object]:
+        from sqlalchemy import text
+
+        with self.session_factory() as s:
+
+            def q(sql: str) -> list[dict[str, object]]:
+                return [dict(r) for r in s.execute(text(sql), {"u": user_id}).mappings()]
+
+            return {
+                "orders": q(
+                    "SELECT id, kind, amount_paise, status, created_at, paid_at "
+                    "FROM payments.orders WHERE user_id = :u ORDER BY created_at"
+                ),
+                "refunds": q(
+                    "SELECT r.amount_paise, r.reason, r.status, r.created_at, r.processed_at "
+                    "FROM payments.refunds r JOIN payments.payments p ON p.id = r.payment_id "
+                    "JOIN payments.orders o ON o.id = p.order_id WHERE o.user_id = :u"
+                ),
+            }
+
 
 def build_payments(
     settings: Settings, session_factory: sessionmaker[Session], facts: ApplicationFactsLookup

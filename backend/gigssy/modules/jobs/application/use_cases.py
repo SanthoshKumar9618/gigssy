@@ -64,6 +64,7 @@ class ApplicantProfile:
     police_cleared: bool
     suspended: bool
     blocked_by_client: bool
+    apply_banned: bool = False  # BR-15: 2 no-shows in 30 days -> 7 days without applying
 
 
 class ApplicantDirectory(Protocol):
@@ -102,6 +103,10 @@ class Blocked(NotEligible):
     code = "BLOCKED"
 
 
+class ApplyBanned(NotEligible):
+    code = "APPLY_BANNED"
+
+
 class EligibilityRule(Protocol):
     def check(self, who: ApplicantProfile, job: Job) -> None:
         """Raise NotEligible if the rule fails."""
@@ -112,6 +117,12 @@ class NotSuspended:
     def check(self, who: ApplicantProfile, job: Job) -> None:
         if who.suspended:
             raise AccountSuspended()
+
+
+class NotApplyBanned:
+    def check(self, who: ApplicantProfile, job: Job) -> None:
+        if who.apply_banned:
+            raise ApplyBanned("you can't apply for 7 days after two no-shows (BR-15)")
 
 
 class KycVerified:
@@ -137,7 +148,13 @@ class NotBlockedByClient:
 
 def default_apply_rules(rules: CategoryRules) -> list[EligibilityRule]:
     """Order = cheapest and most informative first. Add a rule = add a class (OCP)."""
-    return [NotSuspended(), KycVerified(), PoliceClearedIfRequired(rules), NotBlockedByClient()]
+    return [
+        NotSuspended(),
+        NotApplyBanned(),
+        KycVerified(),
+        PoliceClearedIfRequired(rules),
+        NotBlockedByClient(),
+    ]
 
 
 # ---------------------------------------------------------------- Strategy: FeedRanker (doc 7)

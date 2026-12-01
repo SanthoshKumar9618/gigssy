@@ -308,6 +308,53 @@ def application_facts(
 
 
 @dataclass(frozen=True)
+class RatingFacts:
+    """For Reviews: who may rate whom on a job, and since when (BR-16)."""
+
+    client_id: uuid.UUID
+    status: str
+    completed_at: datetime | None
+    completed_freelancers: frozenset[uuid.UUID]
+
+
+def rating_facts(session_factory: sessionmaker[Session], job_id: uuid.UUID) -> RatingFacts | None:
+    with session_factory() as s:
+        r = (
+            s.execute(
+                text("SELECT client_id, status, completed_at FROM jobs.jobs WHERE id = :id"),
+                {"id": job_id},
+            )
+            .mappings()
+            .first()
+        )
+        if r is None:
+            return None
+        done = s.execute(
+            text(
+                "SELECT freelancer_id FROM jobs.applications "
+                "WHERE job_id = :id AND status = 'completed'"
+            ),
+            {"id": job_id},
+        ).scalars()
+        return RatingFacts(r["client_id"], r["status"], r["completed_at"], frozenset(done))
+
+
+def completed_gigs(session_factory: sessionmaker[Session], freelancer_id: uuid.UUID) -> int:
+    """For Identity's ``jobs_done``: recomputed, never +1, so a redelivered event can't
+    double count."""
+    with session_factory() as s:
+        return int(
+            s.execute(
+                text(
+                    "SELECT count(*) FROM jobs.applications "
+                    "WHERE freelancer_id = :f AND status = 'completed'"
+                ),
+                {"f": freelancer_id},
+            ).scalar_one()
+        )
+
+
+@dataclass(frozen=True)
 class PanoAccess:
     client_id: uuid.UUID
     status: str

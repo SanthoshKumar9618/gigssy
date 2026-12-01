@@ -33,6 +33,9 @@ class PoliceCheckRepository(Protocol):
     def get(self, check_id: uuid.UUID) -> PoliceCheck: ...
     def latest_for_user(self, user_id: uuid.UUID) -> PoliceCheck | None: ...
     def save(self, check: PoliceCheck) -> None: ...
+    def review_queue(self, limit: int) -> list[PoliceCheck]: ...
+    def due_for_expiry(self, today: date, limit: int) -> list[PoliceCheck]: ...
+    def has_other_valid(self, user_id: uuid.UUID, exclude: uuid.UUID, today: date) -> bool: ...
 
 
 class TrustUnitOfWork(Protocol):
@@ -332,3 +335,61 @@ def queue_age_minutes(sub: KycSubmission, now: datetime) -> int:
     if sub.submitted_at is None:
         return 0
     return max(0, int((now - sub.submitted_at).total_seconds() // 60))
+
+
+# ---------------------------------------------------------------- Phase 4c: police review
+@dataclass
+class PoliceReviewQueue:
+    uow: TrustUnitOfWork
+
+    def __call__(self, limit: int = 50) -> list[PoliceCheck]:
+        with self.uow:
+            return self.uow.police.review_queue(limit)  # oldest first, like KYC
+
+
+@dataclass
+class ViewPoliceCheck:
+    """Reviewer opens one check (the certificate shows name, address, record): audited as
+    ``pii.view`` in the same transaction, exactly like a KYC submission."""
+
+    uow: TrustUnitOfWork
+
+    def __call__(
+        self, check_id: uuid.UUID, reviewer_id: uuid.UUID, reviewer_ip: str | None
+    ) -> PoliceCheck:
+        with self.uow:
+            check = self.uow.police.get(check_id)
+            self.uow.audit.append(
+                AuditEntry(
+                    actor_id=reviewer_id,
+                    actor_kind="staff",
+                    action="pii.view",
+                    entity_type="police_check",
+                    entity_id=check.id,
+                    data={"user_id": str(check.user_id)},
+                    ip=reviewer_ip,
+                )
+            )
+            self.uow.commit()
+            return check
+
+
+@dataclass
+class ExpirePoliceClearances:
+    """Worker, daily: clearances past ``valid_until`` stop counting (the badge becomes
+    'expired', so police-gated categories refuse the person again until they renew)."""
+
+    uow: TrustUnitOfWork
+    clock: Clock
+
+    def __call__(self) -> int:
+        today = self.clock.now().date()
+        with self.uow:
+            due = self.uow.police.due_for_expiry(today, 200)
+            for check in due:
+                renewed = self.uow.police.has_other_valid(check.user_id, check.id, today)
+                check.expire(today, still_cleared_elsewhere=renewed)
+                self.uow.police.save(check)
+                self.uow.outbox.add(check.pull_events())
+            self.uow.commit()
+            return len(due)
