@@ -173,6 +173,16 @@ class UserAccount:
             raise DomainError(f"unknown categories: {', '.join(unknown)}")
         self.skills = set(codes)
 
+    def apply_suspension(self) -> None:
+        """React to Safety's UserSuspended. A deleted / deleting account stays as it is."""
+        if self.status is AccountStatus.ACTIVE:
+            self.status = AccountStatus.SUSPENDED
+
+    def apply_reinstatement(self) -> None:
+        """React to Safety's UserReinstated (last active suspension ended)."""
+        if self.status is AccountStatus.SUSPENDED:
+            self.status = AccountStatus.ACTIVE
+
     def request_deletion(self, now: datetime) -> None:
         if self.status is AccountStatus.DELETION_PENDING:
             raise Conflict("deletion already requested")

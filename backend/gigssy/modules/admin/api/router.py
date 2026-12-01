@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import uuid
 from typing import Annotated, Any, Protocol
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, Field
 
 from gigssy.modules.admin.application.use_cases import default_pilot_kpi_snapshot
 from gigssy.shared.auth import CurrentStaff, current_staff
@@ -17,30 +15,11 @@ from gigssy.shared.kernel import Conflict, DomainError, Forbidden, NotFound
 router = APIRouter(prefix="/admin/v1", tags=["admin"], dependencies=[Depends(current_staff)])
 
 
-class SuspendUserBody(BaseModel):
-    reason: str = Field(..., min_length=3, max_length=300)
-    duration_days: int | None = Field(default=None, ge=1, le=365)
-
-
 # KYC review endpoints (/admin/v1/kyc/...) live in the Trust module's admin_router,
 # because Trust owns the decision and modules may not import each other (doc 2). Likewise
 # /admin/v1/jobs (Jobs), /admin/v1/users (Identity), /admin/v1/orders|refunds|webhooks|
-# unlocks|ledger (Payments). Dead letters are ops-wide: /admin/v1/dead-letters (workers).
-
-
-@router.get("/reports")
-def get_reports_queue() -> dict[str, object]:
-    return {"items": []}
-
-
-@router.post("/reports/{report_id}/resolve")
-def resolve_report(report_id: uuid.UUID, actioned: bool = True) -> dict[str, str]:
-    return {"report_id": str(report_id), "status": "actioned" if actioned else "dismissed"}
-
-
-@router.post("/users/{user_id}/suspend")
-def suspend_user(user_id: uuid.UUID, body: SuspendUserBody) -> dict[str, str]:
-    return {"user_id": str(user_id), "status": "suspended", "reason": body.reason}
+# unlocks|ledger (Payments), /admin/v1/reports + users/{id}/suspend (Safety).
+# Dead letters are ops-wide: /admin/v1/dead-letters (here, via the worker relay).
 
 
 @router.get("/kpis")

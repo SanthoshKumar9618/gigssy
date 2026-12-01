@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from gigssy.modules.media.application.use_cases import (
+    CompleteUpload,
     CreateSignedUploadUrl,
     InProcessMediaGateway,
     ObjectStore,
@@ -43,6 +44,9 @@ class MediaServices:
 
     def create_upload_url(self) -> CreateSignedUploadUrl:
         return CreateSignedUploadUrl(self.repo, self.store)
+
+    def complete_upload(self) -> CompleteUpload:
+        return CompleteUpload(self.repo)
 
     @property
     def gateway(self) -> InProcessMediaGateway:

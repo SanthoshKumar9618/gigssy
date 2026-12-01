@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from gigssy.modules.chat.infra.wiring import ChatServices, build_chat
 from gigssy.modules.identity.infra.wiring import IdentityServices, build_identity
 from gigssy.modules.jobs.application.use_cases import ApplicantProfile
 from gigssy.modules.jobs.infra.wiring import JobsServices, build_jobs
@@ -24,6 +25,7 @@ from gigssy.modules.notifications.infra.wiring import (
 )
 from gigssy.modules.payments.application.unlocks import ApplicationFacts
 from gigssy.modules.payments.infra.wiring import PaymentsServices, build_payments
+from gigssy.modules.safety.infra.wiring import SafetyServices, build_safety
 from gigssy.modules.trust.infra.wiring import TrustServices, build_trust
 from gigssy.shared.db import create_sync_db_engine, create_sync_session_factory
 from gigssy.workers.maintenance import PartitionMaintenance
@@ -44,6 +46,8 @@ class Container:
     jobs: JobsServices
     notifications: NotificationsServices
     payments: PaymentsServices
+    chat: ChatServices
+    safety: SafetyServices
     bus: EventBus
     relay: SqlOutboxRelay
     partitions: PartitionMaintenance
@@ -58,12 +62,12 @@ class IdentityBackedApplicantDirectory:
     """Jobs' ``ApplicantDirectory`` port (doc 6 customer-supplier: Jobs says what it needs).
 
     KYC / police / suspended come from Identity's badges, which Trust's decisions keep current.
-    ``blocked_by_client`` needs the Safety module's blocks, which arrive in Phase 4 (doc 10);
-    until then nobody is blocked. The port is already in the eligibility chain, so wiring
-    Safety later is a one-line change here.
+    ``blocked_by_client`` comes from Safety (Phase 4a): a block in EITHER direction between
+    the freelancer and the job's client stops the application.
     """
 
     identity: IdentityServices
+    safety: SafetyServices
 
     def profile_for(self, user_id: uuid.UUID, client_id: uuid.UUID) -> ApplicantProfile:
         with self.identity.session_factory() as session:
@@ -73,7 +77,8 @@ class IdentityBackedApplicantDirectory:
             kyc_verified=badges.kyc_verified,
             police_cleared=badges.police_cleared,
             suspended=badges.suspended,
-            blocked_by_client=False,  # Phase 4: Safety's blocks
+            blocked_by_client=user_id != client_id
+            and self.safety.blocked_between(client_id, user_id),
         )
 
 
@@ -96,6 +101,7 @@ def build_event_bus(
     media: MediaServices,
     jobs: JobsServices,
     payments: PaymentsServices,
+    chat: ChatServices,
     notifications: NotificationsServices,
 ) -> EventBus:
     """Doc 2 event table: who reacts to which event. Producers never know their consumers."""
@@ -114,6 +120,16 @@ def build_event_bus(
     # Phase 3b: refunds (BR-12 saga 1) and telling the freelancer the money is back
     bus.subscribe("JobCancelled", "payments.refund_cancelled_job", payments.on_job_cancelled)
     bus.subscribe("RefundIssued", "notifications.refund_issued", notifications.on_refund_issued)
+    # Phase 3c: chat opens on accept (before unlock, contacts masked); offline push
+    bus.subscribe("ApplicantAccepted", "chat.open_conversation", chat.on_applicant_accepted)
+    bus.subscribe("MessageSent", "notifications.chat_push", notifications.on_message_sent)
+    # Phase 4a: Safety decides suspensions; Identity owns the account status
+    bus.subscribe("UserSuspended", "identity.status_from_safety", identity.on_safety_decision)
+    bus.subscribe("UserReinstated", "identity.status_from_safety", identity.on_safety_decision)
+    bus.subscribe(
+        "UserSuspended", "notifications.account_suspended", notifications.on_user_suspended
+    )
+    bus.subscribe("UserWarned", "notifications.account_warning", notifications.on_user_warned)
     bus.subscribe(
         "ContactUnlocked", "notifications.unlock_granted", notifications.on_contact_unlocked
     )
@@ -132,10 +148,15 @@ def build_container(settings: Settings) -> Container:
     identity = build_identity(settings, session_factory)
     media = build_media(settings, session_factory)
     trust = build_trust(session_factory, media=media.gateway)
-    jobs = build_jobs(settings, session_factory, IdentityBackedApplicantDirectory(identity))
+    safety = build_safety(session_factory)
+    jobs = build_jobs(
+        settings, session_factory, IdentityBackedApplicantDirectory(identity, safety), media.gateway
+    )
     notifications = build_notifications(settings, session_factory, identity.job_alert_audience)
     payments = build_payments(settings, session_factory, _facts_from_jobs(jobs))
-    bus = build_event_bus(identity, media, jobs, payments, notifications)
+    chat = build_chat(session_factory, payments.is_unlocked, safety.blocked_between)
+    notifications.online = chat.is_online
+    bus = build_event_bus(identity, media, jobs, payments, chat, notifications)
     return Container(
         sync_engine=engine,
         identity=identity,
@@ -144,6 +165,8 @@ def build_container(settings: Settings) -> Container:
         jobs=jobs,
         notifications=notifications,
         payments=payments,
+        chat=chat,
+        safety=safety,
         bus=bus,
         relay=SqlOutboxRelay(bus, session_factory),
         partitions=PartitionMaintenance(session_factory),

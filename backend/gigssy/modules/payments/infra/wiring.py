@@ -6,6 +6,7 @@ its "captured" register in memory; a real client keeps its HTTP pool).
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -95,6 +96,11 @@ class PaymentsServices:
     def on_job_cancelled(self, event: DomainEvent) -> None:
         """BR-12: client (or staff) cancelled after unlock -> refund the fee in full."""
         RefundCancelledJob(self._uow)(event)
+
+    def is_unlocked(self, application_id: uuid.UUID) -> bool:
+        """Public answer for other modules (Chat unmasks contacts after this is True)."""
+        with self._uow() as uow:
+            return uow.payments.is_unlocked(application_id)
 
     def check_ledger(self) -> int:
         """Nightly: count transactions whose debits != credits. Must always be 0."""

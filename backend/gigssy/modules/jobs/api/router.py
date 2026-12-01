@@ -117,6 +117,18 @@ class JobDetailOut(BaseModel):
     address: str | None
     lat: float | None
     lng: float | None
+    has_pano: bool = Field(
+        default=False, description="A 360° photo exists; viewable after unlock (GET .../pano)"
+    )
+
+
+class PanoBody(BaseModel):
+    media_id: uuid.UUID = Field(description="From POST /v1/media/upload-url with purpose job_360")
+
+
+class PanoOut(BaseModel):
+    url: str
+    expires_in_seconds: int
 
 
 class ApplyBody(BaseModel):
@@ -245,6 +257,7 @@ def _detail(d: JobDetail, viewer: uuid.UUID) -> JobDetailOut:
         address=d.address,
         lat=d.lat,
         lng=d.lng,
+        has_pano=d.has_pano,
     )
 
 
@@ -408,3 +421,23 @@ def withdraw_application(
 def my_applications(user_id: CurrentUser, jobs: Jobs) -> list[MyApplicationOut]:
     """Applications tracker: pending -> accepted -> unlocked -> completed."""
     return [_my_app(m) for m in jobs.read.my_applications(user_id)]
+
+
+# ---------------------------------------------------------------- 360° photo (Phase 3d)
+@router.put("/jobs/{job_id}/pano", status_code=204)
+def attach_pano(job_id: uuid.UUID, body: PanoBody, user_id: CurrentUser, jobs: Jobs) -> None:
+    """Client only: attach your own ``job_360`` upload (replaces any earlier photo)."""
+    jobs.pano().attach(job_id, user_id, body.media_id)
+
+
+@router.delete("/jobs/{job_id}/pano", status_code=204)
+def remove_pano(job_id: uuid.UUID, user_id: CurrentUser, jobs: Jobs) -> None:
+    jobs.pano().remove(job_id, user_id)
+
+
+@router.get("/jobs/{job_id}/pano", response_model=PanoOut)
+def view_pano(job_id: uuid.UUID, user_id: CurrentUser, jobs: Jobs) -> PanoOut:
+    """A 5-minute signed URL: the client, or a freelancer whose contact is unlocked (BR-06).
+    Anyone else: 403 PANO_LOCKED."""
+    p = jobs.pano().read(job_id, user_id)
+    return PanoOut(url=p.url, expires_in_seconds=p.expires_in_seconds)

@@ -66,6 +66,20 @@ class MarkMediaReady:
 
 
 @dataclass
+class CompleteUpload:
+    """The uploader says the PUT finished: pending -> ready. Not yours = not found."""
+
+    repo: MediaRepository
+
+    def __call__(self, media_id: uuid.UUID, user_id: uuid.UUID) -> None:
+        record = self.repo.get(media_id)  # unknown id -> NotFound
+        if record.owner_id != user_id:
+            raise NotFound("media")
+        if record.status is MediaStatus.PENDING:
+            MarkMediaReady(self.repo)(media_id)
+
+
+@dataclass
 class InProcessMediaGateway:
     repo: MediaRepository
     store: ObjectStore

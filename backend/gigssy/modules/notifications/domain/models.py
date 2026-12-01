@@ -27,6 +27,8 @@ class InboxType:
     JOB_EXPIRED = "job_expired"
     UNLOCK_GRANTED = "unlock_granted"
     REFUND_ISSUED = "refund_issued"
+    ACCOUNT_WARNING = "account_warning"
+    ACCOUNT_SUSPENDED = "account_suspended"
 
 
 def ist_day_start(now: datetime) -> datetime:

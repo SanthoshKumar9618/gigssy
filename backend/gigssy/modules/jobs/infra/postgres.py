@@ -307,6 +307,49 @@ def application_facts(
     )
 
 
+@dataclass(frozen=True)
+class PanoAccess:
+    client_id: uuid.UUID
+    status: str
+    pano_media_id: uuid.UUID | None
+    viewer_app_status: str | None
+
+
+def pano_access(
+    session_factory: sessionmaker[Session], job_id: uuid.UUID, viewer_id: uuid.UUID
+) -> PanoAccess | None:
+    with session_factory() as s:
+        r = (
+            s.execute(
+                text(
+                    """
+                    SELECT j.client_id, j.status, j.pano_media_id, a.status AS app_status
+                    FROM jobs.jobs j
+                    LEFT JOIN jobs.applications a
+                      ON a.job_id = j.id AND a.freelancer_id = :viewer
+                    WHERE j.id = :id
+                    """
+                ),
+                {"id": job_id, "viewer": viewer_id},
+            )
+            .mappings()
+            .first()
+        )
+    if r is None:
+        return None
+    return PanoAccess(r["client_id"], r["status"], r["pano_media_id"], r["app_status"])
+
+
+def set_pano(
+    session_factory: sessionmaker[Session], job_id: uuid.UUID, media_id: uuid.UUID | None
+) -> None:
+    with session_factory.begin() as s:
+        s.execute(
+            text("UPDATE jobs.jobs SET pano_media_id = :m WHERE id = :id"),
+            {"m": media_id, "id": job_id},
+        )
+
+
 @dataclass
 class SqlDueJobFinder:
     """``DueJobFinder``: open, unfilled jobs whose start time has passed (BR-17).
@@ -411,6 +454,7 @@ class JobDetail:
     address: str | None
     lat: float | None
     lng: float | None
+    has_pano: bool = False  # a 360° photo exists (shown to everyone as a reason to unlock)
 
 
 @dataclass(frozen=True)
@@ -554,7 +598,7 @@ class SqlJobsReadModel:
             SELECT j.id, j.client_id, j.title, j.description, j.category_code,
                    j.pay_amount_paise, j.pay_unit, j.pay_note, j.area_label, j.urgency,
                    j.status, j.starts_at, j.ends_at, j.slots, j.filled_slots,
-                   j.applications_count, j.address_enc,
+                   j.applications_count, j.address_enc, j.pano_media_id,
                    ST_Y(j.location::geometry) AS lat, ST_X(j.location::geometry) AS lng,
                    p.display_name AS client_name, COALESCE(p.id_verified, false) AS verified,
                    p.rating_avg, a.id AS app_id, a.status AS app_status
@@ -597,6 +641,7 @@ class SqlJobsReadModel:
             address=self.cipher.decrypt(bytes(r["address_enc"])) if revealed else None,
             lat=float(r["lat"]) if revealed else None,
             lng=float(r["lng"]) if revealed else None,
+            has_pano=r["pano_media_id"] is not None,
         )
 
     def my_jobs(self, client_id: uuid.UUID, limit: int = 50) -> list[MyJob]:

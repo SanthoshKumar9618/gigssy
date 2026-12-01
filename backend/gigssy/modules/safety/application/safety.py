@@ -1,0 +1,333 @@
+"""Phase 4a: reports, blocks, suspensions on Postgres (doc 6 BR-20, doc 10 Phase 4 admin).
+
+* ``FileReport``: one open report per reporter+target per 24 h (repeat = same report), at most
+  10 reports a day per reporter (abuse guard). BR-20: when 3 DIFFERENT people report someone
+  within 24 h, they're hidden automatically (an 'auto' suspension) until an admin reviews.
+* Blocks: either direction stops applying and chatting between the two.
+* Suspensions: Safety decides, Identity applies (``UserSuspended`` / ``UserReinstated`` events
+  set the account status; Jobs already refuses suspended users). A user is reinstated only
+  when their LAST active suspension ends.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, Protocol
+
+from gigssy.modules.safety.domain.models import ReportReason
+from gigssy.shared.audit import AuditEntry, AuditWriter
+from gigssy.shared.kernel import Clock, Conflict, DomainError, DomainEvent, NotFound, new_id
+
+AUTO_HIDE_REPORTERS = 3  # BR-20
+WINDOW = timedelta(hours=24)
+MAX_REPORTS_PER_DAY = 10
+
+
+class TooManyReports(DomainError):
+    code = "TOO_MANY_REPORTS"
+    http_status = 429
+
+
+class SafetyStore(Protocol):
+    def open_report_by(
+        self, reporter_id: uuid.UUID, target_id: uuid.UUID, since: datetime
+    ) -> Any: ...
+    def reports_filed_by(self, reporter_id: uuid.UUID, since: datetime) -> int: ...
+    def distinct_reporters_against(self, target_id: uuid.UUID, since: datetime) -> int: ...
+    def insert_report(
+        self,
+        report_id: uuid.UUID,
+        reporter_id: uuid.UUID,
+        target_id: uuid.UUID,
+        job_id: uuid.UUID | None,
+        reason: str,
+        details: str | None,
+    ) -> Any: ...
+    def report_for_update(self, report_id: uuid.UUID) -> Any: ...
+    def resolve_report(
+        self, report_id: uuid.UUID, status: str, staff_id: uuid.UUID, at: datetime
+    ) -> None: ...
+    def add_block(self, blocker_id: uuid.UUID, blocked_id: uuid.UUID) -> None: ...
+    def remove_block(self, blocker_id: uuid.UUID, blocked_id: uuid.UUID) -> bool: ...
+    def blocks_of(self, blocker_id: uuid.UUID) -> list[dict[str, Any]]: ...
+    def blocked_between(self, a: uuid.UUID, b: uuid.UUID) -> bool: ...
+    def insert_suspension(
+        self,
+        suspension_id: uuid.UUID,
+        user_id: uuid.UUID,
+        reason: str,
+        source: str,
+        created_by: uuid.UUID | None,
+        ends_at: datetime | None,
+    ) -> bool: ...
+    def active_suspensions(self, user_id: uuid.UUID, now: datetime) -> list[Any]: ...
+    def lift(self, suspension_id: uuid.UUID, at: datetime, by: uuid.UUID | None) -> None: ...
+    def expired_unlifted(self, now: datetime, limit: int) -> list[Any]: ...
+    def suspensions_of(self, user_id: uuid.UUID) -> list[dict[str, Any]]: ...
+    def open_reports(self, limit: int, since_24h: datetime) -> list[dict[str, Any]]: ...
+
+
+class SafetyUnitOfWork(Protocol):
+    @property
+    def safety(self) -> SafetyStore: ...
+    @property
+    def outbox(self) -> Any: ...
+    @property
+    def audit(self) -> AuditWriter: ...
+    def __enter__(self) -> SafetyUnitOfWork: ...
+    def __exit__(self, *exc: object) -> None: ...
+    def commit(self) -> None: ...
+
+
+UowFactory = Callable[[], SafetyUnitOfWork]
+
+
+def _event(type_: str, aggregate: uuid.UUID, **payload: object) -> DomainEvent:
+    return DomainEvent(
+        type_, aggregate, {k: str(v) if v is not None else "" for k, v in payload.items()}
+    )
+
+
+def _suspend(
+    uow: SafetyUnitOfWork,
+    user_id: uuid.UUID,
+    reason: str,
+    source: str,
+    by: uuid.UUID | None,
+    ends_at: datetime | None,
+) -> uuid.UUID | None:
+    sid = new_id()
+    if not uow.safety.insert_suspension(sid, user_id, reason, source, by, ends_at):
+        return None
+    uow.outbox.add(
+        [
+            _event(
+                "UserSuspended",
+                sid,
+                user_id=user_id,
+                suspension_id=sid,
+                reason=reason,
+                source=source,
+                ends_at=ends_at.isoformat() if ends_at else None,
+            )
+        ]
+    )
+    return sid
+
+
+def _lift(uow: SafetyUnitOfWork, susp: Any, now: datetime, by: uuid.UUID | None) -> bool:
+    """Lift one suspension; reinstate the account only if no other one is still active."""
+    uow.safety.lift(susp.id, now, by)
+    still = [s for s in uow.safety.active_suspensions(susp.user_id, now) if s.id != susp.id]
+    if still:
+        return False
+    uow.outbox.add([_event("UserReinstated", susp.user_id, user_id=susp.user_id)])
+    return True
+
+
+# ---------------------------------------------------------------- users
+@dataclass(frozen=True)
+class ReportView:
+    report_id: uuid.UUID
+    status: str
+    auto_hidden: bool = False  # this report tipped BR-20
+
+
+@dataclass
+class FileReport:
+    uow_factory: UowFactory
+    clock: Clock
+
+    def __call__(
+        self,
+        reporter_id: uuid.UUID,
+        target_id: uuid.UUID,
+        reason: str,
+        job_id: uuid.UUID | None,
+        details: str | None,
+    ) -> ReportView:
+        if reporter_id == target_id:
+            raise DomainError("you can't report yourself")
+        ReportReason(reason)  # unknown reason -> ValueError -> 422 at the router
+        now = self.clock.now()
+        since = now - WINDOW
+        with self.uow_factory() as uow:
+            same = uow.safety.open_report_by(reporter_id, target_id, since)
+            if same is not None:
+                return ReportView(same.id, same.status)  # repeat tap: one report, one vote
+            if uow.safety.reports_filed_by(reporter_id, since) >= MAX_REPORTS_PER_DAY:
+                raise TooManyReports("report limit reached for today")
+            report = uow.safety.insert_report(
+                new_id(), reporter_id, target_id, job_id, reason, details
+            )
+            uow.outbox.add(
+                [
+                    _event(
+                        "UserReported",
+                        report.id,
+                        report_id=report.id,
+                        reported_user_id=target_id,
+                        reason=reason,
+                    )
+                ]
+            )
+            hidden = False
+            if uow.safety.distinct_reporters_against(target_id, since) >= AUTO_HIDE_REPORTERS:
+                hidden = (
+                    _suspend(
+                        uow,
+                        target_id,
+                        "auto: reported by 3 people in 24 h (BR-20), pending review",
+                        "auto",
+                        None,
+                        None,
+                    )
+                    is not None
+                )
+            uow.commit()
+            return ReportView(report.id, report.status, hidden)
+
+
+@dataclass
+class Blocks:
+    uow_factory: UowFactory
+
+    def block(self, user_id: uuid.UUID, target_id: uuid.UUID) -> None:
+        if user_id == target_id:
+            raise DomainError("you can't block yourself")
+        with self.uow_factory() as uow:
+            uow.safety.add_block(user_id, target_id)
+            uow.commit()
+
+    def unblock(self, user_id: uuid.UUID, target_id: uuid.UUID) -> None:
+        with self.uow_factory() as uow:
+            if not uow.safety.remove_block(user_id, target_id):
+                raise NotFound("block")
+            uow.commit()
+
+    def list(self, user_id: uuid.UUID) -> list[dict[str, Any]]:
+        with self.uow_factory() as uow:
+            return uow.safety.blocks_of(user_id)
+
+
+# ---------------------------------------------------------------- staff
+@dataclass
+class StaffSafety:
+    uow_factory: UowFactory
+    clock: Clock
+
+    def reports(self, limit: int) -> list[dict[str, Any]]:
+        with self.uow_factory() as uow:
+            return uow.safety.open_reports(limit, self.clock.now() - WINDOW)
+
+    def resolve(
+        self,
+        staff_id: uuid.UUID,
+        report_id: uuid.UUID,
+        action: str,
+        note: str,
+        duration_days: int | None,
+        ip: str | None,
+    ) -> str:
+        """dismiss | warn | suspend. Warn and suspend count as 'actioned'."""
+        if action not in {"dismiss", "warn", "suspend"}:
+            raise DomainError("action must be dismiss, warn or suspend")
+        now = self.clock.now()
+        with self.uow_factory() as uow:
+            r = uow.safety.report_for_update(report_id)
+            if r is None:
+                raise NotFound("report")
+            if r.status != "open":
+                raise Conflict(f"report already {r.status}")
+            status = "dismissed" if action == "dismiss" else "actioned"
+            uow.safety.resolve_report(report_id, status, staff_id, now)
+            if action == "warn":
+                uow.outbox.add(
+                    [_event("UserWarned", report_id, user_id=r.reported_user_id, reason=r.reason)]
+                )
+            elif action == "suspend":
+                ends = now + timedelta(days=duration_days) if duration_days else None
+                _suspend(
+                    uow, r.reported_user_id, f"report {r.reason}: {note}", "staff", staff_id, ends
+                )
+            uow.audit.append(
+                AuditEntry(
+                    staff_id,
+                    "staff",
+                    f"report.{action}",
+                    "report",
+                    report_id,
+                    {"note": note, "reported_user_id": str(r.reported_user_id)},
+                    ip,
+                )
+            )
+            uow.commit()
+            return status
+
+    def suspend(
+        self,
+        staff_id: uuid.UUID,
+        user_id: uuid.UUID,
+        reason: str,
+        duration_days: int | None,
+        ip: str | None,
+    ) -> uuid.UUID:
+        now = self.clock.now()
+        ends = now + timedelta(days=duration_days) if duration_days else None
+        with self.uow_factory() as uow:
+            sid = _suspend(uow, user_id, reason, "staff", staff_id, ends)
+            assert sid is not None  # staff suspensions have no uniqueness limit
+            uow.audit.append(
+                AuditEntry(
+                    staff_id,
+                    "staff",
+                    "user.suspend",
+                    "user",
+                    user_id,
+                    {"reason": reason, "duration_days": duration_days},
+                    ip,
+                )
+            )
+            uow.commit()
+            return sid
+
+    def lift_all(self, staff_id: uuid.UUID, user_id: uuid.UUID, note: str, ip: str | None) -> int:
+        """Admin reinstates a user: lifts every active suspension (auto hides included)."""
+        now = self.clock.now()
+        with self.uow_factory() as uow:
+            active = uow.safety.active_suspensions(user_id, now)
+            if not active:
+                raise Conflict("this user has no active suspension")
+            for s in active:
+                uow.safety.lift(s.id, now, staff_id)
+            uow.outbox.add([_event("UserReinstated", user_id, user_id=user_id)])
+            uow.audit.append(
+                AuditEntry(staff_id, "staff", "user.unsuspend", "user", user_id, {"note": note}, ip)
+            )
+            uow.commit()
+            return len(active)
+
+    def history(self, user_id: uuid.UUID) -> list[dict[str, Any]]:
+        with self.uow_factory() as uow:
+            return uow.safety.suspensions_of(user_id)
+
+
+@dataclass
+class ExpireSuspensions:
+    """Worker, every 5 minutes: close timed suspensions whose end has passed."""
+
+    uow_factory: UowFactory
+    clock: Clock
+
+    def __call__(self) -> int:
+        now = self.clock.now()
+        done = 0
+        with self.uow_factory() as uow:
+            for s in uow.safety.expired_unlifted(now, 200):
+                _lift(uow, s, now, None)
+                done += 1
+            uow.commit()
+        return done

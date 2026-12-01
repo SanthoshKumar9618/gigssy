@@ -333,6 +333,23 @@ class OnPoliceCheckDecidedUpdateBadge:
 
 
 @dataclass
+class OnSafetyDecisionUpdateStatus:
+    """Outbox handler: Safety decides suspensions, Identity owns the account status."""
+
+    uow: IdentityUnitOfWork
+
+    def __call__(self, event: DomainEvent) -> None:
+        with self.uow:
+            user = self.uow.users.get(uuid.UUID(str(event.payload["user_id"])))
+            if event.type == "UserSuspended":
+                user.apply_suspension()
+            else:
+                user.apply_reinstatement()
+            self.uow.users.save(user)
+            self.uow.commit()
+
+
+@dataclass
 class InProcessIdentityGateway:
     """Implements IdentityGateway for other modules inside the modular monolith."""
 

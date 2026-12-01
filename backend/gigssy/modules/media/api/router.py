@@ -45,3 +45,11 @@ def create_upload_url(
     return UploadUrlResponse(
         media_id=dto.media_id, upload_url=dto.url, expires_in_seconds=dto.expires_in_seconds
     )
+
+
+@router.post("/media/{media_id}/complete", status_code=204)
+def complete_upload(media_id: uuid.UUID, user_id: CurrentUser, media: Media) -> None:
+    """Step 2: tell us the PUT finished. In production a Cloud Storage "object finalized"
+    notification does this after stripping EXIF (GPS!) from photos; locally the app calls it.
+    Owner only; the file then becomes readable through signed URLs."""
+    media.complete_upload()(media_id, user_id)

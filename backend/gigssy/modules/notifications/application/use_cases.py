@@ -323,3 +323,31 @@ def refund_issued_handler(store: NotifyStore, push: PushSender, clock: Clock) ->
         title=lambda p: f"Refund of {_rupees(p)} issued",
         body=lambda _p: "It reaches your account in 5-7 working days, by the way you paid.",
     )
+
+
+def account_warning_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.ACCOUNT_WARNING,
+        title=lambda _p: "A warning on your account",
+        body=lambda _p: (
+            "Gigssy staff reviewed a report about you. Please follow the community rules."
+        ),
+    )
+
+
+def account_suspended_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.ACCOUNT_SUSPENDED,
+        title=lambda _p: "Your account is on hold",
+        body=lambda _p: (
+            "You can't post or apply for now. Contact support if you think this is a mistake."
+        ),
+    )

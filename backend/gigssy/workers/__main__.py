@@ -12,6 +12,7 @@ interval:
 * payment reconciliation (orders unpaid after 15 min; expire after 24 h): every 15 minutes
 * refunds: approved refunds go to the gateway every minute (5 failures -> admin queue)
 * ledger balance check (debits = credits per transaction): daily; logs an error if not 0
+* timed suspensions that ran out are lifted (user reinstated): every 5 minutes
 
 Several worker instances may run these at once safely: the expiry sweep re-checks each job
 under a row lock, partition creation checks "exists" first, and the purge uses
@@ -65,6 +66,7 @@ def periodic_jobs(c: Container) -> list[PeriodicJob]:
         PeriodicJob("payment reconciliation", 15 * MINUTE, lambda: c.payments.reconcile()()),
         PeriodicJob("refunds sent to gateway", MINUTE, lambda: c.payments.process_refunds()()),
         PeriodicJob("UNBALANCED ledger transactions", DAY, c.payments.check_ledger),
+        PeriodicJob("suspensions ended", 5 * MINUTE, lambda: c.safety.expire_suspensions()()),
     ]
 
 

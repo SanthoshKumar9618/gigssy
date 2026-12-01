@@ -761,6 +761,85 @@ docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT source, s
 - *"What's a saga here?"* Cancelling a job can't roll back a payment. Instead, a compensating action runs later (a refund), driven by the `JobCancelled` event, and retried until it succeeds or a human takes over. The job stays cancelled either way.
 - *"What if a handler keeps failing?"* The relay parks the event in `ops.dead_letters`, so the queue keeps moving. An admin fixes the cause and replays it. Handlers are idempotent, so a replay is safe.
 
+## 18. Phase 3c: Chat (REST + one WebSocket per device)
+
+```mermaid
+sequenceDiagram
+    participant A as Worker's phone
+    participant API1 as API instance 1
+    participant DB as Postgres
+    participant API2 as API instance 2
+    participant B as Client's phone
+    A->>API1: WS {"type":"auth","token":...}
+    B->>API2: WS {"type":"auth","token":...}
+    A->>API1: {"type":"message.send", body, client_msg_id}
+    API1->>DB: BEGIN; lock conversation; retry? → same message;<br/>INSERT message; outbox MessageSent; pg_notify(gigssy_chat); COMMIT
+    API1-->>A: message.ack
+    DB-->>API1: NOTIFY (only after COMMIT)
+    DB-->>API2: NOTIFY
+    API2-->>B: message.new
+    Note over DB: worker: MessageSent → push ONLY if B's heartbeat is older than 60 s
+```
+
+- **Opens on accept:** `ApplicantAccepted` → conversation + 2 participants + a system line. Before the unlock, phone numbers and links are replaced with `[phone hidden until unlock]`, so nobody can skip the fee.
+- **REST:** `GET /v1/conversations`, `GET /v1/applications/{id}/conversation`, `GET|POST /v1/conversations/{id}/messages`, `POST /v1/conversations/{id}/read`.
+- **WebSocket `/v1/ws`:** the first frame is `{"type":"auth","token":...}` (a bad token closes with 4401). Then `ping`/`pong` every 25 s, `message.send` → `message.ack`, `read`, plus server `message.new` frames.
+- **Migration `0007`:** `chat.presence` (heartbeat time) and an index for retry lookups.
+
+**Your steps:** run `alembic upgrade head` on Supabase (0006 + 0007). Try it: accept an applicant, then `GET /v1/applications/{id}/conversation`, then `POST /v1/conversations/{id}/messages` with a phone number in the text. It comes back masked.
+
+**Interview points from Phase 3c:**
+- *"Why doesn't the unique index stop duplicate messages?"* `chat.messages` is partitioned by month, and Postgres requires the partition key (`created_at`) in every unique index. A retry has a new `created_at`, so the index can't see it as a duplicate. The fix: lock the conversation row, look up `(sender, client_msg_id)`, and only then insert.
+- *"How do sockets on different servers get the message?"* `pg_notify` inside the same transaction as the insert. Postgres delivers it to every listening API instance **only after commit**, so nobody sees a rolled-back message. Redis pub/sub is the usual next step at bigger scale (doc 9).
+- *"How do you know if someone is offline?"* A heartbeat every 25 s writes `chat.presence`. If the last one is older than 60 s, the worker sends a push. It's stored in the DB, not in API memory, because there can be several API instances.
+- *"Why is the token in the first frame and not the URL?"* URLs get written to proxy and server logs, and anyone with log access could replay the token.
+- *"What if a phone misses a frame?"* Pushes and frames are hints; the database is the truth. After a reconnect, the app fetches history over REST.
+
+## 19. Phase 3d: 360° photo, viewable only after unlock
+
+| Step | Who | Endpoint |
+|---|---|---|
+| 1. Get an upload URL | client | `POST /v1/media/upload-url {"purpose":"job_360","content_type":"image/jpeg","size_bytes":...}` |
+| 2. Upload the bytes | app | `PUT` to the signed URL (bytes never pass through our API) |
+| 3. Mark it done | client | `POST /v1/media/{media_id}/complete` |
+| 4. Attach to the job | client | `PUT /v1/jobs/{job_id}/pano {"media_id": ...}` (or `DELETE` to remove) |
+| 5. View | client / **unlocked** freelancer | `GET /v1/jobs/{job_id}/pano` → 5-minute signed URL; anyone else gets `403 PANO_LOCKED` |
+
+`GET /v1/jobs/{id}` now has `has_pano`, so everyone can see that a 360° view exists, as a reason to unlock.
+
+**Not built yet (B5, with Google Cloud Storage):** in production, step 3 is done by a storage "object finalized" notification. It also **strips EXIF data** (phone photos carry the GPS location of the home), and enforces the real file size. Locally the app calls `/complete`.
+
+**Interview points from Phase 3d:**
+- *"Why does a photo need protection?"* A 360° view of a home's interior is as sensitive as its address, so it follows the same rule (BR-06): only after a verified, paid unlock. The URL is signed and expires in 5 minutes, so a copied link soon stops working.
+- *"Why tell people a photo exists if they can't see it?"* Knowing it exists is useful for deciding to unlock, and it doesn't leak anything private. The rule hides **content**, not the fact that it exists.
+- *"Why direct-to-storage uploads?"* Large files never pass through the API (no memory or bandwidth cost, no request timeouts), and the API only hands out a 10-minute, single-object signed PUT.
+- *"Why 404 for someone else's file, not 403?"* Saying "forbidden" would confirm that the id exists. "Not found" gives an attacker nothing to probe.
+
+## 20. Phase 4a: Reports, blocks, suspensions (BR-20)
+
+```mermaid
+flowchart LR
+    R["POST /v1/reports"] --> C{"3 DIFFERENT people<br/>in 24 h? (BR-20)"}
+    C -->|yes| AUTO["auto suspension<br/>(source=auto, pending review)"]
+    ADM["admin: resolve report<br/>dismiss · warn · suspend"] --> STAFF["staff suspension<br/>(audited)"]
+    AUTO --> EV["UserSuspended"]
+    STAFF --> EV
+    EV --> ID["Identity: status = suspended<br/>(can't post/apply, public card hidden)"]
+    EV --> N["inbox: account on hold"]
+    LIFT["admin unsuspend / timer ends (worker)"] --> RE["UserReinstated → status = active<br/>(only when the LAST suspension ends)"]
+```
+
+- **User endpoints:** `POST /v1/reports`, `POST /v1/blocks`, `DELETE /v1/blocks/{user_id}`, `GET /v1/blocks`.
+- **Admin endpoints:** `GET /admin/v1/reports` (oldest first, with how many different people reported that user in 24 h), `POST /admin/v1/reports/{id}/resolve {action: dismiss|warn|suspend, note}`, `POST /admin/v1/users/{id}/suspend|unsuspend`, `GET /admin/v1/users/{id}/suspensions`. Viewing: any staff member. Actions: admins only, written to the audit log.
+- **Blocks** (either direction) now fill Jobs' `blocked_by_client` check: no applying to each other's jobs. Chat refuses with `403 BLOCKED`.
+- **Migration `0008`:** suspensions get a `source` (`staff`/`auto`) and `lifted_by`, and at most one active auto-hide per user.
+
+**Interview points from Phase 4a:**
+- *"How do you stop one person abusing reports to hide someone?"* Count **distinct reporters**, not reports. A repeat report from the same person within 24 h returns the same report, and each reporter is capped at 10 a day. The auto-hide is temporary and goes to human review.
+- *"Who changes the account status: Safety or Identity?"* Safety decides; Identity owns the status and applies it from events. One owner per piece of data, which is the same pattern as KYC badges.
+- *"Two suspensions overlap and one is lifted. Is the user active?"* No. They're reinstated only when the **last** active suspension ends. The test covers a timed suspension running out via the worker.
+- *"Why don't reporters see the outcome?"* Feedback such as "this person is now hidden" would teach people how to game the system. Support handles appeals.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |

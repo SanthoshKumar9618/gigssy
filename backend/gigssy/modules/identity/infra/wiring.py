@@ -21,6 +21,7 @@ from gigssy.modules.identity.application.use_cases import (
     OnKycDecidedUpdateBadge,
     OnKycSubmittedMarkInReview,
     OnPoliceCheckDecidedUpdateBadge,
+    OnSafetyDecisionUpdateStatus,
     OtpSender,
     RequestAccountDeletion,
     RequestOtp,
@@ -110,6 +111,10 @@ class IdentityServices:
 
     def on_police_check_decided(self, event: DomainEvent) -> None:
         OnPoliceCheckDecidedUpdateBadge(self._uow())(event)
+
+    def on_safety_decision(self, event: DomainEvent) -> None:
+        """UserSuspended / UserReinstated -> account status."""
+        OnSafetyDecisionUpdateStatus(self._uow())(event)
 
     def job_alert_audience(self, user_ids: list[uuid.UUID], category: str) -> set[uuid.UUID]:
         """Read-side helper for Notifications' fan-out (wired in the composition root)."""

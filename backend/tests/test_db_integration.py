@@ -82,8 +82,8 @@ def test_schema_matches_doc_4() -> None:
             GIGSSY_SCHEMAS,
         )
     )
-    # doc 4: 37 tables + jobs.status_history (migration 0004) = 38
-    assert tables[0]["n"] == 38
+    # doc 4: 37 tables + jobs.status_history (0004) + chat.presence (0007) = 39
+    assert tables[0]["n"] == 39
     # doc 4 ships 6 partitions (2 months + DEFAULT, for 2 tables); the worker adds more
     assert tables[0]["partitions"] >= 6
     assert schemas[0]["n"] == 11

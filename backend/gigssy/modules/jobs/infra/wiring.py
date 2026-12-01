@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from gigssy.modules.jobs import ApplicationFactsDTO
+from gigssy.modules.jobs.application.pano import JobPano, MediaPort
 from gigssy.modules.jobs.application.use_cases import (
     AcceptByApplication,
     AddressCipher,
@@ -30,6 +31,8 @@ from gigssy.modules.jobs.infra.postgres import (
     SqlJobsReadModel,
     SqlJobsUoW,
     application_facts,
+    pano_access,
+    set_pano,
 )
 from gigssy.shared.crypto import AesGcmCipher
 from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
@@ -45,6 +48,7 @@ class JobsServices:
     session_factory: sessionmaker[Session]
     directory: ApplicantDirectory
     cipher: AddressCipher
+    media: MediaPort | None = None  # Media's gateway, for the 360° photo (composition root)
     clock: Clock = field(default_factory=SystemClock)
 
     def __post_init__(self) -> None:
@@ -86,6 +90,14 @@ class JobsServices:
     def on_contact_unlocked(self, event: DomainEvent) -> None:
         MarkUnlocked(self._uow(), self.clock)(event)
 
+    def pano(self) -> JobPano:
+        assert self.media is not None, "build_jobs(..., media=...) wires the 360° photo"
+        return JobPano(
+            lambda job, viewer: pano_access(self.session_factory, job, viewer),
+            lambda job, media_id: set_pano(self.session_factory, job, media_id),
+            self.media,
+        )
+
     def staff_cancel(self) -> StaffCancelJob:
         return StaffCancelJob(self._uow())
 
@@ -95,7 +107,10 @@ class JobsServices:
 
 
 def build_jobs(
-    settings: Settings, session_factory: sessionmaker[Session], directory: ApplicantDirectory
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    directory: ApplicantDirectory,
+    media: MediaPort | None = None,
 ) -> JobsServices:
     """``directory`` (KYC/police/suspended/blocked flags) is assembled by the app's
     composition root from Identity (and, in Phase 4, Safety)."""
@@ -103,4 +118,5 @@ def build_jobs(
         session_factory=session_factory,
         directory=directory,
         cipher=AesGcmCipher(settings.pii_key_b64, purpose="job_address"),
+        media=media,
     )
