@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from gigssy.modules.notifications.application.dispatch import NotificationChannel
 from gigssy.modules.notifications.application.use_cases import (
     AudienceFilter,
     GetInbox,
@@ -31,7 +32,7 @@ from gigssy.modules.notifications.application.use_cases import (
     refund_issued_handler,
     unlock_granted_handler,
 )
-from gigssy.modules.notifications.infra.adapters import ConsolePushChannel
+from gigssy.modules.notifications.infra.adapters import ConsolePushChannel, FcmPushChannel
 from gigssy.modules.notifications.infra.postgres import SqlNotifyStore
 from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
 from gigssy.shared.resilience import CircuitBreaker
@@ -42,11 +43,14 @@ if TYPE_CHECKING:
     from gigssy.config import Settings
 
 
+WIDE_BOOST_EXTRA_KM = 5  # a "wide" boost reaches each freelancer's own radius + 5 km
+
+
 @dataclass
 class NotificationsServices:
     session_factory: sessionmaker[Session]
     audience: AudienceFilter
-    channel: ConsolePushChannel
+    channel: NotificationChannel
     clock: Clock = field(default_factory=SystemClock)
     # Chat presence (wired by the composition root): is this user's socket alive right now?
     online: Callable[[uuid.UUID], bool] | None = None
@@ -71,6 +75,20 @@ class NotificationsServices:
     # -- outbox event handlers (run by the worker's relay)
     def on_job_posted(self, event: DomainEvent) -> None:
         NotifyNearbyFreelancers(self.store, self.audience, self.push, self.clock)(event)
+
+    def on_job_promoted(self, event: DomainEvent) -> None:
+        """JobPromoted (Jobs, after a paid boost) -> alert again. Same BR-19 cap and quiet
+        hours as any job alert; freelancers already told about this job get one more line
+        in the inbox only if it is a NEW event (dedupe is per event)."""
+        wide = event.payload.get("tier") == "wide"
+        NotifyNearbyFreelancers(
+            self.store,
+            self.audience,
+            self.push,
+            self.clock,
+            extra_km=WIDE_BOOST_EXTRA_KM if wide else 0,
+            title_prefix="Gig near you" if wide else "URGENT gig near you",
+        )(event)
 
     def on_application_submitted(self, event: DomainEvent) -> None:
         handler: NotifyOneUser = application_new_handler(self.store, self.push, self.clock)
@@ -171,12 +189,35 @@ class NotificationsServices:
         }
 
 
+PushTokens = Callable[[uuid.UUID], list[str]]
+
+
+def _build_channel(
+    settings: Settings,
+    push_tokens: PushTokens | None,
+    forget_token: Callable[[str], None] | None,
+) -> NotificationChannel:
+    if settings.push_provider == "console":
+        return ConsolePushChannel()
+    if settings.push_provider == "fcm":
+        if push_tokens is None or forget_token is None:
+            raise RuntimeError("PUSH_PROVIDER=fcm needs the device-token lookup wired in")
+        return FcmPushChannel(settings.fcm_project_id, push_tokens, forget_token)
+    raise RuntimeError(f"unknown PUSH_PROVIDER={settings.push_provider!r}")
+
+
 def build_notifications(
-    settings: Settings, session_factory: sessionmaker[Session], audience: AudienceFilter
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    audience: AudienceFilter,
+    push_tokens: PushTokens | None = None,
+    forget_token: Callable[[str], None] | None = None,
 ) -> NotificationsServices:
-    """``audience`` is Identity's "active freelancers with this skill" query, passed in by the
+    """``audience`` is Identity's "active freelancers with this skill" query, and
+    ``push_tokens`` / ``forget_token`` are Identity's device registry, all passed in by the
     app's composition root (modules never import each other)."""
-    # Only the console channel exists today; FCM is chosen here once credentials exist.
     return NotificationsServices(
-        session_factory=session_factory, audience=audience, channel=ConsolePushChannel()
+        session_factory=session_factory,
+        audience=audience,
+        channel=_build_channel(settings, push_tokens, forget_token),
     )

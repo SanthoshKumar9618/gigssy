@@ -123,6 +123,11 @@ class SqlDevices:
                 },
             )
 
+    def forget_token(self, push_token: str) -> None:
+        """FCM said this token is dead (app uninstalled, token rotated): drop the device."""
+        with self.session_factory.begin() as s:
+            s.execute(text("DELETE FROM identity.devices WHERE push_token = :t"), {"t": push_token})
+
     def push_tokens(self, user_id: uuid.UUID) -> list[str]:
         with self.session_factory() as s:
             return list(

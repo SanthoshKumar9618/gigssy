@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING
 
-from gigssy.modules.jobs import ApplicationFactsDTO
+from gigssy.modules.jobs import ApplicationFactsDTO, JobFactsDTO
 from gigssy.modules.jobs.application.pano import JobPano, MediaPort
 from gigssy.modules.jobs.application.use_cases import (
     AcceptByApplication,
@@ -32,7 +33,9 @@ from gigssy.modules.jobs.infra.postgres import (
     SqlJobsReadModel,
     SqlJobsUoW,
     application_facts,
+    apply_boost,
     completed_gigs,
+    job_facts,
     pano_access,
     rating_facts,
     set_pano,
@@ -95,6 +98,21 @@ class JobsServices:
 
     def completed_gigs(self, freelancer_id: uuid.UUID) -> int:
         return completed_gigs(self.session_factory, freelancer_id)
+
+    def job_facts(self, job_id: uuid.UUID) -> JobFactsDTO | None:
+        """Payments' boost checks (BR-18), answered by Jobs (customer-supplier, doc 6)."""
+        return job_facts(self.session_factory, job_id)
+
+    def on_job_boosted(self, event: DomainEvent) -> None:
+        """JobBoosted (Payments) -> URGENT stamp / boost window, then JobPromoted."""
+        p = event.payload
+        apply_boost(
+            self.session_factory,
+            event.event_id,
+            uuid.UUID(str(p["job_id"])),
+            str(p["tier"]),
+            datetime.fromisoformat(str(p["ends_at"])),
+        )
 
     def on_contact_unlocked(self, event: DomainEvent) -> None:
         MarkUnlocked(self._uow(), self.clock)(event)

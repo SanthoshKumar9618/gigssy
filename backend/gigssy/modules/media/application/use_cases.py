@@ -8,10 +8,14 @@ from typing import Protocol
 
 from gigssy.modules.media import MediaFactsDTO, SignedUrlDTO
 from gigssy.modules.media.domain.models import (
+    MAX_MEDIA_BYTES,
     MediaFile,
     MediaPurpose,
     MediaStatus,
+    UploadMissing,
+    UploadRejected,
     bucket_for_purpose,
+    sniff_content_type,
 )
 from gigssy.shared.kernel import NotFound, new_id
 
@@ -22,6 +26,22 @@ class ObjectStore(Protocol):
     ) -> str: ...
     def signed_get(self, bucket: str, key: str, ttl_seconds: int = 60) -> str: ...
     def delete(self, bucket: str, key: str) -> None: ...
+    def read(self, bucket: str, key: str) -> bytes | None:
+        """The object's bytes, or None if it does not exist."""
+        ...
+
+    def write(self, bucket: str, key: str, data: bytes, content_type: str) -> None: ...
+
+    # True for real storage: "complete" without an object is an error. The local stand-in
+    # has no bytes (the app's PUT goes nowhere), so it lets "complete" through unchecked.
+    requires_object: bool
+
+
+class ImageSanitizer(Protocol):
+    def sanitize(self, data: bytes, content_type: str) -> bytes:
+        """Re-encode an image with NO metadata (EXIF/GPS, XMP, comments). Raises
+        ``UploadRejected`` if it cannot be decoded."""
+        ...
 
 
 class MediaRepository(Protocol):
@@ -67,16 +87,54 @@ class MarkMediaReady:
 
 @dataclass
 class CompleteUpload:
-    """The uploader says the PUT finished: pending -> ready. Not yours = not found."""
+    """The uploader says the PUT finished: check the bytes, clean them, pending -> ready.
+
+    Not yours = not found. Checks (doc 3/HLD "a worker strips EXIF and GPS data"):
+    the object exists, is at most 8 MB and at most the size declared, and its magic bytes
+    match the declared type (a ``.jpg`` that is really an HTML page is refused). Photos are
+    re-encoded without metadata, so a phone's GPS tag never reaches a reviewer or the
+    other party. A refused file is marked ``rejected`` and deleted from the bucket.
+    """
 
     repo: MediaRepository
+    store: ObjectStore | None = None
+    sanitizer: ImageSanitizer | None = None
 
     def __call__(self, media_id: uuid.UUID, user_id: uuid.UUID) -> None:
         record = self.repo.get(media_id)  # unknown id -> NotFound
         if record.owner_id != user_id:
             raise NotFound("media")
-        if record.status is MediaStatus.PENDING:
-            MarkMediaReady(self.repo)(media_id)
+        if record.status is not MediaStatus.PENDING:
+            return  # idempotent: a retry after success changes nothing
+        if self.store is not None:
+            self._verify_and_clean(record)
+        MarkMediaReady(self.repo)(media_id)
+
+    def _verify_and_clean(self, record: MediaFile) -> None:
+        assert self.store is not None
+        bucket, key = record.bucket.value, record.object_key
+        data = self.store.read(bucket, key)
+        if data is None:
+            if self.store.requires_object:
+                raise UploadMissing("no file was uploaded for this media id yet")
+            return
+        try:
+            if len(data) > min(record.size_bytes, MAX_MEDIA_BYTES):
+                raise UploadRejected("file is larger than declared")
+            if sniff_content_type(data[:16]) != record.content_type:
+                raise UploadRejected("file content does not match its declared type")
+            if record.content_type.startswith("image/") and self.sanitizer is not None:
+                self.store.write(
+                    bucket,
+                    key,
+                    self.sanitizer.sanitize(data, record.content_type),
+                    record.content_type,
+                )
+        except UploadRejected:
+            record.status = MediaStatus.REJECTED
+            self.repo.save(record)
+            self.store.delete(bucket, key)
+            raise
 
 
 @dataclass

@@ -193,7 +193,7 @@ def test_staff_queue_warn_suspend_unsuspend_audited() -> None:
         )
         rid = _report(client, reporter, target, "harassment").json()["report_id"]
 
-        queue = client.get("/admin/v1/reports", headers=reviewer["auth"]).json()
+        queue = client.get("/admin/v1/reports?limit=200", headers=reviewer["auth"]).json()
         row = next(q for q in queue if q["report_id"] == rid)
         assert row["reporters_24h"] == 1 and row["reported_name"] == "Rude Raj"
 

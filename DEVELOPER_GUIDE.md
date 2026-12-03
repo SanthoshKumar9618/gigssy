@@ -940,6 +940,381 @@ sequenceDiagram
 - *"Why a 7-day undo?"* Accidental or coerced deletions are real, and erasure can't be undone. A short grace period is the usual balance, and DPDP allows a reasonable time to act.
 - *"What goes in a data export?"* Everything about the person, including their own phone and job addresses in full, but **not** reports other people filed about them, which would expose the reporters.
 
+## 24. Phase B5 (code part): real vendor adapters, paid boosts, Terraform
+
+B5 is the "go live" phase. Much of it needs outside accounts (GCP, Razorpay live keys, MSG91 with a DLT template, Firebase). So we built **everything that is code** now, behind the same ports the console/fake adapters already used. When an account arrives, it is a config change, not a code change (Strategy + Adapter patterns, doc 7).
+
+```mermaid
+flowchart LR
+    C["Client"] -->|POST /v1/boosts| P["Payments<br/>order at gateway"]
+    G["Razorpay"] -->|signed webhook| P
+    P -->|JobBoosted| J["Jobs<br/>urgency=urgent<br/>boosted_until"]
+    J -->|JobPromoted<br/>with area + pin| N["Notifications<br/>re-alert (wide: +5 km)"]
+    J -.-> F["Feed: URGENT first<br/>only while boosted_until > now"]
+```
+
+**What was built**
+- **Media**: `GcsObjectStore` (V4 signed URLs; on Cloud Run it signs through IAM, so no key file). On `POST /v1/media/{id}/complete` the API now checks the bytes: the object exists, isn't bigger than declared, and its **magic bytes** match the declared type. Photos are **re-encoded without EXIF** (GPS, camera serial, time), after applying the orientation tag. A bad file → `422 UPLOAD_REJECTED`, row `rejected`, object deleted.
+- **SMS**: `Msg91OtpSender` (`SMS_PROVIDER=msg91`). India requires a DLT-registered template, so we send the template id + the code, never free text. 5xx/timeouts: one retry, then `503 SMS_UNAVAILABLE` ("tap resend").
+- **Push**: `FcmPushChannel` (`PUSH_PROVIDER=fcm`), FCM HTTP v1. One message per device token. Tokens FCM calls dead are deleted. An outage raises `TransientError`, so the circuit breaker opens and the inbox stays the source of truth.
+- **Boosts (BR-18)**: `urgent` (job must start within 24 h; URGENT until it starts) and `wide` (+5 km reach for 24 h). Same money path as unlocks: price book → gateway order → only a **signed webhook** grants it → balanced ledger (`revenue_boost` + GST) → `JobBoosted`. If the job closed while the client was paying, there is no boost and a full refund is scheduled.
+- **Config guard**: staging/prod refuse to start with `PUSH_PROVIDER=console` or `STORAGE_BACKEND=local` (as with the dev secrets).
+- **Terraform** in `infra/terraform/`: Cloud Run (api, worker, migrate job), Artifact Registry, 4 private buckets (CMEK on `kyc-private`), Secret Manager, one service account per role, GitHub → GCP via Workload Identity Federation (no JSON keys).
+
+**Commands (run these yourself)**
+
+```powershell
+cd backend
+.venv\Scripts\python.exe -m pip install -e ".[dev]"
+```
+Installs the new `pillow` dependency (EXIF strip). `.[gcp,razorpay]` adds the cloud SDKs; only the Docker image needs them.
+
+```powershell
+.venv\Scripts\alembic.exe upgrade head
+```
+Local Docker DB: `0011_boosts` (boost prices + "one unpaid boost order per job and tier" index). Already applied locally.
+
+```powershell
+$env:DATABASE_URL = (Select-String -Path .env -Pattern '^SUPABASE_DATABASE_URL=(.+)$').Matches[0].Groups[1].Value; .venv\Scripts\alembic.exe upgrade head; Remove-Item Env:DATABASE_URL
+```
+Supabase: takes it from `0005` to `0011`. Never run pytest in this window.
+
+```powershell
+.venv\Scripts\python.exe -m pytest tests/test_b5_adapters.py tests/test_boosts.py -q
+```
+24 new tests. Vendor HTTP is mocked with `httpx.MockTransport`, so no account is needed.
+
+```powershell
+cd ..\infra\terraform; terraform init -backend=false; terraform validate
+```
+Needs the Terraform CLI. Checks the syntax without touching GCP.
+
+**Prices are set by admins, not code.** Migration `0011` only seeds starting values (₹49 urgent, ₹29 wide). After that, an admin changes prices through the API (the console page comes in F5):
+
+| Endpoint | Who | What it does |
+|---|---|---|
+| `GET /admin/v1/prices` | any staff | Current price and next scheduled change, per kind (`unlock`, `boost_urgent`, `boost_wide`) and category |
+| `POST /admin/v1/prices` | admin | New price now or at `starts_at` (≤ 90 days ahead), for one `category_code` or every category if left empty. A `reason` is required |
+| `POST /admin/v1/prices/cancel-scheduled` | admin | Drops a change that hasn't started yet |
+
+How a change is stored: the current row gets `valid_to = start`, and a new row starts there. Old rows are never edited, so every past order still matches the price it was charged (ledger and GST stay correct). Only one scheduled change at a time per kind and category (`409 PRICE_CHANGE_PENDING`). Every change is in `ops.audit_log` as `price.change` / `price.cancel_scheduled`.
+
+- *Interview: "Why not just UPDATE the price?"* Prices are effective-dated data. Overwriting loses the answer to "what did we charge on 3 March?", which accounting and refund disputes need. Ending a row and adding a new one keeps a full timeline, and the `EXCLUDE` constraint guarantees two prices never overlap.
+
+**Interview points from B5:**
+- *"Why check magic bytes when you already validate Content-Type?"* Content-Type is the client's claim. The first bytes of the file are the truth. Without this check, a "JPEG" could be an HTML page that a reviewer's browser renders.
+- *"Why re-encode photos instead of deleting EXIF tags?"* Re-encoding keeps only pixels, so no metadata block of any kind (EXIF, XMP, comments) can slip through. Apply the orientation first, or portrait photos end up sideways.
+- *"How do you sign GCS URLs on Cloud Run without a key file?"* Through the IAM `signBlob` API with the runtime service account, which has Token Creator on itself only. No long-lived key exists to leak.
+- *"Why does Jobs emit `JobPromoted` instead of Notifications handling `JobBoosted`?"* Payments doesn't know the job's location. Jobs owns that data, so it re-publishes the facts Notifications needs. Each module only publishes facts about its own data.
+- *"Why only one unpaid boost order per job, enforced in the DB?"* Two taps can race past any check in the app. A partial unique index (`WHERE status = 'created'`) settles it in one place, and the loser's insert becomes `ON CONFLICT DO NOTHING`.
+- *"Why Workload Identity Federation?"* GitHub swaps its short-lived OIDC token for GCP access, and only our repository is allowed to. There is no service-account JSON key in CI secrets to leak or rotate.
+
+## 25. F0 step 0: one API contract for the app and the admin console
+
+Frontend order (decided 2 Dec 2026): **step 0 (shared contract) → F0-A mobile app shell → F0-B admin finish-up**, one at a time.
+
+The backend already describes itself as OpenAPI (that's what `/docs` shows). Step 0 saves that description to a file and generates TypeScript types from it, so the app and the console can never call a field the API doesn't have.
+
+```mermaid
+flowchart LR
+    B["FastAPI code"] -->|python -m gigssy.openapi_export| C["contracts/openapi.json<br/>(committed)"]
+    C -->|npm run gen:api| A["app/src/api/schema.d.ts"]
+    C -->|npm run gen:api| W["web/src/api/schema.d.ts"]
+    CI["CI"] -.->|--check / check:api| C
+```
+
+**When you change the API (3 commands, then commit all 3 files together)**
+
+```powershell
+cd backend; .venv\Scripts\python.exe -m gigssy.openapi_export
+```
+Rewrites `contracts/openapi.json`. Keys are sorted, so `git diff` shows exactly what changed in the API. No database needed.
+
+```powershell
+cd web; npm run gen:api
+```
+Regenerates the admin console's types (`openapi-typescript`).
+
+```powershell
+cd app; npm run gen:api
+```
+The same for the mobile app (after `npm install` in `app/`, which is F0-A step 1).
+
+**Guards:** `tests/test_openapi_contract.py` fails if the contract file is stale. CI runs `python -m gigssy.openapi_export --check` (backend) and `npm run check:api` (app, web), which regenerates the types and fails if they differ from what's committed. Changes under `contracts/` also trigger the app and web CI.
+
+**Interview points:**
+- *"Contract-first or code-first?"* Code-first generation with a committed contract. FastAPI's models are the source of truth, and the committed `openapi.json` is the reviewable contract. A PR that changes it is visibly an API change, and the frontends' compiler catches every caller it breaks.
+- *"Why commit generated files?"* So a reviewer sees the API change in the diff, and the frontends build without a running backend. CI makes sure the committed copy can't drift from the code.
+
+## 26. F0-A step 1: app upgraded to Expo SDK 58, running on your phone
+
+The app was scaffolded on Expo SDK 52 (Nov 2024). The Expo Go app in the Play Store / App Store only opens projects on the **current** SDK, so the first job was the upgrade.
+
+| | before | now |
+|---|---|---|
+| Expo SDK | 52 | **58.1.1** |
+| React / React Native | 18.3.1 / 0.76.3 | **19.3.0 / 0.88.1** |
+| expo-router | 4.0 | 58.0 (router now versioned with the SDK) |
+| TypeScript / Jest | 5.9 / 29 | 6.0 / 30 |
+| Node (CI + `.nvmrc`) | 20 (end-of-life Apr 2026) | **22** |
+
+**What changed, and why**
+- `npx expo install --fix` sets every Expo/React Native package to the exact version the SDK was tested with. Don't hand-pick versions for these; mismatches crash at runtime, not at build.
+- Added `expo-constants`, `expo-linking` (the router needs them), `react-native-svg` (the icon library needs it), and `react-dom` **pinned to 19.3.0**: npm otherwise picked 19.3.1, which demands react 19.3.1 and made `npm ci` fail.
+- `overrides: { "openapi-typescript": { "typescript": "$typescript" } }`: the type generator still says "TypeScript 5 only", but it works with 6. The override tells npm to use our TypeScript. We proved it by regenerating `schema.d.ts`, and the output was byte-identical.
+- `tsconfig.json`: removed `baseUrl` (deprecated in TS 6; `paths` now written as `./src/*`), and added `"types": ["jest"]`, because TS 6 no longer loads every `@types/*` package automatically.
+- `eslint.config.js` → `eslint.config.mjs`: marks just that file as an ES module, instead of setting `"type": "module"` for the whole app (which would confuse Metro/Babel).
+- CI: `npm ci` instead of `npm install`. It installs exactly what `package-lock.json` says and fails if that file is out of sync with `package.json`. Node comes from `app/.nvmrc`.
+- `expo-env.d.ts` is git-ignored: Expo regenerates it on every start.
+
+**Checked:** `tsc`, `eslint`, `jest` (3 passed), a full Android bundle (`npx expo export --platform android`, 2.6 MB Hermes bytecode), and `npx expo-doctor` (20/20).
+
+**Run it on your phone (you do this)**
+
+1. Install **Expo Go** from the Play Store / App Store. The phone and the PC must be on the same Wi-Fi.
+
+```powershell
+cd app; npm install
+```
+Installs the exact versions in `package-lock.json` into `node_modules/`. Already done on this PC; needed after a fresh clone.
+
+```powershell
+npx expo start
+```
+Starts **Metro**, the bundler that turns our TypeScript into one JavaScript bundle and serves it to the phone. It prints a QR code. On Android, scan it inside Expo Go; on iPhone, scan it with the Camera app. Edits on the PC reload on the phone in about a second ("Fast Refresh").
+
+If the phone can't connect (office/college Wi-Fi often blocks device-to-device traffic), use a tunnel:
+```powershell
+npx expo start --tunnel
+```
+
+**Phone → your backend:** on a phone, `localhost` means *the phone*, not your PC. You don't need to edit anything for this: keep `EXPO_PUBLIC_API_URL=http://localhost:8080` in `app/.env`. In development the app swaps `localhost` for the IP your PC is serving the app from (the `exp://192.168.x.x:8081` line), so it follows you when you change Wi-Fi. See `src/config/env.ts` and section 28. When the app opens, the Expo terminal prints `[gigssy] API http://<ip>:8080`. `EXPO_PUBLIC_*` values are baked into the bundle at build time, so they must never be secrets.
+
+**Interview points:**
+- *"Expo Go vs a development build?"* Expo Go is a ready-made app with a fixed set of native modules: fast to start, no Android Studio needed. A development build (`eas build --profile development`) is your own app binary, needed once you add a native module Expo Go doesn't contain. We use Expo Go until then.
+- *"`npm install` vs `npm ci`?"* `install` may update the lock file; `ci` deletes `node_modules` and installs exactly the lock file, or fails. Use `ci` in CI for reproducible builds.
+- *"What's a peer dependency conflict?"* A library says "I work with react X". If two libraries need different versions of react, npm refuses (`ERESOLVE`). Fix it by aligning versions or with a scoped `overrides` entry. Avoid `--legacy-peer-deps`, which hides the problem for every package.
+
+## 27. F0-A step 2: design tokens and the UI kit
+
+**Rule:** screens never hard-code a colour, font size or font. They use components from `src/ui/`, and those use `src/theme/tokens.ts`. Changing the brand is then one file, and every button in the app looks and behaves the same.
+
+```mermaid
+flowchart LR
+    T["src/theme/tokens.ts<br/>colours, type scale, spacing, radii, touch"] --> U["src/ui/*<br/>Text, Button, TextField, Card,<br/>Badge, Chip, Screen, state views, icons"]
+    U --> C["src/components/*<br/>JobTicketCard, LocationBlock"]
+    U --> S["app/* screens"]
+    C --> S
+```
+
+| Piece | What it does |
+|---|---|
+| `tokens.ts` | Colours (incl. dark "ink" shades of amber/teal/coral for readable text on soft backgrounds), `type` scale (display, title, heading, body, caption, label, money), spacing, radii, `touch.minHeight = 48` |
+| `Text` | Every string; picks a type variant + colour; respects the phone's font size up to 1.6× |
+| `Button` | primary / accent / secondary / ghost / danger; `loading` shows a spinner **and ignores taps** (no double payments/OTPs); 48 dp tall |
+| `TextField` | Label above the box (placeholders disappear when you type), error in red and read aloud, hint text |
+| `Card`, `Badge`, `Chip` | Surfaces, status pills (Urgent / Today / accepted), filter toggles |
+| `Screen` | Paper background, padding, safe-area insets (notch, gesture bar), optional scroll |
+| `LoadingState` / `EmptyState` / `ErrorState` | Every data screen shows exactly one of these or its data; error has "Try again" |
+| `icons.ts` | The only place icons are imported (see bundle size below) |
+
+**Fonts:** Space Grotesk (headings), Inter (text), IBM Plex Mono (money), loaded with `expo-font` in `app/_layout.tsx`. The splash screen stays up until they're loaded, so text doesn't flash in the system font. If a font fails, the app still opens with the system font.
+
+**Bundle size, a real catch:** after adding fonts and icons the Android bundle went from 2.6 MB to **5.4 MB**. Two causes:
+1. `import { Inter_400Regular } from "@expo-google-fonts/inter"` bundles *every* weight and italic of the family. Fix: `@expo-google-fonts/inter/400Regular`.
+2. `import { Inbox } from "lucide-react-native"` bundles all ~1,600 icons, because Metro (React Native's bundler) doesn't remove unused exports. Fix: one file per icon, collected in `src/ui/icons.ts`.
+
+Result: **2.9 MB**, 5 font files. An ESLint `no-restricted-imports` rule now fails the build if anyone imports either package root again.
+
+**Tests:** `__tests__/ui.test.tsx` uses React Native Testing Library. It finds elements the way a user or screen reader does (`getByRole("button", { name: "Send OTP" })`, `getByLabelText("Mobile number")`), so the tests also check accessibility. Jest is pointed at lucide's CommonJS files (`moduleNameMapper` in `package.json`) because Jest can't load the `.mjs` build.
+
+```powershell
+cd app; npm test
+```
+Runs all app tests (11).
+
+```powershell
+npx expo start
+```
+Reload the app on your phone to see the new look: fonts, tab icons, job tickets, buttons with spinners.
+
+**Interview points:**
+- *"Why a design-token layer?"* One source of truth for colours, type and spacing. Components consume tokens and screens consume components, so design changes are cheap and consistent, and dark mode later means swapping one token set.
+- *"How do you keep a React Native bundle small?"* Measure it (`npx expo export`), import deep paths for icon and font packs (Metro doesn't tree-shake), and add a lint rule so it can't regress.
+- *"Why test by role and label?"* Tests that query like a screen reader break when accessibility breaks, and don't break when you restyle.
+- *"How do you prevent double submits on mobile?"* The button goes into a loading state that is also disabled while the request runs, and the API is idempotent (`Idempotency-Key` header) as a second line of defence.
+
+## 28. F0-A step 3: the typed API client, tokens and error messages
+
+**One way to call the API**, checked by the compiler against `contracts/openapi.json`:
+
+```ts
+const me = await api.get("/v1/me");                                   // me.display_name: string
+await api.post("/v1/jobs/{job_id}/applications", { path: { job_id }, body: {} });
+api.get("/v1/nope");                                                  // ✗ compile error
+```
+
+| File | Job |
+|---|---|
+| `src/api/types.ts` | Type helpers: which paths exist per method, their path/query/body, and the success response |
+| `src/api/client.ts` | `createApiClient`: headers, timeout (15 s), idempotency keys, tokens, refresh, retry |
+| `src/api/errors.ts` | `ApiError` (`status`, `code`, `fields`), and `friendlyMessage(err)`: every backend code → one plain sentence |
+| `src/api/instance.ts` | The app's single client (`EXPO_PUBLIC_API_URL` + SecureStore) |
+| `src/api/queryClient.ts` | React Query: retry only transient errors, never retry mutations, refetch when the app returns to the foreground |
+| `src/auth/tokenStore.ts` | Refresh token in the OS keystore via `expo-secure-store` |
+| `src/auth/SessionContext.tsx` | `status` (loading / signedIn / signedOut), `requestOtp`, `verifyOtp`, `signOut` |
+| `src/api/queries.ts` | Query hooks and keys (`useMe` so far) |
+
+**How login and tokens work**
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant Store as SecureStore
+    participant API
+    App->>API: POST /v1/auth/otp/request (no token)
+    App->>API: POST /v1/auth/otp/verify
+    API-->>App: access (15 min) + refresh
+    App->>Store: save refresh (access stays in memory)
+    App->>API: GET /v1/me + Bearer access
+    API-->>App: 401 (access expired)
+    App->>API: POST /v1/auth/refresh (old refresh)
+    API-->>App: NEW access + NEW refresh (old one is now dead)
+    App->>Store: save new refresh
+    App->>API: GET /v1/me again (same request, once)
+```
+
+- **Only the refresh token is stored**, in Android Keystore / iOS Keychain, readable after the first unlock and never copied to backups or a new phone. The 15-minute access token lives in memory, so a restart costs one refresh call.
+- **Single-flight refresh.** The backend rotates the refresh token on every use, and a reused one counts as theft (the whole session family is revoked). If three screens hit 401 together and each refreshed, the second refresh would log the user out. So all callers wait on **one** refresh promise. A test proves only one refresh call is made.
+- **Retry once, same key.** After a refresh the original request is retried once, with the same `Idempotency-Key`, so the server treats it as one action (no double apply or double payment).
+- **Session ended vs offline.** If the refresh gets `SESSION_INVALID` / `SESSION_REVOKED`, the token is deleted and the app goes to sign-in. If the refresh fails because there's **no network**, nothing is deleted: the user is just offline.
+- **Errors.** The backend sends `{"code": "KYC_REQUIRED", "detail": …}`. The phone adds `NETWORK_ERROR`, `TIMEOUT` and `VALIDATION_ERROR` (FastAPI's 422 list, turned into `fields`). Screens call `friendlyMessage(err)`; raw text from a 5xx is never shown.
+
+**Changing Wi-Fi needs no edits.** Your PC gets a different IP on each network (home, office, phone hotspot). `src/config/env.ts` reads the IP Expo serves the app from (`Constants.expoConfig.hostUri`, e.g. `192.168.1.226:8081`) and puts it in place of `localhost` in the API and WebSocket URLs. Rules: development builds only; only `localhost`/`127.0.0.1` is swapped (an explicit IP or domain in `.env` wins); with `expo start --tunnel` there is no LAN IP, so nothing is swapped. Tests: `__tests__/env.test.ts`. If the phone can't reach the API after switching networks, check that uvicorn runs with `--host 0.0.0.0` and that Windows marks the new network as **Private** (the firewall rule you allowed is for private networks).
+
+**A generator setting changed.** `npm run gen:api` now passes `--default-non-nullable false` (app and web). Without it, every field with a server default counted as *required*, so the login call had to invent a `display_name` and `city_code`. Now defaults are optional. A few response fields (e.g. `skills`, `has_pano`) become optional too; read them with `?? default`.
+
+**Tests (25):** `api-client.test.ts` runs the client against a fake server (refresh on launch, 401 → refresh → retry with the same key, one shared refresh, revoked → logout, offline → stay signed in, timeout, error mapping); `api-types.test.ts` is checked by `tsc` (wrong path / method / param / body must not compile); `phone.test.ts` checks phone-number normalising.
+
+**Try login on your phone (you do this)**
+
+The API must be reachable from the phone, so start it on all network interfaces, not just `127.0.0.1`:
+
+```powershell
+docker compose up -d db
+```
+Starts Postgres (it stops after a reboot).
+
+```powershell
+cd backend; .venv\Scripts\activate; uvicorn gigssy.main:app --reload --host 0.0.0.0 --port 8080
+```
+`--host 0.0.0.0` means "accept connections from other devices on this Wi-Fi". If Windows Firewall asks, allow **Private networks** only.
+
+Leave `app/.env` at `http://localhost:8080`: the app swaps in your PC's current Wi-Fi IP by itself (below). In a second terminal:
+
+```powershell
+cd app; npx expo start --clear
+```
+`--clear` empties Metro's cache, needed after changing `.env`. In Expo Go: Profile → Sign in → your number → the 6-digit code is printed in the uvicorn terminal as `[DEV OTP]`. Profile then shows your name, KYC status and a Sign out button.
+
+**Interview points:**
+- *"Where do you store tokens on mobile?"* Refresh token in the OS keystore (SecureStore), access token in memory only. Never AsyncStorage: it's a plain file.
+- *"How do you handle token refresh with concurrent requests?"* Single flight: one shared promise, everyone awaits it. Essential with rotating refresh tokens and reuse detection.
+- *"What do you retry?"* Reads on network errors and 5xx only, max 2. Never 4xx, never mutations automatically. Safe retries rely on idempotency keys.
+- *"Why generate types instead of writing them?"* The compiler then checks every call against the real API; a backend rename breaks the build, not a user's phone.
+
+## 29. Local stack audit (3 Dec 2026) and the logo
+
+**What was wrong when "the database connection is wrong":**
+
+| Symptom | Real cause | Fix |
+|---|---|---|
+| uvicorn: `chat_listen_failed ... Connect call failed ('127.0.0.1', 5434)` | The Postgres container had stopped when Docker Desktop restarted (`Exited (255)`), and nothing started it again | `docker-compose.yml`: `restart: unless-stopped` on `db`. It now comes back whenever Docker starts. Data was safe in the `pgdata` volume (still at `0011_boosts`) |
+| Live chat stayed off even after the DB was back | The chat LISTEN connection tried once at startup and gave up | `PgNotifyBridge` now retries in the background (1 s → 30 s backoff) and reconnects after a drop, logging one short `chat_listen_unavailable` line instead of a traceback. Tests: `tests/test_chat_bridge.py` |
+| `npx expo start` → `ConfigError ... app\app\package.json does not exist` | Running from `app\app` (the screens folder) | Always run from `D:\Gigssy_Architecture_Bundle\gigssy_bundle\app` |
+| 2 backend tests failed (`test_expiry`, `test_safety`) | 243 old test jobs passed their start time (no local worker to expire them), and 57 old open reports filled the first page | Tests now drain the sweep / ask for `limit=200`. 205 passed |
+
+**Check the whole chain yourself (each should answer):**
+
+```powershell
+docker compose ps
+```
+`gigssy_bundle-db-1` must say `Up ... (healthy)`.
+
+```powershell
+curl.exe http://192.168.1.226:8080/readyz
+```
+Use your current Wi-Fi IP (Expo shows it as `exp://<ip>:8081`). `{"status":"ready","checks":{"database":"ok"}}` means the phone can reach the API and the API can reach the DB. On a new network, Windows must mark the Wi-Fi as **Private**.
+
+```powershell
+curl.exe http://192.168.1.226:8081/status
+```
+`packager-status:running` means Metro (the app server) is reachable from the phone.
+
+Start only **one** uvicorn. A second one can't get port 8080 and just confuses the logs.
+
+**The logo.** `Gigssy logo.pdf` holds one 3600×1920 picture (not vectors). `app/scripts/brand_assets.py` cuts the app images from it, without redrawing:
+
+| File | Used for |
+|---|---|
+| `assets/images/icon.png` (1024², square) | iOS/store icon; the OS rounds the corners |
+| `assets/images/adaptive-icon.png` + `#16213D` | Android launcher (ticket inside the 66% safe zone) |
+| `assets/images/splash-icon.png` on `#16213D` | Splash screen |
+| `assets/images/logo-mark.png`, `wordmark.png` | In-app `<Logo />` (sign-in screen) |
+
+Theme colours now come from the logo: ink = navy `#16213D`, amber `#F1A93B`, cream `#F7F4EB`. **Expo Go shows its own icon:** the app icon and splash appear only in a real build (`eas build`); in Expo Go you see the logo on the sign-in screen. Ask the designer for an SVG: crisper, and no pixel boxes to maintain.
+
+**Interview points:**
+- *"A service starts before its database: what do you do?"* Don't crash and don't give up: retry with exponential backoff and a cap, log briefly, and expose readiness (`/readyz`) separately from liveness (`/healthz`).
+- *"Why `restart: unless-stopped`?"* Dev containers survive reboots, but a deliberate `docker compose stop` is respected (unlike `always`).
+
+## 30. Real data everywhere: every screen on the live API (3 Dec 2026)
+
+**Rule:** the app shows only what the server returns. No sample jobs, chats, alerts or "demo pay" buttons. An empty database means empty screens with a helpful message. That's correct, not a bug.
+
+| Screen | API |
+|---|---|
+| Start (`app/index.tsx`) | Session status: loading → splash text, signed in → Jobs, signed out → Sign in. Tabs redirect to Sign in after sign-out (auth gate) |
+| Jobs (feed) | `GET /v1/jobs?lat&lng&radius_km=10&category`, categories from `GET /v1/meta`. Phone location via `expo-location` ("while using the app" only) |
+| Gig details | `GET /v1/jobs/{id}`; apply / withdraw; owner sees applicants (`GET /v1/jobs/{id}/applications`), Accept/Decline, Mark done, Cancel; "Open chat" via `GET /v1/applications/{id}/conversation` |
+| Post tab | `GET /v1/me/jobs` + **Post a new gig** (`app/jobs/new.tsx` → `POST /v1/jobs`, pinned at your precise GPS fix, times typed in IST) |
+| Applications | `GET /v1/me/applications` |
+| Chat list / thread | `GET /v1/conversations`; messages `GET …/messages` polled every 4 s while open, send `POST …/messages` with `client_msg_id`, `POST …/read` |
+| Alerts | `GET /v1/inbox`, marks shown items read |
+| KYC | `GET /v1/kyc/status`; camera/gallery (`expo-image-picker`), shrink to 1600 px (`expo-image-manipulator`), `POST /v1/media/upload-url` → PUT to cloud storage → `POST /v1/media/{id}/complete` → `POST /v1/kyc/submissions` |
+| Unlock | `POST /v1/unlocks` (idempotent) → gateway checkout → poll `GET /v1/unlocks/{id}` every 2 s for 30 s. The phone never decides a payment succeeded: only the signed webhook does |
+| Profile | `GET /v1/me`; the Find Work / Need Help toggle is saved on the phone (SecureStore) |
+
+**What still needs outside accounts before it works end to end (no code can fake these honestly):**
+
+| Feature | Needs | Until then |
+|---|---|---|
+| SMS OTP to real phones | MSG91 auth key + DLT template (`SMS_PROVIDER=msg91`) | Code printed in the uvicorn terminal as `[DEV OTP]` |
+| KYC / 360° photo uploads | A GCS bucket + service account (`STORAGE_BACKEND=gcs`) | The local store hands out a link that can't take uploads, so the app says "Couldn't upload the photo" |
+| Paying to unlock | Razorpay keys (`PAYMENT_GATEWAY=razorpay`) **and** an EAS build with `react-native-razorpay` (Expo Go can't load it) | The Unlock screen creates the real order, then says online payment isn't available. Nothing is charged |
+| Push notifications | Firebase project (`PUSH_PROVIDER=fcm`) + EAS build | Alerts tab (inbox) still shows every alert |
+
+**Run it against Supabase (you do this):**
+
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate
+```
+```powershell
+$env:DATABASE_URL = $env:SUPABASE_DATABASE_URL; alembic upgrade head
+```
+Brings Supabase from `0005` to `0011_boosts` (same migrations as local). `alembic current` should then print `0011_boosts (head)`. If `SUPABASE_DATABASE_URL` isn't set in this window, paste the URL from `backend/.env` instead.
+```powershell
+uvicorn gigssy.main:app --host 0.0.0.0 --port 8080
+```
+Same window, so the API now reads and writes Supabase. Check: `curl.exe http://<your-ip>:8080/readyz`. **Never run `pytest` in this window**: tests write test data into the database they point at.
+
+**Try the whole flow with two phones (or two accounts):** A signs in → Profile → KYC (blocked by uploads until GCS) … because apply and post need verified KYC, approve test users from the admin console, or in Supabase SQL for your own test accounts only. Then A posts a gig → B sees it in Jobs (within 10 km) → B taps "I'm interested" → A gets an alert, opens the gig, Accept → both see the chat → B sees "Unlock contact".
+
+**Interview points:**
+- *"Why no mock data in the app?"* Mocks in UI code hide integration bugs and can ship to production. Use real empty states, and seed test data on the server side (a dev/staging DB), never in the client.
+- *"How does the client know a payment succeeded?"* It doesn't trust the gateway's in-app callback. The server marks the order paid only from the HMAC-signed webhook (or reconciliation); the app polls the server.
+- *"Why do uploads go straight to storage?"* The API hands out a short-lived signed PUT URL, so big files never pass through the API servers. `complete` then verifies type and size and strips EXIF/GPS.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |

@@ -12,6 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, Field
 
+from gigssy.modules.payments.application.boosts import BoostOrderResult
 from gigssy.modules.payments.application.unlocks import UnlockOrderResult
 from gigssy.modules.payments.infra.wiring import PaymentsServices
 from gigssy.shared.auth import CurrentUser
@@ -70,10 +71,40 @@ def get_unlock_status(order_id: uuid.UUID, user_id: CurrentUser, payments: Payme
     return UnlockOut.of(payments.get_unlock()(user_id, order_id))
 
 
-@router.post("/boosts", status_code=201)
-def create_boost_order(body: CreateBoostBody) -> dict[str, object]:
-    """Boosts / URGENT listing (BR-18) are Phase 5 (B5); still a stub."""
-    return {"order_id": str(new_id()), "job_id": str(body.job_id), "tier": body.tier}
+class BoostOut(BaseModel):
+    order_id: uuid.UUID
+    job_id: uuid.UUID
+    tier: str
+    gateway: str
+    gateway_order_id: str = Field(description="Pass to the gateway checkout")
+    amount_paise: int
+    currency: str
+    status: str = Field(description="created | paid | expired | refunded")
+    active: bool = Field(description="True while the paid boost is running")
+
+    @classmethod
+    def of(cls, r: BoostOrderResult) -> BoostOut:
+        return cls(**r.__dict__)
+
+
+@router.post("/boosts", status_code=201, response_model=BoostOut)
+def create_boost_order(
+    body: CreateBoostBody,
+    user_id: CurrentUser,
+    payments: Payments,
+    idempotency_key: Annotated[str | None, Header(min_length=8, max_length=80)] = None,
+) -> BoostOut:
+    """The job's client buys a boost (BR-18). ``urgent``: job must start within 24 h; the
+    job shows URGENT until it starts. ``wide``: alerts reach freelancers 5 km further, for
+    24 h. Granted only by the signed webhook; poll ``GET /v1/boosts/{order_id}``."""
+    key = idempotency_key or str(new_id())
+    return BoostOut.of(payments.create_boost()(user_id, body.job_id, body.tier, key))
+
+
+@router.get("/boosts/{order_id}", response_model=BoostOut)
+def get_boost_status(order_id: uuid.UUID, user_id: CurrentUser, payments: Payments) -> BoostOut:
+    """Poll after checkout, like unlocks."""
+    return BoostOut.of(payments.get_boost()(user_id, order_id))
 
 
 @router.post("/webhooks/{provider}")

@@ -11,6 +11,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from gigssy.modules.payments.application.boosts import CreateBoost, GetBoost, JobFactsLookup
+from gigssy.modules.payments.application.pricing import ManagePrices
 from gigssy.modules.payments.application.refunds import (
     ManualRefunds,
     ProcessRefunds,
@@ -65,6 +67,7 @@ class PaymentsServices:
     gateways: GatewayFactory
     facts: ApplicationFactsLookup
     clock: Clock = field(default_factory=SystemClock)
+    jobs: JobFactsLookup | None = None  # Jobs' answers for boosts (composition root)
 
     def __post_init__(self) -> None:
         self.prices = SqlPriceBook(self.session_factory)
@@ -80,10 +83,22 @@ class PaymentsServices:
         return GetUnlock(self._uow)
 
     def handle_webhook(self) -> HandleWebhook:
-        return HandleWebhook(self._uow, self.gateways, self.facts, self.clock)
+        return HandleWebhook(self._uow, self.gateways, self.facts, self.clock, self.jobs)
 
     def reconcile(self) -> Reconcile:
-        return Reconcile(self._uow, self.gateways, self.facts, self.clock)
+        return Reconcile(self._uow, self.gateways, self.facts, self.clock, jobs=self.jobs)
+
+    # -- prices (B5): set by admins, never by code
+    def manage_prices(self) -> ManagePrices:
+        return ManagePrices(self._uow, self.clock)
+
+    # -- boosts (B5, BR-18)
+    def create_boost(self) -> CreateBoost:
+        assert self.jobs is not None, "build_payments(..., jobs=...) wires boosts"
+        return CreateBoost(self._uow, self.prices, self.gateways, self.jobs, self.clock)
+
+    def get_boost(self) -> GetBoost:
+        return GetBoost(self._uow, self.clock)
 
     # -- refunds (Phase 3b)
     def manual_refunds(self) -> ManualRefunds:
@@ -133,7 +148,11 @@ class PaymentsServices:
 
 
 def build_payments(
-    settings: Settings, session_factory: sessionmaker[Session], facts: ApplicationFactsLookup
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    facts: ApplicationFactsLookup,
+    jobs: JobFactsLookup | None = None,
 ) -> PaymentsServices:
-    """``facts`` comes from Jobs (who applied, accepted or not), via the composition root."""
-    return PaymentsServices(session_factory, build_gateway_factory(settings), facts)
+    """``facts`` (applications) and ``jobs`` (job state for boosts) come from Jobs, via the
+    composition root."""
+    return PaymentsServices(session_factory, build_gateway_factory(settings), facts, jobs=jobs)

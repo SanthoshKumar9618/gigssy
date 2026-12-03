@@ -1,80 +1,62 @@
-import React, { useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { colors, radii, spacing } from "../../src/theme/tokens";
+import React from "react";
+import { useRouter } from "expo-router";
+import { FlatList, RefreshControl, StyleSheet, View } from "react-native";
+import { friendlyMessage } from "../../src/api/client";
+import { useMyJobs } from "../../src/api/queries";
+import { formatUtcToIst } from "../../src/lib/format";
+import { colors, spacing } from "../../src/theme/tokens";
+import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
 
-export default function PostJobScreen() {
-  const [title, setTitle] = useState("");
-  const [areaLabel, setAreaLabel] = useState("Indiranagar");
-  const [payRupees, setPayRupees] = useState("600");
-  const [slots, setSlots] = useState("1");
-  const [feedback, setFeedback] = useState("");
-
-  function submitDraft() {
-    setFeedback(`Job ticket "${title || "Untitled"}" queued (${slots} slot(s), ₹${payRupees}).`);
-  }
+export default function MyGigsScreen() {
+  const router = useRouter();
+  const jobs = useMyJobs();
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ gap: spacing.md }}>
-      <Text style={styles.title}>Post a Same-Day Job</Text>
-      <Text style={styles.subtitle}>
-        Requires verified KYC. Exact address stays encrypted until you accept and freelancer unlocks.
-      </Text>
-
-      <TextInput
-        style={styles.input}
-        value={title}
-        onChangeText={setTitle}
-        placeholder="Job title (e.g. Event staff for 4 hours)"
-      />
-      <TextInput
-        style={styles.input}
-        value={areaLabel}
-        onChangeText={setAreaLabel}
-        placeholder="Public neighbourhood (e.g. Indiranagar)"
-      />
-      <View style={styles.row}>
-        <TextInput
-          style={[styles.input, { flex: 1 }]}
-          value={payRupees}
-          onChangeText={setPayRupees}
-          keyboardType="number-pad"
-          placeholder="Pay (₹)"
+    <Screen edges={[]}>
+      <Button title="Post a new gig" variant="accent" block onPress={() => router.push("/jobs/new")} />
+      {jobs.isPending ? (
+        <LoadingState label="Loading your gigs…" />
+      ) : jobs.isError ? (
+        <ErrorState
+          message={friendlyMessage(jobs.error)}
+          onRetry={() => void jobs.refetch()}
+          retrying={jobs.isFetching}
         />
-        <TextInput
-          style={[styles.input, { flex: 1 }]}
-          value={slots}
-          onChangeText={setSlots}
-          keyboardType="number-pad"
-          placeholder="Slots (1..20)"
+      ) : (
+        <FlatList
+          data={jobs.data}
+          keyExtractor={(j) => j.job_id}
+          contentContainerStyle={styles.list}
+          refreshControl={
+            <RefreshControl refreshing={jobs.isRefetching} onRefresh={() => void jobs.refetch()} colors={[colors.teal]} />
+          }
+          ListEmptyComponent={
+            <EmptyState
+              title="You haven't posted a gig"
+              message="Need help today? Post a gig and people within 10 km are notified."
+            />
+          }
+          renderItem={({ item }) => (
+            <Card onPress={() => router.push(`/jobs/${item.job_id}`)}>
+              <View style={styles.row}>
+                <Badge label={item.status.replace(/_/g, " ")} tone={item.status === "open" ? "teal" : "neutral"} />
+                <Text variant="caption" color="inkMuted">
+                  {formatUtcToIst(item.starts_at)}
+                </Text>
+              </View>
+              <Text variant="heading">{item.title}</Text>
+              <Text variant="caption" color="inkMuted">
+                {item.filled_slots} of {item.slots} filled • {item.interested} applied
+              </Text>
+            </Card>
+          )}
         />
-      </View>
-
-      <Pressable style={styles.btn} onPress={submitDraft}>
-        <Text style={styles.btnText}>Publish Job Ticket</Text>
-      </Pressable>
-      {feedback ? <Text style={styles.feedback}>{feedback}</Text> : null}
-    </ScrollView>
+      )}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: spacing.md, backgroundColor: colors.paper },
-  title: { fontSize: 22, fontWeight: "700", color: colors.ink },
-  subtitle: { fontSize: 13, color: colors.inkMuted },
-  row: { flexDirection: "row", gap: spacing.sm },
-  input: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.sm,
-    padding: spacing.md,
-  },
-  btn: {
-    backgroundColor: colors.ink,
-    padding: spacing.md,
-    borderRadius: radii.sm,
-    alignItems: "center",
-  },
-  btnText: { color: colors.paper, fontWeight: "700" },
-  feedback: { fontSize: 13, color: colors.teal },
+  list: { gap: spacing.md, paddingVertical: spacing.md, flexGrow: 1 },
+  row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
 });

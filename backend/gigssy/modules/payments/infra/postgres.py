@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
+from gigssy.modules.payments.application.pricing import PriceRow
 from gigssy.modules.payments.domain.models import LedgerLine
 from gigssy.shared.audit import SqlAuditLog
 from gigssy.shared.kernel import Money
@@ -39,11 +40,14 @@ class OrderRow:
     status: str
     created_at: datetime
     paid_at: datetime | None
+    kind: str = "unlock"
+    job_id: uuid.UUID | None = None
+    boost_tier: str | None = None
 
 
 _ORDER_COLS = (
     "id, user_id, application_id, amount_paise, gateway, gateway_order_id, status, "
-    "created_at, paid_at"
+    "created_at, paid_at, kind, job_id, boost_tier"
 )
 
 
@@ -58,6 +62,9 @@ def _order(r: Any) -> OrderRow:
         r["status"],
         r["created_at"],
         r["paid_at"],
+        r["kind"],
+        r["job_id"],
+        r["boost_tier"],
     )
 
 
@@ -80,6 +87,77 @@ class SqlPriceBook:
                 {"kind": kind, "cat": category, "at": at},
             ).scalar_one_or_none()
         return None if paise is None else Money(int(paise))
+
+
+class SqlPriceAdmin:
+    """``PriceAdminStore``: the price-book timeline, on the unit of work's session."""
+
+    def __init__(self, session: Session) -> None:
+        self._s = session
+
+    def categories(self) -> list[str]:
+        return list(
+            self._s.execute(text("SELECT code FROM kernel.categories ORDER BY code")).scalars()
+        )
+
+    def rows_for_update(self, kind: str, category: str) -> list[PriceRow]:
+        rows = self._s.execute(
+            text(
+                "SELECT kind, category_code, amount_paise, valid_from, valid_to "
+                "FROM payments.price_book WHERE kind = :k AND category_code = :c "
+                "ORDER BY valid_from FOR UPDATE"
+            ),
+            {"k": kind, "c": category},
+        ).all()
+        return [PriceRow(r[0], r[1], int(r[2]), r[3], r[4]) for r in rows]
+
+    def end_row(self, kind: str, category: str, valid_from: datetime, at: datetime) -> None:
+        self._s.execute(
+            text(
+                "UPDATE payments.price_book SET valid_to = :at "
+                "WHERE kind = :k AND category_code = :c AND valid_from = :f"
+            ),
+            {"k": kind, "c": category, "f": valid_from, "at": at},
+        )
+
+    def insert_row(self, kind: str, category: str, paise: int, valid_from: datetime) -> None:
+        self._s.execute(
+            text(
+                "INSERT INTO payments.price_book (kind, category_code, amount_paise, valid_from) "
+                "VALUES (:k, :c, :p, :f)"
+            ),
+            {"k": kind, "c": category, "p": paise, "f": valid_from},
+        )
+
+    def delete_row(self, kind: str, category: str, valid_from: datetime) -> None:
+        self._s.execute(
+            text(
+                "DELETE FROM payments.price_book "
+                "WHERE kind = :k AND category_code = :c AND valid_from = :f AND valid_from > now()"
+            ),
+            {"k": kind, "c": category, "f": valid_from},
+        )
+
+    def reopen_row(self, kind: str, category: str, valid_from: datetime) -> None:
+        self._s.execute(
+            text(
+                "UPDATE payments.price_book SET valid_to = NULL "
+                "WHERE kind = :k AND category_code = :c AND valid_from = :f"
+            ),
+            {"k": kind, "c": category, "f": valid_from},
+        )
+
+    def listing(self, at: datetime) -> list[PriceRow]:
+        """Rows in force at ``at`` or starting later (history stays in the table)."""
+        rows = self._s.execute(
+            text(
+                "SELECT kind, category_code, amount_paise, valid_from, valid_to "
+                "FROM payments.price_book WHERE valid_to IS NULL OR valid_to > :at "
+                "ORDER BY kind, category_code, valid_from"
+            ),
+            {"at": at},
+        ).all()
+        return [PriceRow(r[0], r[1], int(r[2]), r[3], r[4]) for r in rows]
 
 
 class SqlPayments:
@@ -150,6 +228,84 @@ class SqlPayments:
                 "k": idempotency_key,
             },
         )
+
+    # ------------------------------------------------------------ boosts (B5, BR-18)
+    def live_boost_order(self, job_id: uuid.UUID, tier: str) -> OrderRow | None:
+        """The newest unpaid-or-paid boost order for this job and tier."""
+        r = self._one(
+            f"SELECT {_ORDER_COLS} FROM payments.orders WHERE job_id = :j AND boost_tier = :t "
+            "AND kind = 'boost' AND status IN ('created', 'paid') "
+            "ORDER BY created_at DESC LIMIT 1",
+            {"j": job_id, "t": tier},
+        )
+        return _order(r) if r else None
+
+    def active_boost(self, job_id: uuid.UUID, tier: str, at: datetime) -> bool:
+        return bool(
+            self._s.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM payments.boosts b "
+                    "JOIN payments.orders o ON o.id = b.order_id "
+                    "WHERE b.job_id = :j AND b.tier = :t AND b.ends_at > :at "
+                    "AND o.status = 'paid')"
+                ),
+                {"j": job_id, "t": tier, "at": at},
+            ).scalar_one()
+        )
+
+    def insert_boost_order(
+        self,
+        order_id: uuid.UUID,
+        user_id: uuid.UUID,
+        job_id: uuid.UUID,
+        tier: str,
+        amount_paise: int,
+        gateway: str,
+        gateway_order_id: str,
+        idempotency_key: str,
+    ) -> None:
+        self._s.execute(
+            text(
+                """
+                INSERT INTO payments.orders
+                    (id, user_id, kind, job_id, boost_tier, amount_paise, gateway,
+                     gateway_order_id, idempotency_key)
+                VALUES (:id, :u, 'boost', :j, :t, :amt, :g, :go, :k)
+                ON CONFLICT DO NOTHING  -- lost a double-tap race (orders_one_live_boost)
+                """
+            ),
+            {
+                "id": order_id,
+                "u": user_id,
+                "j": job_id,
+                "t": tier,
+                "amt": amount_paise,
+                "g": gateway,
+                "go": gateway_order_id,
+                "k": idempotency_key,
+            },
+        )
+
+    def insert_boost(
+        self,
+        boost_id: uuid.UUID,
+        job_id: uuid.UUID,
+        order_id: uuid.UUID,
+        tier: str,
+        starts_at: datetime,
+        ends_at: datetime,
+    ) -> bool:
+        result = self._s.execute(
+            text(
+                """
+                INSERT INTO payments.boosts (id, job_id, order_id, tier, starts_at, ends_at)
+                VALUES (:id, :j, :o, :t, :s, :e)
+                ON CONFLICT (order_id) DO NOTHING
+                """
+            ),
+            {"id": boost_id, "j": job_id, "o": order_id, "t": tier, "s": starts_at, "e": ends_at},
+        )
+        return bool(getattr(result, "rowcount", 0))
 
     def mark_paid(self, order_id: uuid.UUID, at: datetime) -> None:
         self._s.execute(
@@ -366,6 +522,9 @@ class SqlRefunds:
     def captured_for_application(self, application_id: uuid.UUID) -> CapturedRow | None:
         return self._captured("o.application_id = :k AND o.kind = 'unlock'", application_id)
 
+    def captured_for_order(self, order_id: uuid.UUID) -> CapturedRow | None:
+        return self._captured("o.id = :k", order_id)
+
     def captured_for_update(self, payment_id: uuid.UUID) -> CapturedRow | None:
         return self._captured("p.id = :k", payment_id, lock=True)
 
@@ -512,6 +671,7 @@ class SqlPaymentsUoW:
         self.outbox = SqlOutbox(self._session, aggregate_type="Order")
         self.refunds = SqlRefunds(self._session)
         self.audit = SqlAuditLog(self._session)
+        self.prices = SqlPriceAdmin(self._session)
         return self
 
     def __exit__(self, *exc: object) -> None:

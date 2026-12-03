@@ -24,6 +24,7 @@ from gigssy.modules.notifications.infra.wiring import (
     NotificationsServices,
     build_notifications,
 )
+from gigssy.modules.payments.application.boosts import JobFacts
 from gigssy.modules.payments.application.unlocks import ApplicationFacts
 from gigssy.modules.payments.infra.wiring import PaymentsServices, build_payments
 from gigssy.modules.reviews.infra.wiring import ReviewsServices, build_reviews
@@ -98,6 +99,18 @@ def _facts_from_jobs(jobs: JobsServices) -> Callable[[uuid.UUID], ApplicationFac
         return ApplicationFacts(
             f.application_id, f.job_id, f.freelancer_id, f.status, f.category, f.city_code
         )
+
+    return lookup
+
+
+def _job_facts_from_jobs(jobs: JobsServices) -> Callable[[uuid.UUID], JobFacts | None]:
+    """Payments' JobFacts port (boosts, BR-18), answered by Jobs."""
+
+    def lookup(job_id: uuid.UUID) -> JobFacts | None:
+        f = jobs.job_facts(job_id)
+        if f is None:
+            return None
+        return JobFacts(f.job_id, f.client_id, f.status, f.category, f.starts_at, f.ends_at)
 
     return lookup
 
@@ -258,6 +271,9 @@ def build_event_bus(
     bus.subscribe("NoShowRecorded", "safety.no_show_policy", safety.on_no_show_recorded)
     bus.subscribe("NoShowRecorded", "notifications.no_show", notifications.on_no_show_recorded)
     bus.subscribe("ApplyBanned", "notifications.apply_banned", notifications.on_apply_banned)
+    # B5: paid boosts (BR-18): Payments -> Jobs (URGENT stamp) -> Notifications (re-alert)
+    bus.subscribe("JobBoosted", "jobs.apply_boost", jobs.on_job_boosted)
+    bus.subscribe("JobPromoted", "notifications.boost_alert", notifications.on_job_promoted)
     # Phase 4d: DPDP erasure, one handler per module (each one a completion flag)
     for step in ERASURE_STEPS:
         bus.subscribe("AccountErasureDue", f"erase.{step}", erasure.handler(step))
@@ -283,8 +299,16 @@ def build_container(settings: Settings) -> Container:
     jobs = build_jobs(
         settings, session_factory, IdentityBackedApplicantDirectory(identity, safety), media.gateway
     )
-    notifications = build_notifications(settings, session_factory, identity.job_alert_audience)
-    payments = build_payments(settings, session_factory, _facts_from_jobs(jobs))
+    notifications = build_notifications(
+        settings,
+        session_factory,
+        identity.job_alert_audience,
+        push_tokens=identity.devices.push_tokens,
+        forget_token=identity.devices.forget_token,
+    )
+    payments = build_payments(
+        settings, session_factory, _facts_from_jobs(jobs), jobs=_job_facts_from_jobs(jobs)
+    )
     chat = build_chat(session_factory, payments.is_unlocked, safety.blocked_between)
     notifications.online = chat.is_online
     reviews = build_reviews(session_factory, jobs.rating_facts)

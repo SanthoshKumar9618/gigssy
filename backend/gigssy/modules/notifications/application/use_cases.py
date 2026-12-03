@@ -59,7 +59,11 @@ class NotifyStore(Protocol):
     def prefs_for(self, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, NotificationPreferences]: ...
 
     def alert_candidates(
-        self, point: GeoPoint, max_radius_km: int, exclude: uuid.UUID | None
+        self,
+        point: GeoPoint,
+        max_radius_km: int,
+        exclude: uuid.UUID | None,
+        extra_km: int = 0,
     ) -> list[NotificationPreferences]: ...
 
     def add_items(self, items: list[NewInboxItem]) -> list[NewInboxItem]:
@@ -175,6 +179,9 @@ class NotifyNearbyFreelancers:
     audience: AudienceFilter
     push: PushSender
     clock: Clock
+    # Boosts (BR-18): a "wide" boost reaches each freelancer's own radius + extra_km.
+    extra_km: int = 0
+    title_prefix: str = "New gig near you"
 
     def __call__(self, event: DomainEvent) -> None:
         p = event.payload
@@ -184,7 +191,9 @@ class NotifyNearbyFreelancers:
         point = GeoPoint(float(p["lat"]), float(p["lng"]))
         cap_km = fanout_radius_cap_km(event.occurred_at, now)
         client_id = _uuid(p.get("client_id"))
-        candidates = self.store.alert_candidates(point, cap_km, exclude=client_id)
+        candidates = self.store.alert_candidates(
+            point, cap_km, exclude=client_id, extra_km=self.extra_km
+        )
         if not candidates:
             return
         category = str(p.get("category", ""))
@@ -193,7 +202,7 @@ class NotifyNearbyFreelancers:
         if not prefs:
             return
 
-        title = f"New gig near you: {p.get('title') or category}"
+        title = f"{self.title_prefix}: {p.get('title') or category}"
         body = f"{p.get('area_label', 'Nearby')} - starts {str(p.get('starts_at', ''))[:16]}"
         data = {"job_id": str(p.get("job_id", "")), "category": category}
         new = self.store.add_items(

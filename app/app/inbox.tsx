@@ -1,42 +1,80 @@
-import React from "react";
-import { StyleSheet, Text, View } from "react-native";
-import { colors, radii, spacing } from "../src/theme/tokens";
+import React, { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
+import { FlatList, RefreshControl, StyleSheet } from "react-native";
+import { friendlyMessage } from "../src/api/client";
+import { api } from "../src/api/instance";
+import { queryKeys, useInbox } from "../src/api/queries";
+import { formatUtcToIst } from "../src/lib/format";
+import { colors, spacing } from "../src/theme/tokens";
+import { Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../src/ui";
+
+type InboxItem = {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  data: Record<string, string>;
+  read: boolean;
+  created_at: string | null;
+};
 
 export default function InboxScreen() {
-  const items = [
-    {
-      id: "1",
-      title: "Application accepted",
-      body: "Pay ₹29 to unlock the client's phone number and exact address.",
-    },
-  ];
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const inbox = useInbox();
+
+  // Opening the inbox marks what's on screen as read.
+  const unreadIds = (inbox.data?.items as InboxItem[] | undefined)?.filter((i) => !i.read).map((i) => i.id) ?? [];
+  const unreadKey = unreadIds.join(",");
+  useEffect(() => {
+    if (!unreadKey) return;
+    api
+      .post("/v1/inbox/read", { body: { item_ids: unreadKey.split(",") } })
+      .then(() => queryClient.invalidateQueries({ queryKey: queryKeys.inbox }))
+      .catch(() => undefined);
+  }, [unreadKey, queryClient]);
+
+  if (inbox.isPending) return <LoadingState label="Loading alerts…" />;
+  if (inbox.isError) {
+    return <ErrorState message={friendlyMessage(inbox.error)} onRetry={() => void inbox.refetch()} retrying={inbox.isFetching} />;
+  }
+
+  function open(item: InboxItem) {
+    const d = item.data ?? {};
+    if (d.conversation_id) router.push(`/chat/${d.conversation_id}`);
+    else if (d.job_id) router.push(`/jobs/${d.job_id}`);
+  }
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.subtitle}>
-        In-app inbox is the source of truth even when FCM/APNs push is delayed.
-      </Text>
-      {items.map((item) => (
-        <View key={item.id} style={styles.card}>
-          <Text style={styles.title}>{item.title}</Text>
-          <Text style={styles.body}>{item.body}</Text>
-        </View>
-      ))}
-    </View>
+    <Screen>
+      <FlatList
+        data={inbox.data.items as InboxItem[]}
+        keyExtractor={(i) => i.id}
+        contentContainerStyle={styles.list}
+        refreshControl={
+          <RefreshControl refreshing={inbox.isRefetching} onRefresh={() => void inbox.refetch()} colors={[colors.teal]} />
+        }
+        ListEmptyComponent={<EmptyState title="All caught up" message="New alerts about your gigs show up here." />}
+        renderItem={({ item }) => (
+          <Card onPress={() => open(item)} style={!item.read ? styles.unread : undefined}>
+            <Text variant="bodyStrong">{item.title}</Text>
+            <Text variant="caption" color="inkMuted">
+              {item.body}
+            </Text>
+            {item.created_at ? (
+              <Text variant="caption" color="inkFaint">
+                {formatUtcToIst(item.created_at)}
+              </Text>
+            ) : null}
+          </Card>
+        )}
+      />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: spacing.md, gap: spacing.md, backgroundColor: colors.paper },
-  subtitle: { fontSize: 13, color: colors.inkMuted },
-  card: {
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radii.md,
-    padding: spacing.md,
-    gap: 4,
-  },
-  title: { fontSize: 15, fontWeight: "700", color: colors.ink },
-  body: { fontSize: 13, color: colors.inkMuted },
+  list: { gap: spacing.md, paddingBottom: spacing.xl, flexGrow: 1 },
+  unread: { borderColor: colors.teal },
 });

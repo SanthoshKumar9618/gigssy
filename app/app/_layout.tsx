@@ -1,34 +1,75 @@
-import React from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import React, { useEffect } from "react";
+// Import each weight by its own path: the package root would bundle every weight and
+// italic of the family (several MB) when the app uses five files.
+import { IBMPlexMono_500Medium } from "@expo-google-fonts/ibm-plex-mono/500Medium";
+import { Inter_400Regular } from "@expo-google-fonts/inter/400Regular";
+import { Inter_600SemiBold } from "@expo-google-fonts/inter/600SemiBold";
+import { Inter_700Bold } from "@expo-google-fonts/inter/700Bold";
+import { SpaceGrotesk_700Bold } from "@expo-google-fonts/space-grotesk/700Bold";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { connectAppFocus, makeQueryClient } from "../src/api/queryClient";
+import { SessionProvider } from "../src/auth/SessionContext";
 import { RoleProvider } from "../src/state/RoleContext";
-import { colors } from "../src/theme/tokens";
+import { colors, fonts } from "../src/theme/tokens";
 
-const queryClient = new QueryClient();
+// Keep the splash up until the brand fonts are ready, so text never flashes in the
+// system font and then jumps.
+void SplashScreen.preventAutoHideAsync();
+
+const queryClient = makeQueryClient();
 
 export default function RootLayout() {
+  const [fontsLoaded, fontError] = useFonts({
+    SpaceGrotesk_700Bold,
+    Inter_400Regular,
+    Inter_600SemiBold,
+    Inter_700Bold,
+    IBMPlexMono_500Medium,
+  });
+  // A font that fails to load is not fatal: the app falls back to the system font.
+  const ready = fontsLoaded || fontError != null;
+
+  useEffect(() => {
+    if (ready) void SplashScreen.hideAsync();
+  }, [ready]);
+
+  useEffect(connectAppFocus, []);
+
+  if (!ready) return null;
+
   return (
-    <QueryClientProvider client={queryClient}>
-      <RoleProvider>
-        <StatusBar style="dark" />
-        <Stack
-          screenOptions={{
-            headerStyle: { backgroundColor: colors.paper },
-            headerTintColor: colors.ink,
-            contentStyle: { backgroundColor: colors.paper },
-          }}
-        >
-          <Stack.Screen name="index" options={{ headerShown: false }} />
-          <Stack.Screen name="(auth)/login" options={{ title: "Sign in" }} />
-          <Stack.Screen name="(auth)/kyc" options={{ title: "KYC Verification" }} />
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="jobs/[id]" options={{ title: "Job Details" }} />
-          <Stack.Screen name="unlock/[applicationId]" options={{ title: "Unlock Contact" }} />
-          <Stack.Screen name="chat/[conversationId]" options={{ title: "Gig Chat" }} />
-          <Stack.Screen name="inbox" options={{ title: "Notifications Inbox" }} />
-        </Stack>
-      </RoleProvider>
-    </QueryClientProvider>
+    <SafeAreaProvider>
+      <QueryClientProvider client={queryClient}>
+        <SessionProvider>
+        <RoleProvider>
+          <StatusBar style="dark" />
+          <Stack
+            screenOptions={{
+              headerStyle: { backgroundColor: colors.paper },
+              headerTintColor: colors.ink,
+              headerTitleStyle: { fontFamily: fonts.sansSemi },
+              headerShadowVisible: false,
+              contentStyle: { backgroundColor: colors.paper },
+            }}
+          >
+            <Stack.Screen name="index" options={{ headerShown: false }} />
+            <Stack.Screen name="(auth)/login" options={{ title: "Sign in" }} />
+            <Stack.Screen name="(auth)/kyc" options={{ title: "KYC Verification" }} />
+            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            <Stack.Screen name="jobs/new" options={{ title: "Post a gig" }} />
+            <Stack.Screen name="jobs/[id]" options={{ title: "Gig details" }} />
+            <Stack.Screen name="unlock/[applicationId]" options={{ title: "Unlock Contact" }} />
+            <Stack.Screen name="chat/[conversationId]" options={{ title: "Chat" }} />
+            <Stack.Screen name="inbox" options={{ title: "Alerts" }} />
+          </Stack>
+        </RoleProvider>
+        </SessionProvider>
+      </QueryClientProvider>
+    </SafeAreaProvider>
   );
 }

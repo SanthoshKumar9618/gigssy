@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-
-const WS_URL = process.env.EXPO_PUBLIC_WS_URL ?? "wss://api.gigssy.com/v1/ws";
+import { WS_URL } from "../config/env";
 
 export interface WsFrame {
   type: "message.new" | "application.updated" | "unlock.granted" | "pong" | "message.ack";

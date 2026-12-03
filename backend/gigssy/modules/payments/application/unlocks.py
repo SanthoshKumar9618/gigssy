@@ -18,7 +18,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
-from gigssy.modules.payments.application.refunds import RefundsStore, schedule_system_refund
+from gigssy.modules.payments.application.boosts import JobFactsLookup, grant_boost
+from gigssy.modules.payments.application.refunds import (
+    RefundsStore,
+    schedule_order_refund,
+    schedule_system_refund,
+)
 from gigssy.modules.payments.domain.models import (
     CapturedPayment,
     GatewayFactory,
@@ -261,8 +266,10 @@ def _grant(
     captured: CapturedPayment,
     facts: ApplicationFactsLookup,
     now: datetime,
+    jobs: JobFactsLookup | None = None,
 ) -> str:
-    """Apply one captured payment. Caller owns the transaction. Returns an outcome label."""
+    """Apply one captured payment (unlock or boost). Caller owns the transaction.
+    Returns an outcome label."""
     order = uow.payments.order_for_update(captured.gateway, captured.gateway_order_id)
     if order is None:
         return "unknown_order"
@@ -273,6 +280,15 @@ def _grant(
     ):
         return "duplicate"  # same payment already applied (webhook vs reconciliation)
     uow.payments.mark_paid(order.id, now)
+    if order.kind == "boost":
+        return grant_boost(
+            uow,
+            order,
+            captured.amount.paise,
+            jobs,
+            now,
+            lambda order_id: schedule_order_refund(uow, order_id, "other"),
+        )
     lines = build_unlock_ledger(new_id(), order.id, captured.amount.paise)
     if not is_ledger_balanced(lines):  # can't happen; a money bug must stop here, loudly
         raise DomainError("unbalanced ledger lines")
@@ -303,12 +319,16 @@ def _grant(
     return "unlocked"
 
 
+GRANTED = frozenset({"unlocked", "boosted", "duplicate"})
+
+
 @dataclass
 class HandleWebhook:
     uow_factory: Callable[[], PaymentsUnitOfWork]
     gateways: GatewayFactory
     facts: ApplicationFactsLookup
     clock: Clock
+    jobs: JobFactsLookup | None = None
 
     def __call__(self, provider: str, body: bytes, signature: str) -> str:
         try:
@@ -351,8 +371,8 @@ class HandleWebhook:
             )
             if not fresh:
                 return "duplicate"
-            outcome = _grant(uow, captured, self.facts, self.clock.now())
-            if outcome not in {"unlocked", "duplicate"}:
+            outcome = _grant(uow, captured, self.facts, self.clock.now(), self.jobs)
+            if outcome not in GRANTED:
                 uow.payments.note_webhook_error(captured.gateway, captured.event_id, outcome)
             uow.commit()
             return outcome
@@ -365,12 +385,13 @@ class Reconcile:
     facts: ApplicationFactsLookup
     clock: Clock
     batch: int = 100
+    jobs: JobFactsLookup | None = None
 
     def __call__(self) -> dict[str, int]:
         now = self.clock.now()
         with self.uow_factory() as uow:
             stale = uow.payments.stale_created_orders(now - RECONCILE_AFTER, self.batch)
-        counts = {"unlocked": 0, "expired": 0, "still_pending": 0}
+        counts = {"unlocked": 0, "boosted": 0, "expired": 0, "still_pending": 0}
         for order in stale:
             try:
                 captured = self.gateways.get(order.gateway).fetch_capture(order.gateway_order_id)
@@ -379,8 +400,9 @@ class Reconcile:
                 continue  # try again in 15 minutes
             with self.uow_factory() as uow:
                 if captured is not None:
-                    if _grant(uow, captured, self.facts, now) == "unlocked":
-                        counts["unlocked"] += 1
+                    outcome = _grant(uow, captured, self.facts, now, self.jobs)
+                    if outcome in counts:
+                        counts[outcome] += 1
                 elif now - order.created_at > EXPIRE_UNPAID_AFTER:
                     uow.payments.expire(order.id)
                     counts["expired"] += 1

@@ -52,6 +52,15 @@ class Settings:
     min_app_version: str
     cors_origins: tuple[str, ...]
     razorpay_key_secret: str = ""  # Razorpay API secret (orders + reconciliation)
+    # Media storage (B5): "local" stand-in or "gcs" (Google Cloud Storage)
+    storage_backend: str = "local"
+    gcs_bucket_prefix: str = ""  # e.g. "gigssy-staging" -> gigssy-staging-kyc-private
+    gcs_signer_email: str = ""  # Cloud Run service account that signs URLs via IAM
+    # SMS OTP (B5): MSG91 (DLT-registered template in India)
+    msg91_auth_key: str = ""
+    msg91_template_id: str = ""
+    # Push (B5): Firebase Cloud Messaging HTTP v1
+    fcm_project_id: str = ""
 
     @property
     def is_dev(self) -> bool:
@@ -72,6 +81,10 @@ class Settings:
         ]
         if self.sms_provider == "console":
             problems.append("SMS_PROVIDER=console")
+        if self.push_provider == "console":
+            problems.append("PUSH_PROVIDER=console")
+        if self.storage_backend == "local":
+            problems.append("STORAGE_BACKEND=local")
         # A known webhook secret = anyone can forge "payment.captured" and unlock for free.
         if self.payment_gateway == "fake":
             problems.append("PAYMENT_GATEWAY=fake")
@@ -108,4 +121,10 @@ def get_settings() -> Settings:
         min_app_version=os.getenv("MIN_APP_VERSION", "1.0.0"),
         cors_origins=tuple(o.strip() for o in raw_origins.split(",") if o.strip()),
         razorpay_key_secret=os.getenv("RAZORPAY_KEY_SECRET", ""),
+        storage_backend=os.getenv("STORAGE_BACKEND", "local"),
+        gcs_bucket_prefix=os.getenv("GCS_BUCKET_PREFIX", ""),
+        gcs_signer_email=os.getenv("GCS_SIGNER_EMAIL", ""),
+        msg91_auth_key=os.getenv("MSG91_AUTH_KEY", ""),
+        msg91_template_id=os.getenv("MSG91_TEMPLATE_ID", ""),
+        fcm_project_id=os.getenv("FCM_PROJECT_ID", ""),
     )

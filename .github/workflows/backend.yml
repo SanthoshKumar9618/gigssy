@@ -2,7 +2,7 @@ name: backend
 
 on:
   pull_request:
-    paths: ["backend/**"]
+    paths: ["backend/**", "contracts/**"]
   push:
     branches: [main]
     paths: ["backend/**"]
@@ -36,6 +36,8 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check . && ruff format --check .
       - run: lint-imports
+      - name: API contract is up to date (contracts/openapi.json)
+        run: python -m gigssy.openapi_export --check
       - run: mypy --strict gigssy/shared gigssy/modules/*/domain gigssy/modules/*/application
       - name: Apply schema through Alembic (same path as local and the Cloud Run migrate job)
         run: alembic upgrade head

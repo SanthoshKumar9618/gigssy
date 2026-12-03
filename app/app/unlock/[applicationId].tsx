@@ -1,63 +1,145 @@
-import React, { useState } from "react";
-import { useLocalSearchParams } from "expo-router";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { LocationBlock } from "../../src/components/LocationBlock";
-import { colors, radii, spacing } from "../../src/theme/tokens";
+import React, { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { friendlyMessage, isApiError, makeIdempotencyKey } from "../../src/api/client";
+import { api } from "../../src/api/instance";
+import { queryKeys } from "../../src/api/queries";
+import { formatRupeesFromPaise } from "../../src/lib/format";
+import { CheckoutUnavailable, openCheckout, type UnlockOrder } from "../../src/payments/checkout";
+import { Button, Card, Screen, Text } from "../../src/ui";
+
+type Phase = "idle" | "creating" | "checkout" | "confirming" | "unlocked" | "pending" | "error";
+
+const POLL_MS = 2_000;
+const POLL_FOR_MS = 30_000;
 
 export default function UnlockScreen() {
-  const { applicationId } = useLocalSearchParams<{ applicationId: string }>();
-  const [status, setStatus] = useState<"awaiting_payment" | "polling" | "unlocked">(
-    "awaiting_payment"
+  const { applicationId, jobId } = useLocalSearchParams<{ applicationId: string; jobId?: string }>();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const orderKey = useRef(makeIdempotencyKey()); // one order per visit, even if "Pay" is retried
+  const [order, setOrder] = useState<UnlockOrder | null>(null);
+  const [phase, setPhase] = useState<Phase>("idle");
+  const [message, setMessage] = useState<string | null>(null);
+  const alive = useRef(true);
+  useEffect(
+    () => () => {
+      alive.current = false;
+    },
+    []
   );
+
+  async function confirm(orderId: string) {
+    setPhase("confirming");
+    const until = Date.now() + POLL_FOR_MS;
+    while (alive.current && Date.now() < until) {
+      try {
+        const o = await api.get("/v1/unlocks/{order_id}", { path: { order_id: orderId } });
+        if (o.unlocked) {
+          setPhase("unlocked");
+          void queryClient.invalidateQueries({ queryKey: queryKeys.myApplications });
+          if (jobId) void queryClient.invalidateQueries({ queryKey: queryKeys.job(jobId) });
+          return;
+        }
+      } catch {
+        // keep polling; a network blip mustn't look like a failed payment
+      }
+      await new Promise((r) => setTimeout(r, POLL_MS));
+    }
+    if (alive.current) setPhase("pending");
+  }
+
+  async function pay() {
+    setMessage(null);
+    try {
+      setPhase("creating");
+      const o =
+        order ??
+        (await api.post("/v1/unlocks", {
+          body: { application_id: applicationId! },
+          idempotencyKey: orderKey.current,
+        }));
+      setOrder(o);
+      if (o.unlocked) {
+        setPhase("unlocked");
+        return;
+      }
+      setPhase("checkout");
+      await openCheckout(o);
+      await confirm(o.order_id);
+    } catch (err) {
+      setPhase("error");
+      if (err instanceof CheckoutUnavailable) {
+        setMessage("Online payment isn't available in this version of the app yet. Nothing was charged.");
+      } else if (isApiError(err, "ALREADY_UNLOCKED")) {
+        setPhase("unlocked");
+      } else {
+        setMessage(friendlyMessage(err));
+      }
+    }
+  }
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Unlock Client Contact</Text>
-      <Text style={styles.subtitle}>
-        Application {applicationId?.slice(0, 8)} • Unlocked only after signed Razorpay webhook
-        commits.
+    <Screen scroll>
+      <Text variant="title">Unlock client contact</Text>
+      <Text variant="body" color="inkMuted">
+        Pay a small one-time fee to see the client's phone number, exact address and entrance
+        photo. If the client cancels the gig, you get it back automatically.
       </Text>
 
-      <LocationBlock
-        unlocked={status === "unlocked"}
-        areaLabel="Indiranagar"
-        exactAddress="100 Feet Rd, HAL 2nd Stage, Indiranagar, Bengaluru 560038"
-        lat={12.9784}
-        lng={77.6408}
-      />
+      {order ? (
+        <Card>
+          <Text variant="label" color="inkMuted">
+            Amount
+          </Text>
+          <Text variant="money">{formatRupeesFromPaise(order.amount_paise)}</Text>
+        </Card>
+      ) : null}
 
-      {status === "awaiting_payment" ? (
-        <Pressable style={styles.btn} onPress={() => setStatus("polling")}>
-          <Text style={styles.btnText}>Pay ₹29 via Razorpay</Text>
-        </Pressable>
-      ) : status === "polling" ? (
-        <Pressable style={styles.pollBtn} onPress={() => setStatus("unlocked")}>
-          <Text style={styles.pollText}>Verifying webhook (polling /v1/unlocks)...</Text>
-        </Pressable>
+      {phase === "unlocked" ? (
+        <>
+          <Card>
+            <Text variant="bodyStrong" color="tealInk">
+              Contact unlocked.
+            </Text>
+          </Card>
+          {jobId ? (
+            <Button title="See address & chat" variant="accent" block onPress={() => router.replace(`/jobs/${jobId}`)} />
+          ) : null}
+        </>
+      ) : phase === "pending" ? (
+        <Card>
+          <Text variant="body">
+            We haven't had the bank's confirmation yet. If money left your account, the contact
+            unlocks by itself within a few minutes, or it is refunded.
+          </Text>
+          {order ? (
+            <Button title="Check again" variant="secondary" block onPress={() => void confirm(order.order_id)} />
+          ) : null}
+        </Card>
       ) : (
-        <Text style={styles.unlocked}>Contact unlocked! Phone &amp; exact address revealed.</Text>
+        <Button
+          title={
+            phase === "confirming"
+              ? "Confirming payment…"
+              : order
+                ? `Pay ${formatRupeesFromPaise(order.amount_paise)}`
+                : "Continue to payment"
+          }
+          variant="accent"
+          block
+          loading={phase === "creating" || phase === "checkout" || phase === "confirming"}
+          onPress={() => void pay()}
+        />
       )}
-    </View>
+
+      {message ? (
+        <Card>
+          <Text variant="caption" color="coralInk">
+            {message}
+          </Text>
+        </Card>
+      ) : null}
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, padding: spacing.md, gap: spacing.md, backgroundColor: colors.paper },
-  title: { fontSize: 22, fontWeight: "700", color: colors.ink },
-  subtitle: { fontSize: 13, color: colors.inkMuted },
-  btn: {
-    backgroundColor: colors.ink,
-    padding: spacing.md,
-    borderRadius: radii.sm,
-    alignItems: "center",
-  },
-  btnText: { color: colors.paper, fontWeight: "700" },
-  pollBtn: {
-    backgroundColor: colors.amberSoft,
-    padding: spacing.md,
-    borderRadius: radii.sm,
-    alignItems: "center",
-  },
-  pollText: { color: colors.ink, fontWeight: "600" },
-  unlocked: { color: colors.teal, fontWeight: "700", fontSize: 14 },
-});

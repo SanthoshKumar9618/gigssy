@@ -41,6 +41,7 @@ from gigssy.modules.identity.infra.adapters import (
     AesGcmPhoneCipher,
     ConsoleOtpSender,
     JwtAccessTokens,
+    Msg91OtpSender,
 )
 from gigssy.modules.identity.infra.postgres import (
     SqlIdentityUoW,
@@ -157,9 +158,9 @@ class IdentityServices:
 def _build_sender(settings: Settings) -> OtpSender:
     if settings.sms_provider == "console":
         return ConsoleOtpSender(echo=settings.app_env != "test")
-    raise NotImplementedError(
-        f"SMS_PROVIDER={settings.sms_provider!r} adapter not built yet (MSG91/Twilio, Phase 1)"
-    )
+    if settings.sms_provider == "msg91":
+        return Msg91OtpSender(settings.msg91_auth_key, settings.msg91_template_id)
+    raise RuntimeError(f"unknown SMS_PROVIDER={settings.sms_provider!r}")
 
 
 def build_identity(settings: Settings, session_factory: sessionmaker[Session]) -> IdentityServices:

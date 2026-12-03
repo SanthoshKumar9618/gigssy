@@ -26,9 +26,17 @@ dependencies = [
     "opentelemetry-api>=1.28.0",
     "opentelemetry-sdk>=1.28.0",
     "opentelemetry-instrumentation-fastapi>=0.49b0",
+    "pillow>=11.0.0",  # EXIF/GPS strip on uploaded photos (B5)
 ]
 
 [project.optional-dependencies]
+# Google Cloud adapters (B5): Cloud Storage + service-account auth for FCM. Only the
+# deployed image installs these; local dev and tests run on the console/local adapters.
+gcp = [
+    "google-cloud-storage>=2.18.0",
+    "google-auth>=2.35.0",
+]
+razorpay = ["razorpay>=1.4.2"]
 dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",

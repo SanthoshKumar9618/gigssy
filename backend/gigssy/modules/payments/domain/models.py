@@ -252,19 +252,27 @@ class LedgerLine:
             raise DomainError("ledger amount must be positive")
 
 
-def build_unlock_ledger(
-    txn_id: uuid.UUID, order_id: uuid.UUID, total_paise: int
+def build_sale_ledger(
+    txn_id: uuid.UUID, order_id: uuid.UUID, total_paise: int, revenue_account: str
 ) -> list[LedgerLine]:
-    """Build balanced double-entry lines for a captured unlock payment (18% GST inclusive)."""
+    """Balanced double-entry lines for a captured sale (18% GST inclusive):
+    D gateway_clearing / C revenue_<kind> + C gst_payable."""
     net_revenue = round(total_paise * 100 / 118)
     gst_paise = total_paise - net_revenue
     lines = [
         LedgerLine(txn_id, order_id, "gateway_clearing", "D", total_paise),
-        LedgerLine(txn_id, order_id, "revenue_unlock", "C", net_revenue),
+        LedgerLine(txn_id, order_id, revenue_account, "C", net_revenue),
     ]
     if gst_paise > 0:
         lines.append(LedgerLine(txn_id, order_id, "gst_payable", "C", gst_paise))
     return lines
+
+
+def build_unlock_ledger(
+    txn_id: uuid.UUID, order_id: uuid.UUID, total_paise: int
+) -> list[LedgerLine]:
+    """Build balanced double-entry lines for a captured unlock payment (18% GST inclusive)."""
+    return build_sale_ledger(txn_id, order_id, total_paise, "revenue_unlock")
 
 
 def build_refund_ledger(

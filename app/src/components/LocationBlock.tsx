@@ -1,6 +1,8 @@
 import React from "react";
-import { Linking, Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import { colors, radii, spacing } from "../theme/tokens";
+import { Linking, Platform, StyleSheet, View } from "react-native";
+import { Lock, MapPin } from "../ui/icons";
+import { colors, spacing } from "../theme/tokens";
+import { Button, Card, Text } from "../ui";
 
 interface LocationBlockProps {
   unlocked: boolean;
@@ -29,59 +31,42 @@ export function LocationBlock({
   }
 
   return (
-    <View style={styles.box}>
-      <Text style={styles.heading}>Location</Text>
-      <Text style={styles.area}>{areaLabel}</Text>
+    <Card>
+      <Text variant="label" color="inkMuted">
+        Location
+      </Text>
+      <View style={styles.area}>
+        <MapPin color={colors.inkMuted} size={18} />
+        <Text variant="bodyStrong">{areaLabel}</Text>
+      </View>
       {unlocked && exactAddress ? (
         <>
-          <Text style={styles.address}>{exactAddress}</Text>
+          <Text variant="body">{exactAddress}</Text>
           <View style={styles.actions}>
-            <Pressable style={styles.btn} onPress={openMaps}>
-              <Text style={styles.btnText}>Open in Maps</Text>
-            </Pressable>
+            <Button title="Open in Maps" variant="accent" onPress={openMaps} />
             {panoUrl ? (
-              <Pressable style={styles.btnOutline} onPress={() => void Linking.openURL(panoUrl)}>
-                <Text style={styles.btnOutlineText}>360° Entrance View</Text>
-              </Pressable>
+              <Button
+                title="360° entrance view"
+                variant="secondary"
+                onPress={() => void Linking.openURL(panoUrl)}
+              />
             ) : null}
           </View>
         </>
       ) : (
-        <Text style={styles.locked}>
-          Exact address, phone &amp; 360° entrance photo reveal after payment unlock.
-        </Text>
+        <View style={styles.area}>
+          <Lock color={colors.inkFaint} size={16} />
+          <Text variant="caption" color="inkMuted" style={styles.flex}>
+            Exact address, phone and 360° entrance photo appear after you unlock.
+          </Text>
+        </View>
       )}
-    </View>
+    </Card>
   );
 }
 
 const styles = StyleSheet.create({
-  box: {
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radii.md,
-    padding: spacing.md,
-    gap: spacing.xs,
-  },
-  heading: { fontSize: 12, color: colors.inkMuted, textTransform: "uppercase" },
-  area: { fontSize: 15, fontWeight: "700", color: colors.ink },
-  address: { fontSize: 14, color: colors.ink },
-  locked: { fontSize: 13, color: colors.inkMuted },
-  actions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },
-  btn: {
-    backgroundColor: colors.teal,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.sm,
-  },
-  btnText: { color: "#FFFFFF", fontWeight: "600", fontSize: 13 },
-  btnOutline: {
-    borderColor: colors.border,
-    borderWidth: 1,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.sm,
-  },
-  btnOutlineText: { color: colors.ink, fontWeight: "600", fontSize: 13 },
+  area: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.xs },
+  flex: { flex: 1 },
 });

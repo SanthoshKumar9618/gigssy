@@ -5,6 +5,9 @@
 services:
   db:
     image: postgis/postgis:16-3.4
+    # Come back by itself whenever Docker Desktop starts (after a reboot), unless you
+    # stopped it on purpose with `docker compose stop db`.
+    restart: unless-stopped
     environment:
       POSTGRES_USER: gigssy
       POSTGRES_PASSWORD: gigssy

@@ -216,7 +216,11 @@ class SqlNotifyStore:
             )
 
     def alert_candidates(
-        self, point: GeoPoint, max_radius_km: int, exclude: uuid.UUID | None
+        self,
+        point: GeoPoint,
+        max_radius_km: int,
+        exclude: uuid.UUID | None,
+        extra_km: int = 0,
     ) -> list[NotificationPreferences]:
         """Two ST_DWithin filters on purpose: the first uses a constant (the cap), so the
         planner can use the GiST index ``preferences_alert_geo``; the second applies each
@@ -230,7 +234,7 @@ class SqlNotifyStore:
                     WHERE alert_location IS NOT NULL
                       AND ST_DWithin(alert_location, {_POINT}, :cap_m)
                       AND ST_DWithin(alert_location, {_POINT},
-                                     LEAST(job_alert_radius_km, :cap_km) * 1000)
+                                     LEAST(job_alert_radius_km + :extra_km, :cap_km) * 1000)
                       AND (CAST(:exclude AS uuid) IS NULL OR user_id <> CAST(:exclude AS uuid))
                     """
                 ),
@@ -239,6 +243,7 @@ class SqlNotifyStore:
                     "lng": point.lng,
                     "cap_m": max_radius_km * 1000,
                     "cap_km": max_radius_km,
+                    "extra_km": extra_km,
                     "exclude": exclude,
                 },
             ).mappings()

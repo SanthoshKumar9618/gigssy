@@ -6,7 +6,9 @@ ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
 RUN pip install uv
 COPY pyproject.toml uv.lock* ./
-RUN uv export --frozen --no-dev -o requirements.txt 2>/dev/null || uv pip compile pyproject.toml -o requirements.txt \
+# Deployed image = base deps + the real vendor adapters (GCS/FCM auth, Razorpay SDK).
+RUN uv export --frozen --no-dev --extra gcp --extra razorpay -o requirements.txt 2>/dev/null \
+ || uv pip compile pyproject.toml --extra gcp --extra razorpay -o requirements.txt \
  && pip wheel --wheel-dir /wheels -r requirements.txt
 
 FROM python:3.12-slim AS runtime

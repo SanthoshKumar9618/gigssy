@@ -1,85 +1,131 @@
 import React, { useState } from "react";
 import { useRouter } from "expo-router";
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { FlatList, Linking, RefreshControl, ScrollView, StyleSheet } from "react-native";
+import { friendlyMessage } from "../../src/api/client";
+import { useFeed, useMeta } from "../../src/api/queries";
 import { JobTicketCard, type JobTicketItem } from "../../src/components/JobTicketCard";
-import { colors, radii, spacing } from "../../src/theme/tokens";
+import { useCurrentLocation } from "../../src/lib/location";
+import { colors, spacing } from "../../src/theme/tokens";
+import { Chip, EmptyState, ErrorState, LoadingState, Screen } from "../../src/ui";
 
-const PREVIEW_JOBS: JobTicketItem[] = [
-  {
-    id: "0194b1a0-1001-7000-8000-000000000001",
-    title: "Event registration desk (Indiranagar)",
-    category: "event_staff",
-    areaLabel: "Indiranagar • 1.2 km",
-    payPaise: 80_000,
-    slots: 2,
-    filledSlots: 0,
-    urgency: "urgent",
-    startsAt: "2026-12-06T03:30:00Z",
-    clientName: "Rohan S",
-    clientVerified: true,
-  },
-  {
-    id: "0194b1a0-1002-7000-8000-000000000002",
-    title: "Class 10 Maths revision session",
-    category: "tuition",
-    areaLabel: "Koramangala • 2.8 km",
-    payPaise: 70_000,
-    slots: 1,
-    filledSlots: 0,
-    urgency: "today",
-    startsAt: "2026-12-06T10:30:00Z",
-    clientName: "Meera K",
-    clientVerified: true,
-  },
-];
+type FeedItem = {
+  job_id: string;
+  title: string;
+  category: string;
+  pay_paise: number;
+  area_label: string;
+  urgency: string;
+  starts_at: string;
+  slots: number;
+  filled_slots: number;
+  distance_km: number;
+  client_name: string | null;
+  client_verified: boolean;
+};
+
+function toTicket(j: FeedItem): JobTicketItem {
+  return {
+    id: j.job_id,
+    title: j.title,
+    category: j.category,
+    areaLabel: `${j.area_label} • ${j.distance_km.toFixed(1)} km`,
+    payPaise: j.pay_paise,
+    slots: j.slots,
+    filledSlots: j.filled_slots,
+    urgency: j.urgency === "urgent" || j.urgency === "today" ? j.urgency : "normal",
+    startsAt: j.starts_at,
+    clientName: j.client_name ?? "Client",
+    clientVerified: j.client_verified,
+  };
+}
 
 export default function FeedScreen() {
   const router = useRouter();
-  const [filter, setFilter] = useState<string>("all");
+  const [category, setCategory] = useState<string | null>(null);
+  const { state: loc, retry: retryLocation } = useCurrentLocation();
+  const meta = useMeta();
+  const coords = loc.status === "ready" ? loc.coords : null;
+  const feed = useFeed(coords, category);
 
-  const items =
-    filter === "all" ? PREVIEW_JOBS : PREVIEW_JOBS.filter((j) => j.category === filter);
+  if (loc.status === "loading") return <LoadingState label="Finding gigs near you…" />;
+  if (loc.status === "denied") {
+    return (
+      <EmptyState
+        title="Location is off for Gigssy"
+        message="We use your location only to show gigs within 10 km. It is never shared with clients."
+        actionTitle={loc.canAskAgain ? "Allow location" : "Open settings"}
+        onAction={() => (loc.canAskAgain ? void retryLocation() : void Linking.openSettings())}
+      />
+    );
+  }
+  if (loc.status === "error") {
+    return <ErrorState message={loc.message} onRetry={() => void retryLocation()} />;
+  }
+
+  const categories = meta.data?.categories ?? [];
 
   return (
-    <View style={styles.container}>
-      <View style={styles.filterRow}>
-        {["all", "event_staff", "tuition", "delivery"].map((cat) => (
-          <Pressable
-            key={cat}
-            style={[styles.chip, filter === cat && styles.chipActive]}
-            onPress={() => setFilter(cat)}
-          >
-            <Text style={[styles.chipText, filter === cat && styles.chipTextActive]}>
-              {cat.replace("_", " ")}
-            </Text>
-          </Pressable>
+    <Screen edges={[]}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filters}
+        style={styles.filterBar}
+      >
+        <Chip label="All" selected={category === null} onPress={() => setCategory(null)} />
+        {categories.map((c) => (
+          <Chip
+            key={c.code}
+            label={c.name}
+            selected={category === c.code}
+            onPress={() => setCategory(c.code)}
+          />
         ))}
-      </View>
+      </ScrollView>
 
-      <FlatList
-        data={items}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={{ gap: spacing.md, paddingBottom: spacing.xl }}
-        renderItem={({ item }) => (
-          <JobTicketCard job={item} onPress={() => router.push(`/jobs/${item.id}`)} />
-        )}
-      />
-    </View>
+      {feed.isPending ? (
+        <LoadingState label="Finding gigs near you…" />
+      ) : feed.isError ? (
+        <ErrorState
+          message={friendlyMessage(feed.error)}
+          onRetry={() => void feed.refetch()}
+          retrying={feed.isFetching}
+        />
+      ) : (
+        <FlatList
+          data={(feed.data.items as FeedItem[]).map(toTicket)}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.list}
+          refreshControl={
+            <RefreshControl
+              refreshing={feed.isRefetching}
+              onRefresh={() => void feed.refetch()}
+              colors={[colors.teal]}
+            />
+          }
+          ListEmptyComponent={
+            <EmptyState
+              title="No gigs near you yet"
+              message={
+                category
+                  ? "Nothing in this category within 10 km right now. Try another one."
+                  : "Nobody within 10 km has posted a gig yet. Pull down to check again."
+              }
+              actionTitle={category ? "Show all" : undefined}
+              onAction={category ? () => setCategory(null) : undefined}
+            />
+          }
+          renderItem={({ item }) => (
+            <JobTicketCard job={item} onPress={() => router.push(`/jobs/${item.id}`)} />
+          )}
+        />
+      )}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: spacing.md, backgroundColor: colors.paper, gap: spacing.md },
-  filterRow: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
-  chip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: 6,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  chipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
-  chipText: { fontSize: 12, fontWeight: "600", color: colors.ink },
-  chipTextActive: { color: colors.paper },
+  filterBar: { flexGrow: 0 },
+  filters: { gap: spacing.sm, paddingBottom: spacing.sm },
+  list: { gap: spacing.md, paddingBottom: spacing.xl, flexGrow: 1 },
 });

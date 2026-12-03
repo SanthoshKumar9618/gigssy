@@ -167,7 +167,13 @@ def test_sweep_expires_only_unfilled_started_jobs_and_tells_client() -> None:
         for job_id in (unfilled, partly):
             _start_in_past(job_id)
 
-        assert client.app.state.jobs.expire_due()() >= 1
+        # Drain like the worker does (it runs every few minutes): old test jobs whose start
+        # time has passed may fill the first batch, so sweep until nothing is due.
+        sweep = client.app.state.jobs.expire_due()
+        total = 0
+        while (n := sweep()) > 0:
+            total += n
+        assert total >= 1
         assert _status("jobs", unfilled) == "expired"
         assert _status("applications", pending) == "cancelled"
         assert _status("jobs", partly) == "open" and _status("jobs", future) == "open"

@@ -9,10 +9,15 @@ from typing import TYPE_CHECKING
 from gigssy.modules.media.application.use_cases import (
     CompleteUpload,
     CreateSignedUploadUrl,
+    ImageSanitizer,
     InProcessMediaGateway,
     ObjectStore,
 )
-from gigssy.modules.media.infra.adapters import LocalObjectStore
+from gigssy.modules.media.infra.adapters import (
+    GcsObjectStore,
+    LocalObjectStore,
+    PillowImageSanitizer,
+)
 from gigssy.modules.media.infra.postgres import SqlMediaRepository, SqlMediaRetention
 from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
 
@@ -27,6 +32,7 @@ class MediaServices:
     repo: SqlMediaRepository
     store: ObjectStore
     clock: Clock = field(default_factory=SystemClock)
+    sanitizer: ImageSanitizer = field(default_factory=PillowImageSanitizer)
 
     def __post_init__(self) -> None:
         self.retention = SqlMediaRetention(self.repo.session_factory)
@@ -46,7 +52,7 @@ class MediaServices:
         return CreateSignedUploadUrl(self.repo, self.store)
 
     def complete_upload(self) -> CompleteUpload:
-        return CompleteUpload(self.repo)
+        return CompleteUpload(self.repo, self.store, self.sanitizer)
 
     @property
     def gateway(self) -> InProcessMediaGateway:
@@ -86,7 +92,22 @@ class MediaServices:
         return {"files": files}
 
 
+def _build_store(settings: Settings) -> ObjectStore:
+    if settings.storage_backend == "local":
+        # Signed URLs are local stand-ins that never point at *.supabase.co.
+        return LocalObjectStore()
+    if settings.storage_backend == "gcs":
+        if not settings.gcs_bucket_prefix:
+            raise RuntimeError("STORAGE_BACKEND=gcs needs GCS_BUCKET_PREFIX")
+        try:
+            from google.cloud import storage  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise RuntimeError("STORAGE_BACKEND=gcs needs `pip install .[gcp]`") from exc
+        return GcsObjectStore(
+            storage.Client(), settings.gcs_bucket_prefix, settings.gcs_signer_email or None
+        )
+    raise RuntimeError(f"unknown STORAGE_BACKEND={settings.storage_backend!r}")
+
+
 def build_media(settings: Settings, session_factory: sessionmaker[Session]) -> MediaServices:
-    # Google Cloud Storage adapter (V4 signed URLs) arrives with the GCP project (doc 9);
-    # until then signed URLs are local stand-ins that never point at *.supabase.co.
-    return MediaServices(repo=SqlMediaRepository(session_factory), store=LocalObjectStore())
+    return MediaServices(repo=SqlMediaRepository(session_factory), store=_build_store(settings))

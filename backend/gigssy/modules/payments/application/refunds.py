@@ -52,6 +52,7 @@ class TwoPersonRule(Forbidden):
 
 class RefundsStore(Protocol):
     def captured_for_application(self, application_id: uuid.UUID) -> Any: ...
+    def captured_for_order(self, order_id: uuid.UUID) -> Any: ...
     def captured_for_update(self, payment_id: uuid.UUID) -> Any: ...
     def insert(
         self,
@@ -101,6 +102,19 @@ def schedule_system_refund(uow: HasRefunds, application_id: uuid.UUID, reason: s
     captured = uow.refunds.captured_for_application(application_id)
     if captured is None:
         return False  # nothing was paid: nothing to give back
+    remaining = captured.amount_paise - captured.refunded_paise
+    if remaining <= 0:
+        return False
+    return uow.refunds.insert(
+        new_id(), captured.payment_id, remaining, reason, source="system", requested_by=None
+    )
+
+
+def schedule_order_refund(uow: HasRefunds, order_id: uuid.UUID, reason: str) -> bool:
+    """Full refund of whatever was captured on one order (used for boosts that can't run)."""
+    captured = uow.refunds.captured_for_order(order_id)
+    if captured is None:
+        return False
     remaining = captured.amount_paise - captured.refunded_paise
     if remaining <= 0:
         return False

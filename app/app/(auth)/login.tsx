@@ -1,100 +1,123 @@
 import React, { useState } from "react";
-import { useRouter } from "expo-router";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { apiFetch } from "../../src/api/client";
-import { colors, radii, spacing } from "../../src/theme/tokens";
+import { Redirect, useRouter } from "expo-router";
+import { StyleSheet, View } from "react-native";
+import { friendlyMessage, isApiError } from "../../src/api/client";
+import { useSession } from "../../src/auth/SessionContext";
+import { toIndianE164 } from "../../src/lib/phone";
+import { spacing } from "../../src/theme/tokens";
+import { Button, Logo, Screen, Text, TextField } from "../../src/ui";
 
 export default function LoginScreen() {
   const router = useRouter();
-  const [phone, setPhone] = useState("+91");
+  const { status, requestOtp, verifyOtp } = useSession();
+  const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
   const [step, setStep] = useState<"phone" | "otp">("phone");
-  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sentTo, setSentTo] = useState("");
 
-  async function requestOtp() {
-    setStatus("Sending OTP...");
+  const e164 = toIndianE164(phone);
+  if (status === "signedIn") return <Redirect href="/(tabs)/feed" />;
+
+  async function sendOtp() {
+    if (!e164) {
+      setError("Enter a 10-digit Indian mobile number.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
     try {
-      await apiFetch("/v1/auth/otp/request", {
-        method: "POST",
-        body: JSON.stringify({ phone_e164: phone }),
-      });
+      const res = await requestOtp(e164);
+      setSentTo(res.phone_last4);
       setStep("otp");
-      setStatus("OTP sent (valid 5 min).");
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : "Failed to send OTP");
+      setError(isApiError(err, "VALIDATION_ERROR") ? "Enter a valid mobile number." : friendlyMessage(err));
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function verifyOtp() {
+  async function confirmOtp() {
+    if (!e164) return;
+    setBusy(true);
+    setError(null);
     try {
-      await apiFetch("/v1/auth/otp/verify", {
-        method: "POST",
-        body: JSON.stringify({ phone_e164: phone, code: otp }),
-      });
+      await verifyOtp(e164, otp);
       router.replace("/(tabs)/feed");
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : "Verification failed");
+      setError(friendlyMessage(err));
+      setOtp("");
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Welcome to Gigssy</Text>
-      <Text style={styles.subtitle}>
-        One account for Find Work &amp; Need Help. Verify your mobile number with OTP.
+    <Screen scroll>
+      <View style={styles.brand}>
+        <Logo size={64} />
+      </View>
+      <Text variant="title">Sign in</Text>
+      <Text variant="body" color="inkMuted">
+        One account to find work and to hire help. We'll text you a 6-digit code.
       </Text>
 
-      <TextInput
-        style={styles.input}
-        value={phone}
-        onChangeText={setPhone}
-        keyboardType="phone-pad"
-        placeholder="+919876543210"
-      />
-
-      {step === "otp" ? (
+      {step === "phone" ? (
         <>
-          <TextInput
-            style={styles.input}
-            value={otp}
-            onChangeText={setOtp}
-            keyboardType="number-pad"
-            placeholder="6-digit OTP"
-            maxLength={6}
+          <TextField
+            label="Mobile number"
+            value={phone}
+            onChangeText={setPhone}
+            keyboardType="phone-pad"
+            autoComplete="tel"
+            textContentType="telephoneNumber"
+            placeholder="98765 43210"
+            editable={!busy}
+            error={error}
+            onSubmitEditing={() => void sendOtp()}
           />
-          <Pressable style={styles.btn} onPress={() => void verifyOtp()}>
-            <Text style={styles.btnText}>Verify &amp; Continue</Text>
-          </Pressable>
+          <Button title="Send OTP" block loading={busy} onPress={() => void sendOtp()} />
         </>
       ) : (
-        <Pressable style={styles.btn} onPress={() => void requestOtp()}>
-          <Text style={styles.btnText}>Send OTP</Text>
-        </Pressable>
+        <>
+          <TextField
+            label="OTP"
+            value={otp}
+            onChangeText={(v) => setOtp(v.replace(/\D/g, ""))}
+            keyboardType="number-pad"
+            autoComplete="sms-otp"
+            textContentType="oneTimeCode"
+            placeholder="6-digit code"
+            maxLength={6}
+            autoFocus
+            hint={`Sent to the number ending ${sentTo}. Valid for 5 minutes.`}
+            error={error}
+          />
+          <Button
+            title="Verify & continue"
+            block
+            loading={busy}
+            disabled={otp.length !== 6}
+            onPress={() => void confirmOtp()}
+          />
+          <Button
+            title="Change number"
+            variant="ghost"
+            block
+            disabled={busy}
+            onPress={() => {
+              setStep("phone");
+              setOtp("");
+              setError(null);
+            }}
+          />
+        </>
       )}
-
-      {status ? <Text style={styles.status}>{status}</Text> : null}
-    </View>
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: spacing.lg, gap: spacing.md, backgroundColor: colors.paper },
-  title: { fontSize: 24, fontWeight: "700", color: colors.ink },
-  subtitle: { fontSize: 14, color: colors.inkMuted },
-  input: {
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radii.sm,
-    padding: spacing.md,
-    fontSize: 16,
-  },
-  btn: {
-    backgroundColor: colors.ink,
-    padding: spacing.md,
-    borderRadius: radii.sm,
-    alignItems: "center",
-  },
-  btnText: { color: colors.paper, fontWeight: "700", fontSize: 15 },
-  status: { fontSize: 13, color: colors.teal },
+  brand: { paddingVertical: spacing.xl },
 });

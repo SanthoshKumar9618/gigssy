@@ -1,29 +1,69 @@
 import React from "react";
-import { Tabs } from "expo-router";
+import { Redirect, Tabs } from "expo-router";
+import { useSession } from "../../src/auth/SessionContext";
+import { Briefcase, CircleUser, ClipboardList, MessageCircle, SquarePen } from "../../src/ui/icons";
 import { useRoleMode } from "../../src/state/RoleContext";
-import { colors } from "../../src/theme/tokens";
+import { colors, fonts } from "../../src/theme/tokens";
+import { LoadingState } from "../../src/ui";
 
 export default function TabsLayout() {
   const { mode } = useRoleMode();
+  const { status } = useSession();
+
+  // Auth gate: every tab needs a signed-in user. Signing out anywhere lands here.
+  if (status === "loading") return <LoadingState label="Starting Gigssy…" />;
+  if (status === "signedOut") return <Redirect href="/(auth)/login" />;
 
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: colors.teal,
+        tabBarActiveTintColor: colors.tealInk,
         tabBarInactiveTintColor: colors.inkMuted,
         tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
+        tabBarLabelStyle: { fontFamily: fonts.sansSemi, fontSize: 11 },
         headerStyle: { backgroundColor: colors.paper },
+        headerTitleStyle: { fontFamily: fonts.display, fontSize: 20 },
+        headerShadowVisible: false,
         headerTintColor: colors.ink,
       }}
     >
-      <Tabs.Screen name="feed" options={{ title: "Nearby Jobs" }} />
+      <Tabs.Screen
+        name="feed"
+        options={{
+          title: "Nearby Jobs",
+          tabBarLabel: "Jobs",
+          tabBarIcon: ({ color, size }) => <Briefcase color={color} size={size} />,
+        }}
+      />
       <Tabs.Screen
         name="post"
-        options={{ title: mode === "client" ? "Post & Manage" : "My Posts" }}
+        options={{
+          title: mode === "client" ? "Post & Manage" : "My Posts",
+          tabBarLabel: "Post",
+          tabBarIcon: ({ color, size }) => <SquarePen color={color} size={size} />,
+        }}
       />
-      <Tabs.Screen name="applications" options={{ title: "Applications" }} />
-      <Tabs.Screen name="chat" options={{ title: "Chat" }} />
-      <Tabs.Screen name="profile" options={{ title: "Profile" }} />
+      <Tabs.Screen
+        name="applications"
+        options={{
+          title: "Applications",
+          tabBarIcon: ({ color, size }) => <ClipboardList color={color} size={size} />,
+        }}
+      />
+      <Tabs.Screen
+        name="chat"
+        options={{
+          title: "Chat",
+          tabBarIcon: ({ color, size }) => <MessageCircle color={color} size={size} />,
+        }}
+      />
+      <Tabs.Screen
+        name="profile"
+        options={{
+          title: "Profile",
+          tabBarIcon: ({ color, size }) => <CircleUser color={color} size={size} />,
+        }}
+      />
     </Tabs>
   );
 }

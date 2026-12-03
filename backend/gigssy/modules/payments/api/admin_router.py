@@ -119,6 +119,64 @@ def retry_refund(refund_id: uuid.UUID, staff: CurrentStaff, payments: Payments) 
     return RefundOut.of(payments.manual_refunds().retry(s.user_id, refund_id, s.ip))
 
 
+# ---------------------------------------------------------------- prices (B5)
+class PriceChangeBody(BaseModel):
+    kind: str = Field(..., pattern=r"^(unlock|boost_urgent|boost_wide)$")
+    amount_paise: int = Field(..., ge=100, le=100_000, examples=[3900])
+    category_code: str | None = Field(
+        None, pattern=r"^[a-z_]{2,32}$", description="Leave empty to set every category"
+    )
+    starts_at: datetime | None = Field(None, description="Empty = now; at most 90 days ahead")
+    reason: str = Field(..., min_length=5, max_length=300, description="Kept in the audit log")
+
+
+class PriceChangeOut(BaseModel):
+    kind: str
+    categories: list[str]
+    amount_paise: int
+    starts_at: datetime
+
+
+class PriceCancelBody(BaseModel):
+    kind: str = Field(..., pattern=r"^(unlock|boost_urgent|boost_wide)$")
+    category_code: str = Field(..., pattern=r"^[a-z_]{2,32}$")
+    reason: str = Field(..., min_length=5, max_length=300)
+
+
+@admin_router.get("/prices")
+def list_prices(payments: Payments) -> list[dict[str, Any]]:
+    """Per kind and category: the price in force now and the next scheduled change."""
+    return payments.manage_prices().list()
+
+
+@admin_router.post("/prices", status_code=201, response_model=PriceChangeOut)
+def change_price(body: PriceChangeBody, staff: CurrentStaff, payments: Payments) -> PriceChangeOut:
+    """Admin only. Ends the current price and starts the new one (now or scheduled).
+    Past orders keep the price they were charged. Audited as ``price.change``."""
+    s = _admin(staff)
+    r = payments.manage_prices().change(
+        s.user_id,
+        body.kind,
+        body.amount_paise,
+        body.reason,
+        category=body.category_code,
+        starts_at=body.starts_at,
+        ip=s.ip,
+    )
+    return PriceChangeOut(
+        kind=r.kind, categories=r.categories, amount_paise=r.amount_paise, starts_at=r.starts_at
+    )
+
+
+@admin_router.post("/prices/cancel-scheduled", status_code=204)
+def cancel_scheduled_price(body: PriceCancelBody, staff: CurrentStaff, payments: Payments) -> None:
+    """Admin only. Drop a change that has not started; the current price runs on."""
+    s = _admin(staff)
+    payments.manage_prices().cancel_scheduled(
+        s.user_id, body.kind, body.category_code, body.reason, s.ip
+    )
+
+
 @admin_router.get("/webhooks")
 def list_webhooks(
     payments: Payments, only_problems: bool = False, limit: Limit = 50

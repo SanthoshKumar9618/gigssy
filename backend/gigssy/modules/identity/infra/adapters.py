@@ -17,7 +17,7 @@ from gigssy.modules.identity.domain.models import (
     UserAccount,
 )
 from gigssy.shared.crypto import AesGcmCipher
-from gigssy.shared.kernel import Clock, NotFound, SystemClock, Unauthorized, new_id
+from gigssy.shared.kernel import Clock, DomainError, NotFound, SystemClock, Unauthorized, new_id
 from gigssy.shared.observability import get_logger
 from gigssy.shared.outbox import InMemoryOutbox
 
@@ -45,6 +45,79 @@ class ConsoleOtpSender:
         self.sent.append((phone_e164, code))
         if self._echo:
             print(f"[DEV OTP] phone ...{phone_e164[-4:]} -> code {code}", file=sys.stderr)
+
+
+class SmsUnavailable(DomainError):
+    """The SMS vendor did not take the OTP. The challenge exists; the user taps "resend"."""
+
+    code = "SMS_UNAVAILABLE"
+    http_status = 503
+
+
+MSG91_FLOW_URL = "https://control.msg91.com/api/v5/flow"
+
+
+@dataclass
+class Msg91OtpSender:
+    """MSG91 (SMS_PROVIDER=msg91): India needs a DLT-registered template, so we send the
+    template id plus the code as its ``otp`` variable, never free text.
+
+    ``http`` is an ``httpx.Client`` (tests pass one with a mock transport). Short timeouts
+    and ONE quick retry on 5xx/timeouts: the user is staring at the screen, and a slow OTP
+    is better answered by a "resend" than by a 30-second spinner. The phone number and the
+    code are never logged.
+    """
+
+    auth_key: str
+    template_id: str
+    http: object | None = None
+    url: str = MSG91_FLOW_URL
+
+    def __post_init__(self) -> None:
+        if not self.auth_key or not self.template_id:
+            raise ValueError("SMS_PROVIDER=msg91 needs MSG91_AUTH_KEY and MSG91_TEMPLATE_ID")
+        if self.http is None:
+            import httpx
+
+            self.http = httpx.Client(timeout=httpx.Timeout(5.0, connect=3.0))
+
+    def send(self, phone_e164: str, code: str) -> None:
+        import httpx
+
+        from gigssy.shared.resilience import TransientError, retry
+
+        client = self.http
+        assert isinstance(client, httpx.Client)
+        payload = {
+            "template_id": self.template_id,
+            "short_url": "0",
+            "recipients": [{"mobiles": phone_e164.lstrip("+"), "otp": code}],
+        }
+
+        def once() -> None:
+            try:
+                resp = client.post(
+                    self.url,
+                    json=payload,
+                    headers={"authkey": self.auth_key, "accept": "application/json"},
+                )
+            except httpx.TransportError as exc:
+                raise TransientError("msg91 network error") from exc
+            if resp.status_code == 429 or resp.status_code >= 500:
+                raise TransientError(f"msg91 {resp.status_code}")
+            body = resp.json() if resp.content else {}
+            if resp.status_code >= 400 or body.get("type") == "error":
+                # 4xx = our bug or account problem (bad key, template not approved): don't retry
+                logger.error(
+                    "sms_rejected", extra={"status": resp.status_code, "last4": phone_e164[-4:]}
+                )
+                raise SmsUnavailable("could not send the code; try again shortly")
+
+        try:
+            retry(once, attempts=2, base=0.3)
+        except TransientError as exc:
+            logger.warning("sms_unavailable", extra={"last4": phone_e164[-4:]})
+            raise SmsUnavailable("could not send the code; try again shortly") from exc
 
 
 # ---------------------------------------------------------------- PII encryption

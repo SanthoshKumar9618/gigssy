@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from gigssy.modules.jobs import ApplicationFactsDTO
+from gigssy.modules.jobs import ApplicationFactsDTO, JobFactsDTO
 from gigssy.modules.jobs.domain.models import (
     Application,
     ApplicationStatus,
@@ -387,6 +387,94 @@ def pano_access(
     return PanoAccess(r["client_id"], r["status"], r["pano_media_id"], r["app_status"])
 
 
+def job_facts(session_factory: sessionmaker[Session], job_id: uuid.UUID) -> JobFactsDTO | None:
+    with session_factory() as s:
+        r = (
+            s.execute(
+                text(
+                    "SELECT id, client_id, status, category_code, starts_at, ends_at "
+                    "FROM jobs.jobs WHERE id = :id"
+                ),
+                {"id": job_id},
+            )
+            .mappings()
+            .first()
+        )
+    if r is None:
+        return None
+    return JobFactsDTO(
+        r["id"], r["client_id"], r["status"], r["category_code"], r["starts_at"], r["ends_at"]
+    )
+
+
+def apply_boost(
+    session_factory: sessionmaker[Session],
+    event_id: uuid.UUID,
+    job_id: uuid.UUID,
+    tier: str,
+    ends_at: datetime,
+) -> bool:
+    """JobBoosted (Payments) -> the job shows the boost (doc 2: "Jobs set is_urgent").
+
+    ``boosted_until`` only ever moves later (GREATEST), so a redelivered or out-of-order event
+    never shortens a boost. URGENT is set only for the urgent tier. In the SAME transaction we
+    write ``JobPromoted`` with what Notifications needs to re-alert (Payments never knew the
+    job's location). A redelivered JobBoosted matches no row (already applied), so it writes
+    no second JobPromoted. Returns False if nothing changed (closed job or redelivery).
+    """
+    with session_factory.begin() as s:
+        row = (
+            s.execute(
+                text(
+                    """
+                    UPDATE jobs.jobs SET
+                        boosted_until = GREATEST(COALESCE(boosted_until, :ends), :ends),
+                        urgency = CASE WHEN :tier = 'urgent' THEN 'urgent' ELSE urgency END,
+                        version = version + 1
+                    WHERE id = :id AND status = 'open'
+                      -- redelivery: already applied -> no row, so no second JobPromoted
+                      AND (boosted_until IS NULL OR boosted_until < :ends
+                           OR (:tier = 'urgent' AND urgency <> 'urgent'))
+                    RETURNING id, client_id, title, category_code, city_code, area_label,
+                              starts_at, urgency,
+                              round(ST_Y(location::geometry)::numeric, 3) AS lat,
+                              round(ST_X(location::geometry)::numeric, 3) AS lng
+                    """
+                ),
+                {"id": job_id, "tier": tier, "ends": ends_at},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            return False
+        from gigssy.shared.kernel import DomainEvent
+
+        SqlOutbox(s, aggregate_type="Job").add(
+            [
+                DomainEvent(
+                    "JobPromoted",
+                    job_id,
+                    {
+                        "job_id": str(job_id),
+                        "client_id": str(row["client_id"]),
+                        "title": row["title"],
+                        "category": row["category_code"],
+                        "city": row["city_code"],
+                        "area_label": row["area_label"],
+                        "starts_at": row["starts_at"].isoformat(),
+                        "urgency": row["urgency"],
+                        "tier": tier,
+                        "lat": float(row["lat"]),
+                        "lng": float(row["lng"]),
+                    },
+                    event_id=uuid.uuid5(event_id, "JobPromoted"),
+                )
+            ]
+        )
+        return True
+
+
 def set_pano(
     session_factory: sessionmaker[Session], job_id: uuid.UUID, media_id: uuid.UUID | None
 ) -> None:
@@ -578,9 +666,15 @@ class SqlJobsReadModel:
             f"""
             WITH ranked AS (
                 SELECT j.id, j.title, j.category_code, j.pay_amount_paise, j.pay_unit, j.pay_note,
-                       j.area_label, j.urgency, j.starts_at, j.ends_at, j.slots, j.filled_slots,
+                       j.area_label, j.starts_at, j.ends_at, j.slots, j.filled_slots,
                        j.applications_count,
-                       CASE j.urgency WHEN 'urgent' THEN 0 WHEN 'today' THEN 1 ELSE 2 END AS rank,
+                       -- BR-18: URGENT only while the paid boost runs; then it ranks as TODAY
+                       CASE WHEN j.urgency = 'urgent' AND j.boosted_until > now() THEN 'urgent'
+                            WHEN j.urgency = 'urgent' THEN 'today'
+                            ELSE j.urgency END AS urgency,
+                       CASE WHEN j.urgency = 'urgent' AND j.boosted_until > now() THEN 0
+                            WHEN j.urgency IN ('today', 'urgent') THEN 1
+                            ELSE 2 END AS rank,
                        ST_Distance(j.location, {_POINT}) AS distance_m,
                        p.display_name AS client_name,
                        COALESCE(p.id_verified, false) AS client_verified,

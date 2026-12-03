@@ -32,3 +32,6 @@ docs/
 *.egg-info/
 .import_linter_cache/
 *.tsbuildinfo
+
+# Expo regenerates this on every start
+expo-env.d.ts
