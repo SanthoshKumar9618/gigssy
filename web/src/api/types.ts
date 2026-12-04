@@ -119,21 +119,72 @@ export interface KycDecision {
 }
 
 // ---------------------------------------------------------------- not yet wired (Phase 3/4)
+/** Row of GET /admin/v1/reports (open reports, oldest first). */
 export interface SafetyReportItem {
   report_id: string;
+  reporter_id: string;
   reported_user_id: string;
+  /** null once the account is hidden or suspended */
+  reported_name: string | null;
+  job_id: string | null;
   reason: string;
-  details: string;
-  reports_in_24h: number;
+  details: string | null;
   status: "open" | "actioned" | "dismissed";
+  created_at: string;
+  /** different people who reported this user in the last 24 h (3 = auto-hidden, BR-20) */
+  reporters_24h: number;
 }
 
+export type ReportAction = "dismiss" | "warn" | "suspend";
+
+export type RefundStatus = "requested" | "approved" | "processed" | "failed" | "rejected";
+
+/** Row of GET /admin/v1/refunds (newest first). */
 export interface RefundQueueItem {
   refund_id: string;
   payment_id: string;
+  order_id: string;
+  user_id: string;
   amount_paise: number;
   reason: string;
-  requested_by: string;
+  status: RefundStatus;
+  source: string;
+  requested_by: string | null;
   approved_by: string | null;
-  status: "requested" | "approved" | "processed" | "rejected";
+  attempts: number;
+  last_error: string | null;
+  gateway_refund_id: string | null;
+  created_at: string;
+  processed_at: string | null;
+}
+
+// ---------------------------------------------------------------- staff user lookup (F1)
+// Taken from the generated contract so they can never drift from the API.
+type Schemas = import("./schema").components["schemas"];
+
+/** Row of GET /admin/v1/users. The phone is masked: "+91 ••••••3210". */
+export type AdminUser = Schemas["AdminUserOut"];
+/** GET /admin/v1/users/{id}. */
+export type AdminUserDetail = Schemas["AdminUserDetailOut"];
+/** Row of GET /admin/v1/applications?freelancer_id=. */
+export type AdminApplication = Schemas["AdminApplicationOut"];
+
+/** GET /admin/v1/jobs: one page, the next cursor and counts per status. */
+export type AdminJobList = Schemas["AdminJobListOut"];
+export type AdminJob = Schemas["AdminJobOut"];
+/** GET /admin/v1/jobs/{id}: applicants, status history and staff actions. */
+export type AdminJobDetail = Schemas["AdminJobDetailOut"];
+
+/** Row of GET /admin/v1/users/{id}/suspensions (newest first). */
+export interface SuspensionRecord {
+  id: string;
+  user_id: string;
+  reason: string;
+  /** "manual" by an admin, "auto" for the BR-20 three-reports hide */
+  source: string;
+  starts_at: string;
+  ends_at: string | null;
+  lifted_at: string | null;
+  created_by: string | null;
+  lifted_by: string | null;
 }

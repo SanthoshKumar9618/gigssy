@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Protocol
 
 from gigssy.modules.trust.domain.models import (
+    KYC_CONSENT_PURPOSE,
     IdType,
+    KycConsentRequired,
     KycMediaInvalid,
     KycSubmission,
     PoliceCheck,
@@ -70,6 +73,11 @@ class MediaLookup(Protocol):
     def describe(self, media_id: uuid.UUID) -> MediaFacts | None: ...
 
 
+# Customer-supplier again: Trust asks "has this person an active consent for this purpose?";
+# Identity, which owns identity.consents, answers (wired in gigssy/composition.py).
+ConsentLookup = Callable[[uuid.UUID, str], bool]
+
+
 def _require_media(
     media: MediaLookup, media_id: uuid.UUID, owner_id: uuid.UUID, purpose: str, slot: str
 ) -> None:
@@ -121,8 +129,11 @@ class SubmitKyc:
     uow: TrustUnitOfWork
     clock: Clock
     media: MediaLookup
+    has_consent: ConsentLookup
 
     def __call__(self, cmd: SubmitKycCmd) -> KycSubmission:
+        if not self.has_consent(cmd.user_id, KYC_CONSENT_PURPOSE):
+            raise KycConsentRequired("agree to the KYC consent before submitting your ID")
         _require_media(self.media, cmd.front_media_id, cmd.user_id, "kyc_id_front", "front")
         _require_media(self.media, cmd.selfie_media_id, cmd.user_id, "kyc_selfie", "selfie")
         if cmd.back_media_id is not None:

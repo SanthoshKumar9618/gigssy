@@ -10,7 +10,11 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from argon2 import PasswordHasher as _Argon2
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+
 from gigssy.modules.identity.domain.models import (
+    Credentials,
     OtpChallenge,
     RefreshTokenReused,
     SessionInvalid,
@@ -126,6 +130,37 @@ class AesGcmPhoneCipher(AesGcmCipher):
 
     def __init__(self, key_b64: str) -> None:
         super().__init__(key_b64, purpose="phone")
+
+
+class AesGcmEmailCipher(AesGcmCipher):
+    """AES-256-GCM for ``credentials.email_enc``, bound to the purpose ``email`` (a phone
+    ciphertext can't be passed off as an email, and the other way round)."""
+
+    def __init__(self, key_b64: str) -> None:
+        super().__init__(key_b64, purpose="email")
+
+
+# ---------------------------------------------------------------- passwords
+class Argon2Passwords:
+    """Argon2id (the OWASP first choice). Library defaults = RFC 9106's low-memory profile:
+    64 MiB, 3 passes, 4 lanes, about 50 ms per hash. The salt and settings live inside the
+    stored string, so they can be raised later; ``needs_rehash`` upgrades old hashes at the
+    next successful login. Tests pass cheaper settings."""
+
+    def __init__(self, time_cost: int = 3, memory_kib: int = 65536, parallelism: int = 4):
+        self._h = _Argon2(time_cost=time_cost, memory_cost=memory_kib, parallelism=parallelism)
+
+    def hash(self, password: str) -> str:
+        return self._h.hash(password)
+
+    def verify(self, password_hash: str, password: str) -> bool:
+        try:
+            return self._h.verify(password_hash, password)
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            return False
+
+    def needs_rehash(self, password_hash: str) -> bool:
+        return self._h.check_needs_rehash(password_hash)
 
 
 # ---------------------------------------------------------------- access tokens
@@ -263,11 +298,33 @@ class InMemorySessionStore:
         if token_hash in self.active:
             self.revoke_family(self.active[token_hash][1])
 
+    def revoke_all_for_user(self, user_id: uuid.UUID) -> None:
+        for family in {fam for uid, fam in self.active.values() if uid == user_id}:
+            self.revoke_family(family)
+
+
+class InMemoryCredentials:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Credentials] = {}
+
+    def get(self, user_id: uuid.UUID) -> Credentials | None:
+        return self.rows.get(user_id)
+
+    def user_for_email(self, email_hash: bytes) -> uuid.UUID | None:
+        for creds in self.rows.values():
+            if creds.email_hash == email_hash:
+                return creds.user_id
+        return None
+
+    def save(self, creds: Credentials) -> None:
+        self.rows[creds.user_id] = creds
+
 
 class InMemoryIdentityUoW:
     def __init__(self) -> None:
         self.users = InMemoryUsers()
         self.challenges = InMemoryOtpChallenges()
+        self.credentials = InMemoryCredentials()
         self.outbox = InMemoryOutbox()
         self.committed = False
 

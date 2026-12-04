@@ -1,9 +1,11 @@
 import React from "react";
 import { StyleSheet, View } from "react-native";
+import type { Schemas } from "../api/types";
 import { BadgeCheck } from "../ui/icons";
 import { formatRupeesFromPaise, formatUtcToIst } from "../lib/format";
 import { colors, spacing } from "../theme/tokens";
 import { Badge, Card, Text } from "../ui";
+import { PosterAvatar } from "./PosterAvatar";
 
 export interface JobTicketItem {
   id: string;
@@ -17,6 +19,8 @@ export interface JobTicketItem {
   startsAt: string;
   clientName: string;
   clientVerified: boolean;
+  /** The poster, for their photo. Null if the API didn't send one (older server). */
+  clientId: string | null;
 }
 
 interface JobTicketCardProps {
@@ -24,19 +28,48 @@ interface JobTicketCardProps {
   onPress: () => void;
 }
 
+/** One `GET /v1/jobs` item -> the ticket's props. Distance is shown with the area name. */
+export function feedItemToTicket(j: Schemas["FeedItemOut"]): JobTicketItem {
+  return {
+    id: j.job_id,
+    title: j.title,
+    category: j.category,
+    areaLabel: `${j.area_label} • ${j.distance_km.toFixed(1)} km`,
+    payPaise: j.pay_paise,
+    slots: j.slots,
+    filledSlots: j.filled_slots,
+    urgency: j.urgency === "urgent" || j.urgency === "today" ? j.urgency : "normal",
+    startsAt: j.starts_at,
+    clientName: j.client_name ?? "Client",
+    clientVerified: j.client_verified,
+    clientId: j.client_id ?? null,
+  };
+}
+
 export function categoryLabel(code: string): string {
   return code.replace(/_/g, " ");
 }
 
 export function JobTicketCard({ job, onPress }: JobTicketCardProps) {
-  const left = job.slots - job.filledSlots;
+  const left = Math.max(job.slots - job.filledSlots, 0);
   const pay = formatRupeesFromPaise(job.payPaise);
   const when = formatUtcToIst(job.startsAt);
   return (
     <Card
       onPress={onPress}
       // One clear sentence for screen readers instead of reading each fragment.
-      accessibilityLabel={`${job.urgency === "normal" ? "" : `${job.urgency}, `}${job.title}, ${pay}, ${job.areaLabel}, ${when}, ${left} of ${job.slots} slots left`}
+      accessibilityLabel={[
+        job.urgency === "normal" ? null : job.urgency,
+        job.title,
+        pay,
+        job.areaLabel,
+        when,
+        `${left} of ${job.slots} slots left`,
+        `posted by ${job.clientName}`,
+        job.clientVerified ? "KYC verified" : null,
+      ]
+        .filter(Boolean)
+        .join(", ")}
     >
       <View style={styles.row}>
         {job.urgency === "urgent" ? (
@@ -61,6 +94,7 @@ export function JobTicketCard({ job, onPress }: JobTicketCardProps) {
       <View style={[styles.row, styles.footer]}>
         <Text variant="money">{pay}</Text>
         <View style={styles.client}>
+          <PosterAvatar userId={job.clientId} name={job.clientName} />
           <Text variant="caption" color="tealInk">
             {job.clientName}
           </Text>
@@ -76,5 +110,5 @@ export function JobTicketCard({ job, onPress }: JobTicketCardProps) {
 const styles = StyleSheet.create({
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   footer: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm },
-  client: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  client: { flexDirection: "row", alignItems: "center", gap: spacing.xs, flexShrink: 1 },
 });

@@ -27,6 +27,7 @@ dependencies = [
     "opentelemetry-sdk>=1.28.0",
     "opentelemetry-instrumentation-fastapi>=0.49b0",
     "pillow>=11.0.0",  # EXIF/GPS strip on uploaded photos (B5)
+    "argon2-cffi>=23.1.0",  # password hashing (Argon2id) for email/phone + password login
 ]
 
 [project.optional-dependencies]

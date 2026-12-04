@@ -1,5 +1,6 @@
 import React from "react";
 import { Redirect, Tabs } from "expo-router";
+import { useMe } from "../../src/api/queries";
 import { useSession } from "../../src/auth/SessionContext";
 import { Briefcase, CircleUser, ClipboardList, MessageCircle, SquarePen } from "../../src/ui/icons";
 import { useRoleMode } from "../../src/state/RoleContext";
@@ -9,10 +10,15 @@ import { LoadingState } from "../../src/ui";
 export default function TabsLayout() {
   const { mode } = useRoleMode();
   const { status } = useSession();
+  const me = useMe();
 
   // Auth gate: every tab needs a signed-in user. Signing out anywhere lands here.
   if (status === "loading") return <LoadingState label="Starting Gigssy…" />;
   if (status === "signedOut") return <Redirect href="/(auth)/login" />;
+  // Onboarding gate (F1): no name or city yet -> that step first. If /v1/me fails (offline),
+  // the tabs still open and each screen shows its own error instead of a dead end here.
+  if (me.isPending) return <LoadingState label="Starting Gigssy…" />;
+  if (me.data && !me.data.profile_complete) return <Redirect href="/onboarding" />;
 
   return (
     <Tabs

@@ -29,7 +29,12 @@ from gigssy.modules.safety.api.router import admin_router as safety_admin_router
 from gigssy.modules.safety.api.router import router as safety_router
 from gigssy.modules.trust.api.router import admin_router as trust_admin_router
 from gigssy.modules.trust.api.router import router as trust_router
-from gigssy.shared.db import check_db_ready, create_async_db_engine, create_session_factory
+from gigssy.shared.db import (
+    check_db_ready,
+    create_async_db_engine,
+    create_session_factory,
+    database_label,
+)
 from gigssy.shared.errors import problem_from_error
 from gigssy.shared.kernel import DomainError
 from gigssy.shared.resilience import CircuitOpen
@@ -58,6 +63,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        # Say which database this API uses (host only, never the password): a window without
+        # the Supabase DATABASE_URL silently uses the local one, and logins then fail with 401.
+        print(f"[gigssy] database: {database_label(cfg.database_url)}", flush=True)
         # Live chat: LISTEN for committed messages and forward them to this instance's sockets.
         bridge = PgNotifyBridge(cfg.database_url, container.chat.hub)
         await bridge.start()
@@ -113,6 +121,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(DomainError)
     async def handle_domain_error(_: Request, exc: DomainError) -> JSONResponse:
         problem = problem_from_error(exc)
+        reason = getattr(exc, "reason", "")
+        if cfg.is_dev and reason:
+            # Local dev only: say why a sign-in failed and which database was asked. The
+            # response stays the same for every reason, so nobody can probe accounts.
+            print(
+                f"[DEV] {problem.status} {problem.code}: {reason} "
+                f"(database: {database_label(cfg.database_url)})",
+                flush=True,
+            )
         return JSONResponse(
             status_code=problem.status,
             content=problem.to_dict(),

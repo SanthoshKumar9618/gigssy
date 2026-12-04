@@ -564,7 +564,7 @@ cd backend; .venv\Scripts\alembic current
 ```
 
 ```powershell
-$env:DATABASE_URL = $env:SUPABASE_DATABASE_URL; .venv\Scripts\alembic upgrade head; Remove-Item Env:DATABASE_URL
+$env:DATABASE_URL = (Select-String -Path .env -Pattern '^SUPABASE_DATABASE_URL=(.+)$').Matches[0].Groups[1].Value; .venv\Scripts\alembic upgrade head; Remove-Item Env:DATABASE_URL
 ```
 
 (If `SUPABASE_DATABASE_URL` isn't set in your shell, copy it from `backend/.env`.) To practise rolling back, run this on local Docker only, then `upgrade head` again:
@@ -1300,7 +1300,7 @@ Theme colours now come from the logo: ink = navy `#16213D`, amber `#F1A93B`, cre
 cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate
 ```
 ```powershell
-$env:DATABASE_URL = $env:SUPABASE_DATABASE_URL; alembic upgrade head
+$env:DATABASE_URL = (Select-String -Path .env -Pattern '^SUPABASE_DATABASE_URL=(.+)$').Matches[0].Groups[1].Value; alembic upgrade head
 ```
 Brings Supabase from `0005` to `0011_boosts` (same migrations as local). `alembic current` should then print `0011_boosts (head)`. If `SUPABASE_DATABASE_URL` isn't set in this window, paste the URL from `backend/.env` instead.
 ```powershell
@@ -1314,6 +1314,634 @@ Same window, so the API now reads and writes Supabase. Check: `curl.exe http://<
 - *"Why no mock data in the app?"* Mocks in UI code hide integration bugs and can ship to production. Use real empty states, and seed test data on the server side (a dev/staging DB), never in the client.
 - *"How does the client know a payment succeeded?"* It doesn't trust the gateway's in-app callback. The server marks the order paid only from the HMAC-signed webhook (or reconciliation); the app polls the server.
 - *"Why do uploads go straight to storage?"* The API hands out a short-lived signed PUT URL, so big files never pass through the API servers. `complete` then verifies type and size and strips EXIF/GPS.
+
+## 31. Password login, sign-up and forgot password (3 Dec 2026)
+
+**What you see now:** Sign in = *Mobile number or email* + *Password* (with a show/hide eye), **Forgot password?** under it, then **Sign in**, then "Sign in with a one-time code instead", and at the bottom **Create a new account**.
+
+**Decision (yours):** passwords are added *next to* OTP, not instead of it. The phone stays the account's anchor: sign-up proves it with an SMS code, and "forgot password" texts a code to that same phone. Email reset is not built yet: you haven't picked an email provider. Add it once you choose one (SES / SendGrid / Resend).
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant API
+    Note over App,API: Sign up
+    App->>API: POST /v1/auth/otp/request (phone)
+    App->>API: POST /v1/auth/signup (phone, code, name, email?, password)
+    API-->>App: 201 tokens (signed in)
+    Note over App,API: Sign in
+    App->>API: POST /v1/auth/password/login (phone or email, password)
+    API-->>App: 200 tokens / 401 INVALID_CREDENTIALS / 429 LOGIN_LOCKED
+    Note over App,API: Forgot password
+    App->>API: POST /v1/auth/password/forgot (phone or email)
+    API-->>App: 202 always (code texted to the account's phone, if it exists)
+    App->>API: POST /v1/auth/password/reset (phone or email, code, new password)
+    API-->>App: 200 tokens, every other device signed out
+```
+
+| Piece | Where |
+|---|---|
+| Rules: password policy, lockout, `Credentials` | `backend/gigssy/modules/identity/domain/models.py` |
+| Use cases `SignUp`, `PasswordLogin`, `ForgotPassword`, `ResetPassword` | `backend/gigssy/modules/identity/application/passwords.py` |
+| Argon2id hasher, email cipher | `backend/gigssy/modules/identity/infra/adapters.py` |
+| Table `identity.credentials` | migration `0012_password_login` |
+| Screens | `app/app/(auth)/login.tsx`, `signup.tsx`, `forgot-password.tsx`, `otp-login.tsx` |
+| Tests | `backend/tests/test_passwords.py` (19), `app/__tests__/identifier.test.ts`, `ui.test.tsx` (PasswordField) |
+
+**Security choices:**
+- **Argon2id** (`argon2-cffi`), 64 MiB / 3 passes. The salt and settings are stored inside the hash string, and `needs_rehash` upgrades old hashes at the next login.
+- **Email** stored like the phone: an HMAC for lookups (`email_hash`, UNIQUE) and an AES-GCM copy (`email_enc`). Never in plain text.
+- **Same answer for every failure:** a wrong password, an unknown phone and an unknown email all give `INVALID_CREDENTIALS`. A dummy hash check makes them take the same time too. "Forgot password" always answers 202.
+- **5 wrong passwords lock password login for 15 minutes.** OTP sign-in and reset still work, so an attacker can't lock the owner out for good.
+- **Password rules:** first NIST 800-63B (length only); **replaced on 4 Dec 2026 by the owner's rules, see section 47.** Checked *before* the SMS code is used up (`WEAK_PASSWORD`).
+- **Reset signs out every other device** (`revoke_all_for_user`), then signs in this one.
+- **Someone who joined with OTP** can use "Create a new account" with the same number to add a password; they keep the same account.
+- **DPDP:** erasure deletes the credentials row; the data export says whether an email/password is on file.
+
+**You run (local DB, then Supabase):**
+
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; pip install -e ".[dev]"
+```
+Installs the new `argon2-cffi` dependency (already installed on this PC's venv; needed after a fresh clone or on CI).
+
+```powershell
+alembic upgrade head
+```
+Local DB is already at `0012_password_login`. For Supabase, set `$env:DATABASE_URL = (Select-String -Path .env -Pattern '^SUPABASE_DATABASE_URL=(.+)$').Matches[0].Groups[1].Value` first (see section 30); it goes `0005` → `0012`.
+
+```powershell
+python -m pytest tests/test_passwords.py -q
+```
+19 tests: policy, sign-up, phone/email login, lockout, forgot + reset, plus 2 end-to-end tests against Postgres.
+
+**Try it on the phone:** Create a new account → name, number, password → the code appears in the uvicorn terminal as `[DEV OTP]` → you're in. Sign out (Profile) → sign in with the password. Then "Forgot password?" → code from the terminal → new password.
+
+**Interview points:**
+- *"How do you store passwords?"* A slow, memory-hard, salted hash (Argon2id; bcrypt/scrypt are acceptable), never encryption. Settings live in the hash, so cost can be raised and old hashes upgraded on login.
+- *"How do you stop account enumeration?"* The same error and the same timing for "no such user" and "wrong password", and "forgot password" always answers "accepted".
+- *"Brute force?"* Per-account lockout (5 tries / 15 min) with a recovery path that still works (OTP / reset), plus the OTP limits per phone and per IP.
+- *"Why revoke sessions on reset?"* If the old password leaked, the attacker's sessions must die too.
+- *"Why are a reset code and a login code the same thing here?"* Both prove the same phone. A reset code grants nothing an OTP login doesn't already grant, so one mechanism with one set of rate limits is simpler and safer.
+
+## 32. Build profiles, new sign-in screen, admin on real data, first accounts (3 Dec 2026)
+
+### 32.1 Three builds of one app (F0-A step 5)
+
+| `APP_ENV` (eas.json profile) | App name | Package id | API |
+|---|---|---|---|
+| `development` | Gigssy Dev | `com.gigssy.app.dev` | your PC (`expo start`) |
+| `preview` | Gigssy Staging | `com.gigssy.app.staging` | `https://api.staging.gigssy.com` |
+| `production` | Gigssy | `com.gigssy.app` | `https://api.gigssy.com` |
+
+- `app/app.config.ts` takes `app.json` and changes only the name, ids and scheme per build, so all three can sit on one phone.
+- Fixed: preview and production had **no WebSocket URL**, so a staging build would have chatted with the production server. Every profile now sets both URLs.
+- A staging or store build **refuses to start** if its API URL is `http://`, `localhost`, an IP or `*.supabase.co` (`releaseUrlProblem` in `src/config/env.ts`, with tests).
+- OTA updates and EAS builds stay **off** until the project has an id. You make one once with an Expo account:
+
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\app; npx eas-cli login; npx eas-cli init
+```
+`init` prints a project id. Paste it into `EAS_PROJECT_ID_FROM_INIT` in `app/app.config.ts` and commit it. It is not a secret, and it has to be in the file because EAS's own build machines read `app.config.ts` too: a value kept only in your shell or in a GitHub secret would be missing there, and the cloud build would fail. Only `EXPO_TOKEN` is a GitHub secret. CI now ships from `master` (it said `main`, which this repo doesn't use).
+
+- `expo-dev-client` is installed: the `development` profile needs it, and it's the step after Expo Go (Razorpay, push).
+
+### 32.2 The sign-in screen
+
+A navy brand header (same colour as the icon and splash) with a ticket-perforation edge, and the form in a raised card. Below that: **Forgot password?**, **Sign in**, an "or" line, **Sign in with OTP**, then "New to Gigssy? **Create an account**" and a privacy line. The eye button shows or hides the password. Tests: `__tests__/login-screen.test.tsx` (4).
+
+### 32.3 Admin console: no made-up data
+
+| Page | Before | Now |
+|---|---|---|
+| Dashboard | API returned fixed zeros | `GET /admin/v1/kpis` counts real rows (`admin/infra/kpis.py`, "today" = IST); "—" if it can't load |
+| Refunds | one fake ₹49 refund, button changed only the browser | `GET /admin/v1/refunds` with filters, Approve/Reject call the API; your own request shows "Needs another admin" |
+| Reports | one fake report | `GET /admin/v1/reports`, Review → dismiss / warn / suspend with an audit note |
+| Public landing | three invented gigs and fixed ₹29–₹49 prices | "How Gigssy works" (prices are set by admins) |
+
+Checked live in a browser against the API: staff login, the "Not authorised" page for a normal user, KPIs, KYC queue, refunds, and dismissing a report (`POST .../resolve → 200`).
+
+**Your local database is a test database.** Every `pytest` run leaves accounts, jobs and reports in it ("Flaky Farhan", "asked for cash"). The admin shows them because they really are in that database. Supabase stays clean as long as you never run `pytest` against it.
+
+### 32.4 Making the first admin and test accounts (you run this)
+
+The first admin can't be made from the console (nobody can sign in to it yet), and the API never hands out staff roles. So there is a command-line tool. It asks for the password with hidden typing, checks it with the app's rules, stores only the Argon2 hash, writes an audit row for staff roles, and shows which database it will write to before asking "yes".
+
+1. Upgrade Supabase (it is at `0005`):
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; $env:DATABASE_URL = (Select-String -Path .env -Pattern '^SUPABASE_DATABASE_URL=(.+)$').Matches[0].Groups[1].Value; alembic upgrade head
+```
+**Why this long line:** `SUPABASE_DATABASE_URL` is a line in `backend\.env`, not a Windows environment variable, so `$env:SUPABASE_DATABASE_URL` is **empty** in a new window. Setting `DATABASE_URL` to that empty value deletes it, and the app falls back to `.env`'s local URL: you'd be working on localhost without knowing. `Select-String` reads the URL out of `.env` instead, without printing the password. It lasts only for this window.
+
+Check before going on (both must point at Supabase):
+```powershell
+alembic current
+```
+must say `0012_password_login (head)`, and `create_account` must print `Database : aws-0-ap-northeast-1.pooler.supabase.com`. If it says `localhost`, press Ctrl+C: the line above wasn't run in this window.
+
+2. Same window, one admin and two app users. **Replace every placeholder** with the real number, name and email (the tool refuses `"Your Name"` and `@example.com`), or leave `--email` out:
+```powershell
+python -m gigssy.create_account --phone +91XXXXXXXXXX --name "<real name>" --email <real email> --role admin
+```
+```powershell
+python -m gigssy.create_account --phone +91XXXXXXXXXX --name "App User One"
+```
+```powershell
+python -m gigssy.create_account --phone +91XXXXXXXXXX --name "App User Two"
+```
+
+**Password rules** (the tool prints them before asking; section 47): 8-64 characters, no spaces, at least one A-Z, a-z, 0-9 and a special character (`@ # $ % & !`); not a well-known password; must not contain the phone number or the part of the email before `@`. The shape `Monsoon@Kite42` works. Nothing shows while you type, not even dots. Ctrl+C cancels cleanly, and nothing is written until you type `yes`.
+
+3. Start the API on Supabase (same window) with `uvicorn gigssy.main:app --host 0.0.0.0 --port 8080`. The app users sign in on the phone with number + password. The admin signs in at `http://localhost:5173/admin/login` with the **Password** tab (mobile number or email + the password typed in step 2). The **One-time code** tab still works; the code is printed in that uvicorn window until MSG91 is set up.
+
+### 32.5 Admin console password sign-in
+
+`web/src/pages/AdminLoginPage.tsx` has two tabs: **Password** (default) and **One-time code**. Both call the same API as the app (`POST /v1/auth/password/login`, or the OTP endpoints), so the same lockout applies: 5 wrong passwords lock password sign-in for 15 minutes, and the OTP tab is the way back in. A wrong password and an unknown account give the same message, "Wrong mobile number, email or password." The password field is cleared after every attempt. A signed-in account without the `reviewer`/`admin` role still sees "Not authorised": the password proves *who* you are, and the role decides *what* you may open.
+
+There is no "forgot password" page in the console on purpose: staff reset it from the Gigssy app, or sign in with a one-time code. Checked live: wrong password shows the error, right password opens the KPI dashboard.
+
+**Interview points:**
+- *"Why does the staff console use the same login endpoint as the app?"* One set of rules (hashing, lockout, timing equaliser, session revocation) to test and audit; staff powers come from roles checked on every admin request, not from a separate login.
+- *"Authentication vs authorisation?"* Authentication = proving who you are (password or OTP). Authorisation = what that identity may do (roles). The console checks both.
+
+**Interview points (32.4):**
+- *"How do you create the first admin?"* With an out-of-band bootstrap tool run by an operator against the database: never a public "make me admin" endpoint, never a default password. Grant the role, audit it, then do everything else in the console.
+- *"Why separate package ids per environment?"* Test builds can't overwrite the store app, can't receive its OTA updates, and testers can run both side by side.
+- *"How do you stop a misconfigured release build?"* Validate configuration at startup and fail loudly (https, real domain) instead of quietly sending tokens to the wrong place.
+
+### 32.6 Audit before the commit (3 Dec 2026, 23:12)
+
+Before committing sections 31–32, the uncommitted work was read through again and all three test suites were re-run. Fixed:
+
+| Found | Fix |
+|---|---|
+| `POST /v1/auth/signup` without first requesting a code gave **404** (the "no challenge" error leaked out) | Now `INVALID_OTP`, the same as a wrong code. New test in `test_passwords.py` |
+| `create_account --role admin` saved the role and its audit row in **two** transactions, so a crash between them could grant admin without an audit row | Both are in one transaction now (`uow.audit`, in `SqlIdentityUoW`) |
+| The EAS project id came only from an env var or GitHub secret, but **EAS's build machines read `app.config.ts` too** and would not have it | You paste the id into `EAS_PROJECT_ID_FROM_INIT` in `app.config.ts` (it is not a secret); CI no longer needs an `EAS_PROJECT_ID` secret |
+
+Known limits, kept on purpose for now:
+- **Emails are not verified yet.** Someone could sign up with your email first, and you would then get `EMAIL_TAKEN`. Reset still goes to the *account's phone*, so this can't take over an account. Fix: send a verification link once an email provider is chosen.
+- **`LOGIN_LOCKED` shows that an account exists** (only real accounts can be locked). Most sites accept this; the lock lasts only 15 minutes, and the OTP limits still apply.
+
+**Interview points:**
+- *"Why should 'no code was requested' look the same as 'wrong code'?"* Different errors (404 vs 400) tell an attacker something about the system's state. Auth endpoints should fail in one uniform way.
+- *"Why write the audit row in the same transaction?"* Audit is part of the change. If the change commits and the audit doesn't, you have a privilege grant nobody can trace: the outbox pattern applies the same idea to events.
+- *"Is an unverified email a security hole?"* Only if the email can be used to recover the account. Here recovery goes to the verified phone, so the risk is that someone takes your email first, not that they take over your account.
+
+### 32.7 Project memory lives in the repo (3 Dec 2026)
+
+| File | Purpose |
+|---|---|
+| `CLAUDE.md` (root) | Permanent rules: read the docs first, inspect code, test before claiming done, the stack as it really is, your rules (you run git/Alembic, no pytest on Supabase, no dummy data, native-only app) |
+| `docs/PROJECT_OVERVIEW.md` | What Gigssy is, who uses what, repo map |
+| `docs/ARCHITECTURE.md` | Modules, layers, outbox, auth, environments, dated decisions |
+| `docs/DEVELOPMENT_STATUS.md` | Where things stand, what is uncommitted, next steps, commands, known issues. **Updated at the end of every task** |
+
+`docs/` used to be ignored completely (confidential client PDFs). `.gitignore` now says `docs/*` and then lets these three files through with `!docs/...`. You can't do that with `docs/` (a trailing slash ignores the folder itself, and Git never looks inside an ignored folder to find exceptions). The PDFs and `BUILD_PHASES.md` stay out of Git.
+
+Checking the stated stack against the code found two differences, now written down: repositories use **psycopg 3 (sync)**, with asyncpg only for `/readyz` and Alembic; and `procrastinate` is installed but unused, because the worker is our own outbox relay.
+
+**Interview points:**
+- *"How do you keep a project understandable when people (or AI sessions) change?"* Put the decisions and status in version control next to the code, with dates, and make reading them the first step. Chat logs and memories are not a source of truth.
+- *"`docs/` vs `docs/*` in .gitignore?"* `docs/` ignores the directory, so negations inside it can't work. `docs/*` ignores its contents, so `!docs/file.md` can bring single files back.
+
+## 33. Is F0 done? The check (4 Dec 2026)
+
+**F0 = the shells** (doc 10): an Expo project with design tokens, a generated API client and EAS profiles, plus an admin shell with staff login. All of that is in the code:
+
+| F0 item | Where | Checked how |
+|---|---|---|
+| Expo SDK 58 app, tokens + UI kit | `app/src/theme/tokens.ts`, `app/src/ui/` | 43 tests, tsc, lint, expo-doctor 20/20 |
+| Typed API client from the contract | `app/src/api/`, `contracts/openapi.json` | `openapi_export --check` says up to date |
+| Auth gate, role toggle, password + OTP sign-in, sign-up, forgot password | `app/app/(auth)/`, `app/app/index.tsx` | screen tests |
+| Build profiles | `app/app.config.ts`, `app/eas.json` | env tests; Android bundle exports (3.0 MB Hermes) |
+| Admin shell + staff login | `web/src/components/Layout.tsx`, `AdminLoginPage.tsx` | 34 tests, tsc, lint, production build |
+
+**Not signed off yet,** because a shell is only proven when a real person signs in on a real phone against the real database:
+1. Supabase upgraded to `0012` and the first accounts created (section 32.4).
+2. The firewall fix, then sign in on the phone (section 32 / `docs/DEVELOPMENT_STATUS.md`).
+3. Commit the work.
+
+**Fixed during the check:** the admin sidebar said "STAFF 2FA", but there is no second factor; it now says "STAFF DECISIONS AUDITED". The menu said "Orders, Refunds & DLQ" for a page that only lists refunds; it now says "Refunds".
+
+**Not F0:** the admin pages for jobs, users, police checks, dead letters and prices. `docs/BUILD_PHASES.md` places them in F2-F5, next to the app screens that create that data.
+
+**Interview points:**
+- *"When is a phase done?"* When its exit check passes in the real environment, not when the code is written. Green unit tests prove the parts; an end-to-end sign-in proves the wiring (network, config, database, secrets).
+- *"Why is a false security label a bug?"* Staff trust what the console says. "2FA" on screen when there is none makes people skip protections they think they have. UI text is a claim, and claims must be true.
+- *"Tests skipped vs failed?"* The DB tests skip when no database is reachable, so CI without Postgres still runs the pure tests. The catch: a skip can look like a pass. Always read the skipped count (today 107 skipped because Docker Desktop was off).
+
+## 34. F1 Onboarding & KYC, part 1 (4 Dec 2026)
+
+**What was built**
+
+| Where | What |
+|---|---|
+| Backend | `PATCH /v1/me` (name, home city, bio; send only what changes, an empty bio clears it). `/v1/me` now also returns `bio` and `profile_complete`. Rules live in `UserAccount.update_profile` (domain); the city must be live in `kernel.cities`. No migration: the columns already existed |
+| App | `app/onboarding.tsx`: name + city + "Find work / Need help / Both" (+ skills when finding work). The tabs layout sends every account there until `profile_complete` is true. `app/edit-profile.tsx`: name, city, bio, skills. Profile tab shows bio + skills. KYC screen: optional business-proof photo |
+| Admin console | `/admin/users` (search by full number or name, query kept in the URL) and `/admin/users/:id` (profile, badges, consents, suspensions, applications). Sidebar link "Users" |
+| Bug fix | `media.erase_user` mixed Postgres' `now()` with the app clock, so `test_dpdp` failed about 1 run in 3 (`files: 1 != 0`). Both now use the app clock; 8/8 runs pass |
+
+**How "needs onboarding" is decided.** An account made by phone OTP gets the name `Gigssy User` (`PLACEHOLDER_NAME`). `profile_complete = name != placeholder AND city set`. Nobody can save the placeholder as their name, so the flag can't get stuck. Password sign-ups already ask for a name, so they skip the step.
+
+**Try it**
+1. Start the API and the app (startup commands in `docs/DEVELOPMENT_STATUS.md`).
+2. Sign in with an OTP on a number with no account: the app opens "Welcome to Gigssy". Fill it in: you land on the feed.
+3. Profile tab -> "Edit profile & skills": change the bio, save, see it on the Profile tab.
+4. Admin console -> Users: search the full number (masked in the results), open the user.
+
+**Interview points:**
+- *"Why PATCH and not PUT for the profile?"* PUT replaces the whole resource; the app only sends what changed. With PATCH, `null`/missing means "leave it", so two screens editing different fields can't wipe each other.
+- *"Why not a `onboarded_at` column?"* It needs a migration (and a Supabase upgrade) to answer a question the data already answers. A derived flag from a named constant is enough, and the rule that blocks saving the placeholder keeps it honest. If onboarding grows (terms accepted, photo), a column becomes worth it.
+- *"Why check rules in the app if the server checks them?"* Only for a quick, clear message. The server is the source of truth; `src/lib/profile.ts` mirrors it and says so.
+- *"Why can't staff search part of a phone number?"* Phones are stored as an HMAC + an encrypted copy. A hash only matches the whole number, which is the point: no `LIKE '%3210'` over phone numbers, so staff can't trawl for numbers.
+- *"How did you find the flaky test?"* Ran it alone 4 times, read the diff (`files: 1`), followed `media.files.delete_after`: written with the database clock, compared with the Python clock. Measured the skew (about ±2 ms between Windows and the Docker VM). Rule: **one clock per comparison**.
+
+**Not in this part (still F1):** "My verification" status screen polish, avatar photo, a real-phone run of onboarding + KYC upload (needs the GCS bucket or the local storage stand-in reachable from the phone).
+
+## 35. F1 part 2: KYC from a real phone, status screens, decision alert (4 Dec 2026)
+
+**The problem.** In local dev the API handed out fake `storage.googleapis.com` upload links (`LocalObjectStore`). Fine for tests, but a phone's PUT went nowhere, so KYC could never be submitted from a phone.
+
+**What was built**
+
+| Where | What |
+|---|---|
+| Backend | `DiskObjectStore` (`media/infra/adapters.py`): files under `backend/.local-storage/` (git-ignored, it holds ID photos). Links are **relative** paths on our own API, `/v1/dev-storage/{bucket}/{key}?exp=..&sig=..`, signed with an HMAC over method + bucket + key + expiry. Two routes (`PUT`, `GET`) answer only when that store is active and are left out of `openapi.json`. Chosen automatically when `APP_ENV=local` (the API you run by hand); tests (`APP_ENV=test`) keep the in-memory store. Real bytes mean `complete` now really checks them (size, magic bytes) and strips EXIF/GPS, same as production |
+| Backend | `KycDecided` -> new `notifications.kyc_decided` handler: inbox item + push ("You're verified" / "Verification not accepted"). The text never says why: lock screens are public |
+| App | `apiUrl()` in `src/config/env.ts` puts the API base in front of relative links (uploads, 360° photo), so links follow the PC's Wi-Fi IP. KYC screen: consent checkbox (recorded as `kyc_processing` consent, version `2026-12`, before any upload), "Uploading photo 2 of 3…", hints per photo, a friendly text per reject reason, "Submit again", "Check again" while in review, verified date. `Checkbox` added to the UI kit. Tapping the KYC alert in the inbox opens the KYC screen |
+| Admin console | KYC review images go through `storageUrl()`, so dev-storage links load (through the Vite proxy) |
+
+**Try it on the phone**
+1. Start the API (`uvicorn ... --host 0.0.0.0`) and the worker (`python -m gigssy.workers`): the worker delivers the decision alert.
+2. App -> Profile -> "Identity verification (KYC)": add ID front + selfie, last 4, tick the box, Submit. You see "Uploading photo 1 of 2…", then "In review".
+3. Check `backend\.local-storage\kyc-private\` on the PC: the photos are there (EXIF removed).
+4. Admin console -> KYC Queue -> open it: the images show. Reject with "blurry" -> the phone gets "Verification not accepted"; the KYC screen shows the reason and "Submit again".
+
+**Interview points:**
+- *"Why not just let the API accept uploads in production too?"* Image bytes through the API cost CPU, memory and Cloud Run request time, and a slow phone holds a connection open. Signed direct-to-bucket uploads keep the API small. The dev store copies that shape (signed, expiring, method-bound link; then `complete`) so the app code is the same in both.
+- *"How is the dev link protected?"* HMAC-SHA256 with a key derived from the JWT secret; the signature covers the method (a PUT link can't read), bucket, key and expiry (can't be stretched). Keys are checked against a strict pattern and the resolved path must stay under the storage folder (no `../`). Size is capped while streaming (413).
+- *"Why relative links?"* The API doesn't know which IP the phone uses to reach it. The client knows its own API base (which already follows the Wi-Fi IP), so it completes the link. GCS links are absolute and pass through untouched.
+- *"Why record consent before uploading?"* DPDP: purpose-bound consent must come before processing. The consent row has a version, so if the text changes, people agree again.
+- *"What may a push notification say?"* Only what is safe on a locked screen: the outcome, never the reason or document details.
+
+### 35.1 The backend refuses KYC without consent
+
+`SubmitKyc` now checks first that the person has an **active** `kyc_processing` consent (any version, not withdrawn); otherwise `422 KYC_CONSENT_REQUIRED` and nothing is stored. Trust doesn't read Identity's tables: it declares what it needs (`ConsentLookup = Callable[[user_id, purpose], bool]` in `trust/application/use_cases.py`), Identity provides `IdentityServices.has_active_consent`, and `gigssy/composition.py` plugs one into the other. The app already records the consent before uploading, and shows "Tick the box to agree to the ID check" if the server ever says no.
+
+**Interview points:**
+- *"Why enforce on the server if the app already asks?"* Any client (an old app version, a script with a stolen token) can call the API. A legal requirement (DPDP: purpose-bound consent before processing) must hold at the point of processing, not in one UI.
+- *"How do modules talk without importing each other's internals?"* The consumer owns the port (customer-supplier). Trust names the question; Identity answers; the composition root wires it. import-linter would fail the build if Trust imported Identity's infra.
+- *"Why is the dependency required, not optional with a default?"* A default of "always allowed" would silently switch off a legal check if someone forgot to wire it. Required means a missing wire fails at startup and in tests.
+
+**Still open:** ~~avatar photo~~ (done in 36).
+
+## 36. F1 part 3: the profile photo (4 Dec 2026)
+
+**What was built**
+
+| Where | What |
+|---|---|
+| Backend, Media | An `avatar` upload must be a photo (JPEG/PNG/WebP): a PDF is refused at `POST /v1/media/upload-url` (422). New `discard(media_id)` on Media's public gateway: sets `delete_after = now` so the daily purge deletes the file (same clock as the purge) |
+| Backend, Identity | `UserAccount.set_avatar()` returns the photo it replaced. `SetAvatar` use case: the file must be **your** `avatar` upload and **ready** (`complete` ran, so EXIF/GPS is gone); otherwise 404 / 422 / 409. After the commit, the old photo goes to `discard`. Identity's port `AvatarFiles` (describe, signed read link, discard) is answered by Media through `_AvatarFilesFromMedia` in `gigssy/composition.py` |
+| API | `PUT /v1/me/avatar {media_id}`, `DELETE /v1/me/avatar` (both return the account). `avatar_url` (signed, 1 hour) on `GET /v1/me` and `GET /v1/users/{id}/public`. Contract and both `schema.d.ts` regenerated |
+| App | `Avatar` in the UI kit: the photo, or initials if there's none or the link fails (no stock picture). Edit profile: "Take photo" / "Choose photo" (cropped square, front camera), "Remove"; saved at once, 512 px. Profile tab shows it next to the name. `pickPhoto(source, front, square)` and `uploadPhoto(uri, purpose, maxWidth)` got optional arguments; KYC calls are unchanged |
+
+**Try it on the phone** (after restarting the API): Profile -> "Edit profile & skills" -> "Choose photo" -> crop -> the circle shows it, and so does the Profile tab. The file is in `backend\.local-storage\avatars\`. Change it again: the old file disappears after the worker's daily purge (the row gets `delete_after` straight away).
+
+**Interview points:**
+- *"Why is the photo a separate endpoint and not a field in `PATCH /me`?"* Setting it needs a check in another module (Media: is this file yours, finished, a photo?) and a side effect (delete the old file). Keeping it apart keeps `PATCH /me` a plain field update, and the endpoint can return 404/409 with a precise reason.
+- *"Why must the upload be `ready`?"* `complete` checks the magic bytes and re-encodes the image without EXIF. A profile photo is shown to strangers; a phone photo's GPS tag would reveal where someone lives.
+- *"Why delete the old photo after the commit, not before?"* If the database update fails, the user still has their old photo. A file deleted too early can't come back; a file deleted a bit late costs nothing.
+- *"Why ask for the gateway on every call in `_AvatarFilesFromMedia`?"* Tests swap `app.state.media.store`; a gateway captured once at startup would keep the old store. It's also simply where Media's own `gateway` property points.
+- *"Why initials and not a default picture?"* No dummy data: a generic face looks like a real photo. Initials are honest and still help people tell profiles apart.
+
+## 37. F2.1 The feed (4 Dec 2026)
+
+**What was built**
+
+| Where | What |
+|---|---|
+| Backend, Jobs | `client_id` added to each `GET /v1/jobs` item (`FeedItem` + the feed SQL + `FeedItemOut`). Nothing else changed; `test_jobs.py` checks it. Contract and both `schema.d.ts` regenerated |
+| App, `src/api/queries.ts` | `useFeed(coords, category, radiusKm)` is now a React Query **infinite query**: page 1 has no cursor, the next page uses `next_cursor`, 20 per page. `FEED_RADII_KM = [2, 5, 10, 25]`, default 10. New `usePublicProfile(userId)` (`GET /v1/users/{id}/public`, fresh for 30 min because the photo link lasts 1 h) |
+| App, `JobTicketCard.tsx` | The poster's `Avatar` (32 px) next to their name; initials while it loads, when there is no photo or when the lookup fails. `feedItemToTicket()` maps an API item to the ticket. The screen-reader sentence now also says who posted it and whether they are KYC verified |
+| App, `(tabs)/feed.tsx` | Category chips + distance chips ("Within 2/5/10/25 km"); pull to refresh; "Load more" while there is a next page, then "That's every open gig within N km"; honest states: location off (Allow location / Open settings), GPS error, first-load error with retry, a failed refresh keeps the tickets and shows a red line, a failed "Load more" keeps the tickets and offers "Try again", empty feed offers "Show all categories" or "Look within 25 km" |
+| Tests | `__tests__/feed-screen.test.tsx` (15 tests); `ui.test.tsx` ticket test updated |
+
+**The decision: how the ticket gets the poster's photo.** The feed had the poster's name but not their id or photo. Two options: (a) the feed returns a signed `client_avatar_url`, or (b) the feed returns `client_id` and the app reads the public card it already has an endpoint for. We chose **(b)**: one column in Jobs' own table, no new cross-module call (signing a photo link belongs to Identity + Media; putting it in the Jobs feed would make Jobs depend on both), and React Query asks once per *poster*, not per ticket, and caches it. Cost: up to 20 extra small requests on a fresh page of 20 different posters. If the pilot shows that hurts, a batch endpoint (`GET /v1/users/public?ids=...`) replaces it without touching the screen.
+
+**Try it on the phone:** see the checklist in `docs/DEVELOPMENT_STATUS.md` (F2.1 phone check).
+
+**Interview points:**
+- *"Why cursor paging and not `?page=2`?"* OFFSET pages shift when someone posts a gig between two requests: a ticket shows up twice or is skipped. The API's cursor is the last row's sort key (rank, distance, id), so the next page starts exactly after it. The app also drops a repeated `job_id`, in case a refresh races "Load more".
+- *"Why `useInfiniteQuery` and not your own list in state?"* It keeps the pages, the next cursor, "is the next page loading" and "did it fail" for us, and a pull to refresh reloads the shown pages in order with fresh cursors. Own state would need all of that again, with the bugs.
+- *"Why is the location rounded in the query key?"* Three decimals is about 110 m. Without rounding, every GPS wobble would be a new key and throw away the loaded pages.
+- *"Why does a failed refresh keep the old tickets?"* Blanking a working list because the network blinked is worse than showing slightly old gigs with a clear "Couldn't refresh" line. A first load with nothing to show gets the full error screen instead.
+- *"Why does the empty feed offer a wider distance?"* An empty list with no next step is a dead end; the most likely fix (look further, or drop the category filter) is one tap.
+- *"Why isn't the avatar announced separately to screen readers?"* The whole ticket is one button with one sentence ("…, posted by Rohan S, KYC verified"). Separate elements inside a button would make TalkBack read fragments.
+
+## 38. F2.2 Job detail + "I'm interested" (4 Dec 2026)
+
+**What was built**
+
+| Where | What |
+|---|---|
+| Backend, Jobs domain | Apply refusals got their own codes instead of generic ones: `OWN_JOB` (422, was `DOMAIN_ERROR`), `ALREADY_APPLIED` (409, was `CONFLICT`), `JOB_NOT_OPEN` (409, was `CONFLICT`), and applying to a full job now says `SLOTS_FULL` (409). They subclass the old errors, so HTTP statuses and any `except Conflict` stay the same. The duplicate check from the database's unique index raises `ALREADY_APPLIED` too. No endpoint shape changed: the contract is identical |
+| App, `src/lib/applyGate.ts` | One shape for "why you can't apply + the one fix": `applyRefusal(code)` for the server's answer, `applyPrecheck(me, needsPolice)` from your own badges before you tap, `closedJobBlock(status, slotsLeft)` from the gig itself |
+| App, `jobs/[id].tsx` | Poster photo (`PosterAvatar`, moved out of `JobTicketCard` into its own file), "Police check needed" badge, optional note to the client (max 300), and a reason card in place of "I'm interested" when applying can't work: Verify my ID (-> KYC), ID in review (-> status), police check (-> other gigs), apply ban, suspended, blocked, slots full, closed, own gig, already applied (-> refresh). The server's refusal no longer jumps to the KYC screen by itself; it offers it. Pull to refresh asks again |
+| App, `errors.ts` | Messages for the three new codes |
+| Tests | `apply-gate.test.ts` (17), `job-detail-screen.test.tsx` (18); backend `test_jobs.py` checks `ALREADY_APPLIED`, `OWN_JOB`, `SLOTS_FULL`, `JOB_NOT_OPEN` |
+
+**Bug caught by a test while building:** the first version made a new idempotency key on *every* failed apply. After a network error the first request may have reached the server, so a retry with a new key could create a second application. Now only a definite refusal gets a new key; a network retry reuses the old one.
+
+**Interview points:**
+- *"Why check eligibility in the app when the server checks anyway?"* So the screen never offers a button that is sure to fail. The server stays the judge: the app's check uses badges that can be stale, so every server refusal maps to the same reason card.
+- *"Why a reason card with one action, not an alert?"* An alert says "no" and disappears. The card stays where the button was, says why, and offers the one thing that helps (verify ID, see other gigs, refresh). If there is nothing to do in the app (apply ban, suspension), it says so honestly instead of showing a useless button.
+- *"Why give each refusal its own error code?"* The app must not parse English `detail` text. A stable code is part of the API contract; the wording can change freely.
+- *"Why subclass `Conflict` instead of a new base class?"* Existing callers that catch `Conflict` and clients that look at the HTTP status keep working. Only the `code` gets more precise.
+- *"Why reuse the idempotency key after a network error but not after a refusal?"* A timeout doesn't tell you whether the server did the work: same key means "same attempt", so the server can return the first result. A refusal is a definite answer, so the next tap (say, after KYC) is a new attempt.
+
+## 39. F2.3 Post a gig + My posts (4 Dec 2026)
+
+What changed (app only, the API already had `POST /v1/jobs` and `GET /v1/me/jobs`):
+- `src/lib/postJob.ts`: the form as plain data, `validatePostJob`, `buildPostJobBody`, status
+  labels and the Active/Past filter. The screen only holds state and calls these.
+- `jobs/new.tsx`: a visible map pin ("Pin my exact spot" takes a fresh high-accuracy GPS fix,
+  "Check in Maps" opens it), optional pay note, publishes the pin the person saw.
+- `jobs/posted.tsx`: success screen; back gesture and header back are off.
+- `(tabs)/post.tsx`: status badges with words and tones, Active / Past / All chips, an empty
+  message per filter.
+
+Interview points:
+- **Why pull validation out of the screen?** Pure functions are tested without rendering, and
+  the limits sit in one file next to a comment naming the server model they mirror. The
+  server still validates: client checks are for fast, friendly messages, not for safety.
+- **Why publish the pin the user saw, not a GPS fix taken at submit?** The old code took a new
+  fix on submit, so the posted spot could differ from what was shown. What you confirm is
+  what you send.
+- **Why no draggable map?** `react-native-maps` on Android needs a Google Maps API key (an
+  outside account). Until then GPS + "open in Maps to check" is honest and works offline of
+  any key.
+- **Why a success screen with back disabled?** After a POST, going back to a filled form
+  invites a second publish. The idempotency key covers a retried request, but a new tap
+  after success is a new post; removing the way back avoids it.
+- **Active vs past is computed on the phone.** `GET /v1/me/jobs` returns a short list per
+  client, so a server filter isn't worth an API change yet.
+
+## 40. F2.4 Client side of applications (4 Dec 2026)
+
+What changed (app only; `GET /v1/jobs/{id}/applications`, accept, decline and cancel existed):
+- `src/lib/applicants.ts`: status words, pending-first sort, slot maths, `canAccept`, cancel reasons.
+- `ApplicantCard`: photo via `PosterAvatar(freelancer_id)`, rating or "No ratings yet", gigs
+  done, ID/police badges, note, Accept / Decline / Open chat.
+- `CancelGigCard`: "Cancel this gig" opens a reason picker; the reason code goes to the API.
+- `jobs/[id].tsx`: slots counter above the list, decline confirm, refresh on `SLOTS_FULL`.
+
+Interview points:
+- **Who guards the last slot?** The server: accept locks the job row, so two taps on two
+  phones can't both win. The app hiding Accept is only a hint; on `SLOTS_FULL` it refetches
+  so the screen shows the truth instead of guessing.
+- **Why confirm decline but not accept?** Decline is final and tells the person no. Accept
+  is what the client came to do and is reversible by cancelling; extra dialogs on the happy
+  path slow the main flow.
+- **Why reason codes, not free text?** Codes are short (server max 60), countable in the
+  admin console and free of personal data. Free text can be added later as a separate field.
+- **Why sort pending first?** The list is a to-do list for the client: people waiting for a
+  decision matter most, and oldest first is fair to whoever applied early.
+
+## 41. Two test accounts with real data (4 Dec 2026)
+
+For testing the app by hand you need two people: one who posts gigs and one who applies. `python -m gigssy.seed_test_accounts` makes them in whatever database `DATABASE_URL` points at (it shows the host and asks "yes" first):
+
+| Account | Phone (sign in with) | What it has |
+|---|---|---|
+| **Asha (test)** | `9000020001` | Profile, ID verified, both roles, **4 open gigs** near the place you give (event staff 2 slots, delivery, dog walking per hour, tuition that needs a police check) |
+| **Ravi (test)** | `9000020002` | Profile + skills (event staff, delivery, dog walking), ID verified, both roles, **1 application** with a note to Asha's college-fest gig |
+
+Both use **one password you type** (hidden, the app's rules). It is never printed or saved anywhere except as an Argon2 hash.
+
+**How it's built:** accounts are written by the same `write_account()` as `create_account` (now shared). Everything else (profile, roles, skills, KYC consent, the 4 gigs, the application) goes through the **real API in-process** (FastAPI `TestClient`), so the same validation and events apply as from the phone. Only the ID badge is set directly, because test people have no real ID documents. Each gets an audit row `kyc.verified_for_testing` with `real_review: false`, so nobody mistakes it for a real review. It refuses to run if either phone already exists, so it never changes existing data. Tests: `tests/test_seed_test_accounts.py` (3, local DB, random phones).
+
+**You run, for Supabase** (all in one window; Supabase must be at `0012` first, section 32.4):
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; $env:DATABASE_URL = (Select-String -Path .env -Pattern '^SUPABASE_DATABASE_URL=(.+)$').Matches[0].Groups[1].Value; alembic current
+```
+Must say `0012_password_login (head)` (if not: `alembic upgrade head`). Then:
+```powershell
+python -m gigssy.seed_test_accounts --lat 12.9719 --lng 77.6412 --area "Indiranagar"
+```
+Use your own spot for `--lat/--lng` (long-press in Google Maps shows it) so the gigs are inside the feed's distance. It must print `Database : aws-0-ap-northeast-1.pooler.supabase.com`.
+
+**Then the phone uses Supabase only if the API does:** start uvicorn **in that same window** (`uvicorn gigssy.main:app --reload --host 0.0.0.0 --port 8080`), and the worker in another window with the same `$env:DATABASE_URL` line. An API started in a fresh window talks to the local Docker database instead.
+
+**Interview points:**
+- *"How do you seed test data without faking the system?"* Drive it through the real API so validation, events and rules run. Only shortcut what is impossible for a test person (a real ID review), and audit that shortcut.
+- *"Why refuse instead of 'upsert' when the account exists?"* A seed tool that edits existing rows can silently damage real data. Refusing is safe and the message says why.
+- *"Why fixed numbers like 90000 2000x?"* Password login sends no SMS, so they cost nothing, and they're easy to spot in the admin console. **But they look like real Indian mobiles and might belong to someone:** never tap "Forgot password" or OTP sign-in for them once MSG91 is live (the code would go to a stranger), and delete these accounts before launch.
+
+## 41. F2.5 Freelancer applications tracker (4 Dec 2026)
+
+What changed (app only; `GET /v1/me/applications` and withdraw existed):
+- `src/lib/myApplications.ts`: `trackerView(app)` turns application status + job status into
+  label, tone, hint, Active/Past and which buttons show.
+- `(tabs)/applications.tsx`: Active / Past chips, withdraw with confirm, "Unlock contact" on
+  accepted applications, each card opens its gig, an empty message per filter.
+
+Interview points:
+- **Why derive "Expired" instead of adding a status?** The application didn't change; its gig
+  did. Reading `job_status` shows the truth with no migration and no cron job writing to every
+  application. Add a real status only if the server needs to act on it.
+- **Why one function returning a view object?** Every rule (label, colour, which buttons) is
+  in one tested place; the screen just draws it. Adding a status touches one switch.
+- **Why refetch after a failed withdraw?** The usual cause is that the client acted at the
+  same moment (accepted, cancelled). Refetching shows the new state rather than a stale card.
+- **Withdraw is offered while accepted too**: freelancers' plans change; a withdraw frees the
+  slot for someone else, which is better for the client than a no-show.
+
+## 42. F2.6 Notifications: inbox taps and settings (4 Dec 2026)
+
+What changed (app only; inbox, read and prefs endpoints existed):
+- `src/lib/notifications.ts`: `inboxTarget(item)` picks the screen from the inbox type and its
+  `data` (job_id / application_id), plus quiet-hours parsing.
+- `app/notification-settings.tsx`: job alerts on/off, radius 2/5/10/25 km, "nearby" measured
+  from a fixed spot or from where you last used the app, quiet hours (IST).
+- Inbox: cards with nowhere to go are not tappable; a "Notification settings" link on top.
+
+Not done (blocked): push permission and `POST /v1/me/devices`. Android push tokens come from
+FCM, which needs `expo-notifications`, the Firebase `google-services.json` and a dev build (Expo
+Go can't receive remote push on Android). The settings screen says so instead of pretending.
+
+Interview points:
+- **Why route by type, not by whatever id is in `data`?** The same `job_id` means different
+  things: for "accepted" the useful next screen is unlock, for "new applicant" it's the gig.
+  One mapping function, unit-tested for every type, keeps that decision in one place.
+- **Why settings are server-side, not on the phone?** The worker that creates job alerts runs
+  on the server; it must know radius, quiet hours and on/off without the phone being online.
+- **Why "both or neither" quiet hours?** The server rejects a half pair (`model_validator`);
+  checking first gives a friendly message instead of a 422.
+- **Why the inbox exists even with push?** Push is best-effort (the OS can drop it, users turn
+  it off). The inbox is the durable record; push is only a doorbell pointing at it.
+
+## 43. F2.7 Admin Jobs page (4 Dec 2026)
+
+What changed (web only; `/admin/v1/jobs`, `/jobs/{id}` and `/jobs/{id}/cancel` existed):
+- `web/src/pages/JobsPage.tsx`: status chips with counts from `status_counts`, title/area
+  search, keyset cursor "Load more"; filters live in the URL.
+- `web/src/pages/JobDetailPage.tsx`: facts, applicants, status history, staff actions,
+  cancel form (admins only) with reason + browser confirm.
+- `web/src/pages/jobs/logic.ts`: tones, `canStaffCancel`, reason check, pay line.
+- `web/src/api/client.ts` + `types.ts`: three calls typed from the generated contract.
+
+Interview points:
+- **Why filters in the URL?** Back from a job returns to the same filtered list, and a link
+  can be shared with another admin. The URL is the state; nothing to sync.
+- **Why cursor paging, not page numbers?** New jobs arrive all the time; offset pages shift
+  and repeat rows. A cursor ("after this created_at + id") is stable and uses an index.
+- **Why does the UI hide cancel for reviewers if the server already refuses?** Defence in
+  depth: the server's 403 is the rule; hiding the form is courtesy so a reviewer isn't
+  offered a button that can only fail.
+- **Why a written reason with a minimum length?** Staff cancelling a user's gig is a
+  privileged action; the reason goes to the audit log (`job.cancel`) so the action can be
+  reviewed later. Five characters stops "x" and "." without being bureaucratic.
+
+## 44. F2.8 Admin user detail: posted jobs and applications (4 Dec 2026)
+
+What changed (web only): `UserDetailPage.tsx` gets a "Posted jobs (as a client)" table from
+`GET /admin/v1/jobs?client_id=` (the F2.7 call with one more filter); applications link to the
+admin job page and use the same status colours as the Jobs pages.
+
+Interview points:
+- **Why reuse the jobs list endpoint instead of a new `/users/{id}/jobs`?** Same data, same
+  rules, same paging; one endpoint to test and secure. A filter parameter is cheaper than a
+  second route that would drift.
+- **Why only the newest 50 here?** The user page is an overview; the count comes from
+  `status_counts`, so staff see the total without loading every row.
+- **Why the module boundary still holds:** Identity serves the profile, Jobs serves jobs and
+  applications; the page composes them in the browser. No module imports another (doc 2).
+
+### 41.1 Setting a new password for existing accounts (4 Dec 2026)
+
+`python -m gigssy.set_password --phone <E.164> [--phone ...]` sets **one** new password for the accounts you name, like "Forgot password" does: the password is typed hidden (never on the command line, so it isn't saved in PowerShell history), checked with the app's rules for each account, stored only as an Argon2 hash with its own salt. Any lock is cleared, **every device is signed out**, and each change gets an audit row `password.set_by_operator`. It shows the database and the accounts and asks "yes" first. A phone without an account is refused, never created. Tests: `tests/test_set_password.py` (3).
+
+**Interview point:** *"How do operators reset a password safely?"* Never with an `UPDATE ... SET password = ...` in SQL. Use the same code path as the user's reset (hash, lock clear, session revoke) plus an audit row, so the change is safe, consistent and traceable.
+
+## 45. F2.9 F2 exit test preparation (4 Dec 2026)
+
+Before the two-phone test: backend suite with the real local DB (293 passed), all three test
+suites, then a scripted end-to-end run (E1-E8 in the status file).
+
+Found while preparing:
+- **Test isolation:** `test_create_account` used a fixed email; the local DB keeps rows between
+  runs, so the second run failed on "already belongs to another account". Fix: derive the
+  email from the random phone. Rule: tests against a persistent DB must create unique data.
+- **Copy that lied:** the F2.6 settings screen said alerts follow the phone; the server's
+  fan-out only matches saved alert spots. Reading the producer (the job-alert use case) before
+  the test caught it. Fix: say "Not set yet" and that no alerts arrive until a spot is set.
+
+Interview points:
+- **Why an exit test after unit tests pass?** Unit tests check parts against their own
+  assumptions; only the end-to-end run checks the assumptions between parts (worker running,
+  alert spot set, skills matching the category).
+- **Why the worker matters:** job alerts are made by the outbox relay, not by the request
+  that posted the job. If the worker is down, posting still works; alerts just wait.
+
+## 46. Switching between Docker and Supabase; why a login says 401 (4 Dec 2026)
+
+**Bug:** password login on the phone and admin console gave `401 INVALID_CREDENTIALS` for
+Asha (test), Ravi (test) and the admin account. The API window used `DATABASE_URL` from
+`backend/.env` (local Docker, port 5434); those accounts only exist in Supabase. Proof:
+Supabase showed `failed_attempts = 0` for all three, so no request ever reached it.
+
+**What changed:**
+- `DB_TARGET` in `gigssy/config.py` (`resolve_database_url`): `local` (default) uses
+  `DATABASE_URL`, `supabase` uses `SUPABASE_DATABASE_URL`. Set it per window:
+  `$env:DB_TARGET = "supabase"` before uvicorn, the worker, `alembic` or the seed tools.
+  The startup line `[gigssy] database: ... (Supabase)` confirms it.
+- Supabase pooler "tenant id" check (`check_supabase_pooler_url`): on
+  `*.pooler.supabase.com` the user must be `postgres.<project-ref>`, and the port 5432
+  (session mode). Wrong values stop startup with a clear message (no password, no ref shown).
+- Dev-only reason for a refused login: `InvalidCredentials.reason` (no account / no password
+  yet / wrong password / deleted). In local dev the API prints
+  `[DEV] 401 INVALID_CREDENTIALS: <reason> (database: <host>)`. The HTTP answer is unchanged.
+- `tests/conftest.py` stops pytest if the database is not local (and ignores `DB_TARGET`).
+- Tests: `test_db_target.py` (switch, tenant id, port, guard), new cases in
+  `test_passwords.py` (reason per case, same response body, only a wrong password counts
+  towards the lock, end-to-end over HTTP + Postgres).
+
+Interview points:
+- **What is the "tenant id" in a Supabase URL?** The pooler (Supavisor) is shared by many
+  projects on one host, so it routes by user name `postgres.<project-ref>`. Plain `postgres`
+  gives "Tenant or user not found". A direct `db.<ref>.supabase.co` host doesn't need it.
+- **Session (5432) vs transaction (6543) pooling:** transaction mode hands a different server
+  connection to every transaction, so `LISTEN/NOTIFY` (our live chat) and session settings
+  break. We use session mode.
+- **Why one 401 for every reason?** Different answers would let anyone test which phones
+  have accounts (account enumeration). The reason is only useful to us, so it goes to the dev
+  terminal, never to the client. A dummy Argon2 check also keeps the timing the same.
+- **Why a switch instead of pasting the URL?** The URL holds the password; pasting it into
+  terminals leaks it into history and chat. One word picks between two URLs that live only in
+  the git-ignored `.env`.
+- **Why a pytest guard?** Tests create and delete rows; one run against Supabase would fill
+  the manual-testing data with junk. A rule in a doc is easy to forget; a guard isn't.
+
+## 47. New password rules (4 Dec 2026)
+
+The owner replaced the NIST "length only" rule with explicit rules. A password must:
+
+1. be 8-64 characters; 2. have no spaces; 3. have an uppercase letter (A-Z); 4. a lowercase
+letter (a-z); 5. a digit (0-9); 6. a special character (`@ # $ % & !` or any other symbol);
+7. not be a common password (`password123`, `12345678`, `admin123`, `p@ssw0rd`, ...,
+compared lower-cased so `Password@123` is refused too); 8. not contain the phone number or
+the email's username (the part before `@`, if 3+ characters); 9. passwords are
+case-sensitive (`Moon@1234` and `moon@1234` are different).
+
+**Where it lives**
+- Server (the real check): `identity/domain/models.py` `password_problems()` +
+  `check_password_policy()`. Used by sign-up, reset, `create_account`, `seed_test_accounts`
+  and `set_password`. The error names every broken rule: `the password needs no spaces, an
+  uppercase letter (A-Z), ...`.
+- API: sign-up and reset accept `max_length=64`; **login still accepts up to 128**, so a
+  longer password someone already set keeps working.
+- App: `src/lib/identifier.ts` `passwordProblems()` / `passwordError()` give the same answer
+  before the SMS is sent (no wasted code); the hint under the field lists the rules.
+
+**Existing passwords keep working.** Rules apply only when a password is *set*. So the
+earlier shared test password still signs in; but setting a new one like `Moon1234` is now
+refused (no special character): use something like `Moon@1234`.
+
+**Interview points**
+- *Why check on both client and server?* The client check is only for speed and a clear
+  message; the server is the only one that counts (anyone can call the API directly).
+- *Why a maximum of 64?* Argon2 handles long input fine, but a cap stops someone sending
+  megabytes to burn CPU. Login keeps 128 so no old password gets locked out by a new limit.
+- *Why don't rules apply at login?* Re-checking would lock out users whose password was
+  valid when they set it. The usual way is to ask for a new password at the next reset.
+- *NIST trade-off:* NIST 800-63B says composition rules push people to `Password@1`-style
+  passwords; the common list (compared lower-cased) covers those. The owner chose explicit
+  rules because users and auditors expect them; this is a product decision, documented.
+- *Why case-sensitive "for free"?* Argon2 hashes the exact bytes; we never lower-case a
+  password (only emails are lower-cased).
+
+## 46. F3.1 Unlock screen (4 Dec 2026)
+
+What changed (app only; `POST /v1/unlocks`, `GET /v1/unlocks/{id}` existed):
+- `src/lib/unlock.ts`: price from `/v1/meta` before an order exists, one message per refusal
+  code, "already unlocked" check.
+- `unlock/[applicationId].tsx`: price + what you get, Pay -> server order -> checkout ->
+  poll; contact card (client photo, badges, exact address, chat) once unlocked.
+
+Interview points:
+- **Who decides the payment succeeded?** Never the app. The server flips `unlocked` only when
+  the gateway's *signed webhook* arrives; the app polls for that. A tampered app can't unlock.
+- **Why an idempotency key per visit?** A double tap or a retry after a timeout must not create
+  two orders; the server returns the same order for the same key.
+- **Why show the meta price first but charge the order amount?** The price can change between
+  screens (admin price change); the order is the contract, so it replaces the preview.
+- **"Already unlocked" is success, not an error**: the user's goal is met; showing an error
+  for it would be confusing.
+- **Why no phone number on the contact card?** The phone is encrypted PII and no endpoint
+  reveals it; in-app chat after unlock is the contact channel, which keeps both sides' numbers
+  private (doc 3 privacy).
 
 ## 10. Troubleshooting: real errors we hit
 
@@ -1338,3 +1966,11 @@ Same window, so the API now reads and writes Supabase. Check: `curl.exe http://<
 | `403 FORBIDDEN` on `/admin/v1/...` | Your token has no `reviewer` role | Grant the role in SQL, then **log in again** (roles are read at login) |
 | `422 KYC_MEDIA_INVALID` | A `media_id` isn't yours, doesn't exist, or is in the wrong slot | Upload with the right `purpose` (`kyc_id_front`, `kyc_selfie`, …) |
 | Worker log is empty | Python buffers `print` when stdout isn't a terminal | Fixed with `flush=True`; in Docker, `PYTHONUNBUFFERED=1` |
+| `create_account` prints `Database : localhost` when you meant Supabase | `$env:SUPABASE_DATABASE_URL` is empty in a new window (it's only a line in `.env`), so `DATABASE_URL` fell back to local | Use the `Select-String` line from section 32.4 step 1 in that window; check `Database :` shows the Supabase host |
+| `Not accepted: the password needs ...` / `this is one of the most common passwords` | The password broke one of the rules printed above the prompt (section 47) | Use the shape `Monsoon@Kite42`: 8-64 chars, no spaces, A-Z, a-z, 0-9 and a symbol |
+| `KeyboardInterrupt` traceback from `getpass` | Ctrl+C at the hidden password prompt | Harmless, nothing was written. The tool now just prints "Cancelled" |
+| `tsc`: `Type '"/onboarding"' is not assignable to type ...` | `app/.expo/types/router.d.ts` (generated, git-ignored) is from before the new screen | Run `npx expo start` once (it rewrites the file), or delete that file; CI never has it |
+| `test_dpdp` fails now and then with `files: 1 != 0` | Two clocks: Postgres `now()` wrote `delete_after`, the app clock read it | Fixed 4 Dec 2026 (section 34) |
+| Phone: "Couldn't upload the photo" on KYC | API started before 4 Dec 2026 (fake upload links) or `APP_ENV` is not `local` | Restart the API with `APP_ENV=local`; links then start with `/v1/dev-storage/` |
+| Admin KYC review: "Image not available" | The 60-second link expired, or the upload was made before the local file storage existed | Close and reopen the submission; old test submissions have no files |
+| Every sign-in gives `401 Unauthorized`, even with the right password | The API runs in a window without the Supabase `DATABASE_URL`, so it reads the **local** database, where the account doesn't exist (401 is the same for "no account" and "wrong password") | Look at the API's first lines: `[gigssy] database: ... (LOCAL Docker)` or `(Supabase)` (added 4 Dec 2026, also in the worker's start line). Start uvicorn in the window where you ran the `Select-String` line |

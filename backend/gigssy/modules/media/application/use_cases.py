@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from gigssy.modules.media import MediaFactsDTO, SignedUrlDTO
@@ -17,7 +17,11 @@ from gigssy.modules.media.domain.models import (
     bucket_for_purpose,
     sniff_content_type,
 )
-from gigssy.shared.kernel import NotFound, new_id
+from gigssy.shared.kernel import Clock, DomainError, NotFound, SystemClock, new_id
+
+# A profile photo is shown to other people, so it must be a photo the sanitizer can clean
+# (EXIF/GPS stripped on complete). A PDF "avatar" would skip that and can't be displayed.
+PHOTO_ONLY_PURPOSES = frozenset({MediaPurpose.AVATAR})
 
 
 class ObjectStore(Protocol):
@@ -57,6 +61,8 @@ class CreateSignedUploadUrl:
     def __call__(
         self, owner_id: uuid.UUID, purpose: MediaPurpose, content_type: str, size_bytes: int
     ) -> SignedUrlDTO:
+        if purpose in PHOTO_ONLY_PURPOSES and not content_type.startswith("image/"):
+            raise DomainError(f"a {purpose.value} must be a photo (JPEG, PNG or WebP)")
         media_id = new_id()
         bucket = bucket_for_purpose(purpose)
         object_key = f"{owner_id}/{purpose.value}/{media_id}"
@@ -141,6 +147,7 @@ class CompleteUpload:
 class InProcessMediaGateway:
     repo: MediaRepository
     store: ObjectStore
+    clock: Clock = field(default_factory=SystemClock)
 
     def signed_upload_url(
         self, owner_id: uuid.UUID, purpose: str, content_type: str, size_bytes: int
@@ -163,3 +170,16 @@ class InProcessMediaGateway:
         return self.store.signed_get(
             record.bucket.value, record.object_key, ttl_seconds=ttl_seconds
         )
+
+    def discard(self, media_id: uuid.UUID) -> None:
+        """The owner no longer uses this file (e.g. a replaced profile photo): due for
+        deletion now. The daily retention purge deletes the object and marks the row; the
+        same clock as the purge (see ``MediaServices.erase_user``). Unknown id: nothing."""
+        try:
+            record = self.repo.get(media_id)
+        except NotFound:
+            return
+        if record.status is MediaStatus.DELETED:
+            return
+        record.delete_after = self.clock.now()
+        self.repo.save(record)

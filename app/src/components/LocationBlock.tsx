@@ -1,6 +1,7 @@
 import React from "react";
 import { Linking, Platform, StyleSheet, View } from "react-native";
 import { Lock, MapPin } from "../ui/icons";
+import { apiUrl } from "../config/env";
 import { colors, spacing } from "../theme/tokens";
 import { Button, Card, Text } from "../ui";
 
@@ -48,7 +49,7 @@ export function LocationBlock({
               <Button
                 title="360° entrance view"
                 variant="secondary"
-                onPress={() => void Linking.openURL(panoUrl)}
+                onPress={() => void Linking.openURL(apiUrl(panoUrl))}
               />
             ) : null}
           </View>

@@ -8,9 +8,20 @@ export interface TextFieldProps extends TextInputProps {
   /** Shown in red under the field and announced by screen readers. */
   error?: string | null;
   hint?: string;
+  /** Small control inside the right edge of the box (e.g. show/hide password). */
+  right?: React.ReactNode;
 }
 
-export function TextField({ label, error, hint, style, onFocus, onBlur, ...rest }: TextFieldProps) {
+export function TextField({
+  label,
+  error,
+  hint,
+  right,
+  style,
+  onFocus,
+  onBlur,
+  ...rest
+}: TextFieldProps) {
   const [focused, setFocused] = useState(false);
   const borderColor = error ? colors.coral : focused ? colors.teal : colors.border;
   return (
@@ -18,11 +29,12 @@ export function TextField({ label, error, hint, style, onFocus, onBlur, ...rest 
       <Text variant="label" color="inkMuted">
         {label}
       </Text>
+      <View>
       <TextInput
         accessibilityLabel={label}
         accessibilityHint={hint}
         placeholderTextColor={colors.inkFaint}
-        style={[styles.input, { borderColor }, style]}
+        style={[styles.input, { borderColor }, right ? styles.withRight : null, style]}
         onFocus={(e) => {
           setFocused(true);
           onFocus?.(e);
@@ -33,6 +45,8 @@ export function TextField({ label, error, hint, style, onFocus, onBlur, ...rest 
         }}
         {...rest}
       />
+      {right ? <View style={styles.right}>{right}</View> : null}
+      </View>
       {error ? (
         <Text variant="caption" color="coralInk" accessibilityLiveRegion="polite" role="alert">
           {error}
@@ -56,5 +70,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: radii.sm,
     paddingHorizontal: spacing.md,
+  },
+  withRight: { paddingRight: touch.minHeight + spacing.xs },
+  right: {
+    position: "absolute",
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: touch.minHeight,
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

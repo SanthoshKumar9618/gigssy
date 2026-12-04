@@ -9,9 +9,6 @@
     "runtimeVersion": {
       "policy": "fingerprint"
     },
-    "updates": {
-      "url": "https://u.expo.dev/gigssy-project-id"
-    },
     "ios": {
       "bundleIdentifier": "com.gigssy.app",
       "supportsTablet": false,

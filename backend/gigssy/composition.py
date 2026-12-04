@@ -18,6 +18,7 @@ from gigssy.modules.chat.infra.wiring import ChatServices, build_chat
 from gigssy.modules.identity.infra.wiring import IdentityServices, build_identity
 from gigssy.modules.jobs.application.use_cases import ApplicantProfile
 from gigssy.modules.jobs.infra.wiring import JobsServices, build_jobs
+from gigssy.modules.media import MediaFactsDTO
 from gigssy.modules.media.infra.wiring import MediaServices, build_media
 from gigssy.modules.notifications.application.dispatch import EventBus
 from gigssy.modules.notifications.infra.wiring import (
@@ -283,10 +284,28 @@ def build_event_bus(
     bus.subscribe("KycSubmitted", "identity.badge_in_review", identity.on_kyc_submitted)
     bus.subscribe("KycDecided", "identity.badge_from_kyc", identity.on_kyc_decided)
     bus.subscribe("KycDecided", "media.kyc_retention", media.on_kyc_decided)
+    bus.subscribe("KycDecided", "notifications.kyc_decided", notifications.on_kyc_decided)
     bus.subscribe(
         "PoliceCheckDecided", "identity.badge_from_police", identity.on_police_check_decided
     )
     return bus
+
+
+@dataclass
+class _AvatarFilesFromMedia:
+    """Identity's ``AvatarFiles`` port, answered by Media's public gateway. It asks for the
+    gateway on every call (not once), so a store swapped on ``app.state.media`` is used."""
+
+    media: MediaServices
+
+    def describe(self, media_id: uuid.UUID) -> MediaFactsDTO | None:
+        return self.media.gateway.describe(media_id)
+
+    def signed_read_url(self, media_id: uuid.UUID, ttl_seconds: int = 60) -> str:
+        return self.media.gateway.signed_read_url(media_id, ttl_seconds)
+
+    def discard(self, media_id: uuid.UUID) -> None:
+        self.media.gateway.discard(media_id)
 
 
 def build_container(settings: Settings) -> Container:
@@ -294,7 +313,10 @@ def build_container(settings: Settings) -> Container:
     session_factory = create_sync_session_factory(engine)
     identity = build_identity(settings, session_factory)
     media = build_media(settings, session_factory)
-    trust = build_trust(session_factory, media=media.gateway)
+    identity.avatar_files = _AvatarFilesFromMedia(media)
+    trust = build_trust(
+        session_factory, media=media.gateway, has_consent=identity.has_active_consent
+    )
     safety = build_safety(session_factory)
     jobs = build_jobs(
         settings, session_factory, IdentityBackedApplicantDirectory(identity, safety), media.gateway

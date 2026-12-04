@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from gigssy.modules.media.application.use_cases import (
@@ -14,6 +16,7 @@ from gigssy.modules.media.application.use_cases import (
     ObjectStore,
 )
 from gigssy.modules.media.infra.adapters import (
+    DiskObjectStore,
     GcsObjectStore,
     LocalObjectStore,
     PillowImageSanitizer,
@@ -45,7 +48,7 @@ class MediaServices:
         self.retention.schedule_kyc(ids, event.occurred_at)
 
     def purge_expired(self) -> int:
-        """Daily: delete KYC files past their retention date."""
+        """Daily: delete files past their ``delete_after`` (KYC retention, replaced avatars)."""
         return self.retention.purge_due(self.store, self.clock.now())
 
     def create_upload_url(self) -> CreateSignedUploadUrl:
@@ -56,24 +59,29 @@ class MediaServices:
 
     @property
     def gateway(self) -> InProcessMediaGateway:
-        """Public interface other modules use (signed URLs, describe)."""
-        return InProcessMediaGateway(self.repo, self.store)
+        """Public interface other modules use (signed URLs, describe, discard)."""
+        return InProcessMediaGateway(self.repo, self.store, self.clock)
 
     # -- DPDP (Phase 4d)
     def erase_user(self, user_id: uuid.UUID) -> None:
         """Every file they own (KYC images, avatar, 360° photo, certificate) is due for
-        deletion now; the retention purge deletes the objects and marks the rows."""
+        deletion now; the retention purge deletes the objects and marks the rows.
+
+        ``delete_after`` comes from the same clock the purge compares with. Postgres'
+        ``now()`` here plus the app clock in the purge made this flaky: a database clock a
+        millisecond ahead left the file "not due yet" (seen in test_dpdp, Dec 2026)."""
         from sqlalchemy import text
 
+        now = self.clock.now()
         with self.repo.session_factory.begin() as s:
             s.execute(
                 text(
-                    "UPDATE media.files SET delete_after = now() "
+                    "UPDATE media.files SET delete_after = :now "
                     "WHERE owner_id = :u AND status <> 'deleted'"
                 ),
-                {"u": user_id},
+                {"u": user_id, "now": now},
             )
-        self.purge_expired()
+        self.retention.purge_due(self.store, now)
 
     def export_for(self, user_id: uuid.UUID) -> dict[str, object]:
         from sqlalchemy import text
@@ -94,7 +102,12 @@ class MediaServices:
 
 def _build_store(settings: Settings) -> ObjectStore:
     if settings.storage_backend == "local":
-        # Signed URLs are local stand-ins that never point at *.supabase.co.
+        if settings.app_env == "local":
+            # The API you run by hand: real files on disk, so a phone can upload KYC photos.
+            root = Path(__file__).resolve().parents[4] / ".local-storage"
+            secret = hashlib.sha256(b"dev-storage|" + settings.jwt_secret.encode()).digest()
+            return DiskObjectStore(root, secret)
+        # Tests: in memory, nothing written to disk (links never point at *.supabase.co).
         return LocalObjectStore()
     if settings.storage_backend == "gcs":
         if not settings.gcs_bucket_prefix:

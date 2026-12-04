@@ -95,3 +95,17 @@ async def check_db_ready(session_factory: Any) -> bool:
     async with session_factory() as session:
         await session.execute(text("SELECT 1"))
     return True
+
+
+def database_label(database_url: str) -> str:
+    """``localhost:5434 (LOCAL Docker)`` or ``<host> (Supabase)``: no user, no password."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(database_url.replace("+asyncpg", "").replace("+psycopg", ""))
+    host, port = parts.hostname or "?", parts.port
+    where = (
+        "LOCAL Docker"
+        if host in {"localhost", "127.0.0.1", "::1", "db"}
+        else ("Supabase" if "supabase" in host else "remote")
+    )
+    return f"{host}{f':{port}' if port else ''} ({where})"

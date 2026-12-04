@@ -1,16 +1,21 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { StyleSheet, View } from "react-native";
+import { Linking, Platform, StyleSheet, View } from "react-native";
 import { friendlyMessage, isApiError, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
 import { queryKeys, useMeta } from "../../src/api/queries";
-import { areaNameFor, preciseFix, useCurrentLocation } from "../../src/lib/location";
-import { istDateKey, istIso, parseHhMm } from "../../src/lib/time";
+import { areaNameFor, preciseFix, useCurrentLocation, type Coords } from "../../src/lib/location";
+import {
+  buildPostJobBody,
+  validatePostJob,
+  type PayUnit,
+  type PostJobErrors,
+  type PostJobForm,
+} from "../../src/lib/postJob";
 import { spacing } from "../../src/theme/tokens";
 import { Button, Card, Chip, ErrorState, LoadingState, Screen, Text, TextField } from "../../src/ui";
 
-type PayUnit = "hour" | "half_day" | "day" | "fixed";
 const PAY_UNITS: { code: PayUnit; label: string }[] = [
   { code: "fixed", label: "Fixed" },
   { code: "hour", label: "Per hour" },
@@ -30,63 +35,69 @@ export default function PostGigScreen() {
   const { state: loc, retry: retryLocation } = useCurrentLocation();
   const submitKey = useRef(makeIdempotencyKey());
 
-  const [category, setCategory] = useState<string | null>(null);
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [pay, setPay] = useState("");
-  const [payUnit, setPayUnit] = useState<PayUnit>("fixed");
-  const [slots, setSlots] = useState("1");
-  const [dayOffset, setDayOffset] = useState(0);
-  const [startTime, setStartTime] = useState("");
-  const [hours, setHours] = useState("4");
-  const [areaLabel, setAreaLabel] = useState("");
-  const [address, setAddress] = useState("");
+  const [form, setForm] = useState<PostJobForm>({
+    category: null,
+    title: "",
+    description: "",
+    pay: "",
+    payUnit: "fixed",
+    payNote: "",
+    slots: "1",
+    dayOffset: 0,
+    startTime: "",
+    hours: "4",
+    areaLabel: "",
+    address: "",
+  });
+  const set = <K extends keyof PostJobForm>(key: K) => (value: PostJobForm[K]) =>
+    setForm((f) => ({ ...f, [key]: value }));
+  // The gig's map pin: starts at the phone's position; "Pin my exact spot" takes a fresh GPS fix.
+  const [pin, setPin] = useState<Coords | null>(null);
+  const [pinning, setPinning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [fieldErrors, setFieldErrors] = useState<PostJobErrors>({});
 
-  // Suggest the neighbourhood from GPS; the person can change it.
   useEffect(() => {
-    if (loc.status !== "ready" || areaLabel) return;
-    void areaNameFor(loc.coords).then((name) => name && setAreaLabel((cur) => cur || name));
-  }, [loc, areaLabel]);
+    if (loc.status === "ready") setPin((cur) => cur ?? loc.coords);
+  }, [loc]);
+
+  // Suggest the neighbourhood from the pin; the person can change it.
+  useEffect(() => {
+    if (!pin || form.areaLabel) return;
+    void areaNameFor(pin).then((name) => name && setForm((f) => (f.areaLabel ? f : { ...f, areaLabel: name })));
+  }, [pin, form.areaLabel]);
+
+  async function repin() {
+    setPinning(true);
+    try {
+      setPin(await preciseFix());
+      setFieldErrors((e) => ({ ...e, pin: undefined }));
+    } catch {
+      setError("Couldn't get a GPS fix. Turn on GPS, step outside if you can, and try again.");
+    } finally {
+      setPinning(false);
+    }
+  }
+
+  function openPinInMaps() {
+    if (!pin) return;
+    const url =
+      Platform.OS === "ios"
+        ? `http://maps.apple.com/?ll=${pin.lat},${pin.lng}`
+        : `https://maps.google.com/?q=${pin.lat},${pin.lng}`;
+    void Linking.openURL(url);
+  }
 
   const post = useMutation({
-    mutationFn: async () => {
-      const fix = await preciseFix().catch(() => (loc.status === "ready" ? loc.coords : null));
-      if (!fix) throw new Error("NO_LOCATION");
-      const start = parseHhMm(startTime)!;
-      const day = istDateKey(dayOffset);
-      const startsAt = istIso(day, start.h, start.m);
-      const endsAt = new Date(new Date(startsAt).getTime() + Number(hours) * 3600_000).toISOString();
-      return api.post("/v1/jobs", {
-        idempotencyKey: submitKey.current,
-        body: {
-          category_code: category!,
-          title: title.trim(),
-          description: description.trim(),
-          pay_amount_paise: Math.round(Number(pay) * 100),
-          pay_unit: payUnit,
-          slots: Number(slots),
-          urgency: dayOffset === 0 ? "today" : "normal",
-          starts_at: startsAt,
-          ends_at: endsAt,
-          lat: fix.lat,
-          lng: fix.lng,
-          area_label: areaLabel.trim(),
-          address: address.trim(),
-        },
-      });
-    },
+    mutationFn: () => api.post("/v1/jobs", { idempotencyKey: submitKey.current, body: buildPostJobBody(form, pin!) }),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.myJobs });
       void queryClient.invalidateQueries({ queryKey: queryKeys.feedAll });
-      router.replace(`/jobs/${created.job_id}`);
+      router.replace({ pathname: "/jobs/posted", params: { id: created.job_id, title: form.title.trim() } });
     },
     onError: (err) => {
       submitKey.current = makeIdempotencyKey(); // the server rejected it: a fixed form is a new post
-      if (err instanceof Error && err.message === "NO_LOCATION") {
-        setError("Couldn't get your location. Turn on GPS and try again.");
-      } else if (isApiError(err, "KYC_REQUIRED")) {
+      if (isApiError(err, "KYC_REQUIRED")) {
         router.push("/(auth)/kyc");
       } else {
         setError(friendlyMessage(err));
@@ -95,23 +106,7 @@ export default function PostGigScreen() {
   });
 
   function validate(): boolean {
-    const e: Record<string, string> = {};
-    if (!category) e.category = "Pick a category.";
-    if (title.trim().length < 5) e.title = "At least 5 characters.";
-    if (description.trim().length < 10) e.description = "Describe the work in at least 10 characters.";
-    const payNum = Number(pay);
-    if (!Number.isFinite(payNum) || payNum < 50) e.pay = "At least ₹50.";
-    const slotNum = Number(slots);
-    if (!Number.isInteger(slotNum) || slotNum < 1 || slotNum > 20) e.slots = "1 to 20.";
-    const start = parseHhMm(startTime);
-    if (!start) e.startTime = "Use 24-hour time, e.g. 09:30 or 18:00.";
-    else if (new Date(istIso(istDateKey(dayOffset), start.h, start.m)).getTime() < Date.now()) {
-      e.startTime = "That time has already passed.";
-    }
-    const h = Number(hours);
-    if (!Number.isFinite(h) || h <= 0 || h > 24) e.hours = "1 to 24 hours.";
-    if (areaLabel.trim().length < 2) e.areaLabel = "Name the area, e.g. Indiranagar.";
-    if (address.trim().length < 5) e.address = "Enter the full address.";
+    const e = validatePostJob(form, pin);
     setFieldErrors(e);
     return Object.keys(e).length === 0;
   }
@@ -130,8 +125,8 @@ export default function PostGigScreen() {
   return (
     <Screen scroll>
       <Text variant="caption" color="inkMuted">
-        The gig is pinned where you are now. Only the area name is public; the exact address
-        is shown to the person you accept, after they unlock.
+        Only the area name is public. The exact address and pin are shown to the person you
+        accept, after they unlock.
       </Text>
 
       <Text variant="label" color="inkMuted">
@@ -139,7 +134,7 @@ export default function PostGigScreen() {
       </Text>
       <View style={styles.chips}>
         {meta.data.categories.map((c) => (
-          <Chip key={c.code} label={c.name} selected={category === c.code} onPress={() => setCategory(c.code)} />
+          <Chip key={c.code} label={c.name} selected={form.category === c.code} onPress={() => set("category")(c.code)} />
         ))}
       </View>
       {fieldErrors.category ? (
@@ -148,11 +143,11 @@ export default function PostGigScreen() {
         </Text>
       ) : null}
 
-      <TextField label="Gig title" value={title} onChangeText={setTitle} maxLength={120} placeholder="e.g. Registration desk staff" error={fieldErrors.title} />
+      <TextField label="Gig title" value={form.title} onChangeText={set("title")} maxLength={120} placeholder="e.g. Registration desk staff" error={fieldErrors.title} />
       <TextField
         label="What needs doing"
-        value={description}
-        onChangeText={setDescription}
+        value={form.description}
+        onChangeText={set("description")}
         maxLength={2000}
         multiline
         placeholder="Tasks, dress code, what to bring"
@@ -161,32 +156,41 @@ export default function PostGigScreen() {
 
       <View style={styles.row}>
         <View style={styles.flex}>
-          <TextField label="Pay (₹)" value={pay} onChangeText={setPay} keyboardType="number-pad" error={fieldErrors.pay} />
+          <TextField label="Pay (₹)" value={form.pay} onChangeText={set("pay")} keyboardType="number-pad" error={fieldErrors.pay} />
         </View>
         <View style={styles.flex}>
-          <TextField label="People needed" value={slots} onChangeText={setSlots} keyboardType="number-pad" error={fieldErrors.slots} />
+          <TextField label="People needed" value={form.slots} onChangeText={set("slots")} keyboardType="number-pad" error={fieldErrors.slots} />
         </View>
       </View>
       <View style={styles.chips}>
         {PAY_UNITS.map((u) => (
-          <Chip key={u.code} label={u.label} selected={payUnit === u.code} onPress={() => setPayUnit(u.code)} />
+          <Chip key={u.code} label={u.label} selected={form.payUnit === u.code} onPress={() => set("payUnit")(u.code)} />
         ))}
       </View>
+
+      <TextField
+        label="Pay note (optional)"
+        value={form.payNote}
+        onChangeText={set("payNote")}
+        maxLength={80}
+        placeholder="e.g. + lunch, paid in cash"
+        error={fieldErrors.payNote}
+      />
 
       <Text variant="label" color="inkMuted">
         Day
       </Text>
       <View style={styles.chips}>
         {DAYS.map((d) => (
-          <Chip key={d.offset} label={d.label} selected={dayOffset === d.offset} onPress={() => setDayOffset(d.offset)} />
+          <Chip key={d.offset} label={d.label} selected={form.dayOffset === d.offset} onPress={() => set("dayOffset")(d.offset)} />
         ))}
       </View>
       <View style={styles.row}>
         <View style={styles.flex}>
           <TextField
             label="Start time"
-            value={startTime}
-            onChangeText={setStartTime}
+            value={form.startTime}
+            onChangeText={set("startTime")}
             placeholder="09:30"
             keyboardType="numbers-and-punctuation"
             maxLength={5}
@@ -194,15 +198,40 @@ export default function PostGigScreen() {
           />
         </View>
         <View style={styles.flex}>
-          <TextField label="Hours" value={hours} onChangeText={setHours} keyboardType="decimal-pad" error={fieldErrors.hours} />
+          <TextField label="Hours" value={form.hours} onChangeText={set("hours")} keyboardType="decimal-pad" error={fieldErrors.hours} />
         </View>
       </View>
 
-      <TextField label="Area (shown publicly)" value={areaLabel} onChangeText={setAreaLabel} maxLength={60} error={fieldErrors.areaLabel} />
+      <Card>
+        <Text variant="label" color="inkMuted">
+          Map pin
+        </Text>
+        <Text variant="body">
+          {pin ? `${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}` : "Not pinned yet"}
+        </Text>
+        <Text variant="caption" color="inkMuted">
+          Stand at the gig's place and tap "Pin my exact spot". Workers navigate to this pin.
+        </Text>
+        {fieldErrors.pin ? (
+          <Text variant="caption" color="coralInk">
+            {fieldErrors.pin}
+          </Text>
+        ) : null}
+        <View style={styles.row}>
+          <View style={styles.flex}>
+            <Button title="Pin my exact spot" variant="secondary" loading={pinning} onPress={() => void repin()} />
+          </View>
+          <View style={styles.flex}>
+            <Button title="Check in Maps" variant="ghost" disabled={!pin} onPress={openPinInMaps} />
+          </View>
+        </View>
+      </Card>
+
+      <TextField label="Area (shown publicly)" value={form.areaLabel} onChangeText={set("areaLabel")} maxLength={60} error={fieldErrors.areaLabel} />
       <TextField
         label="Exact address (private)"
-        value={address}
-        onChangeText={setAddress}
+        value={form.address}
+        onChangeText={set("address")}
         maxLength={300}
         multiline
         hint="Encrypted. Shown only to the person you accept, after they unlock."

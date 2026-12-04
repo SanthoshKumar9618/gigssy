@@ -145,7 +145,7 @@ def test_otp_kyc_decision_propagates_badge_to_identity() -> None:
     selfie = media.signed_upload_url(tokens.user_id, "kyc_selfie", "image/jpeg", 1000).media_id
 
     trust_uow = InMemoryTrustUoW()
-    sub = SubmitKyc(trust_uow, clock, media)(
+    sub = SubmitKyc(trust_uow, clock, media, lambda _u, _p: True)(
         SubmitKycCmd(tokens.user_id, IdType.PAN, "AB12", front, selfie)
     )
     DecideKyc(trust_uow, clock)(DecideKycCmd(sub.id, uuid.uuid4(), approve=True))

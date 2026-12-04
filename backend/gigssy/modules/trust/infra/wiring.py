@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from gigssy.modules.trust.application.use_cases import (
+    ConsentLookup,
     DecideKyc,
     DecidePoliceCheck,
     ExpirePoliceClearances,
@@ -37,13 +38,14 @@ class SignedReader(MediaLookup, Protocol):
 class TrustServices:
     session_factory: sessionmaker[Session]
     media: SignedReader
+    has_consent: ConsentLookup
     clock: Clock = field(default_factory=SystemClock)
 
     def _uow(self) -> SqlTrustUoW:
         return SqlTrustUoW(self.session_factory)
 
     def submit_kyc(self) -> SubmitKyc:
-        return SubmitKyc(self._uow(), self.clock, self.media)
+        return SubmitKyc(self._uow(), self.clock, self.media, self.has_consent)
 
     def my_kyc(self) -> GetMyKyc:
         return GetMyKyc(self._uow())
@@ -97,6 +99,9 @@ class TrustServices:
             }
 
 
-def build_trust(session_factory: sessionmaker[Session], media: SignedReader) -> TrustServices:
-    """``media`` is Media's public gateway, passed in by the app's composition root."""
-    return TrustServices(session_factory=session_factory, media=media)
+def build_trust(
+    session_factory: sessionmaker[Session], media: SignedReader, has_consent: ConsentLookup
+) -> TrustServices:
+    """``media`` is Media's public gateway and ``has_consent`` Identity's consent check, both
+    passed in by the app's composition root."""
+    return TrustServices(session_factory=session_factory, media=media, has_consent=has_consent)

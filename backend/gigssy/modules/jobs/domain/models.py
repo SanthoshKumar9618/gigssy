@@ -26,6 +26,25 @@ class NotJobOwner(DomainError):
     http_status = 403
 
 
+class OwnJob(DomainError):
+    """Someone tried to apply to a gig they posted themselves."""
+
+    code = "OWN_JOB"
+    http_status = 422
+
+
+class AlreadyApplied(Conflict):
+    """BR-04: one application per person per job."""
+
+    code = "ALREADY_APPLIED"
+
+
+class JobNotOpen(Conflict):
+    """The gig was cancelled, completed or expired, so it takes no applications."""
+
+    code = "JOB_NOT_OPEN"
+
+
 class BoostRequired(DomainError):
     """BR-18: the URGENT tag is only set by a paid boost, never on create."""
 
@@ -188,12 +207,14 @@ class Job:
     def add_application(
         self, app_id: uuid.UUID, freelancer_id: uuid.UUID, note: str | None = None
     ) -> Application:
-        if self.status is not JobStatus.OPEN:
-            raise Conflict("job is not open")
         if freelancer_id == self.client_id:
-            raise DomainError("cannot apply to your own job")
+            raise OwnJob("cannot apply to your own job")
         if any(a.freelancer_id == freelancer_id for a in self.applications.values()):
-            raise Conflict("already applied")
+            raise AlreadyApplied("already applied")
+        if self.status is JobStatus.FILLED:
+            raise SlotsFull("every slot is taken")
+        if self.status is not JobStatus.OPEN:
+            raise JobNotOpen("job is not open")
         app = Application(app_id, self.id, freelancer_id, note=note)
         self.applications[app_id] = app
         self._record(

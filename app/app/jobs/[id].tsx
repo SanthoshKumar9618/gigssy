@@ -4,12 +4,17 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { Alert, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { friendlyMessage, isApiError, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
-import { queryKeys, useApplicants, useJob } from "../../src/api/queries";
+import { queryKeys, useApplicants, useJob, useMe, useMeta } from "../../src/api/queries";
 import { categoryLabel } from "../../src/components/JobTicketCard";
 import { LocationBlock } from "../../src/components/LocationBlock";
+import { ApplicantCard } from "../../src/components/ApplicantCard";
+import { CancelGigCard } from "../../src/components/CancelGigCard";
+import { PosterAvatar } from "../../src/components/PosterAvatar";
+import { type CancelReason, canAccept, slotsSummary, sortApplicants } from "../../src/lib/applicants";
+import { type ApplyBlock, applyPrecheck, applyRefusal, closedJobBlock } from "../../src/lib/applyGate";
 import { formatRupeesFromPaise, formatUtcToIst } from "../../src/lib/format";
 import { colors, spacing } from "../../src/theme/tokens";
-import { Badge, Button, Card, ErrorState, LoadingState, Text } from "../../src/ui";
+import { Badge, Button, Card, ErrorState, LoadingState, Text, TextField } from "../../src/ui";
 
 const PAY_UNIT: Record<string, string> = {
   hour: "per hour",
@@ -30,10 +35,18 @@ async function openChat(router: ReturnType<typeof useRouter>, applicationId: str
   }
 }
 
-function Applicants({ jobId }: { jobId: string }) {
+type JobSlots = { job_id: string; status: string; slots: number; filled_slots: number };
+
+function Applicants({ job }: { job: JobSlots }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const jobId = job.job_id;
   const applicants = useApplicants(jobId, true);
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.applicants(jobId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.job(jobId) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.myJobs });
+  };
   const decide = useMutation({
     mutationFn: ({ applicationId, accept }: { applicationId: string; accept: boolean }) =>
       accept
@@ -43,101 +56,119 @@ function Applicants({ jobId }: { jobId: string }) {
         : api.post("/v1/applications/{application_id}/decline", {
             path: { application_id: applicationId },
           }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: queryKeys.applicants(jobId) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.job(jobId) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.myJobs });
+    onSuccess: refresh,
+    onError: (err) => {
+      // Someone else took the last slot, or the gig changed: show the real state.
+      if (isApiError(err, "SLOTS_FULL") || isApiError(err, "JOB_NOT_OPEN")) refresh();
+      Alert.alert("Couldn't update", friendlyMessage(err));
     },
-    onError: (err) => Alert.alert("Couldn't update", friendlyMessage(err)),
   });
+
+  function confirmDecline(applicationId: string, name: string) {
+    Alert.alert(`Decline ${name}?`, "They are told you picked someone else. This can't be undone.", [
+      { text: "Keep", style: "cancel" },
+      { text: "Decline", style: "destructive", onPress: () => decide.mutate({ applicationId, accept: false }) },
+    ]);
+  }
 
   if (applicants.isPending) return <LoadingState label="Loading applicants…" />;
   if (applicants.isError) {
     return <ErrorState message={friendlyMessage(applicants.error)} onRetry={() => void applicants.refetch()} />;
   }
-  if (applicants.data.length === 0) {
-    return (
-      <Card>
-        <Text variant="caption" color="inkMuted">
-          No applicants yet. You'll get a notification when someone applies.
-        </Text>
-      </Card>
-    );
-  }
+  const acceptAllowed = canAccept(job);
   return (
     <>
-      {applicants.data.map((a) => (
-        <Card key={a.application_id}>
-          <View style={styles.row}>
-            <Text variant="bodyStrong">{a.display_name ?? "Applicant"}</Text>
-            <Badge label={a.status} tone={a.status === "pending" ? "amber" : "teal"} />
-          </View>
-          <View style={styles.badges}>
-            {a.id_verified ? <Badge label="ID verified" tone="teal" /> : null}
-            {a.police_cleared ? <Badge label="Police verified" tone="teal" /> : null}
-            {a.rating_avg != null ? <Badge label={`★ ${a.rating_avg.toFixed(1)}`} /> : null}
-            <Badge label={`${a.jobs_done} gigs done`} />
-          </View>
-          {a.note ? (
-            <Text variant="caption" color="inkMuted">
-              “{a.note}”
-            </Text>
-          ) : null}
-          {a.status === "pending" ? (
-            <View style={styles.row}>
-              <Button
-                title="Accept"
-                variant="accent"
-                loading={decide.isPending && decide.variables?.applicationId === a.application_id}
-                onPress={() => decide.mutate({ applicationId: a.application_id, accept: true })}
-              />
-              <Button
-                title="Decline"
-                variant="ghost"
-                disabled={decide.isPending}
-                onPress={() => decide.mutate({ applicationId: a.application_id, accept: false })}
-              />
-            </View>
-          ) : a.status === "accepted" || a.status === "unlocked" ? (
-            <Button
-              title="Open chat"
-              variant="secondary"
-              onPress={() => void openChat(router, a.application_id)}
-            />
-          ) : null}
+      <Text variant="caption" color="inkMuted">
+        {slotsSummary(job)}
+      </Text>
+      {applicants.data.length === 0 ? (
+        <Card>
+          <Text variant="caption" color="inkMuted">
+            No applicants yet. You'll get a notification when someone applies.
+          </Text>
         </Card>
+      ) : null}
+      {sortApplicants(applicants.data).map((a) => (
+        <ApplicantCard
+          key={a.application_id}
+          applicant={a}
+          acceptAllowed={acceptAllowed}
+          busy={
+            decide.isPending && decide.variables?.applicationId === a.application_id
+              ? decide.variables.accept
+                ? "accept"
+                : "decline"
+              : null
+          }
+          disabled={decide.isPending}
+          onAccept={() => decide.mutate({ applicationId: a.application_id, accept: true })}
+          onDecline={() => confirmDecline(a.application_id, a.display_name ?? "this applicant")}
+          onChat={() => void openChat(router, a.application_id)}
+        />
       ))}
     </>
   );
 }
+
+/** Why "I'm interested" isn't offered, and the one thing that helps. */
+function ApplyBlockCard({ block, onFix }: { block: ApplyBlock; onFix: (fix: ApplyBlock["action"]) => void }) {
+  return (
+    <Card>
+      <Text variant="bodyStrong" role="alert">
+        {block.title}
+      </Text>
+      <Text variant="caption" color="inkMuted">
+        {block.message}
+      </Text>
+      {block.action ? (
+        <Button title={block.action.label} variant="secondary" block onPress={() => onFix(block.action)} />
+      ) : null}
+    </Card>
+  );
+}
+
+/** Codes after which the job on screen is out of date (slots, status or my application). */
+const REFRESH_AFTER = new Set(["SLOTS_FULL", "JOB_NOT_OPEN", "ALREADY_APPLIED", "OWN_JOB"]);
 
 export default function JobDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
   const job = useJob(id);
+  const me = useMe();
+  const meta = useMeta();
   // Same key for retries of one tap, so a flaky network can't apply twice.
   const applyKey = useRef(makeIdempotencyKey());
   const [note, setNote] = useState<string | null>(null);
+  const [applyNote, setApplyNote] = useState("");
+  const [refusal, setRefusal] = useState<ApplyBlock | null>(null);
 
   const apply = useMutation({
     mutationFn: () =>
       api.post("/v1/jobs/{job_id}/applications", {
         path: { job_id: id! },
-        body: {},
+        body: { note: applyNote.trim() || null },
         idempotencyKey: applyKey.current,
       }),
     onSuccess: () => {
+      setRefusal(null);
       setNote("Application sent. The client has been notified.");
       void queryClient.invalidateQueries({ queryKey: queryKeys.job(id!) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.myApplications });
     },
     onError: (err) => {
-      if (isApiError(err, "KYC_REQUIRED")) {
-        router.push("/(auth)/kyc");
+      const block = isApiError(err) ? applyRefusal(err.code) : null;
+      if (!block) {
+        // Network trouble etc.: the button stays and a retry reuses the same key, so if the
+        // first request did reach the server it can't create a second application.
+        setNote(friendlyMessage(err));
         return;
       }
-      setNote(friendlyMessage(err));
+      // A refusal is a definite answer: a later tap (after KYC, say) is a new attempt.
+      applyKey.current = makeIdempotencyKey();
+      setNote(null);
+      setRefusal(block);
+      if (REFRESH_AFTER.has(block.code)) void queryClient.invalidateQueries({ queryKey: queryKeys.job(id!) });
     },
   });
 
@@ -154,9 +185,10 @@ export default function JobDetailScreen() {
   });
 
   const cancel = useMutation({
-    mutationFn: () => api.post("/v1/jobs/{job_id}/cancel", { path: { job_id: id! }, body: {} }),
+    mutationFn: (reason: CancelReason) => api.post("/v1/jobs/{job_id}/cancel", { path: { job_id: id! }, body: { reason } }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.job(id!) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.applicants(id!) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.myJobs });
     },
     onError: (err) => Alert.alert("Couldn't cancel", friendlyMessage(err)),
@@ -181,19 +213,45 @@ export default function JobDetailScreen() {
   const myStatus = j.my_application_status;
   const myAppId = j.my_application_id;
   const isLive = j.status === "open" || j.status === "filled";
+  const needsPolice = meta.data?.categories.find((c) => c.code === j.category)?.requires_police_check ?? false;
+  // The server's answer wins; then the gig's own state; then my badges (a courtesy check).
+  const applyBlock =
+    refusal ??
+    closedJobBlock(j.status, left) ??
+    (me.data
+      ? applyPrecheck({ kycStatus: me.data.kyc_status, policeStatus: me.data.police_status }, needsPolice)
+      : null);
+
+  function fix(action: ApplyBlock["action"]) {
+    if (action?.fix === "kyc") router.push("/(auth)/kyc");
+    else if (action?.fix === "feed") router.replace("/(tabs)/feed");
+    else {
+      setRefusal(null);
+      void job.refetch();
+    }
+  }
 
   return (
     <ScrollView
       style={styles.screen}
       contentContainerStyle={styles.content}
       refreshControl={
-        <RefreshControl refreshing={job.isRefetching} onRefresh={() => void job.refetch()} colors={[colors.teal]} />
+        <RefreshControl
+          refreshing={job.isRefetching}
+          onRefresh={() => {
+            setRefusal(null); // ask again: a KYC or slot can change meanwhile
+            void job.refetch();
+            void me.refetch();
+          }}
+          colors={[colors.teal]}
+        />
       }
     >
       <View style={styles.badges}>
         {j.urgency === "urgent" ? <Badge label="Urgent" tone="coral" /> : null}
         {j.urgency === "today" ? <Badge label="Today" tone="amber" /> : null}
         <Badge label={categoryLabel(j.category)} />
+        {needsPolice ? <Badge label="Police check needed" tone="amber" /> : null}
         {j.status !== "open" ? <Badge label={j.status} tone="amber" /> : null}
       </View>
       <Text variant="title">{j.title}</Text>
@@ -231,6 +289,7 @@ export default function JobDetailScreen() {
             Posted by
           </Text>
           <View style={styles.badges}>
+            <PosterAvatar userId={j.client_id} name={j.client_name ?? "Client"} size={40} />
             <Text variant="bodyStrong">{j.client_name ?? "Client"}</Text>
             {j.client_verified ? <Badge label="ID verified" tone="teal" /> : null}
             {j.client_rating != null ? <Badge label={`★ ${j.client_rating.toFixed(1)}`} /> : null}
@@ -249,33 +308,34 @@ export default function JobDetailScreen() {
       {j.is_mine ? (
         <>
           <Text variant="heading">Applicants</Text>
-          <Applicants jobId={j.job_id} />
+          <Applicants job={j} />
           {j.status === "in_progress" || j.status === "filled" ? (
             <Button title="Mark gig as done" variant="accent" block loading={complete.isPending} onPress={() => complete.mutate()} />
           ) : null}
           {isLive ? (
-            <Button
-              title="Cancel this gig"
-              variant="danger"
-              block
-              loading={cancel.isPending}
-              onPress={() =>
-                Alert.alert("Cancel this gig?", "Applicants are told it's cancelled. Paid unlocks are refunded.", [
-                  { text: "Keep it", style: "cancel" },
-                  { text: "Cancel gig", style: "destructive", onPress: () => cancel.mutate() },
-                ])
-              }
-            />
+            <CancelGigCard acceptedCount={j.filled_slots} loading={cancel.isPending} onConfirm={(r) => cancel.mutate(r)} />
           ) : null}
         </>
       ) : !myStatus ? (
-        isLive && left > 0 ? (
-          <Button title="I'm interested" variant="accent" block loading={apply.isPending} onPress={() => apply.mutate()} />
+        applyBlock ? (
+          <ApplyBlockCard block={applyBlock} onFix={fix} />
         ) : (
           <Card>
-            <Text variant="caption" color="inkMuted">
-              This gig isn't taking applications any more.
-            </Text>
+            <TextField
+              label="Note to the client (optional)"
+              value={applyNote}
+              onChangeText={setApplyNote}
+              maxLength={300}
+              multiline
+              hint="For example: when you can arrive, or similar work you've done."
+            />
+            <Button
+              title="I'm interested"
+              variant="accent"
+              block
+              loading={apply.isPending}
+              onPress={() => apply.mutate()}
+            />
           </Card>
         )
       ) : (

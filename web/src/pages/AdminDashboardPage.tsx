@@ -7,16 +7,19 @@ export function AdminDashboardPage() {
     queryKey: ["admin-kpis"],
     queryFn: gigssyWebApi.getAdminKpis,
     retry: false,
+    refetchInterval: 60_000,
   });
 
+  // No data = a dash, never a made-up 0: a zero must mean "the database says zero".
+  const show = (v: number | undefined, suffix = "") => (v === undefined ? "—" : `${v}${suffix}`);
   const metrics = [
-    { label: "Open Jobs", value: data?.open_jobs ?? 0 },
-    { label: "Applications Today", value: data?.applications_today ?? 0 },
-    { label: "Unlocks Today", value: data?.unlocks_today ?? 0 },
-    { label: "Unlock-to-Hire %", value: `${data?.unlock_to_hire_pct ?? 0}%` },
-    { label: "KYC Queue Depth", value: data?.kyc_queue_depth ?? 0 },
-    { label: "Oldest KYC Age", value: `${data?.oldest_kyc_minutes ?? 0}m` },
-    { label: "Dead Letters", value: data?.dead_letters_count ?? 0 },
+    { label: "Open jobs", value: show(data?.open_jobs) },
+    { label: "Applications today (IST)", value: show(data?.applications_today) },
+    { label: "Unlocks today (IST)", value: show(data?.unlocks_today) },
+    { label: "Unlock → completed (30 days)", value: show(data?.unlock_to_hire_pct, "%") },
+    { label: "KYC waiting", value: show(data?.kyc_queue_depth) },
+    { label: "Oldest KYC wait", value: show(data?.oldest_kyc_minutes, " min") },
+    { label: "Dead letters", value: show(data?.dead_letters_count) },
   ];
 
   return (
@@ -29,8 +32,8 @@ export function AdminDashboardPage() {
           </p>
         </div>
         <StatusBadge
-          label={isError ? "API Offline (Preview)" : isLoading ? "Syncing..." : "API Connected"}
-          tone={isError ? "amber" : "teal"}
+          label={isError ? "Can't load KPIs" : isLoading ? "Loading…" : "Live from database"}
+          tone={isError ? "coral" : "teal"}
         />
       </div>
 

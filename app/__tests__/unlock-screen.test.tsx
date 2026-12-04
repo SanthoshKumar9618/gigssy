@@ -1,0 +1,122 @@
+import React from "react";
+import { fireEvent, render, screen } from "@testing-library/react-native";
+import UnlockScreen from "../app/unlock/[applicationId]";
+import { ApiError } from "../src/api/errors";
+import { CheckoutUnavailable } from "../src/payments/checkout";
+import { alreadyUnlocked, unlockErrorMessage, unlockPriceFor } from "../src/lib/unlock";
+
+const mockPost = jest.fn();
+const mockGet = jest.fn();
+let mockJob: Record<string, unknown>;
+
+jest.mock("expo-router", () => ({
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useLocalSearchParams: () => ({ applicationId: "app-1", jobId: "job-1" }),
+}));
+jest.mock("react-native-safe-area-context", () => {
+  const { View } = jest.requireActual("react-native");
+  return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
+});
+jest.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({ invalidateQueries: jest.fn() }) }));
+jest.mock("../src/api/instance", () => ({
+  api: { post: (...a: unknown[]) => mockPost(...a), get: (...a: unknown[]) => mockGet(...a) },
+}));
+jest.mock("../src/components/PosterAvatar", () => ({ PosterAvatar: () => null }));
+jest.mock("../src/components/LocationBlock", () => {
+  const { Text } = jest.requireActual("react-native");
+  return { LocationBlock: ({ exactAddress }: { exactAddress?: string }) => <Text>{exactAddress}</Text> };
+});
+jest.mock("../src/api/queries", () => ({
+  queryKeys: { myApplications: ["me", "applications"], job: (id: string) => ["job", id] },
+  useJob: () => mockJob,
+  useMeta: () => ({
+    data: { categories: [{ code: "event_staff", name: "Event staff", requires_police_check: false, unlock_paise: 2900 }] },
+  }),
+}));
+
+const job = (over: Record<string, unknown> = {}) => ({
+  isPending: false,
+  data: {
+    job_id: "job-1",
+    title: "Registration desk",
+    category: "event_staff",
+    area_label: "Indiranagar",
+    client_id: "client-1",
+    client_name: "Rohan S",
+    client_verified: true,
+    client_rating: 4.5,
+    my_application_status: "accepted",
+    address_revealed: false,
+    address: null,
+    lat: null,
+    lng: null,
+    ...over,
+  },
+});
+
+const apiError = (status: number, code: string) =>
+  new ApiError(status, code, code);
+
+beforeEach(() => {
+  mockPost.mockReset();
+  mockGet.mockReset();
+});
+
+describe("unlock helpers", () => {
+  it("prices the unlock from the category before an order exists", () => {
+    expect(unlockPriceFor([{ code: "event_staff", unlock_paise: 2900 }], "event_staff")).toBe(2900);
+    expect(unlockPriceFor([{ code: "event_staff", unlock_paise: 2900 }], "delivery")).toBeNull();
+    expect(unlockPriceFor(undefined, "event_staff")).toBeNull();
+  });
+
+  it("explains each refusal; 'already unlocked' counts as success", () => {
+    expect(unlockErrorMessage(new CheckoutUnavailable())).toMatch(/Razorpay/);
+    expect(unlockErrorMessage(apiError(409, "ALREADY_UNLOCKED"))).toBeNull();
+    expect(unlockErrorMessage(apiError(503, "PAYMENT_UNAVAILABLE"))).toMatch(/busy/);
+    expect(unlockErrorMessage(apiError(409, "NOT_ACCEPTED"))).toMatch(/accepts you/);
+    expect(unlockErrorMessage(new Error("boom"))).toBe("");
+  });
+
+  it("knows when the contact is already open", () => {
+    expect(alreadyUnlocked({ my_application_status: "unlocked" })).toBe(true);
+    expect(alreadyUnlocked({ my_application_status: "accepted", address_revealed: false })).toBe(false);
+    expect(alreadyUnlocked(undefined)).toBe(false);
+  });
+});
+
+describe("Unlock screen", () => {
+  it("shows the price and what you get before paying", async () => {
+    mockJob = job();
+    await render(<UnlockScreen />);
+    expect(screen.getByText("Pay ₹29 to unlock")).toBeTruthy();
+    expect(screen.getByText("• Exact address and map pin")).toBeTruthy();
+  });
+
+  it("refuses honestly while checkout isn't available, and charges nothing", async () => {
+    mockJob = job();
+    mockPost.mockResolvedValue({ order_id: "o1", amount_paise: 2900, unlocked: false });
+    await render(<UnlockScreen />);
+    await fireEvent.press(screen.getByText("Pay ₹29 to unlock"));
+    expect(mockPost).toHaveBeenCalledWith("/v1/unlocks", expect.objectContaining({ body: { application_id: "app-1" } }));
+    expect(await screen.findByText(/Online payment isn't switched on yet/)).toBeTruthy();
+    expect(mockGet).not.toHaveBeenCalled(); // no polling for a payment that never started
+  });
+
+  it("goes straight to the contact card when the contact is already unlocked", async () => {
+    mockJob = job({ my_application_status: "unlocked", address_revealed: true, address: "12, 100 Feet Road" });
+    await render(<UnlockScreen />);
+    expect(screen.getByText("Unlocked")).toBeTruthy();
+    expect(screen.getByText("Rohan S")).toBeTruthy();
+    expect(screen.getByText("12, 100 Feet Road")).toBeTruthy();
+    expect(screen.getByText("Chat with the client")).toBeTruthy();
+    expect(screen.queryByText(/Pay/)).toBeNull();
+  });
+
+  it("treats ALREADY_UNLOCKED from the server as unlocked", async () => {
+    mockJob = job();
+    mockPost.mockRejectedValue(apiError(409, "ALREADY_UNLOCKED"));
+    await render(<UnlockScreen />);
+    await fireEvent.press(screen.getByText("Pay ₹29 to unlock"));
+    expect(await screen.findByText("Unlocked")).toBeTruthy();
+  });
+});

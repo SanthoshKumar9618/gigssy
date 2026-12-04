@@ -58,10 +58,17 @@ export default function RootLayout() {
             }}
           >
             <Stack.Screen name="index" options={{ headerShown: false }} />
-            <Stack.Screen name="(auth)/login" options={{ title: "Sign in" }} />
+            <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
+            <Stack.Screen name="(auth)/otp-login" options={{ title: "Sign in with a code" }} />
+            <Stack.Screen name="(auth)/signup" options={{ title: "Create account" }} />
+            <Stack.Screen name="(auth)/forgot-password" options={{ title: "Forgot password" }} />
             <Stack.Screen name="(auth)/kyc" options={{ title: "KYC Verification" }} />
+            <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
+            <Stack.Screen name="edit-profile" options={{ title: "Edit profile" }} />
+            <Stack.Screen name="notification-settings" options={{ title: "Notification settings" }} />
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="jobs/new" options={{ title: "Post a gig" }} />
+            <Stack.Screen name="jobs/posted" options={{ title: "Gig posted", headerBackVisible: false, gestureEnabled: false }} />
             <Stack.Screen name="jobs/[id]" options={{ title: "Gig details" }} />
             <Stack.Screen name="unlock/[applicationId]" options={{ title: "Unlock Contact" }} />
             <Stack.Screen name="chat/[conversationId]" options={{ title: "Chat" }} />

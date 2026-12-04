@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -22,6 +23,59 @@ def _load_dotenv_if_present() -> None:
 
 
 DEV_ENVS = frozenset({"local", "test"})
+
+DB_TARGETS = frozenset({"local", "supabase"})
+
+
+class DatabaseConfigError(RuntimeError):
+    """DB_TARGET / DATABASE_URL / SUPABASE_DATABASE_URL can't be used as written."""
+
+
+def check_supabase_pooler_url(database_url: str) -> None:
+    """Supabase's pooler (Supavisor) serves many projects on one host, so it finds yours
+    from the user name: it must be ``postgres.<project-ref>`` (the "tenant id"). Plain
+    ``postgres`` fails at the first query with "Tenant or user not found"; say so up front.
+    Port 6543 (transaction mode) breaks LISTEN/NOTIFY (live chat): use 5432 (session mode).
+    Messages never include the password or the project ref."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(database_url.replace("+asyncpg", "").replace("+psycopg", ""))
+    host = parts.hostname or ""
+    if not host.endswith(".pooler.supabase.com"):
+        return
+    user = parts.username or ""
+    name, _, tenant = user.partition(".")
+    if name != "postgres" or not tenant:
+        raise DatabaseConfigError(
+            "Supabase pooler URL needs the user 'postgres.<project-ref>' (the tenant id), "
+            "e.g. postgresql+asyncpg://postgres.<project-ref>:<password>@"
+            f"{host}:5432/postgres?ssl=require. Copy it from Supabase -> Connect -> Session pooler."
+        )
+    if parts.port == 6543:
+        raise DatabaseConfigError(
+            "Supabase pooler port 6543 is transaction mode: live chat (LISTEN/NOTIFY) can't "
+            "work there. Use port 5432 (Session pooler)."
+        )
+
+
+def resolve_database_url(env: Mapping[str, str]) -> str:
+    """Pick the database from DB_TARGET: ``local`` (default) -> DATABASE_URL,
+    ``supabase`` -> SUPABASE_DATABASE_URL. One word switches every process (API, worker,
+    Alembic, seed tools) in that window, instead of copying a URL with a password around."""
+    target = env.get("DB_TARGET", "local").strip().lower() or "local"
+    if target not in DB_TARGETS:
+        raise DatabaseConfigError(f"DB_TARGET={target!r}: use 'local' or 'supabase'.")
+    if target == "supabase":
+        url = env.get("SUPABASE_DATABASE_URL", "").strip()
+        if not url:
+            raise DatabaseConfigError(
+                "DB_TARGET=supabase but SUPABASE_DATABASE_URL is not set in backend/.env."
+            )
+    else:
+        url = env.get("DATABASE_URL", "postgresql+asyncpg://gigssy:gigssy@localhost:5432/gigssy")
+    check_supabase_pooler_url(url)
+    return url
+
 
 # Development-only secrets. They make `docker compose up` work offline, and are refused
 # outside DEV_ENVS so a misconfigured staging/prod never runs on publicly known keys.
@@ -105,10 +159,7 @@ def get_settings() -> Settings:
     )
     return Settings(
         app_env=os.getenv("APP_ENV", "local"),
-        database_url=os.getenv(
-            "DATABASE_URL",
-            "postgresql+asyncpg://gigssy:gigssy@localhost:5432/gigssy",
-        ),
+        database_url=resolve_database_url(os.environ),
         jwt_secret=os.getenv("JWT_SECRET", _DEV_JWT_SECRET),
         phone_pepper=os.getenv("PHONE_PEPPER", _DEV_PHONE_PEPPER),
         pii_key_b64=os.getenv("PII_KEY", _DEV_PII_KEY),

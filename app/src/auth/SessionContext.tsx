@@ -11,8 +11,26 @@ interface SessionValue {
   requestOtp: (phoneE164: string) => Promise<Schemas["OtpRequestResponse"]>;
   /** Step 2: checks the code, creates the account on first login, stores the tokens. */
   verifyOtp: (phoneE164: string, code: string) => Promise<void>;
+  /** Phone (E.164) or email + password. */
+  signInWithPassword: (identifier: string, password: string) => Promise<void>;
+  /** New account: the code from requestOtp proves the phone. */
+  signUp: (input: SignUpInput) => Promise<void>;
+  /** Texts a reset code to the account's phone. Resolves even if no account exists. */
+  forgotPassword: (identifier: string) => Promise<void>;
+  /** Code + new password; signs out other devices and signs this one in. */
+  resetPassword: (identifier: string, code: string, newPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
+
+export interface SignUpInput {
+  phoneE164: string;
+  code: string;
+  password: string;
+  displayName: string;
+  email?: string | null;
+}
+
+type TokenPair = Schemas["TokenResponse"];
 
 const SessionContext = createContext<SessionValue | null>(null);
 
@@ -48,17 +66,67 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const verifyOtp = useCallback(
-    async (phoneE164: string, code: string) => {
-      const pair = await api.post("/v1/auth/otp/verify", {
-        anonymous: true,
-        body: { phone_e164: phoneE164, code },
-      });
+  const finish = useCallback(
+    async (pair: TokenPair) => {
       await api.startSession(pair);
       queryClient.clear(); // nothing from a previous user may leak into this one
       setStatus("signedIn");
     },
     [queryClient]
+  );
+
+  const verifyOtp = useCallback(
+    async (phoneE164: string, code: string) =>
+      finish(
+        await api.post("/v1/auth/otp/verify", {
+          anonymous: true,
+          body: { phone_e164: phoneE164, code },
+        })
+      ),
+    [finish]
+  );
+
+  const signInWithPassword = useCallback(
+    async (identifier: string, password: string) =>
+      finish(
+        await api.post("/v1/auth/password/login", {
+          anonymous: true,
+          body: { identifier, password },
+        })
+      ),
+    [finish]
+  );
+
+  const signUp = useCallback(
+    async (input: SignUpInput) =>
+      finish(
+        await api.post("/v1/auth/signup", {
+          anonymous: true,
+          body: {
+            phone_e164: input.phoneE164,
+            code: input.code,
+            password: input.password,
+            display_name: input.displayName,
+            email: input.email || null,
+          },
+        })
+      ),
+    [finish]
+  );
+
+  const forgotPassword = useCallback(async (identifier: string) => {
+    await api.post("/v1/auth/password/forgot", { anonymous: true, body: { identifier } });
+  }, []);
+
+  const resetPassword = useCallback(
+    async (identifier: string, code: string, newPassword: string) =>
+      finish(
+        await api.post("/v1/auth/password/reset", {
+          anonymous: true,
+          body: { identifier, code, new_password: newPassword },
+        })
+      ),
+    [finish]
   );
 
   const signOut = useCallback(async () => {
@@ -68,8 +136,17 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   }, [queryClient]);
 
   const value = useMemo(
-    () => ({ status, requestOtp, verifyOtp, signOut }),
-    [status, requestOtp, verifyOtp, signOut]
+    () => ({
+      status,
+      requestOtp,
+      verifyOtp,
+      signInWithPassword,
+      signUp,
+      forgotPassword,
+      resetPassword,
+      signOut,
+    }),
+    [status, requestOtp, verifyOtp, signInWithPassword, signUp, forgotPassword, resetPassword, signOut]
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

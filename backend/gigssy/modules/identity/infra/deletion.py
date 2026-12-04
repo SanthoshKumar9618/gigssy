@@ -116,8 +116,10 @@ class SqlDeletions:
 
     # ------------------------------------------------------------ Identity's own erase step
     def wipe_satellites(self, user_id: uuid.UUID, at: datetime) -> None:
-        """Devices and sessions gone; active consents withdrawn (history kept as proof)."""
+        """Devices, sessions and login details (email, password) gone; active consents
+        withdrawn (history kept as proof)."""
         self._s.execute(text("DELETE FROM identity.devices WHERE user_id = :u"), {"u": user_id})
+        self._s.execute(text("DELETE FROM identity.credentials WHERE user_id = :u"), {"u": user_id})
         self._s.execute(
             text(
                 "UPDATE identity.sessions SET revoked_at = :at "
@@ -156,6 +158,11 @@ class SqlDeletions:
             "sessions": rows(
                 "SELECT created_at, expires_at, revoked_at FROM identity.sessions "
                 "WHERE user_id = :u ORDER BY created_at DESC LIMIT 50"
+            ),
+            "login": rows(
+                "SELECT email_enc IS NOT NULL AS email_on_file, "
+                "password_hash IS NOT NULL AS password_set, password_changed_at "
+                "FROM identity.credentials WHERE user_id = :u"
             ),
             "deletion_requests": rows(
                 "SELECT status, requested_at, erase_after, completed_at "

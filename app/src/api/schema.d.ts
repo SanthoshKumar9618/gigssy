@@ -147,7 +147,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Kpis */
+        /**
+         * Get Kpis
+         * @description Live pilot numbers from the database ("today" = IST calendar day).
+         */
         get: operations["get_kpis_admin_v1_kpis_get"];
         put?: never;
         post?: never;
@@ -793,6 +796,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/password/forgot": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Forgot Password
+         * @description Text a reset code to the account's phone. Always 202, so it can't reveal whether an
+         *     account exists. Same limits as OTP (429).
+         */
+        post: operations["forgot_password_v1_auth_password_forgot_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/password/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Password Login
+         * @description Sign in with phone or email + password. 401 INVALID_CREDENTIALS (same for every
+         *     reason), 429 LOGIN_LOCKED after 5 wrong passwords (15 min; OTP login still works).
+         */
+        post: operations["password_login_v1_auth_password_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/password/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Password
+         * @description Code + new password: sets it, signs out every other device, signs this one in.
+         */
+        post: operations["reset_password_v1_auth_password_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/refresh": {
         parameters: {
             query?: never;
@@ -807,6 +872,28 @@ export interface paths {
          * @description Rotate the refresh token. Reusing an old one revokes the session family (403).
          */
         post: operations["refresh_session_v1_auth_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/signup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign Up
+         * @description Create an account: phone proved with the OTP from /auth/otp/request, a password,
+         *     and optionally an email. 409 ACCOUNT_EXISTS if that phone already has a password,
+         *     409 EMAIL_TAKEN, 422 WEAK_PASSWORD / INVALID_EMAIL.
+         */
+        post: operations["sign_up_v1_auth_signup_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1225,7 +1312,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Me
+         * @description Name, home city and bio (F1 onboarding and the edit-profile screen).
+         */
+        patch: operations["update_me_v1_me_patch"];
         trace?: never;
     };
     "/v1/me/applications": {
@@ -1243,6 +1334,32 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/avatar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Avatar
+         * @description Profile photo: upload it first (``purpose: avatar``, then ``complete``), then send its
+         *     id here. The old photo, if any, is deleted. 404 if the upload isn't yours, 409 if it
+         *     isn't completed yet.
+         */
+        put: operations["set_avatar_v1_me_avatar_put"];
+        post?: never;
+        /**
+         * Remove Avatar
+         * @description Remove the profile photo (the file is deleted).
+         */
+        delete: operations["remove_avatar_v1_me_avatar_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1977,6 +2094,15 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        /** AvatarBody */
+        AvatarBody: {
+            /**
+             * Media Id
+             * Format: uuid
+             * @description A completed upload with purpose avatar
+             */
+            media_id: string;
+        };
         /** BlockBody */
         BlockBody: {
             /**
@@ -2089,6 +2215,11 @@ export interface components {
             area_label: string;
             /** Category */
             category: string;
+            /**
+             * Client Id
+             * @description The poster. The app reads their photo from GET /v1/users/{id}/public.
+             */
+            client_id?: string | null;
             /** Client Name */
             client_name: string | null;
             /** Client Rating */
@@ -2137,6 +2268,27 @@ export interface components {
             next_cursor: string | null;
             /** Radius Km */
             radius_km: number;
+        };
+        /** ForgotPasswordBody */
+        ForgotPasswordBody: {
+            /**
+             * Identifier
+             * @example 9876543210
+             */
+            identifier: string;
+        };
+        /** ForgotPasswordResponse */
+        ForgotPasswordResponse: {
+            /**
+             * Expires In Seconds
+             * @default 300
+             */
+            expires_in_seconds?: number;
+            /**
+             * Status
+             * @default accepted
+             */
+            status?: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2373,6 +2525,13 @@ export interface components {
          * @description Your own account. The phone is shown masked; it is never returned in full.
          */
         MeResponse: {
+            /**
+             * Avatar Url
+             * @description Signed link to the profile photo (valid 1 hour), or null
+             */
+            avatar_url?: string | null;
+            /** Bio */
+            bio?: string | null;
             /** Display Name */
             display_name: string;
             /** Home City Code */
@@ -2385,6 +2544,12 @@ export interface components {
             phone_last4: string;
             /** Police Status */
             police_status: string;
+            /**
+             * Profile Complete
+             * @description False until the account has a real name and a home city
+             * @default true
+             */
+            profile_complete?: boolean;
             /** Rating Avg */
             rating_avg: number | null;
             /** Rating Count */
@@ -2508,7 +2673,7 @@ export interface components {
         OtpRequestBody: {
             /**
              * Phone E164
-             * @example +919876543210
+             * @example 9876543210
              */
             phone_e164: string;
         };
@@ -2543,7 +2708,7 @@ export interface components {
             display_name?: string;
             /**
              * Phone E164
-             * @example +919876543210
+             * @example 9876543210
              */
             phone_e164: string;
         };
@@ -2562,6 +2727,16 @@ export interface components {
             expires_in_seconds: number;
             /** Url */
             url: string;
+        };
+        /** PasswordLoginBody */
+        PasswordLoginBody: {
+            /**
+             * Identifier
+             * @example 9876543210
+             */
+            identifier: string;
+            /** Password */
+            password: string;
         };
         /**
          * PayUnit
@@ -2837,8 +3012,28 @@ export interface components {
              */
             starts_at: string;
         };
+        /**
+         * ProfileUpdateBody
+         * @description Send only what changes. An empty ``bio`` clears it.
+         */
+        ProfileUpdateBody: {
+            /** Bio */
+            bio?: string | null;
+            /**
+             * Display Name
+             * @example Asha Rao
+             */
+            display_name?: string | null;
+            /**
+             * Home City Code
+             * @example BLR
+             */
+            home_city_code?: string | null;
+        };
         /** PublicProfileResponse */
         PublicProfileResponse: {
+            /** Avatar Url */
+            avatar_url?: string | null;
             /** Display Name */
             display_name: string;
             /** Home City Code */
@@ -2973,6 +3168,22 @@ export interface components {
          * @enum {string}
          */
         ReportReason: "no_show" | "harassment" | "fraud" | "unsafe" | "fake_profile" | "fee_bypass" | "other";
+        /** ResetPasswordBody */
+        ResetPasswordBody: {
+            /** Code */
+            code: string;
+            /**
+             * Identifier
+             * @example 9876543210
+             */
+            identifier: string;
+            /**
+             * New Password
+             * @description 8-64 chars, no spaces, A-Z, a-z, 0-9 and a special character
+             * @example Monsoon@Kite42
+             */
+            new_password: string;
+        };
         /** ResolveBody */
         ResolveBody: {
             /**
@@ -3005,6 +3216,37 @@ export interface components {
              * @description Made on the phone per message; a retry with it is a no-op
              */
             client_msg_id?: string | null;
+        };
+        /** SignUpBody */
+        SignUpBody: {
+            /**
+             * City Code
+             * @default BLR
+             */
+            city_code?: string;
+            /**
+             * Code
+             * @description From POST /v1/auth/otp/request
+             */
+            code: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Email
+             * @example asha@example.com
+             */
+            email: string;
+            /**
+             * Password
+             * @description 8-64 chars, no spaces, A-Z, a-z, 0-9 and a special character
+             * @example Monsoon@Kite42
+             */
+            password: string;
+            /**
+             * Phone E164
+             * @example 9876543210
+             */
+            phone_e164: string;
         };
         /** SkillsBody */
         SkillsBody: {
@@ -4572,6 +4814,105 @@ export interface operations {
             };
         };
     };
+    forgot_password_v1_auth_password_forgot_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForgotPasswordBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForgotPasswordResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    password_login_v1_auth_password_login_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordLoginBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_password_v1_auth_password_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetPasswordBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     refresh_session_v1_auth_refresh_post: {
         parameters: {
             query?: never;
@@ -4587,6 +4928,39 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sign_up_v1_auth_signup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignUpBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5448,6 +5822,39 @@ export interface operations {
             };
         };
     };
+    update_me_v1_me_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileUpdateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     my_applications_v1_me_applications_get: {
         parameters: {
             query?: never;
@@ -5464,6 +5871,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyApplicationOut"][];
+                };
+            };
+        };
+    };
+    set_avatar_v1_me_avatar_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvatarBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_avatar_v1_me_avatar_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeResponse"];
                 };
             };
         };

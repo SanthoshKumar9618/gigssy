@@ -6,7 +6,7 @@ from typing import Annotated, Any, Protocol
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from gigssy.modules.admin.application.use_cases import default_pilot_kpi_snapshot
+from gigssy.modules.admin.infra.kpis import read_kpis
 from gigssy.shared.auth import CurrentStaff, current_staff
 from gigssy.shared.kernel import Conflict, DomainError, Forbidden, NotFound
 
@@ -23,8 +23,9 @@ router = APIRouter(prefix="/admin/v1", tags=["admin"], dependencies=[Depends(cur
 
 
 @router.get("/kpis")
-def get_kpis() -> dict[str, object]:
-    snap = default_pilot_kpi_snapshot()
+def get_kpis(request: Request) -> dict[str, object]:
+    """Live pilot numbers from the database ("today" = IST calendar day)."""
+    snap = read_kpis(request.app.state.container.identity.session_factory)
     return {
         "open_jobs": snap.open_jobs,
         "applications_today": snap.applications_today,

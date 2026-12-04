@@ -4,13 +4,19 @@ Pillow image sanitizer (EXIF/GPS strip)."""
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import hmac
 import io
+import re
+import time
 import uuid
 from collections import deque
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
-from gigssy.modules.media.domain.models import MediaFile, UploadRejected
+from gigssy.modules.media.domain.models import MediaBucket, MediaFile, UploadRejected
 from gigssy.shared.kernel import NotFound
 
 
@@ -53,6 +59,81 @@ class LocalObjectStore:
 
     def write(self, bucket: str, key: str, data: bytes, content_type: str) -> None:
         self.objects[(bucket, key)] = data
+
+
+_SAFE_KEY = re.compile(r"^[A-Za-z0-9_\-]+(/[A-Za-z0-9_\-.]+)*$")
+_BUCKETS = frozenset(b.value for b in MediaBucket)
+
+
+class BadDevStorageLink(Exception):
+    """Unknown bucket, unsafe key, wrong or expired signature: the route answers 403/404."""
+
+
+class DiskObjectStore:
+    """Local development storage that a real phone can use (F1: KYC photos from the phone).
+
+    Files live under ``root`` (``backend/.local-storage``, git-ignored). Signed links are
+    *relative* paths on our own API, ``/v1/dev-storage/{bucket}/{key}?exp=..&sig=..``; the
+    app and the console put their own API base in front, so the link follows the PC's
+    Wi-Fi IP. The signature is an HMAC over method, bucket, key and expiry, so a PUT link
+    can't be used to read, links expire like GCS ones, and nobody can guess a path.
+    Never used in tests (``LocalObjectStore`` is) or outside APP_ENV=local.
+    """
+
+    requires_object = True  # the phone really PUTs the bytes, so "complete" checks them
+
+    def __init__(self, root: Path, secret: bytes, now: Any = time.time) -> None:
+        self.root = root
+        self._secret = secret
+        self._now = now
+
+    # -- signing
+    def _sig(self, method: str, bucket: str, key: str, exp: int) -> str:
+        msg = f"{method}|{bucket}|{key}|{exp}".encode()
+        return hmac.new(self._secret, msg, hashlib.sha256).hexdigest()
+
+    def _link(self, method: str, bucket: str, key: str, ttl_seconds: int) -> str:
+        exp = int(self._now()) + ttl_seconds
+        sig = self._sig(method, bucket, key, exp)
+        return f"/v1/dev-storage/{bucket}/{quote(key)}?exp={exp}&sig={sig}"
+
+    def check(self, method: str, bucket: str, key: str, exp: int, sig: str) -> None:
+        if bucket not in _BUCKETS or not _SAFE_KEY.match(key) or ".." in key:
+            raise BadDevStorageLink("unknown object")
+        if exp < int(self._now()):
+            raise BadDevStorageLink("link expired")
+        if not hmac.compare_digest(self._sig(method, bucket, key, exp), sig):
+            raise BadDevStorageLink("bad signature")
+
+    def _path(self, bucket: str, key: str) -> Path:
+        if bucket not in _BUCKETS or not _SAFE_KEY.match(key) or ".." in key:
+            raise BadDevStorageLink("unknown object")
+        path = (self.root / bucket / key).resolve()
+        if not path.is_relative_to(self.root.resolve()):
+            raise BadDevStorageLink("unknown object")
+        return path
+
+    # -- ObjectStore
+    def signed_put(self, bucket: str, key: str, content_type: str, ttl_seconds: int = 600) -> str:
+        return self._link("PUT", bucket, key, ttl_seconds)
+
+    def signed_get(self, bucket: str, key: str, ttl_seconds: int = 60) -> str:
+        return self._link("GET", bucket, key, ttl_seconds)
+
+    def delete(self, bucket: str, key: str) -> None:
+        with contextlib.suppress(FileNotFoundError):
+            self._path(bucket, key).unlink()
+
+    def read(self, bucket: str, key: str) -> bytes | None:
+        try:
+            return self._path(bucket, key).read_bytes()
+        except FileNotFoundError:
+            return None
+
+    def write(self, bucket: str, key: str, data: bytes, content_type: str) -> None:
+        path = self._path(bucket, key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
 
 
 class GcsObjectStore:

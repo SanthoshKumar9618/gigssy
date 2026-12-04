@@ -1,19 +1,33 @@
-import React from "react";
+import React, { useState } from "react";
 import { useRouter } from "expo-router";
 import { FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../../src/api/client";
 import { useMyJobs } from "../../src/api/queries";
 import { formatUtcToIst } from "../../src/lib/format";
+import { filterMyPosts, jobStatusInfo, type MyPostsFilter } from "../../src/lib/postJob";
 import { colors, spacing } from "../../src/theme/tokens";
-import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
+import { Badge, Button, Card, Chip, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
+
+const FILTERS: { code: MyPostsFilter; label: string }[] = [
+  { code: "active", label: "Active" },
+  { code: "past", label: "Past" },
+  { code: "all", label: "All" },
+];
 
 export default function MyGigsScreen() {
   const router = useRouter();
   const jobs = useMyJobs();
+  const [filter, setFilter] = useState<MyPostsFilter>("active");
+  const shown = jobs.data ? filterMyPosts(jobs.data, filter) : [];
 
   return (
     <Screen edges={[]}>
       <Button title="Post a new gig" variant="accent" block onPress={() => router.push("/jobs/new")} />
+      <View style={styles.filters}>
+        {FILTERS.map((f) => (
+          <Chip key={f.code} label={f.label} selected={filter === f.code} onPress={() => setFilter(f.code)} />
+        ))}
+      </View>
       {jobs.isPending ? (
         <LoadingState label="Loading your gigs…" />
       ) : jobs.isError ? (
@@ -24,22 +38,29 @@ export default function MyGigsScreen() {
         />
       ) : (
         <FlatList
-          data={jobs.data}
+          data={shown}
           keyExtractor={(j) => j.job_id}
           contentContainerStyle={styles.list}
           refreshControl={
             <RefreshControl refreshing={jobs.isRefetching} onRefresh={() => void jobs.refetch()} colors={[colors.teal]} />
           }
           ListEmptyComponent={
-            <EmptyState
-              title="You haven't posted a gig"
-              message="Need help today? Post a gig and people within 10 km are notified."
-            />
+            jobs.data.length === 0 ? (
+              <EmptyState
+                title="You haven't posted a gig"
+                message="Need help today? Post a gig and people within 10 km are notified."
+              />
+            ) : (
+              <EmptyState
+                title={filter === "active" ? "No active gigs" : "No past gigs"}
+                message={filter === "active" ? "Every gig you posted has finished." : "Finished gigs show up here."}
+              />
+            )
           }
           renderItem={({ item }) => (
             <Card onPress={() => router.push(`/jobs/${item.job_id}`)}>
               <View style={styles.row}>
-                <Badge label={item.status.replace(/_/g, " ")} tone={item.status === "open" ? "teal" : "neutral"} />
+                <Badge label={jobStatusInfo(item.status).label} tone={jobStatusInfo(item.status).tone} />
                 <Text variant="caption" color="inkMuted">
                   {formatUtcToIst(item.starts_at)}
                 </Text>
@@ -58,5 +79,6 @@ export default function MyGigsScreen() {
 
 const styles = StyleSheet.create({
   list: { gap: spacing.md, paddingVertical: spacing.md, flexGrow: 1 },
+  filters: { flexDirection: "row", gap: spacing.sm, paddingTop: spacing.md },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
 });

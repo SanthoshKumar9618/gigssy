@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useSession } from "../auth/SessionContext";
 import { api } from "./instance";
 
@@ -10,14 +10,17 @@ import { api } from "./instance";
 export const queryKeys = {
   me: ["me"] as const,
   meta: ["meta"] as const,
-  feed: (lat: number, lng: number, category: string | null) =>
-    ["feed", lat.toFixed(3), lng.toFixed(3), category ?? "all"] as const,
+  // ~110 m of rounding: a GPS wobble while walking doesn't throw away the loaded pages.
+  feed: (lat: number, lng: number, category: string | null, radiusKm: number) =>
+    ["feed", lat.toFixed(3), lng.toFixed(3), category ?? "all", radiusKm] as const,
   feedAll: ["feed"] as const,
+  publicProfile: (userId: string) => ["users", userId, "public"] as const,
   job: (id: string) => ["job", id] as const,
   applicants: (jobId: string) => ["job", jobId, "applicants"] as const,
   myApplications: ["me", "applications"] as const,
   myJobs: ["me", "jobs"] as const,
   inbox: ["inbox"] as const,
+  notificationPrefs: ["me", "notification-prefs"] as const,
   conversations: ["conversations"] as const,
   messages: (conversationId: string) => ["conversations", conversationId, "messages"] as const,
   kyc: ["kyc"] as const,
@@ -59,16 +62,54 @@ export function useMeta() {
   });
 }
 
-export function useFeed(coords: { lat: number; lng: number } | null, category: string | null) {
+/** Distances the feed filter offers. The API allows 1-50 km; 10 km is the product default. */
+export const FEED_RADII_KM = [2, 5, 10, 25] as const;
+export const DEFAULT_FEED_RADIUS_KM = 10;
+export const FEED_PAGE_SIZE = 20;
+
+/**
+ * The nearby feed as cursor pages (`next_cursor` from `GET /v1/jobs`). "Load more" calls
+ * `fetchNextPage`; pull to refresh calls `refetch`, which reloads the pages already shown.
+ * Keyset cursors (not OFFSET) mean a gig posted meanwhile can't push a ticket onto two pages.
+ */
+export function useFeed(
+  coords: { lat: number; lng: number } | null,
+  category: string | null,
+  radiusKm: number = DEFAULT_FEED_RADIUS_KM
+) {
   const enabled = useSignedIn() && coords != null;
-  return useQuery({
-    queryKey: queryKeys.feed(coords?.lat ?? 0, coords?.lng ?? 0, category),
-    queryFn: ({ signal }) =>
+  return useInfiniteQuery({
+    queryKey: queryKeys.feed(coords?.lat ?? 0, coords?.lng ?? 0, category, radiusKm),
+    queryFn: ({ signal, pageParam }) =>
       api.get("/v1/jobs", {
         signal,
-        query: { lat: coords!.lat, lng: coords!.lng, radius_km: 10, category, limit: 50 },
+        query: {
+          lat: coords!.lat,
+          lng: coords!.lng,
+          radius_km: radiusKm,
+          category,
+          limit: FEED_PAGE_SIZE,
+          cursor: pageParam,
+        },
       }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
     enabled,
+  });
+}
+
+/**
+ * Someone's public card (name, badges, rating, photo). Job tickets use it for the poster's
+ * photo: one request per poster, shared by all their tickets. `avatar_url` is a signed link
+ * valid for an hour, so the cache is fresh for half of that.
+ */
+export function usePublicProfile(userId: string | null | undefined) {
+  const enabled = useSignedIn() && !!userId;
+  return useQuery({
+    queryKey: queryKeys.publicProfile(userId ?? ""),
+    queryFn: ({ signal }) => api.get("/v1/users/{user_id}/public", { signal, path: { user_id: userId! } }),
+    enabled,
+    staleTime: 30 * 60 * 1000,
   });
 }
 
@@ -114,6 +155,15 @@ export function useInbox() {
   return useQuery({
     queryKey: queryKeys.inbox,
     queryFn: ({ signal }) => api.get("/v1/inbox", { signal, query: { limit: 50 } }),
+    enabled,
+  });
+}
+
+export function useNotificationPrefs() {
+  const enabled = useSignedIn();
+  return useQuery({
+    queryKey: queryKeys.notificationPrefs,
+    queryFn: ({ signal }) => api.get("/v1/me/notification-prefs", { signal }),
     enabled,
   });
 }

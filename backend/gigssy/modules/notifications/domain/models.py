@@ -32,6 +32,7 @@ class InboxType:
     RATE_GIG = "rate_gig"
     NO_SHOW = "no_show"
     APPLY_BANNED = "apply_banned"
+    KYC_DECIDED = "kyc_decided"
 
 
 def ist_day_start(now: datetime) -> datetime:

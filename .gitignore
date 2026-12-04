@@ -22,8 +22,14 @@ web-build/
 *.pem
 *.key
 
-# Docs & PDFs
-docs/
+# Dev file storage (KYC photos uploaded from a phone in APP_ENV=local): personal data
+.local-storage/
+
+# Docs & PDFs: docs/ holds confidential client PDFs. Only the session-continuity docs are tracked.
+docs/*
+!docs/PROJECT_OVERVIEW.md
+!docs/ARCHITECTURE.md
+!docs/DEVELOPMENT_STATUS.md
 *.pdf
 *.doc
 *.docx

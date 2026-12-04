@@ -13,6 +13,16 @@ from gigssy.shared.kernel import Conflict, DomainError, DomainEvent
 _LAST4_RE = re.compile(r"^[0-9A-Z]{4}$")
 
 
+KYC_CONSENT_PURPOSE = "kyc_processing"
+
+
+class KycConsentRequired(DomainError):
+    """DPDP: no KYC processing without the person's active, purpose-bound consent."""
+
+    code = "KYC_CONSENT_REQUIRED"
+    http_status = 422
+
+
 class KycMediaInvalid(DomainError):
     """A referenced photo is missing, belongs to someone else, or is in the wrong slot."""
 

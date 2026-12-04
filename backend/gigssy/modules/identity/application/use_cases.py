@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Protocol
+from typing import Any, Protocol
 
 from gigssy.modules.identity import PublicProfileDTO, UserBadgeStatusDTO
 from gigssy.modules.identity.domain.models import (
@@ -24,7 +24,7 @@ from gigssy.modules.identity.domain.models import (
     UserAccount,
     UserRole,
 )
-from gigssy.shared.kernel import Clock, DomainError, DomainEvent, NotFound, new_id
+from gigssy.shared.kernel import Clock, Conflict, DomainError, DomainEvent, NotFound, new_id
 from gigssy.shared.outbox import EventOutbox
 
 OTP_TTL = timedelta(minutes=5)
@@ -405,6 +405,76 @@ class SetSkills:
             self.uow.users.save(user)
             self.uow.commit()
             return user
+
+
+# ---------------------------------------------------------------- profile (F1 onboarding)
+@dataclass(frozen=True)
+class UpdateProfileCmd:
+    display_name: str | None = None
+    home_city_code: str | None = None
+    bio: str | None = None
+
+
+@dataclass
+class UpdateProfile:
+    """PATCH /me: name, home city, bio. ``live_cities`` reads kernel.cities (is_live)."""
+
+    uow: IdentityUnitOfWork
+    live_cities: Callable[[], set[str]]
+
+    def __call__(self, user_id: uuid.UUID, cmd: UpdateProfileCmd) -> UserAccount:
+        live = self.live_cities() if cmd.home_city_code is not None else set()
+        with self.uow:
+            user = self.uow.users.get(user_id)
+            user.update_profile(live, cmd.display_name, cmd.home_city_code, cmd.bio)
+            self.uow.users.save(user)
+            self.uow.commit()
+            return user
+
+
+# ---------------------------------------------------------------- avatar (F1)
+AVATAR_PURPOSE = "avatar"
+AVATAR_URL_TTL_SECONDS = 3600  # an hour: the app shows it on several screens per session
+
+
+class AvatarFiles(Protocol):
+    """Customer-supplier (doc 6): what Identity needs from Media's public gateway for the
+    profile photo. Wired in gigssy/composition.py; Identity never imports Media."""
+
+    def describe(self, media_id: uuid.UUID) -> Any: ...  # owner_id, purpose, status
+    def signed_read_url(self, media_id: uuid.UUID, ttl_seconds: int = 60) -> str: ...
+    def discard(self, media_id: uuid.UUID) -> None: ...
+
+
+@dataclass
+class SetAvatar:
+    """PUT /me/avatar (``media_id``) and DELETE /me/avatar (``None``).
+
+    The file must be the caller's own ``avatar`` upload and **ready**: ``complete`` has
+    checked its bytes and stripped EXIF/GPS, which matters because other people see this
+    photo. A replaced or removed photo is handed back to Media for deletion.
+    """
+
+    uow: IdentityUnitOfWork
+    files: AvatarFiles
+
+    def __call__(self, user_id: uuid.UUID, media_id: uuid.UUID | None) -> UserAccount:
+        if media_id is not None:
+            facts = self.files.describe(media_id)
+            if facts is None or facts.owner_id != user_id:
+                raise NotFound("media")  # not yours = doesn't exist, for you
+            if facts.purpose != AVATAR_PURPOSE:
+                raise DomainError(f"upload this photo with purpose {AVATAR_PURPOSE}")
+            if facts.status != "ready":
+                raise Conflict(f"this upload is {facts.status}; finish the upload first")
+        with self.uow:
+            user = self.uow.users.get(user_id)
+            replaced = user.set_avatar(media_id)
+            self.uow.users.save(user)
+            self.uow.commit()
+        if replaced is not None:
+            self.files.discard(replaced)  # after commit: never delete the photo still in use
+        return user
 
 
 # ---------------------------------------------------------------- consents (DPDP)

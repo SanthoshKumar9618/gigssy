@@ -1,7 +1,10 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import { JobTicketCard, type JobTicketItem } from "../src/components/JobTicketCard";
-import { Button, EmptyState, ErrorState, Logo, TextField } from "../src/ui";
+import { Button, EmptyState, ErrorState, Logo, PasswordField, TextField } from "../src/ui";
+
+// The ticket loads the poster's photo through React Query; these tests need no server.
+jest.mock("../src/api/queries", () => ({ usePublicProfile: () => ({ data: undefined }) }));
 
 describe("Button", () => {
   it("fires onPress when enabled", async () => {
@@ -73,6 +76,7 @@ describe("JobTicketCard", () => {
     startsAt: "2026-12-06T03:30:00Z",
     clientName: "Rohan S",
     clientVerified: true,
+    clientId: null,
   };
 
   it("reads as one sentence to screen readers and opens on tap", async () => {
@@ -91,5 +95,16 @@ describe("Logo", () => {
     await render(<Logo />);
     expect(screen.getByRole("image", { name: "Gigssy" })).toBeOnTheScreen();
     expect(screen.getByText("Local gigs · Verified people")).toBeOnTheScreen();
+  });
+});
+
+describe("PasswordField", () => {
+  it("hides the password until the eye is pressed", async () => {
+    await render(<PasswordField label="Password" value="monsoon kite 42" />);
+    const input = screen.getByLabelText("Password");
+    expect(input.props.secureTextEntry).toBe(true);
+    await fireEvent.press(screen.getByRole("button", { name: "Show password" }));
+    expect(screen.getByLabelText("Password").props.secureTextEntry).toBe(false);
+    expect(screen.getByRole("button", { name: "Hide password" })).toBeOnTheScreen();
   });
 });

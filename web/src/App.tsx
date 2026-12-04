@@ -9,6 +9,10 @@ import { LandingPage } from "./pages/LandingPage";
 import { PaymentsRefundsPage } from "./pages/PaymentsRefundsPage";
 import { ReportsModerationPage } from "./pages/ReportsModerationPage";
 import { SafetyPrivacyPage } from "./pages/SafetyPrivacyPage";
+import { JobDetailPage } from "./pages/JobDetailPage";
+import { JobsPage } from "./pages/JobsPage";
+import { UserDetailPage } from "./pages/UserDetailPage";
+import { UsersPage } from "./pages/UsersPage";
 
 const queryClient = new QueryClient();
 
@@ -26,6 +30,10 @@ export function App() {
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<AdminDashboardPage />} />
             <Route path="kyc" element={<KycQueuePage />} />
+            <Route path="users" element={<UsersPage />} />
+            <Route path="users/:userId" element={<UserDetailPage />} />
+            <Route path="jobs" element={<JobsPage />} />
+            <Route path="jobs/:jobId" element={<JobDetailPage />} />
             <Route path="reports" element={<ReportsModerationPage />} />
             <Route path="payments" element={<PaymentsRefundsPage />} />
           </Route>

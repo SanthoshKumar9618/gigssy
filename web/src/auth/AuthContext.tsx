@@ -18,6 +18,8 @@ interface AuthContextValue {
   state: AuthState;
   requestOtp(phone: string): Promise<void>;
   login(phone: string, code: string): Promise<Me>;
+  /** Mobile number (E.164) or email + password. */
+  loginWithPassword(identifier: string, password: string): Promise<Me>;
   logout(): Promise<void>;
 }
 
@@ -61,12 +63,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return me;
   }, []);
 
+  const loginWithPassword = useCallback(async (identifier: string, password: string) => {
+    await gigssyWebApi.passwordLogin(identifier, password);
+    const me = await gigssyWebApi.getMe();
+    setState({ status: "authenticated", me });
+    return me;
+  }, []);
+
   const logout = useCallback(async () => {
     await gigssyWebApi.logout();
     setState({ status: "anonymous" });
   }, []);
 
-  const value = useMemo(() => ({ state, requestOtp, login, logout }), [state, requestOtp, login, logout]);
+  const value = useMemo(
+    () => ({ state, requestOtp, login, loginWithPassword, logout }),
+    [state, requestOtp, login, loginWithPassword, logout]
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

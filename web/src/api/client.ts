@@ -1,5 +1,10 @@
 import { tokenStore as defaultTokenStore, type TokenStore } from "../auth/session";
 import type {
+  AdminApplication,
+  AdminJobDetail,
+  AdminJobList,
+  AdminUser,
+  AdminUserDetail,
   KycDecision,
   KycQueueResponse,
   KycStatus,
@@ -8,10 +13,23 @@ import type {
   OpsKpiSnapshot,
   ProblemDetail,
   PublicProfile,
+  RefundQueueItem,
+  RefundStatus,
+  ReportAction,
+  SafetyReportItem,
+  SuspensionRecord,
   TokenResponse,
 } from "./types";
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8080";
+
+/**
+ * Storage links: absolute signed GCS URLs in production, relative "/v1/dev-storage/..."
+ * links on our own API in local development. Only relative ones get the API base.
+ */
+export function storageUrl(url: string, base: string = BASE_URL): string {
+  return url.startsWith("/") ? `${base.replace(/\/$/, "")}${url}` : url;
+}
 
 export class ApiError extends Error {
   readonly code: string;
@@ -137,6 +155,17 @@ export function createApiClient(
       return tokens;
     },
 
+    /** Mobile number (E.164) or email + password. 401 INVALID_CREDENTIALS, 429 LOGIN_LOCKED. */
+    async passwordLogin(identifier: string, password: string): Promise<TokenResponse> {
+      const tokens = await request<TokenResponse>("/v1/auth/password/login", {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({ identifier, password }),
+      });
+      store.set(tokens.access_token, tokens.refresh_token);
+      return tokens;
+    },
+
     async logout(): Promise<void> {
       const refresh = store.getRefresh();
       store.clear();
@@ -180,7 +209,69 @@ export function createApiClient(
         body: JSON.stringify(decision),
       }),
 
-    // ---------------------------------------------------------------- not yet wired (Phase 4)
+    // ---------------------------------------------------------------- refunds (Payments)
+    /** status=requested: waiting for a SECOND admin; status=failed: the gateway refused. */
+    listRefunds: (status?: RefundStatus, limit = 100) =>
+      request<RefundQueueItem[]>(
+        `/admin/v1/refunds?limit=${limit}${status ? `&status=${status}` : ""}`
+      ),
+
+    /** The server refuses (409) if you are the admin who requested it (two-person rule). */
+    decideRefund: (refundId: string, approve: boolean) =>
+      request<{ refund_id: string; status: string }>(
+        `/admin/v1/refunds/${refundId}/${approve ? "approve" : "reject"}`,
+        { method: "POST" }
+      ),
+
+    // ---------------------------------------------------------------- reports (Safety)
+    getReports: (limit = 100) => request<SafetyReportItem[]>(`/admin/v1/reports?limit=${limit}`),
+
+    resolveReport: (
+      reportId: string,
+      payload: { action: ReportAction; note: string; duration_days?: number | null }
+    ) =>
+      request<{ report_id: string; status: string }>(`/admin/v1/reports/${reportId}/resolve`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    // ---------------------------------------------------------------- users (staff lookup)
+    /** A full mobile number is matched exactly (via its hash); anything else matches names. */
+    searchUsers: (q: string, limit = 50) =>
+      request<AdminUser[]>(`/admin/v1/users?q=${encodeURIComponent(q)}&limit=${limit}`),
+
+    getUserDetail: (userId: string) =>
+      request<AdminUserDetail>(`/admin/v1/users/${encodeURIComponent(userId)}`),
+
+    getUserSuspensions: (userId: string) =>
+      request<SuspensionRecord[]>(`/admin/v1/users/${encodeURIComponent(userId)}/suspensions`),
+
+    getUserApplications: (userId: string, limit = 100) =>
+      request<AdminApplication[]>(
+        `/admin/v1/applications?freelancer_id=${encodeURIComponent(userId)}&limit=${limit}`
+      ),
+
+    // ---------------------------------------------------------------- jobs (staff)
+    listAdminJobs: (filter: { status?: string; q?: string; clientId?: string; cursor?: string; limit?: number } = {}) => {
+      const p = new URLSearchParams();
+      if (filter.status) p.set("status", filter.status);
+      if (filter.q) p.set("q", filter.q);
+      if (filter.clientId) p.set("client_id", filter.clientId);
+      if (filter.cursor) p.set("cursor", filter.cursor);
+      p.set("limit", String(filter.limit ?? 50));
+      return request<AdminJobList>(`/admin/v1/jobs?${p.toString()}`);
+    },
+
+    getAdminJob: (jobId: string) => request<AdminJobDetail>(`/admin/v1/jobs/${encodeURIComponent(jobId)}`),
+
+    /** Admins only (403 for reviewers). Audited as `job.cancel`; returns the updated detail. */
+    staffCancelJob: (jobId: string, reason: string) =>
+      request<AdminJobDetail>(`/admin/v1/jobs/${encodeURIComponent(jobId)}/cancel`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      }),
+
+    // ---------------------------------------------------------------- not yet wired
     suspendUser: (userId: string, payload: { reason: string; duration_days?: number }) =>
       request<{ user_id: string; status: string }>(`/admin/v1/users/${userId}/suspend`, {
         method: "POST",

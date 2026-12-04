@@ -154,6 +154,17 @@ class SqlKnownCategories:
             )
 
 
+@dataclass
+class SqlLiveCities:
+    """City codes Gigssy is live in, from kernel.cities (shared, read-only reference data)."""
+
+    session_factory: sessionmaker[Session]
+
+    def __call__(self) -> set[str]:
+        with self.session_factory() as s:
+            return set(s.execute(text("SELECT code FROM kernel.cities WHERE is_live")).scalars())
+
+
 # ---------------------------------------------------------------- staff user search
 def mask_phone(phone_e164: str) -> str:
     """'+919876543210' -> '+91 ••••••3210'. Enough to confirm a caller, never the number."""

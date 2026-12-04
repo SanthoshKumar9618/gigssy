@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
-import { ApiError, gigssyWebApi } from "../api/client";
+import { ApiError, gigssyWebApi, storageUrl } from "../api/client";
 import type { KycQueueItem, KycRejectReason, KycSubmissionDetail } from "../api/types";
 import { StatusBadge } from "../components/StatusBadge";
 import {
@@ -321,20 +321,20 @@ function ReviewPanel({
   );
 }
 
-/** Signed URLs come from cloud storage. Locally there is no bucket yet, so show a clear stand-in. */
+/** Signed, short-lived links (cloud storage, or the API's own dev storage when run locally). */
 function SignedImage({ url, label }: { url: string; label: string }) {
   const [failed, setFailed] = useState(false);
   const box = { aspectRatio: "4 / 3", borderRadius: "var(--radius-sm)", border: "1px solid var(--color-border)", background: "#f4f1ea" } as const;
   if (failed) {
     return (
       <div style={{ ...box, display: "grid", placeItems: "center", padding: "0.75rem", textAlign: "center", fontSize: "0.78rem", color: "var(--color-ink-muted)" }}>
-        Image not available. Local dev has no cloud bucket yet (doc 9); the signed URL is real, the file isn't.
+        Image not available. The link may have expired (60 s): close and open the submission again. Uploads made before the local file storage existed have no file.
       </div>
     );
   }
   return (
     <img
-      src={url}
+      src={storageUrl(url)}
       alt={label}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}

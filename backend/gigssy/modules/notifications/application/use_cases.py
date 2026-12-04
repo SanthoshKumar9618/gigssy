@@ -334,6 +334,28 @@ def refund_issued_handler(store: NotifyStore, push: PushSender, clock: Clock) ->
     )
 
 
+def kyc_decided_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Trust KycDecided -> the person. The text never says why it was refused: lock screens
+    are public. The app's KYC screen shows the reason."""
+
+    def approved(p: dict[str, object]) -> bool:
+        return p.get("outcome") == "approved"
+
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.KYC_DECIDED,
+        title=lambda p: "You're verified" if approved(p) else "Verification not accepted",
+        body=lambda p: (
+            "Your ID check is done. You can apply for gigs and post them."
+            if approved(p)
+            else "Open Gigssy to see what to fix, then submit again."
+        ),
+    )
+
+
 def account_warning_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
     return NotifyOneUser(
         store,

@@ -79,8 +79,10 @@ function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; 
   const navItems = [
     { to: "/admin", label: "KPIs & Ops", end: true },
     { to: "/admin/kyc", label: "KYC Queue" },
+    { to: "/admin/users", label: "Users" },
+    { to: "/admin/jobs", label: "Jobs" },
     { to: "/admin/reports", label: "Reports & Safety" },
-    { to: "/admin/payments", label: "Orders, Refunds & DLQ" },
+    { to: "/admin/payments", label: "Refunds" },
   ];
 
   return (
@@ -100,7 +102,7 @@ function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; 
             GIGSSY ADMIN
           </div>
           <div className="mono" style={{ fontSize: "0.72rem", color: "#a8a499" }}>
-            AUDITED • STAFF 2FA
+            STAFF DECISIONS AUDITED
           </div>
         </div>
         <nav style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>

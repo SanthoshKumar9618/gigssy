@@ -82,6 +82,10 @@ class FeedItemOut(BaseModel):
     client_name: str | None
     client_verified: bool
     client_rating: float | None
+    client_id: uuid.UUID | None = Field(
+        default=None,
+        description="The poster. The app reads their photo from GET /v1/users/{id}/public.",
+    )
 
 
 class FeedOut(BaseModel):
@@ -226,6 +230,7 @@ def _feed_item(f: FeedItem) -> FeedItemOut:
         client_name=f.client_name,
         client_verified=f.client_verified,
         client_rating=f.client_rating,
+        client_id=f.client_id,
     )
 
 

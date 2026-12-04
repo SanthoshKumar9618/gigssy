@@ -31,7 +31,12 @@ from gigssy.modules.trust.application.use_cases import (
     SubmitKycCmd,
     ViewKycSubmission,
 )
-from gigssy.modules.trust.domain.models import IdType, KycMediaInvalid, RejectReason
+from gigssy.modules.trust.domain.models import (
+    IdType,
+    KycConsentRequired,
+    KycMediaInvalid,
+    RejectReason,
+)
 from gigssy.modules.trust.infra.adapters import InMemoryTrustUoW
 from gigssy.shared.kernel import Conflict, DomainError
 
@@ -62,29 +67,47 @@ def _kyc_cmd(media: InProcessMediaGateway, user: uuid.UUID) -> SubmitKycCmd:
     )
 
 
+def _consented(_user_id: uuid.UUID, _purpose: str) -> bool:
+    return True
+
+
 # ================================================================ unit tests
+def test_kyc_needs_the_kyc_processing_consent_first() -> None:
+    media, uow, me = _media(), InMemoryTrustUoW(), uuid.uuid4()
+    asked: list[str] = []
+
+    def no_consent(_user_id: uuid.UUID, purpose: str) -> bool:
+        asked.append(purpose)
+        return False
+
+    with pytest.raises(KycConsentRequired) as exc:
+        SubmitKyc(uow, Clock(), media, no_consent)(_kyc_cmd(media, me))
+    assert asked == ["kyc_processing"] and exc.value.http_status == 422
+    assert uow.kyc.open_for_user(me) is None  # nothing was stored
+
+
 def test_kyc_rejects_someone_elses_photo() -> None:
     media, me, stranger = _media(), uuid.uuid4(), uuid.uuid4()
     cmd = replace(_kyc_cmd(media, me), selfie_media_id=_upload(media, stranger, "kyc_selfie"))
     with pytest.raises(KycMediaInvalid, match="selfie: file not found"):
-        SubmitKyc(InMemoryTrustUoW(), Clock(), media)(cmd)
+        SubmitKyc(InMemoryTrustUoW(), Clock(), media, _consented)(cmd)
 
 
 def test_kyc_rejects_photo_in_wrong_slot_and_unknown_ids() -> None:
     media, me = _media(), uuid.uuid4()
     swapped = replace(_kyc_cmd(media, me), front_media_id=_upload(media, me, "avatar"))
     with pytest.raises(KycMediaInvalid, match="expected a kyc_id_front"):
-        SubmitKyc(InMemoryTrustUoW(), Clock(), media)(swapped)
+        SubmitKyc(InMemoryTrustUoW(), Clock(), media, _consented)(swapped)
     unknown = replace(_kyc_cmd(media, me), back_media_id=uuid.uuid4())
     with pytest.raises(KycMediaInvalid, match="back: file not found"):
-        SubmitKyc(InMemoryTrustUoW(), Clock(), media)(unknown)
+        SubmitKyc(InMemoryTrustUoW(), Clock(), media, _consented)(unknown)
 
 
 def test_one_open_kyc_per_user_and_decision_is_final() -> None:
     media, uow, user, reviewer = _media(), InMemoryTrustUoW(), uuid.uuid4(), uuid.uuid4()
-    sub = SubmitKyc(uow, Clock(), media)(_kyc_cmd(media, user))
+    sub = SubmitKyc(uow, Clock(), media, _consented)(_kyc_cmd(media, user))
     with pytest.raises(Conflict, match="already in review"):
-        SubmitKyc(uow, Clock(), media)(_kyc_cmd(media, user))
+        SubmitKyc(uow, Clock(), media, _consented)(_kyc_cmd(media, user))
     DecideKyc(uow, Clock())(DecideKycCmd(sub.id, reviewer, approve=True))
     with pytest.raises(Conflict, match="already decided"):
         DecideKyc(uow, Clock())(DecideKycCmd(sub.id, reviewer, approve=True))
@@ -93,7 +116,7 @@ def test_one_open_kyc_per_user_and_decision_is_final() -> None:
 
 def test_rejection_needs_reason_and_reviewer_cannot_decide_own_kyc() -> None:
     media, uow, user = _media(), InMemoryTrustUoW(), uuid.uuid4()
-    sub = SubmitKyc(uow, Clock(), media)(_kyc_cmd(media, user))
+    sub = SubmitKyc(uow, Clock(), media, _consented)(_kyc_cmd(media, user))
     with pytest.raises(DomainError, match="reason"):
         DecideKyc(uow, Clock())(DecideKycCmd(sub.id, uuid.uuid4(), approve=False))
     with pytest.raises(Conflict, match="own KYC"):
@@ -106,7 +129,7 @@ def test_rejection_needs_reason_and_reviewer_cannot_decide_own_kyc() -> None:
 
 def test_viewing_a_submission_is_audited_as_pii_view() -> None:
     media, uow = _media(), InMemoryTrustUoW()
-    sub = SubmitKyc(uow, Clock(), media)(_kyc_cmd(media, uuid.uuid4()))
+    sub = SubmitKyc(uow, Clock(), media, _consented)(_kyc_cmd(media, uuid.uuid4()))
     reviewer = uuid.uuid4()
     ViewKycSubmission(uow)(sub.id, reviewer, "203.0.113.9")
     (entry,) = uow.audit.entries
@@ -197,6 +220,18 @@ def _phone() -> str:
     return f"+9196{random.randint(0, 99_999_999):08d}"
 
 
+def _kyc_user(client: Any, name: str) -> dict[str, Any]:
+    """A signed-in user who ticked the KYC consent box (what the app sends first)."""
+    user = _login(client, _phone(), name)
+    r = client.post(
+        "/v1/me/consents",
+        json={"purpose": "kyc_processing", "version": "2026-12"},
+        headers=user["auth"],
+    )
+    assert r.status_code == 201, r.text
+    return user
+
+
 def _upload_http(client: Any, auth: dict[str, str], purpose: str) -> str:
     resp = client.post(
         "/v1/media/upload-url",
@@ -226,7 +261,7 @@ def _relay(client: Any) -> None:
 @needs_db
 def test_full_kyc_journey_badge_goes_in_review_then_verified() -> None:
     with _client() as client:
-        user = _login(client, _phone(), "Kavya Client")
+        user = _kyc_user(client, "Kavya Client")
         front = _upload_http(client, user["auth"], "kyc_id_front")
         back = _upload_http(client, user["auth"], "kyc_id_back")
         selfie = _upload_http(client, user["auth"], "kyc_selfie")
@@ -271,6 +306,11 @@ def test_full_kyc_journey_badge_goes_in_review_then_verified() -> None:
         me = client.get("/v1/me", headers=user["auth"]).json()
         assert me["kyc_status"] == "verified"
         assert client.get(f"/v1/users/{user['user_id']}/public").json()["id_verified"] is True
+        # ... and the person is told (F1): one inbox item, sent once even if relayed again
+        _relay(client)
+        items = client.get("/v1/inbox", headers=user["auth"]).json()["items"]
+        kyc = [i for i in items if i["type"] == "kyc_decided"]
+        assert [i["title"] for i in kyc] == ["You're verified"]
 
     audit = _sql(
         "select action, actor_id from ops.audit_log where entity_id = $1 order by id",
@@ -283,7 +323,7 @@ def test_full_kyc_journey_badge_goes_in_review_then_verified() -> None:
 @needs_db
 def test_rejection_with_reason_reaches_the_user() -> None:
     with _client() as client:
-        user = _login(client, _phone(), "Arun Freelancer")
+        user = _kyc_user(client, "Arun Freelancer")
         sub = client.post(
             "/v1/kyc/submissions",
             json={
@@ -310,6 +350,11 @@ def test_rejection_with_reason_reaches_the_user() -> None:
         status = client.get("/v1/kyc/status", headers=user["auth"]).json()
         assert (status["status"], status["reject_reason"]) == ("rejected", "blurry")
         assert client.get("/v1/me", headers=user["auth"]).json()["kyc_status"] == "rejected"
+        # The alert says what happened but not why: lock screens are public.
+        items = client.get("/v1/inbox", headers=user["auth"]).json()["items"]
+        (alert,) = [i for i in items if i["type"] == "kyc_decided"]
+        assert alert["title"] == "Verification not accepted"
+        assert "blurry" not in (alert["title"] + alert["body"]).lower()
         # After a rejection the user may submit again (one *open* KYC at a time).
         again = client.post(
             "/v1/kyc/submissions",
@@ -325,10 +370,38 @@ def test_rejection_with_reason_reaches_the_user() -> None:
 
 
 @needs_db
+def test_kyc_is_refused_without_consent_and_after_withdrawing_it() -> None:
+    with _client() as client:
+        user = _login(client, _phone(), "Nandini No-Consent")
+
+        def submit() -> Any:
+            return client.post(
+                "/v1/kyc/submissions",
+                json={
+                    "id_type": "pan",
+                    "id_last4": "ZX90",
+                    "front_media_id": _upload_http(client, user["auth"], "kyc_id_front"),
+                    "selfie_media_id": _upload_http(client, user["auth"], "kyc_selfie"),
+                },
+                headers=user["auth"],
+            )
+
+        first = submit()
+        assert first.status_code == 422 and first.json()["code"] == "KYC_CONSENT_REQUIRED"
+        h = user["auth"]
+        client.post(
+            "/v1/me/consents", json={"purpose": "kyc_processing", "version": "v1"}, headers=h
+        )
+        client.delete("/v1/me/consents/kyc_processing", headers=h)
+        assert submit().json()["code"] == "KYC_CONSENT_REQUIRED"  # withdrawn = no consent
+        assert client.get("/v1/kyc/status", headers=h).json()["status"] == "none"
+
+
+@needs_db
 def test_cannot_submit_kyc_with_another_users_photo() -> None:
     with _client() as client:
         victim = _login(client, _phone(), "Victim User")
-        attacker = _login(client, _phone(), "Attacker User")
+        attacker = _kyc_user(client, "Attacker User")
         stolen = _upload_http(client, victim["auth"], "kyc_selfie")
         resp = client.post(
             "/v1/kyc/submissions",

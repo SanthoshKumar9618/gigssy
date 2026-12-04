@@ -194,6 +194,7 @@ describe("errors", () => {
 
   it("turns codes into sentences and never shows raw 5xx text", () => {
     expect(friendlyMessage(new ApiError(403, "KYC_REQUIRED"))).toMatch(/Verify your ID/);
+    expect(friendlyMessage(new ApiError(422, "KYC_CONSENT_REQUIRED"))).toMatch(/Tick the box/);
     expect(friendlyMessage(new ApiError(0, "NETWORK_ERROR"))).toMatch(/No internet/);
     expect(friendlyMessage(new ApiError(409, "NEW_CODE", "Gig already started"))).toBe(
       "Gig already started"

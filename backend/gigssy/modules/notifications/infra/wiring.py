@@ -27,6 +27,7 @@ from gigssy.modules.notifications.application.use_cases import (
     application_new_handler,
     apply_banned_handler,
     job_expired_handler,
+    kyc_decided_handler,
     no_show_handler,
     rate_gig_handler,
     refund_issued_handler,
@@ -149,6 +150,10 @@ class NotificationsServices:
 
     def on_user_suspended(self, event: DomainEvent) -> None:
         account_suspended_handler(self.store, self.push, self.clock)(event)
+
+    def on_kyc_decided(self, event: DomainEvent) -> None:
+        handler: NotifyOneUser = kyc_decided_handler(self.store, self.push, self.clock)
+        handler(event)
 
     def on_refund_issued(self, event: DomainEvent) -> None:
         handler: NotifyOneUser = refund_issued_handler(self.store, self.push, self.clock)

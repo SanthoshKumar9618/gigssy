@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -70,6 +71,179 @@ class SessionInvalid(DomainError):
     http_status = 401
 
 
+class InvalidCredentials(DomainError):
+    """Wrong identifier or password. One message for both, so nobody can probe which
+    phones or emails have accounts."""
+
+    code = "INVALID_CREDENTIALS"
+    http_status = 401
+
+    # Why it failed, for the API terminal in local dev only. Never sent to the client:
+    # the response is identical for every reason.
+    NO_ACCOUNT = "no account with this phone/email in this database"
+    NO_PASSWORD = "the account has no password yet (made by OTP login): sign up or reset"
+    WRONG_PASSWORD = "wrong password"
+    DELETED = "the account is deleted"
+
+    def __init__(self, message: str = "", reason: str = "") -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+class LoginLocked(DomainError):
+    code = "LOGIN_LOCKED"
+    http_status = 429
+
+
+class WeakPassword(DomainError):
+    code = "WEAK_PASSWORD"
+    http_status = 422
+
+
+class InvalidEmail(DomainError):
+    code = "INVALID_EMAIL"
+    http_status = 422
+
+
+class InvalidPhone(DomainError):
+    code = "INVALID_PHONE"
+    http_status = 422
+
+
+class AccountExists(Conflict):
+    """Sign-up for a phone that already has a password: sign in (or reset) instead."""
+
+    code = "ACCOUNT_EXISTS"
+
+
+class EmailTaken(Conflict):
+    code = "EMAIL_TAKEN"
+
+
+# Password rules (owner's decision, 4 Dec 2026; replaces the earlier NIST length-only rule):
+# 8-64 characters, no spaces, at least one A-Z, a-z, 0-9 and special character, not a common
+# password, not the phone number or the email's username. Passwords are case-sensitive
+# (Argon2 compares exact bytes). Old passwords keep working: rules apply when one is SET.
+PASSWORD_MIN = 8
+PASSWORD_MAX = 64
+LOGIN_MAX_FAILURES = 5
+LOGIN_LOCK = timedelta(minutes=15)
+_COMMON_PASSWORDS = frozenset(
+    {
+        "password", "password1", "password123", "12345678", "123456789", "1234567890",
+        "qwerty123", "qwertyuiop", "iloveyou", "11111111", "00000000", "abcd1234",
+        "gigssy123", "gigssy@123", "welcome123", "india123", "admin123",
+        # common ones that pass the character rules (compared lower-cased)
+        "password@123", "password@1", "p@ssw0rd", "p@ssword1", "admin@123", "welcome@123",
+        "qwerty@123", "india@123", "abc@1234", "abcd@1234", "test@123", "test@1234",
+        "user@123", "pass@123", "pass@1234", "gigssy@1234", "changeme@1", "letmein@1",
+    }
+)  # fmt: skip
+PASSWORD_RULES_TEXT = (
+    "8-64 characters, no spaces, with an uppercase letter, a lowercase letter, a number and "
+    "a special character (like @ # $ % & !), not a common password, and not your phone "
+    "number or email name"
+)
+# Email rules (owner, 4 Dec 2026): required at sign-up, exactly one @, a real-looking domain
+# (labels of letters/digits/hyphens, a 2+ letter ending like .com or .in), no spaces, at most
+# 254 characters, one account per email. Stored and compared lower-cased (whole address):
+# providers treat Asha@ and asha@ as the same inbox, so they must be the same account.
+_EMAIL_RE = re.compile(
+    r"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}"
+    r"@(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$"
+)
+# Phone rules (owner, 4 Dec 2026): an Indian mobile, 10 digits starting 6-9; "+91" may be
+# typed in front or left out. Nothing else (no letters, spaces or dashes) reaches the server:
+# the app strips formatting first. Stored as E.164 (+91XXXXXXXXXX), hashed + encrypted.
+_PHONE_RE = re.compile(r"^(?:\+91)?([6-9]\d{9})$")
+
+
+def normalise_indian_phone(raw: str) -> str:
+    """'9876543210' or '+919876543210' -> '+919876543210'; anything else is refused."""
+    match = _PHONE_RE.match(raw.strip())
+    if match is None:
+        raise InvalidPhone("enter a 10-digit Indian mobile number starting with 6, 7, 8 or 9")
+    return "+91" + match.group(1)
+
+
+def normalise_email(raw: str) -> str:
+    email = raw.strip().lower()
+    local = email.split("@")[0]
+    if (
+        len(email) > 254
+        or not _EMAIL_RE.match(email)
+        or local.startswith(".")
+        or local.endswith(".")
+        or ".." in local
+    ):
+        raise InvalidEmail("that doesn't look like an email address (like name@gmail.com)")
+    return email
+
+
+def password_problems(password: str) -> list[str]:
+    """The character rules this password breaks, in plain words ([] = all met)."""
+    problems = []
+    if not PASSWORD_MIN <= len(password) <= PASSWORD_MAX:
+        problems.append(f"{PASSWORD_MIN} to {PASSWORD_MAX} characters")
+    if any(ch.isspace() for ch in password):
+        problems.append("no spaces")
+    if not any("A" <= ch <= "Z" for ch in password):
+        problems.append("an uppercase letter (A-Z)")
+    if not any("a" <= ch <= "z" for ch in password):
+        problems.append("a lowercase letter (a-z)")
+    if not any("0" <= ch <= "9" for ch in password):
+        problems.append("a number (0-9)")
+    if not any(not ch.isalnum() and not ch.isspace() for ch in password):
+        problems.append("a special character (like @ # $ % & !)")
+    return problems
+
+
+def check_password_policy(password: str, phone_e164: str, email: str | None) -> None:
+    problems = password_problems(password)
+    if problems:
+        raise WeakPassword("the password needs " + ", ".join(problems))
+    lowered = password.lower()
+    if lowered in _COMMON_PASSWORDS:
+        raise WeakPassword("this is one of the most common passwords; pick something else")
+    digits = phone_e164.removeprefix("+91")
+    name = email.split("@")[0].lower() if email else ""
+    if digits in password or (len(name) >= 3 and name in lowered):
+        raise WeakPassword("don't use your phone number or email name in the password")
+
+
+@dataclass
+class Credentials:
+    """Email + password login for one account (identity.credentials). The phone, proved by
+    OTP at sign-up, stays the account's anchor; this row is optional."""
+
+    user_id: uuid.UUID
+    email_hash: bytes | None = None
+    email_enc: bytes | None = None
+    password_hash: str | None = None
+    failed_attempts: int = 0
+    locked_until: datetime | None = None
+    password_changed_at: datetime | None = None
+
+    def ensure_not_locked(self, now: datetime) -> None:
+        if self.locked_until is not None and now < self.locked_until:
+            raise LoginLocked("too many wrong passwords; try again in 15 minutes or reset it")
+
+    def record_failure(self, now: datetime) -> None:
+        self.failed_attempts += 1
+        if self.failed_attempts >= LOGIN_MAX_FAILURES:
+            self.locked_until = now + LOGIN_LOCK
+            self.failed_attempts = 0
+
+    def record_success(self) -> None:
+        self.failed_attempts = 0
+        self.locked_until = None
+
+    def set_password(self, password_hash: str, now: datetime) -> None:
+        self.password_hash = password_hash
+        self.password_changed_at = now
+        self.record_success()
+
+
 # Doc 3: OTP request limits (3 per phone per 10 min, 10 per IP per hour).
 OTP_LIMIT_PER_PHONE = 3
 OTP_PHONE_WINDOW = timedelta(minutes=10)
@@ -103,6 +277,10 @@ class OtpChallenge:
 
 
 MAX_SKILLS = 10
+BIO_MAX = 500
+# The name an account gets when it was created by phone OTP without one. While an account
+# still has it (or has no city), the app shows the "name + city" onboarding step first.
+PLACEHOLDER_NAME = "Gigssy User"
 
 
 @dataclass
@@ -163,6 +341,44 @@ class UserAccount:
         if not roles or not roles.issubset(app_roles):
             raise DomainError("user may only toggle freelancer/client roles")
         self.roles = set(roles) | (self.roles - app_roles)
+
+    @property
+    def profile_complete(self) -> bool:
+        """True once the person has given a real name and a home city (F1 onboarding)."""
+        return self.display_name.strip() != PLACEHOLDER_NAME and self.home_city_code is not None
+
+    def update_profile(
+        self,
+        live_cities: set[str],
+        display_name: str | None = None,
+        home_city_code: str | None = None,
+        bio: str | None = None,
+    ) -> None:
+        """PATCH /me. ``None`` leaves a field as it is; an empty bio clears it. The city must
+        be one Gigssy is live in, and nobody can pick the placeholder name."""
+        if display_name is not None:
+            name = " ".join(display_name.split())
+            if not 2 <= len(name) <= 80:
+                raise DomainError("name must be 2 to 80 characters")
+            if name.casefold() == PLACEHOLDER_NAME.casefold():
+                raise DomainError("please enter your own name")
+            self.display_name = name
+        if home_city_code is not None:
+            if home_city_code not in live_cities:
+                raise DomainError(f"Gigssy is not live in {home_city_code} yet")
+            self.home_city_code = home_city_code
+        if bio is not None:
+            text = bio.strip()
+            if len(text) > BIO_MAX:
+                raise DomainError(f"bio must be at most {BIO_MAX} characters")
+            self.bio = text or None
+
+    def set_avatar(self, media_id: uuid.UUID | None) -> uuid.UUID | None:
+        """Profile photo (an ``avatar`` upload the caller owns; checked by the use case).
+        ``None`` removes it. Returns the photo it replaced, so that file can be deleted."""
+        old = self.avatar_media_id
+        self.avatar_media_id = media_id
+        return old if old != media_id else None
 
     def set_skills(self, codes: set[str], known: set[str]) -> None:
         """Categories the freelancer works in. Drives job alerts (no skills = all categories)."""

@@ -1,4 +1,4 @@
-import { lanHostFrom, resolveDevUrl } from "../src/config/env";
+import { joinApiUrl, lanHostFrom, releaseUrlProblem, resolveDevUrl } from "../src/config/env";
 
 describe("dev API URL follows the PC's Wi-Fi IP", () => {
   it("swaps localhost for the IP Expo is serving from", () => {
@@ -28,5 +28,30 @@ describe("dev API URL follows the PC's Wi-Fi IP", () => {
     );
     expect(lanHostFrom("u.abc-anonymous-8081.exp.direct")).toBeNull();
     expect(resolveDevUrl("http://localhost:8080", null, true)).toBe("http://localhost:8080");
+  });
+});
+
+describe("releaseUrlProblem (staging/production builds)", () => {
+  it("accepts the real domains", () => {
+    expect(releaseUrlProblem("https://api.gigssy.com", "https:")).toBeNull();
+    expect(releaseUrlProblem("wss://api.staging.gigssy.com/v1/ws", "wss:")).toBeNull();
+  });
+
+  it("refuses plain http, localhost, IPs and Supabase", () => {
+    expect(releaseUrlProblem("http://api.gigssy.com", "https:")).toMatch(/https:/);
+    expect(releaseUrlProblem("https://localhost:8080", "https:")).toMatch(/domain/);
+    expect(releaseUrlProblem("https://192.168.1.226", "https:")).toMatch(/domain/);
+    expect(releaseUrlProblem("https://abc.supabase.co", "https:")).toMatch(/Supabase/);
+    expect(releaseUrlProblem("ws://api.gigssy.com/v1/ws", "wss:")).toMatch(/wss:/);
+  });
+});
+
+describe("storage links", () => {
+  it("puts the API base in front of dev-storage paths only", () => {
+    expect(joinApiUrl("http://192.168.1.226:8080/", "/v1/dev-storage/kyc-private/a?exp=1&sig=s")).toBe(
+      "http://192.168.1.226:8080/v1/dev-storage/kyc-private/a?exp=1&sig=s"
+    );
+    const gcs = "https://storage.googleapis.com/gigssy-prod-kyc-private/a?X-Goog-Signature=x";
+    expect(joinApiUrl("http://192.168.1.226:8080", gcs)).toBe(gcs);
   });
 });

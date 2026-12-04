@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Protocol
 
-from gigssy.modules.admin.domain.models import AdminActionLog, OpsKpiSnapshot
+from gigssy.modules.admin.domain.models import AdminActionLog
 from gigssy.shared.kernel import Clock
 
 
@@ -37,15 +37,3 @@ class RecordAdminAction:
         )
         self.audit_repo.append(entry)
         return entry
-
-
-def default_pilot_kpi_snapshot() -> OpsKpiSnapshot:
-    return OpsKpiSnapshot(
-        open_jobs=0,
-        applications_today=0,
-        unlocks_today=0,
-        unlock_to_hire_pct=0.0,
-        kyc_queue_depth=0,
-        oldest_kyc_minutes=0,
-        dead_letters_count=0,
-    )

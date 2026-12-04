@@ -14,7 +14,16 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from gigssy.modules.identity.application.deletion import AccountDeletion
+from gigssy.modules.identity.application.passwords import (
+    ForgotPassword,
+    PasswordHasher,
+    PasswordLogin,
+    ResetPassword,
+    SignUp,
+)
 from gigssy.modules.identity.application.use_cases import (
+    AVATAR_URL_TTL_SECONDS,
+    AvatarFiles,
     GetMe,
     InProcessIdentityGateway,
     Logout,
@@ -27,8 +36,10 @@ from gigssy.modules.identity.application.use_cases import (
     RequestAccountDeletion,
     RequestOtp,
     RotateRefreshToken,
+    SetAvatar,
     SetSkills,
     ToggleRoles,
+    UpdateProfile,
     VerifyOtp,
 )
 from gigssy.modules.identity.infra.account_extras import (
@@ -36,9 +47,12 @@ from gigssy.modules.identity.infra.account_extras import (
     SqlDevices,
     SqlIdentityAdminRead,
     SqlKnownCategories,
+    SqlLiveCities,
 )
 from gigssy.modules.identity.infra.adapters import (
+    AesGcmEmailCipher,
     AesGcmPhoneCipher,
+    Argon2Passwords,
     ConsoleOtpSender,
     JwtAccessTokens,
     Msg91OtpSender,
@@ -49,7 +63,7 @@ from gigssy.modules.identity.infra.postgres import (
     SqlUsers,
     job_alert_audience,
 )
-from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
+from gigssy.shared.kernel import Clock, DomainEvent, NotFound, SystemClock
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
@@ -64,7 +78,11 @@ class IdentityServices:
     cipher: AesGcmPhoneCipher
     tokens: JwtAccessTokens
     sender: OtpSender
+    email_cipher: AesGcmEmailCipher
+    hasher: PasswordHasher = field(default_factory=Argon2Passwords)
     clock: Clock = field(default_factory=SystemClock)
+    # Media's gateway for the profile photo; set by the composition root after build_media.
+    avatar_files: AvatarFiles | None = None
 
     def __post_init__(self) -> None:
         self.sessions = SqlSessionStore(self.session_factory, self.clock)
@@ -83,6 +101,26 @@ class IdentityServices:
             self._uow(), self.sessions, self.clock, self.pepper, self.cipher, self.tokens
         )
 
+    def sign_up(self) -> SignUp:
+        return SignUp(
+            self._uow(), self.sessions, self.clock, self.pepper, self.cipher, self.tokens,
+            self.hasher, self.email_cipher,
+        )  # fmt: skip
+
+    def password_login(self) -> PasswordLogin:
+        return PasswordLogin(
+            self._uow(), self.sessions, self.clock, self.pepper, self.tokens, self.hasher
+        )
+
+    def forgot_password(self) -> ForgotPassword:
+        return ForgotPassword(self._uow(), self.pepper, self.cipher, self.request_otp())
+
+    def reset_password(self) -> ResetPassword:
+        return ResetPassword(
+            self._uow(), self.sessions, self.clock, self.pepper, self.tokens, self.hasher,
+            self.cipher, self.email_cipher,
+        )  # fmt: skip
+
     def rotate_refresh(self) -> RotateRefreshToken:
         return RotateRefreshToken(self.sessions, self._uow(), self.tokens)
 
@@ -98,8 +136,29 @@ class IdentityServices:
     def set_skills(self) -> SetSkills:
         return SetSkills(self._uow(), SqlKnownCategories(self.session_factory))
 
+    def update_profile(self) -> UpdateProfile:
+        return UpdateProfile(self._uow(), SqlLiveCities(self.session_factory))
+
+    def set_avatar(self) -> SetAvatar:
+        assert self.avatar_files is not None, "composition wires identity.avatar_files"
+        return SetAvatar(self._uow(), self.avatar_files)
+
+    def avatar_url(self, media_id: uuid.UUID | None) -> str | None:
+        """A signed link to the profile photo, or None (no photo, file gone, not wired)."""
+        if media_id is None or self.avatar_files is None:
+            return None
+        try:
+            return self.avatar_files.signed_read_url(media_id, ttl_seconds=AVATAR_URL_TTL_SECONDS)
+        except NotFound:
+            return None
+
     def consents(self) -> ManageConsents:
         return ManageConsents(SqlConsents(self.session_factory))
+
+    def has_active_consent(self, user_id: uuid.UUID, purpose: str) -> bool:
+        """For other modules (Trust's KYC gate): an active, not withdrawn consent of any
+        version for this purpose."""
+        return any(c.purpose == purpose for c in SqlConsents(self.session_factory).active(user_id))
 
     def request_deletion(self) -> RequestAccountDeletion:
         return RequestAccountDeletion(self._uow(), self.clock)
@@ -171,5 +230,8 @@ def build_identity(settings: Settings, session_factory: sessionmaker[Session]) -
         cipher=AesGcmPhoneCipher(settings.pii_key_b64),
         tokens=JwtAccessTokens(settings.jwt_secret, clock),
         sender=_build_sender(settings),
+        email_cipher=AesGcmEmailCipher(settings.pii_key_b64),
+        # Tests create thousands of accounts: cheap settings there, real cost everywhere else.
+        hasher=Argon2Passwords(1, 1024, 1) if settings.app_env == "test" else Argon2Passwords(),
         clock=clock,
     )

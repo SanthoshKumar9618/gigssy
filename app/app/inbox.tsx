@@ -1,13 +1,14 @@
 import React, { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
+import { type Href, useRouter } from "expo-router";
 import { FlatList, RefreshControl, StyleSheet } from "react-native";
 import { friendlyMessage } from "../src/api/client";
 import { api } from "../src/api/instance";
 import { queryKeys, useInbox } from "../src/api/queries";
 import { formatUtcToIst } from "../src/lib/format";
+import { inboxTarget } from "../src/lib/notifications";
 import { colors, spacing } from "../src/theme/tokens";
-import { Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../src/ui";
+import { Button, Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../src/ui";
 
 type InboxItem = {
   id: string;
@@ -41,9 +42,8 @@ export default function InboxScreen() {
   }
 
   function open(item: InboxItem) {
-    const d = item.data ?? {};
-    if (d.conversation_id) router.push(`/chat/${d.conversation_id}`);
-    else if (d.job_id) router.push(`/jobs/${d.job_id}`);
+    const target = inboxTarget(item);
+    if (target) router.push(target as Href);
   }
 
   return (
@@ -55,9 +55,15 @@ export default function InboxScreen() {
         refreshControl={
           <RefreshControl refreshing={inbox.isRefetching} onRefresh={() => void inbox.refetch()} colors={[colors.teal]} />
         }
+        ListHeaderComponent={
+          <Button title="Notification settings" variant="ghost" onPress={() => router.push("/notification-settings")} />
+        }
         ListEmptyComponent={<EmptyState title="All caught up" message="New alerts about your gigs show up here." />}
         renderItem={({ item }) => (
-          <Card onPress={() => open(item)} style={!item.read ? styles.unread : undefined}>
+          <Card
+            onPress={inboxTarget(item) ? () => open(item) : undefined}
+            style={!item.read ? styles.unread : undefined}
+          >
             <Text variant="bodyStrong">{item.title}</Text>
             <Text variant="caption" color="inkMuted">
               {item.body}

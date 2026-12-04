@@ -11,10 +11,16 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
-from gigssy.modules.identity.application.use_cases import RequestOtpCmd, VerifyOtpCmd
-from gigssy.modules.identity.domain.models import UserAccount, UserRole
+from gigssy.modules.identity.application.passwords import SignUpCmd
+from gigssy.modules.identity.application.use_cases import (
+    RequestOtpCmd,
+    TokenPairDTO,
+    UpdateProfileCmd,
+    VerifyOtpCmd,
+)
+from gigssy.modules.identity.domain.models import PLACEHOLDER_NAME, UserAccount, UserRole
 from gigssy.modules.identity.infra.wiring import IdentityServices
 from gigssy.shared.auth import CurrentUser, client_ip
 
@@ -31,11 +37,24 @@ Identity = Annotated[IdentityServices, Depends(get_identity)]
 
 
 # ---------------------------------------------------------------- schemas
-PHONE_PATTERN = r"^\+91[6-9]\d{9}$"  # Indian mobile numbers in E.164
+# Indian mobile: 10 digits starting 6-9, "+91" optional ("9876543210" or "+919876543210").
+# Always handed to the use cases as E.164 (+91XXXXXXXXXX).
+PHONE_PATTERN = r"^(\+91)?[6-9]\d{9}$"
+
+
+def _to_e164(value: str) -> str:
+    return value if value.startswith("+91") else "+91" + value
+
+
+IndianPhone = Annotated[
+    str,
+    Field(pattern=PHONE_PATTERN, examples=["9876543210"]),
+    AfterValidator(_to_e164),
+]
 
 
 class OtpRequestBody(BaseModel):
-    phone_e164: str = Field(..., pattern=PHONE_PATTERN, examples=["+919876543210"])
+    phone_e164: IndianPhone
 
 
 class OtpRequestResponse(BaseModel):
@@ -45,9 +64,9 @@ class OtpRequestResponse(BaseModel):
 
 
 class OtpVerifyBody(BaseModel):
-    phone_e164: str = Field(..., pattern=PHONE_PATTERN, examples=["+919876543210"])
+    phone_e164: IndianPhone
     code: str = Field(..., pattern=r"^\d{6}$")
-    display_name: str = Field(default="Gigssy User", min_length=2, max_length=80)
+    display_name: str = Field(default=PLACEHOLDER_NAME, min_length=2, max_length=80)
     city_code: str = Field(default="BLR", pattern=r"^[A-Z]{3}$")
 
 
@@ -57,6 +76,57 @@ class TokenResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int
+
+
+# Email or Indian mobile ("+91" optional). The app strips spaces: "98765 43210" -> "9876543210".
+IDENTIFIER_PATTERN = r"^((\+91)?[6-9]\d{9}|[^@\s]{1,64}@[^@\s]{1,189})$"
+
+
+def _identifier(value: str) -> str:
+    return value if "@" in value else _to_e164(value)
+
+
+Identifier = Annotated[
+    str,
+    Field(pattern=IDENTIFIER_PATTERN, examples=["9876543210"]),
+    AfterValidator(_identifier),
+]
+PASSWORD_FIELD = Field(
+    ...,
+    min_length=8,
+    max_length=64,
+    examples=["Monsoon@Kite42"],
+    description="8-64 chars, no spaces, A-Z, a-z, 0-9 and a special character",
+)
+
+
+class SignUpBody(BaseModel):
+    phone_e164: IndianPhone
+    code: str = Field(..., pattern=r"^\d{6}$", description="From POST /v1/auth/otp/request")
+    password: str = PASSWORD_FIELD
+    display_name: str = Field(..., min_length=2, max_length=80)
+    city_code: str = Field(default="BLR", pattern=r"^[A-Z]{3}$")
+    email: str = Field(..., min_length=3, max_length=254, examples=["asha@example.com"])
+
+
+class PasswordLoginBody(BaseModel):
+    identifier: Identifier
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class ForgotPasswordBody(BaseModel):
+    identifier: Identifier
+
+
+class ForgotPasswordResponse(BaseModel):
+    status: str = "accepted"
+    expires_in_seconds: int = 300
+
+
+class ResetPasswordBody(BaseModel):
+    identifier: Identifier
+    code: str = Field(..., pattern=r"^\d{6}$")
+    new_password: str = PASSWORD_FIELD
 
 
 class RefreshBody(BaseModel):
@@ -78,6 +148,25 @@ class MeResponse(BaseModel):
     rating_count: int
     jobs_done: int
     skills: list[str] = []
+    bio: str | None = None
+    profile_complete: bool = Field(
+        True, description="False until the account has a real name and a home city"
+    )
+    avatar_url: str | None = Field(
+        None, description="Signed link to the profile photo (valid 1 hour), or null"
+    )
+
+
+class ProfileUpdateBody(BaseModel):
+    """Send only what changes. An empty ``bio`` clears it."""
+
+    display_name: str | None = Field(None, min_length=2, max_length=80, examples=["Asha Rao"])
+    home_city_code: str | None = Field(None, pattern=r"^[A-Z]{3}$", examples=["BLR"])
+    bio: str | None = Field(None, max_length=500)
+
+
+class AvatarBody(BaseModel):
+    media_id: uuid.UUID = Field(..., description="A completed upload with purpose avatar")
 
 
 class RolesUpdateBody(BaseModel):
@@ -99,6 +188,7 @@ class PublicProfileResponse(BaseModel):
     rating_avg: float | None
     rating_count: int
     jobs_done: int
+    avatar_url: str | None = None
 
 
 def _me(user: UserAccount, identity: IdentityServices) -> MeResponse:
@@ -116,6 +206,9 @@ def _me(user: UserAccount, identity: IdentityServices) -> MeResponse:
         rating_count=user.rating_count,
         jobs_done=user.jobs_done,
         skills=sorted(user.skills),
+        bio=user.bio,
+        profile_complete=user.profile_complete,
+        avatar_url=identity.avatar_url(user.avatar_media_id),
     )
 
 
@@ -159,6 +252,49 @@ def verify_otp(body: OtpVerifyBody, identity: Identity) -> TokenResponse:
     )
 
 
+def _tokens(pair: TokenPairDTO) -> TokenResponse:
+    return TokenResponse(
+        user_id=pair.user_id,
+        access_token=pair.access_token,
+        refresh_token=pair.refresh_token,
+        expires_in=pair.expires_in,
+    )
+
+
+@router.post("/auth/signup", response_model=TokenResponse, status_code=201)
+def sign_up(body: SignUpBody, identity: Identity) -> TokenResponse:
+    """Create an account: phone proved with the OTP from /auth/otp/request, a password,
+    and optionally an email. 409 ACCOUNT_EXISTS if that phone already has a password,
+    409 EMAIL_TAKEN, 422 WEAK_PASSWORD / INVALID_EMAIL."""
+    cmd = SignUpCmd(
+        body.phone_e164, body.code, body.password, body.display_name, body.city_code, body.email
+    )
+    return _tokens(identity.sign_up()(cmd))
+
+
+@router.post("/auth/password/login", response_model=TokenResponse)
+def password_login(body: PasswordLoginBody, identity: Identity) -> TokenResponse:
+    """Sign in with phone or email + password. 401 INVALID_CREDENTIALS (same for every
+    reason), 429 LOGIN_LOCKED after 5 wrong passwords (15 min; OTP login still works)."""
+    return _tokens(identity.password_login()(body.identifier, body.password))
+
+
+@router.post("/auth/password/forgot", status_code=202, response_model=ForgotPasswordResponse)
+def forgot_password(
+    body: ForgotPasswordBody, request: Request, identity: Identity
+) -> ForgotPasswordResponse:
+    """Text a reset code to the account's phone. Always 202, so it can't reveal whether an
+    account exists. Same limits as OTP (429)."""
+    identity.forgot_password()(body.identifier, client_ip(request))
+    return ForgotPasswordResponse()
+
+
+@router.post("/auth/password/reset", response_model=TokenResponse)
+def reset_password(body: ResetPasswordBody, identity: Identity) -> TokenResponse:
+    """Code + new password: sets it, signs out every other device, signs this one in."""
+    return _tokens(identity.reset_password()(body.identifier, body.code, body.new_password))
+
+
 @router.post("/auth/refresh", response_model=TokenResponse)
 def refresh_session(body: RefreshBody, identity: Identity) -> TokenResponse:
     """Rotate the refresh token. Reusing an old one revokes the session family (403)."""
@@ -180,6 +316,27 @@ def logout(body: RefreshBody, identity: Identity) -> None:
 @router.get("/me", response_model=MeResponse)
 def get_me(user_id: CurrentUser, identity: Identity) -> MeResponse:
     return _me(identity.get_me()(user_id), identity)
+
+
+@router.patch("/me", response_model=MeResponse)
+def update_me(body: ProfileUpdateBody, user_id: CurrentUser, identity: Identity) -> MeResponse:
+    """Name, home city and bio (F1 onboarding and the edit-profile screen)."""
+    cmd = UpdateProfileCmd(body.display_name, body.home_city_code, body.bio)
+    return _me(identity.update_profile()(user_id, cmd), identity)
+
+
+@router.put("/me/avatar", response_model=MeResponse)
+def set_avatar(body: AvatarBody, user_id: CurrentUser, identity: Identity) -> MeResponse:
+    """Profile photo: upload it first (``purpose: avatar``, then ``complete``), then send its
+    id here. The old photo, if any, is deleted. 404 if the upload isn't yours, 409 if it
+    isn't completed yet."""
+    return _me(identity.set_avatar()(user_id, body.media_id), identity)
+
+
+@router.delete("/me/avatar", response_model=MeResponse)
+def remove_avatar(user_id: CurrentUser, identity: Identity) -> MeResponse:
+    """Remove the profile photo (the file is deleted)."""
+    return _me(identity.set_avatar()(user_id, None), identity)
 
 
 @router.put("/me/roles", response_model=MeResponse)
@@ -262,4 +419,5 @@ def get_public_profile(user_id: uuid.UUID, identity: Identity) -> PublicProfileR
         rating_avg=p.rating_avg,
         rating_count=p.rating_count,
         jobs_done=p.jobs_done,
+        avatar_url=identity.avatar_url(p.avatar_media_id),
     )

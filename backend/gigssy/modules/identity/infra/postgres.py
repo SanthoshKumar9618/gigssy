@@ -15,6 +15,7 @@ from sqlalchemy import text
 
 from gigssy.modules.identity.domain.models import (
     AccountStatus,
+    Credentials,
     KycBadgeStatus,
     OtpChallenge,
     PoliceBadgeStatus,
@@ -25,6 +26,7 @@ from gigssy.modules.identity.domain.models import (
 )
 from gigssy.modules.identity.infra.adapters import REFRESH_TOKEN_TTL
 from gigssy.modules.identity.infra.deletion import SqlDeletions
+from gigssy.shared.audit import SqlAuditLog
 from gigssy.shared.kernel import Clock, Conflict, NotFound, SystemClock, new_id
 from gigssy.shared.sql_outbox import SqlOutbox
 
@@ -300,6 +302,86 @@ class SqlOtpChallenges:
         )
 
 
+# ---------------------------------------------------------------- credentials
+class SqlCredentials:
+    """``CredentialRepository`` on identity.credentials (email + password, one row per user)."""
+
+    _COLS = (
+        "user_id, email_hash, email_enc, password_hash, failed_attempts, locked_until, "
+        "password_changed_at"
+    )
+
+    def __init__(self, session: Session) -> None:
+        self._s = session
+
+    def get(self, user_id: uuid.UUID) -> Credentials | None:
+        # FOR UPDATE: two wrong passwords at the same moment both count towards the lock.
+        row = (
+            self._s.execute(
+                text(
+                    f"SELECT {self._COLS} FROM identity.credentials WHERE user_id = :u FOR UPDATE"
+                ),
+                {"u": user_id},
+            )
+            .mappings()
+            .first()
+        )
+        if row is None:
+            return None
+        return Credentials(
+            user_id=row["user_id"],
+            email_hash=None if row["email_hash"] is None else bytes(row["email_hash"]),
+            email_enc=None if row["email_enc"] is None else bytes(row["email_enc"]),
+            password_hash=row["password_hash"],
+            failed_attempts=int(row["failed_attempts"]),
+            locked_until=row["locked_until"],
+            password_changed_at=row["password_changed_at"],
+        )
+
+    def user_for_email(self, email_hash: bytes) -> uuid.UUID | None:
+        found: uuid.UUID | None = self._s.execute(
+            text("SELECT user_id FROM identity.credentials WHERE email_hash = :h"),
+            {"h": email_hash},
+        ).scalar_one_or_none()
+        return found
+
+    def save(self, creds: Credentials) -> None:
+        from sqlalchemy.exc import IntegrityError
+
+        from gigssy.modules.identity.domain.models import EmailTaken
+
+        try:
+            with self._s.begin_nested():  # a lost email race fails only this statement
+                self._s.execute(
+                    text(
+                        """
+                        INSERT INTO identity.credentials
+                            (user_id, email_hash, email_enc, password_hash, failed_attempts,
+                             locked_until, password_changed_at)
+                        VALUES (:u, :eh, :ee, :ph, :fa, :lu, :pc)
+                        ON CONFLICT (user_id) DO UPDATE SET
+                            email_hash = EXCLUDED.email_hash, email_enc = EXCLUDED.email_enc,
+                            password_hash = EXCLUDED.password_hash,
+                            failed_attempts = EXCLUDED.failed_attempts,
+                            locked_until = EXCLUDED.locked_until,
+                            password_changed_at = EXCLUDED.password_changed_at,
+                            updated_at = now()
+                        """
+                    ),
+                    {
+                        "u": creds.user_id,
+                        "eh": creds.email_hash,
+                        "ee": creds.email_enc,
+                        "ph": creds.password_hash,
+                        "fa": creds.failed_attempts,
+                        "lu": creds.locked_until,
+                        "pc": creds.password_changed_at,
+                    },
+                )
+        except IntegrityError as exc:
+            raise EmailTaken("this email is already used by another account") from exc
+
+
 # ---------------------------------------------------------------- unit of work
 class SqlIdentityUoW:
     """One SQLAlchemy session = one Postgres transaction per ``with uow:`` block.
@@ -310,8 +392,10 @@ class SqlIdentityUoW:
 
     users: SqlUsers
     challenges: SqlOtpChallenges
+    credentials: SqlCredentials
     outbox: SqlOutbox
     deletions: SqlDeletions
+    audit: SqlAuditLog
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._factory = session_factory
@@ -324,8 +408,10 @@ class SqlIdentityUoW:
         self._committed = False
         self.users = SqlUsers(self._session)
         self.challenges = SqlOtpChallenges(self._session)
+        self.credentials = SqlCredentials(self._session)
         self.outbox = SqlOutbox(self._session, aggregate_type="UserAccount")
         self.deletions = SqlDeletions(self._session)
+        self.audit = SqlAuditLog(self._session)  # same transaction as the change it records
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -444,6 +530,17 @@ class SqlSessionStore:
             ).scalar_one_or_none()
             if family is not None:
                 self._revoke_family(s, family, self.clock.now())
+
+    def revoke_all_for_user(self, user_id: uuid.UUID) -> None:
+        """After a password reset: every device signs in again."""
+        with self.session_factory.begin() as s:
+            s.execute(
+                text(
+                    "UPDATE identity.sessions SET revoked_at = :now "
+                    "WHERE user_id = :u AND revoked_at IS NULL"
+                ),
+                {"now": self.clock.now(), "u": user_id},
+            )
 
     @staticmethod
     def _revoke_family(s: Session, family_id: uuid.UUID, now: datetime) -> None:

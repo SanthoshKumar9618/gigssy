@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createTokenStore, type KeyValueStorage } from "../auth/session";
-import { ApiError, createApiClient, formatPaise } from "./client";
+import { ApiError, createApiClient, formatPaise, storageUrl } from "./client";
 
 describe("formatPaise", () => {
   it("formats whole rupees cleanly", () => {
@@ -55,6 +55,33 @@ describe("API client authentication", () => {
     expect(store.getRefresh()).toBe("R1");
     // The login call itself must not carry an (old) token.
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Authorization")).toBeNull();
+  });
+
+  it("password login sends no token and stores the new pair", async () => {
+    const store = createTokenStore(memoryStorage());
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("http://api/v1/auth/password/login");
+      expect(JSON.parse(String(init?.body))).toEqual({ identifier: "admin@gigssy.com", password: "pw pw pw pw" });
+      expect(new Headers(init?.headers).get("Authorization")).toBeNull();
+      return json(200, tokens("A2", "R2"));
+    });
+    const api = createApiClient(fetchMock, store, "http://api");
+    await api.passwordLogin("admin@gigssy.com", "pw pw pw pw");
+    expect(store.getAccess()).toBe("A2");
+    expect(store.getRefresh()).toBe("R2");
+  });
+
+  it("wrong password surfaces INVALID_CREDENTIALS and stores nothing", async () => {
+    const store = createTokenStore(memoryStorage());
+    const api = createApiClient(
+      vi.fn(async () => json(401, problem(401, "INVALID_CREDENTIALS"))),
+      store,
+      "http://api"
+    );
+    await expect(api.passwordLogin("+919876543210", "nope")).rejects.toMatchObject({
+      code: "INVALID_CREDENTIALS",
+    });
+    expect(store.getRefresh()).toBeNull();
   });
 
   it("on 401 refreshes once and retries with the new token", async () => {
@@ -157,5 +184,16 @@ describe("token store", () => {
     expect(store.getRefresh()).toBe("R");
     store.clear();
     expect(store.getRefresh()).toBeNull();
+  });
+});
+
+describe("storageUrl", () => {
+  it("prefixes only relative dev-storage links", () => {
+    expect(storageUrl("/v1/dev-storage/kyc-private/a?exp=1&sig=s", "http://localhost:8080/")).toBe(
+      "http://localhost:8080/v1/dev-storage/kyc-private/a?exp=1&sig=s"
+    );
+    expect(storageUrl("/v1/dev-storage/a", "")).toBe("/v1/dev-storage/a"); // via the Vite proxy
+    const gcs = "https://storage.googleapis.com/gigssy-prod-kyc-private/a?X-Goog-Signature=x";
+    expect(storageUrl(gcs, "http://localhost:8080")).toBe(gcs);
   });
 });

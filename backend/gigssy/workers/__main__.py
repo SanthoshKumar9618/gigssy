@@ -31,6 +31,7 @@ from datetime import UTC, datetime
 
 from gigssy.composition import Container, build_container
 from gigssy.config import get_settings
+from gigssy.shared.db import database_label
 from gigssy.shared.observability import get_logger
 
 logger = get_logger("gigssy.workers")
@@ -92,7 +93,7 @@ def main() -> None:
 
     print(
         f"[worker] started (env={cfg.app_env}); relaying ops.outbox every {POLL_INTERVAL_SECONDS}s"
-        f" + {len(jobs)} periodic jobs",
+        f" + {len(jobs)} periodic jobs; database: {database_label(cfg.database_url)}",
         flush=True,  # unbuffered: without it `docker compose logs worker` stays empty
     )
     try:

@@ -175,6 +175,8 @@ def test_feed_shows_nearby_jobs_today_first_without_address() -> None:
     item = next(i for i in feed["items"] if i["job_id"] == near_normal)
     assert item["distance_km"] == pytest.approx(0.2, abs=0.1)
     assert item["client_name"] == "Kavya Client" and item["client_verified"] is True
+    # F2.1: the poster's id, so the app can load their public card (photo) once per poster
+    assert item["client_id"] == owner["user_id"]
     assert "address" not in item and "lat" not in item  # area_label only in the feed
 
 
@@ -272,9 +274,11 @@ def test_apply_gates_kyc_police_duplicate_and_own_job() -> None:
         assert _apply(client, no_police, event).status_code == 201
         dup = _apply(client, no_police, event)
         assert dup.status_code == 409  # BR-04: once per job
+        assert dup.json()["code"] == "ALREADY_APPLIED"  # F2.2: the app shows a precise message
 
         own = _apply(client, owner, event)
         assert own.status_code == 422 and "own job" in own.json()["detail"]
+        assert own.json()["code"] == "OWN_JOB"
 
         listing = client.get(f"/v1/jobs/{event}/applications", headers=owner["auth"]).json()
         assert [a["display_name"] for a in listing] == ["No Police Check"]
@@ -342,6 +346,25 @@ def test_accept_decline_and_only_the_owner_decides() -> None:
         mine = client.get("/v1/me/jobs", headers=owner["auth"]).json()
         posted = next(m for m in mine if m["job_id"] == job_id)
         assert (posted["filled_slots"], posted["interested"]) == (1, 2)
+
+
+def test_apply_to_full_or_closed_job_gives_a_precise_code() -> None:
+    """F2.2: the app turns each refusal into a message with a fix, so codes must be exact."""
+    lat, lng = _spot()
+    with _client() as client:
+        owner = _user(client, "Kavya Client")
+        full = _post(client, owner, lat, lng, slots=1)
+        first = _user(client, "First Applicant")
+        app_id = _apply(client, first, full).json()["application_id"]
+        client.post(f"/v1/applications/{app_id}/accept", headers=owner["auth"])
+        late = _user(client, "Late Applicant")
+        r = _apply(client, late, full)
+        assert r.status_code == 409 and r.json()["code"] == "SLOTS_FULL"
+
+        closed = _post(client, owner, lat, lng)
+        client.post(f"/v1/jobs/{closed}/cancel", json={}, headers=owner["auth"])
+        r = _apply(client, late, closed)
+        assert r.status_code == 409 and r.json()["code"] == "JOB_NOT_OPEN"
 
 
 # ---------------------------------------------------------------- address reveal (BR-06)

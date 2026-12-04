@@ -83,8 +83,8 @@ def test_schema_matches_doc_4() -> None:
         )
     )
     # doc 4: 37 tables + jobs.status_history (0004) + chat.presence (0007)
-    # + safety.strikes and safety.apply_bans (0009) = 41
-    assert tables[0]["n"] == 41
+    # + safety.strikes and safety.apply_bans (0009) + identity.credentials (0012) = 42
+    assert tables[0]["n"] == 42
     # doc 4 ships 6 partitions (2 months + DEFAULT, for 2 tables); the worker adds more
     assert tables[0]["partitions"] >= 6
     assert schemas[0]["n"] == 11

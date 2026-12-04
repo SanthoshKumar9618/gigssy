@@ -5,9 +5,18 @@ import { friendlyMessage } from "../../src/api/client";
 import { api } from "../../src/api/instance";
 import { queryKeys, useKycStatus } from "../../src/api/queries";
 import { formatUtcToIst } from "../../src/lib/format";
+import {
+  KYC_CONSENT_TEXT,
+  KYC_CONSENT_VERSION,
+  missingForSubmit,
+  progressLabel,
+  rejectText,
+  uploadPlan,
+  type Slot,
+} from "../../src/lib/kyc";
 import { pickPhoto, uploadPhoto, UploadFailed } from "../../src/media/upload";
 import { radii, spacing } from "../../src/theme/tokens";
-import { Badge, Button, Card, Chip, ErrorState, LoadingState, Screen, Text, TextField } from "../../src/ui";
+import { Badge, Button, Card, Checkbox, Chip, ErrorState, LoadingState, Screen, Text, TextField } from "../../src/ui";
 
 type IdType = "pan" | "driving_licence" | "voter_id" | "aadhaar";
 
@@ -18,15 +27,17 @@ const ID_TYPES: { code: IdType; label: string }[] = [
   { code: "aadhaar", label: "Aadhaar" },
 ];
 
-type Slot = "front" | "back" | "selfie";
+const EMPTY: Record<Slot, string | null> = { front: null, back: null, selfie: null, business: null };
 
 function PhotoSlot({
   label,
+  hint,
   uri,
   onPick,
   selfie,
 }: {
   label: string;
+  hint?: string;
   uri: string | null;
   onPick: (uri: string) => void;
   selfie?: boolean;
@@ -34,6 +45,11 @@ function PhotoSlot({
   return (
     <Card>
       <Text variant="bodyStrong">{label}</Text>
+      {hint ? (
+        <Text variant="caption" color="inkMuted">
+          {hint}
+        </Text>
+      ) : null}
       {uri ? <Image source={{ uri }} style={styles.preview} accessibilityLabel={`${label} photo`} /> : null}
       <View style={styles.row}>
         <Button
@@ -53,39 +69,63 @@ function PhotoSlot({
   );
 }
 
+function uploadMessage(err: unknown): string {
+  if (err instanceof UploadFailed) {
+    if (err.status === 413) return "That photo is too large. Retake it and try again.";
+    if (err.status === 403) return "The upload link expired. Tap Submit again.";
+    return "Couldn't upload the photo. Check your internet and try again.";
+  }
+  return friendlyMessage(err);
+}
+
+/**
+ * KYC (F1): pick the ID type, photos of the ID and a selfie, agree to the check, submit.
+ * Then one of three status screens: in review (refreshes itself), verified, or not
+ * accepted with the reason and the form again.
+ */
 export default function KycScreen() {
   const queryClient = useQueryClient();
   const status = useKycStatus();
   const [idType, setIdType] = useState<IdType>("pan");
   const [last4, setLast4] = useState("");
-  const [photos, setPhotos] = useState<Record<Slot, string | null>>({ front: null, back: null, selfie: null });
+  const [photos, setPhotos] = useState<Record<Slot, string | null>>(EMPTY);
+  const [consent, setConsent] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const setPhoto = (slot: Slot) => (uri: string) => setPhotos((p) => ({ ...p, [slot]: uri }));
 
   const submit = useMutation({
     mutationFn: async () => {
-      const front = await uploadPhoto(photos.front!, "kyc_id_front");
-      const back = photos.back ? await uploadPhoto(photos.back, "kyc_id_back") : null;
-      const selfie = await uploadPhoto(photos.selfie!, "kyc_selfie");
+      // DPDP: record the consent first, so no photo is processed without it.
+      await api.post("/v1/me/consents", {
+        body: { purpose: "kyc_processing", version: KYC_CONSENT_VERSION },
+      });
+      const plan = uploadPlan(photos);
+      const ids: Partial<Record<Slot, string>> = {};
+      for (const [i, item] of plan.entries()) {
+        setProgress(progressLabel(i, plan.length));
+        ids[item.slot] = await uploadPhoto(item.uri, item.purpose);
+      }
+      setProgress(progressLabel(plan.length, plan.length));
       return api.post("/v1/kyc/submissions", {
         body: {
           id_type: idType,
           id_last4: last4.toUpperCase(),
-          front_media_id: front,
-          back_media_id: back,
-          selfie_media_id: selfie,
+          front_media_id: ids.front!,
+          back_media_id: ids.back ?? null,
+          selfie_media_id: ids.selfie!,
+          business_proof_media_id: ids.business ?? null,
         },
       });
     },
     onSuccess: (res) => {
       queryClient.setQueryData(queryKeys.kyc, res);
       void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+      setPhotos(EMPTY);
     },
-    onError: (err) =>
-      setError(
-        err instanceof UploadFailed
-          ? "Couldn't upload the photo. Check your internet and try again."
-          : friendlyMessage(err)
-      ),
+    onError: (err) => setError(uploadMessage(err)),
+    onSettled: () => setProgress(null),
   });
 
   if (status.isPending) return <LoadingState label="Checking your verification…" />;
@@ -94,20 +134,17 @@ export default function KycScreen() {
   }
 
   const s = status.data;
-  if (s.status === "approved" || s.status === "in_review") {
+
+  if (s.status === "approved") {
     return (
       <Screen scroll>
         <Text variant="title">Identity verification</Text>
         <Card>
-          <Badge label={s.status === "approved" ? "Verified" : "In review"} tone={s.status === "approved" ? "teal" : "amber"} />
-          <Text variant="body">
-            {s.status === "approved"
-              ? "Your ID is verified. You can apply for gigs and post them."
-              : "Thanks! Our team is checking your documents, usually within a few hours."}
-          </Text>
-          {s.submitted_at ? (
+          <Badge label="Verified" tone="teal" />
+          <Text variant="body">Your ID is verified. You can apply for gigs and post them.</Text>
+          {s.decided_at ? (
             <Text variant="caption" color="inkMuted">
-              Submitted {formatUtcToIst(s.submitted_at)}
+              Verified {formatUtcToIst(s.decided_at)}
             </Text>
           ) : null}
         </Card>
@@ -115,7 +152,33 @@ export default function KycScreen() {
     );
   }
 
-  const ready = last4.length === 4 && photos.front && photos.selfie;
+  if (s.status === "in_review") {
+    return (
+      <Screen scroll>
+        <Text variant="title">Identity verification</Text>
+        <Card>
+          <Badge label="In review" tone="amber" />
+          <Text variant="body">
+            Thanks! Our team is checking your documents, usually within a few hours. You'll get an
+            alert when it's done.
+          </Text>
+          {s.submitted_at ? (
+            <Text variant="caption" color="inkMuted">
+              Submitted {formatUtcToIst(s.submitted_at)}
+            </Text>
+          ) : null}
+          <Button
+            title="Check again"
+            variant="secondary"
+            loading={status.isFetching}
+            onPress={() => void status.refetch()}
+          />
+        </Card>
+      </Screen>
+    );
+  }
+
+  const missing = missingForSubmit(last4, photos, consent);
 
   return (
     <Screen scroll>
@@ -123,9 +186,18 @@ export default function KycScreen() {
       {s.status === "rejected" ? (
         <Card>
           <Badge label="Not accepted" tone="coral" />
-          <Text variant="body">{s.reject_reason ?? "Please submit clearer photos."}</Text>
+          <Text variant="body">{rejectText(s.reject_reason)}</Text>
+          {s.decided_at ? (
+            <Text variant="caption" color="inkMuted">
+              Checked {formatUtcToIst(s.decided_at)}
+            </Text>
+          ) : null}
         </Card>
-      ) : null}
+      ) : (
+        <Text variant="body" color="inkMuted">
+          Verified people can apply for gigs and post them. It takes about 2 minutes.
+        </Text>
+      )}
       <Text variant="caption" color="inkMuted">
         We never store full ID numbers, only the last 4 characters. Photos are shrunk, location
         data is removed, and only our verification team can see them.
@@ -148,20 +220,37 @@ export default function KycScreen() {
         autoCapitalize="characters"
       />
 
-      <PhotoSlot label="ID front" uri={photos.front} onPick={(u) => setPhotos((p) => ({ ...p, front: u }))} />
-      <PhotoSlot label="ID back (if it has one)" uri={photos.back} onPick={(u) => setPhotos((p) => ({ ...p, back: u }))} />
-      <PhotoSlot label="Selfie" selfie uri={photos.selfie} onPick={(u) => setPhotos((p) => ({ ...p, selfie: u }))} />
+      <PhotoSlot label="ID front" hint="All four corners in the photo, no glare." uri={photos.front} onPick={setPhoto("front")} />
+      <PhotoSlot label="ID back (if it has one)" uri={photos.back} onPick={setPhoto("back")} />
+      <PhotoSlot label="Selfie" hint="Face the camera, no cap or sunglasses." selfie uri={photos.selfie} onPick={setPhoto("selfie")} />
+      <PhotoSlot
+        label="Business proof (only if you hire for a business)"
+        hint="GST certificate, shop licence or similar."
+        uri={photos.business}
+        onPick={setPhoto("business")}
+      />
+
+      <Checkbox label={KYC_CONSENT_TEXT} checked={consent} onChange={setConsent} />
 
       {error ? (
-        <Text variant="caption" color="coralInk">
+        <Text variant="caption" color="coralInk" accessibilityRole="alert">
           {error}
         </Text>
       ) : null}
+      {progress ? (
+        <Text variant="caption" color="inkMuted" accessibilityLiveRegion="polite">
+          {progress}
+        </Text>
+      ) : missing ? (
+        <Text variant="caption" color="inkMuted">
+          {missing}
+        </Text>
+      ) : null}
       <Button
-        title="Submit for verification"
+        title={s.status === "rejected" ? "Submit again" : "Submit for verification"}
         variant="accent"
         block
-        disabled={!ready}
+        disabled={missing != null}
         loading={submit.isPending}
         onPress={() => {
           setError(null);

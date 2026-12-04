@@ -24,6 +24,7 @@ from sqlalchemy.exc import IntegrityError
 
 from gigssy.modules.jobs import ApplicationFactsDTO, JobFactsDTO
 from gigssy.modules.jobs.domain.models import (
+    AlreadyApplied,
     Application,
     ApplicationStatus,
     Job,
@@ -33,7 +34,7 @@ from gigssy.modules.jobs.domain.models import (
     Urgency,
 )
 from gigssy.shared.audit import SqlAuditLog
-from gigssy.shared.kernel import Conflict, DomainError, GeoPoint, Money, NotFound
+from gigssy.shared.kernel import DomainError, GeoPoint, Money, NotFound
 from gigssy.shared.sql_outbox import SqlOutbox
 
 if TYPE_CHECKING:
@@ -138,7 +139,7 @@ class SqlJobs:
             if "jobs_city_code_fkey" in msg:
                 raise DomainError(f"unknown city {job.city_code!r}") from exc
             if "applications_job_id_freelancer_id_key" in msg:
-                raise Conflict("already applied") from exc
+                raise AlreadyApplied("already applied") from exc
             raise
 
     def _fields(self, job: Job, status: JobStatus) -> dict[str, Any]:
@@ -554,6 +555,7 @@ class FeedItem:
     client_name: str | None
     client_verified: bool
     client_rating: float | None
+    client_id: uuid.UUID | None = None  # the poster: the app loads their public card (photo)
 
 
 @dataclass(frozen=True)
@@ -665,9 +667,9 @@ class SqlJobsReadModel:
         rows = self._q(
             f"""
             WITH ranked AS (
-                SELECT j.id, j.title, j.category_code, j.pay_amount_paise, j.pay_unit, j.pay_note,
-                       j.area_label, j.starts_at, j.ends_at, j.slots, j.filled_slots,
-                       j.applications_count,
+                SELECT j.id, j.client_id, j.title, j.category_code, j.pay_amount_paise,
+                       j.pay_unit, j.pay_note, j.area_label, j.starts_at, j.ends_at, j.slots,
+                       j.filled_slots, j.applications_count,
                        -- BR-18: URGENT only while the paid boost runs; then it ranks as TODAY
                        CASE WHEN j.urgency = 'urgent' AND j.boosted_until > now() THEN 'urgent'
                             WHEN j.urgency = 'urgent' THEN 'today'
@@ -724,6 +726,7 @@ class SqlJobsReadModel:
                 client_name=r["client_name"],
                 client_verified=bool(r["client_verified"]),
                 client_rating=None if r["client_rating"] is None else float(r["client_rating"]),
+                client_id=r["client_id"],
             )
             for r in rows
         ]
