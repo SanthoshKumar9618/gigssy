@@ -64,7 +64,7 @@ export default function SignUpScreen() {
   }
 
   async function create() {
-    if (!e164) return;
+    if (!e164 || !cleanEmail) return;
     setBusy(true);
     setErrors({});
     setExists(false);

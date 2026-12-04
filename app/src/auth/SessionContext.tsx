@@ -1,4 +1,11 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Schemas } from "../api/types";
 import { api, onSessionEnded } from "../api/instance";
@@ -18,7 +25,11 @@ interface SessionValue {
   /** Texts a reset code to the account's phone. Resolves even if no account exists. */
   forgotPassword: (identifier: string) => Promise<void>;
   /** Code + new password; signs out other devices and signs this one in. */
-  resetPassword: (identifier: string, code: string, newPassword: string) => Promise<void>;
+  resetPassword: (
+    identifier: string,
+    code: string,
+    newPassword: string,
+  ) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -27,7 +38,7 @@ export interface SignUpInput {
   code: string;
   password: string;
   displayName: string;
-  email?: string | null;
+  email: string; // required (owner, 4 Dec 2026)
 }
 
 type TokenPair = Schemas["TokenResponse"];
@@ -57,13 +68,16 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         queryClient.clear();
         setStatus("signedOut");
       }),
-    [queryClient]
+    [queryClient],
   );
 
   const requestOtp = useCallback(
     (phoneE164: string) =>
-      api.post("/v1/auth/otp/request", { anonymous: true, body: { phone_e164: phoneE164 } }),
-    []
+      api.post("/v1/auth/otp/request", {
+        anonymous: true,
+        body: { phone_e164: phoneE164 },
+      }),
+    [],
   );
 
   const finish = useCallback(
@@ -72,7 +86,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       queryClient.clear(); // nothing from a previous user may leak into this one
       setStatus("signedIn");
     },
-    [queryClient]
+    [queryClient],
   );
 
   const verifyOtp = useCallback(
@@ -81,9 +95,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         await api.post("/v1/auth/otp/verify", {
           anonymous: true,
           body: { phone_e164: phoneE164, code },
-        })
+        }),
       ),
-    [finish]
+    [finish],
   );
 
   const signInWithPassword = useCallback(
@@ -92,9 +106,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         await api.post("/v1/auth/password/login", {
           anonymous: true,
           body: { identifier, password },
-        })
+        }),
       ),
-    [finish]
+    [finish],
   );
 
   const signUp = useCallback(
@@ -107,15 +121,18 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
             code: input.code,
             password: input.password,
             display_name: input.displayName,
-            email: input.email || null,
+            email: input.email,
           },
-        })
+        }),
       ),
-    [finish]
+    [finish],
   );
 
   const forgotPassword = useCallback(async (identifier: string) => {
-    await api.post("/v1/auth/password/forgot", { anonymous: true, body: { identifier } });
+    await api.post("/v1/auth/password/forgot", {
+      anonymous: true,
+      body: { identifier },
+    });
   }, []);
 
   const resetPassword = useCallback(
@@ -124,9 +141,9 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
         await api.post("/v1/auth/password/reset", {
           anonymous: true,
           body: { identifier, code, new_password: newPassword },
-        })
+        }),
       ),
-    [finish]
+    [finish],
   );
 
   const signOut = useCallback(async () => {
@@ -146,9 +163,20 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       resetPassword,
       signOut,
     }),
-    [status, requestOtp, verifyOtp, signInWithPassword, signUp, forgotPassword, resetPassword, signOut]
+    [
+      status,
+      requestOtp,
+      verifyOtp,
+      signInWithPassword,
+      signUp,
+      forgotPassword,
+      resetPassword,
+      signOut,
+    ],
   );
-  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
+  return (
+    <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
+  );
 }
 
 export function useSession(): SessionValue {

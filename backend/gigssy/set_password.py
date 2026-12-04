@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> None:
     args = p.parse_args(argv)
     bad = [ph for ph in args.phone if not PHONE.match(ph)]
     if bad:
-        sys.exit(f"--phone must be a 10-digit Indian mobile, e.g. 9876543210 (got {', '.join(bad)})")
+        sys.exit(f"--phone must be a 10-digit mobile, e.g. 9876543210 (got {', '.join(bad)})")
     # same order, no repeats; "9876543210" and "+919876543210" are the same phone
     phones = list(dict.fromkeys(normalise_indian_phone(ph) for ph in args.phone))
 
