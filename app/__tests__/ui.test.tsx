@@ -70,20 +70,25 @@ describe("JobTicketCard", () => {
     category: "event_staff",
     areaLabel: "Indiranagar • 1.2 km",
     payPaise: 80_000,
+    payUnit: "hour",
     slots: 2,
     filledSlots: 1,
     urgency: "urgent",
     startsAt: "2026-12-06T03:30:00Z",
     clientName: "Rohan S",
     clientVerified: true,
+    clientRating: 4.5,
     clientId: null,
   };
 
   it("reads as one sentence to screen readers and opens on tap", async () => {
     const onPress = jest.fn();
     await render(<JobTicketCard job={job} onPress={onPress} />);
-    const card = screen.getByRole("button", { name: /Event registration desk, ₹800/ });
+    const card = screen.getByRole("button", { name: /Event registration desk, ₹800 per hour/ });
     expect(card.props.accessibilityLabel).toContain("1 of 2 slots left");
+    expect(card.props.accessibilityLabel).toContain("rated 4.5 out of 5");
+    expect(screen.getByText("per hour")).toBeOnTheScreen();
+    expect(screen.getByText("★ 4.5")).toBeOnTheScreen();
     expect(screen.getByText("Urgent")).toBeOnTheScreen();
     await fireEvent.press(card);
     expect(onPress).toHaveBeenCalledTimes(1);

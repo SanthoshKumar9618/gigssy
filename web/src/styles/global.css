@@ -58,6 +58,11 @@ a {
   cursor: pointer;
 }
 
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .btn-primary {
   background: var(--color-ink);
   color: var(--color-paper);

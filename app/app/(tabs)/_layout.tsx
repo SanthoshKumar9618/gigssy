@@ -1,6 +1,7 @@
 import React from "react";
 import { Redirect, Tabs } from "expo-router";
-import { useMe } from "../../src/api/queries";
+import { useConversations, useMe } from "../../src/api/queries";
+import { unreadBadge } from "../../src/lib/chatOutbox";
 import { useSession } from "../../src/auth/SessionContext";
 import { Briefcase, CircleUser, ClipboardList, MessageCircle, SquarePen } from "../../src/ui/icons";
 import { useRoleMode } from "../../src/state/RoleContext";
@@ -11,6 +12,7 @@ export default function TabsLayout() {
   const { mode } = useRoleMode();
   const { status } = useSession();
   const me = useMe();
+  const chats = useConversations(); // polled every 15 s; drives the Chat tab's unread badge
 
   // Auth gate: every tab needs a signed-in user. Signing out anywhere lands here.
   if (status === "loading") return <LoadingState label="Starting Gigssy…" />;
@@ -61,6 +63,8 @@ export default function TabsLayout() {
         options={{
           title: "Chat",
           tabBarIcon: ({ color, size }) => <MessageCircle color={color} size={size} />,
+          tabBarBadge: unreadBadge(chats.data),
+          tabBarBadgeStyle: { backgroundColor: colors.coralInk, color: colors.onDark },
         }}
       />
       <Tabs.Screen

@@ -5,10 +5,12 @@ import { FlatList, RefreshControl, StyleSheet } from "react-native";
 import { friendlyMessage } from "../src/api/client";
 import { api } from "../src/api/instance";
 import { queryKeys, useInbox } from "../src/api/queries";
+import { failedToLoad } from "../src/api/queryState";
+import { RefreshNote } from "../src/components/RefreshNote";
 import { formatUtcToIst } from "../src/lib/format";
 import { inboxTarget } from "../src/lib/notifications";
 import { colors, spacing } from "../src/theme/tokens";
-import { Button, Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../src/ui";
+import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../src/ui";
 
 type InboxItem = {
   id: string;
@@ -37,7 +39,7 @@ export default function InboxScreen() {
   }, [unreadKey, queryClient]);
 
   if (inbox.isPending) return <LoadingState label="Loading alerts…" />;
-  if (inbox.isError) {
+  if (failedToLoad(inbox)) {
     return <ErrorState message={friendlyMessage(inbox.error)} onRetry={() => void inbox.refetch()} retrying={inbox.isFetching} />;
   }
 
@@ -48,6 +50,7 @@ export default function InboxScreen() {
 
   return (
     <Screen>
+      <RefreshNote query={inbox} />
       <FlatList
         data={inbox.data.items as InboxItem[]}
         keyExtractor={(i) => i.id}
@@ -64,12 +67,13 @@ export default function InboxScreen() {
             onPress={inboxTarget(item) ? () => open(item) : undefined}
             style={!item.read ? styles.unread : undefined}
           >
+            {!item.read ? <Badge label="New" tone="teal" /> : null}
             <Text variant="bodyStrong">{item.title}</Text>
             <Text variant="caption" color="inkMuted">
               {item.body}
             </Text>
             {item.created_at ? (
-              <Text variant="caption" color="inkFaint">
+              <Text variant="caption" color="inkMuted">
                 {formatUtcToIst(item.created_at)}
               </Text>
             ) : null}

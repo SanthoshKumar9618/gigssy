@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useSession } from "../auth/SessionContext";
+import { useChatSocket } from "../realtime/ChatSocketProvider";
 import { api } from "./instance";
 
 /**
@@ -16,12 +17,17 @@ export const queryKeys = {
   feedAll: ["feed"] as const,
   publicProfile: (userId: string) => ["users", userId, "public"] as const,
   job: (id: string) => ["job", id] as const,
+  pano: (jobId: string) => ["job", jobId, "pano"] as const,
+  pendingRatings: (jobId: string) => ["job", jobId, "ratings", "pending"] as const,
   applicants: (jobId: string) => ["job", jobId, "applicants"] as const,
   myApplications: ["me", "applications"] as const,
   myJobs: ["me", "jobs"] as const,
   inbox: ["inbox"] as const,
   notificationPrefs: ["me", "notification-prefs"] as const,
   conversations: ["conversations"] as const,
+  blocks: ["blocks"] as const,
+  policeCheck: ["me", "police-check"] as const,
+  consents: ["me", "consents"] as const,
   messages: (conversationId: string) => ["conversations", conversationId, "messages"] as const,
   kyc: ["kyc"] as const,
   unlock: (orderId: string) => ["unlock", orderId] as const,
@@ -122,6 +128,67 @@ export function useJob(id: string | undefined) {
   });
 }
 
+/**
+ * The 360° entrance photo's signed link (5 minutes). Refetched after 4 minutes so an open
+ * viewer never holds an expired link. 403 PANO_LOCKED for anyone not allowed (BR-06).
+ */
+export function usePano(jobId: string | undefined, enabledFlag: boolean) {
+  const enabled = useSignedIn() && !!jobId && enabledFlag;
+  return useQuery({
+    queryKey: queryKeys.pano(jobId ?? ""),
+    queryFn: ({ signal }) => api.get("/v1/jobs/{job_id}/pano", { signal, path: { job_id: jobId! } }),
+    enabled,
+    staleTime: 4 * 60_000,
+    refetchInterval: 4 * 60_000,
+  });
+}
+
+/** Every consent record (DPDP), newest last: purpose, notice version, granted/withdrawn time. */
+export function useConsents() {
+  const enabled = useSignedIn();
+  return useQuery({
+    queryKey: queryKeys.consents,
+    queryFn: ({ signal }) => api.get("/v1/me/consents", { signal }),
+    enabled,
+  });
+}
+
+/** My latest police verification (F4.3): status none | requested | in_review | cleared | rejected | expired. */
+export function usePoliceCheck(enabledFlag = true) {
+  const enabled = useSignedIn() && enabledFlag;
+  return useQuery({
+    queryKey: queryKeys.policeCheck,
+    queryFn: ({ signal }) => api.get("/v1/police-checks/me", { signal }),
+    enabled,
+  });
+}
+
+/** People I blocked (F4.2), newest first: { user_id, display_name, created_at }. */
+export function useBlocks() {
+  const enabled = useSignedIn();
+  return useQuery({
+    queryKey: queryKeys.blocks,
+    queryFn: ({ signal }) =>
+      api.get("/v1/blocks", { signal }) as Promise<
+        { user_id: string; display_name: string | null; created_at: string }[]
+      >,
+    enabled,
+  });
+}
+
+/** Who I can still rate on this gig: empty before completion, after 72 h, or once all are rated. */
+export function usePendingRatings(jobId: string | undefined, enabledFlag: boolean) {
+  const enabled = useSignedIn() && !!jobId && enabledFlag;
+  return useQuery({
+    queryKey: queryKeys.pendingRatings(jobId ?? ""),
+    queryFn: ({ signal }) =>
+      api.get("/v1/jobs/{job_id}/ratings/pending", { signal, path: { job_id: jobId! } }) as Promise<{
+        ratee_ids: string[];
+      }>,
+    enabled,
+  });
+}
+
 export function useApplicants(jobId: string | undefined, enabledFlag: boolean) {
   const enabled = useSignedIn() && !!jobId && enabledFlag;
   return useQuery({
@@ -191,9 +258,13 @@ export function useConversations() {
   });
 }
 
-/** Newest first. Polls while the thread is open; the WebSocket replaces polling later. */
+/**
+ * Newest first. While the chat socket is open, new messages arrive as pushes and polling
+ * stops; when it is down (offline, connecting, background) the thread polls every 4 s.
+ */
 export function useMessages(conversationId: string | undefined) {
   const enabled = useSignedIn() && !!conversationId;
+  const socketOpen = useChatSocket().state === "open";
   return useQuery({
     queryKey: queryKeys.messages(conversationId ?? ""),
     queryFn: ({ signal }) =>
@@ -203,7 +274,7 @@ export function useMessages(conversationId: string | undefined) {
         query: { limit: 50 },
       }),
     enabled,
-    refetchInterval: 4_000,
+    refetchInterval: socketOpen ? false : 4_000,
   });
 }
 

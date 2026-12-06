@@ -4,6 +4,7 @@ import { Image, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../../src/api/client";
 import { api } from "../../src/api/instance";
 import { queryKeys, useKycStatus } from "../../src/api/queries";
+import { failedToLoad } from "../../src/api/queryState";
 import { formatUtcToIst } from "../../src/lib/format";
 import {
   KYC_CONSENT_TEXT,
@@ -129,7 +130,7 @@ export default function KycScreen() {
   });
 
   if (status.isPending) return <LoadingState label="Checking your verification…" />;
-  if (status.isError) {
+  if (failedToLoad(status)) {
     return <ErrorState message={friendlyMessage(status.error)} onRetry={() => void status.refetch()} />;
   }
 

@@ -16,7 +16,6 @@ export function TextLink({ title, disabled, ...rest }: TextLinkProps) {
       accessibilityLabel={title}
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}
-      hitSlop={{ top: 8, bottom: 8 }}
       style={({ pressed }) => [styles.base, (pressed || disabled) && styles.dim]}
       {...rest}
     >
@@ -28,6 +27,6 @@ export function TextLink({ title, disabled, ...rest }: TextLinkProps) {
 }
 
 const styles = StyleSheet.create({
-  base: { minHeight: touch.minHeight - 16, justifyContent: "center" },
+  base: { minHeight: touch.minHeight, justifyContent: "center" },
   dim: { opacity: 0.55 },
 });

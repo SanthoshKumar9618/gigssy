@@ -5,6 +5,7 @@ export { Card } from "./Card";
 export { Checkbox } from "./Checkbox";
 export { Chip } from "./Chip";
 export { Logo } from "./Logo";
+export { OfflineBanner } from "./OfflineBanner";
 export { PasswordField } from "./PasswordField";
 export { Screen } from "./Screen";
 export { EmptyState, ErrorState, LoadingState } from "./StateViews";

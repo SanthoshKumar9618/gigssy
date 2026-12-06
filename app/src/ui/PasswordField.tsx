@@ -1,6 +1,6 @@
 import React, { useState } from "react";
-import { Pressable } from "react-native";
-import { colors } from "../theme/tokens";
+import { Pressable, StyleSheet } from "react-native";
+import { colors, touch } from "../theme/tokens";
 import { Eye, EyeOff } from "./icons";
 import { TextField, type TextFieldProps } from "./TextField";
 
@@ -18,7 +18,7 @@ export function PasswordField(props: Omit<TextFieldProps, "secureTextEntry" | "r
         <Pressable
           role="button"
           accessibilityLabel={visible ? "Hide password" : "Show password"}
-          hitSlop={8}
+          style={styles.eye}
           onPress={() => setVisible((v) => !v)}
         >
           <Icon size={22} color={colors.inkMuted} />
@@ -27,3 +27,7 @@ export function PasswordField(props: Omit<TextFieldProps, "secureTextEntry" | "r
     />
   );
 }
+
+const styles = StyleSheet.create({
+  eye: { width: touch.minHeight, height: touch.minHeight, alignItems: "center", justifyContent: "center" },
+});

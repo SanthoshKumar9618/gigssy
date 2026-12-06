@@ -1,7 +1,8 @@
 import React from "react";
 import { Alert } from "react-native";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, within } from "@testing-library/react-native";
 import ApplicationsScreen from "../app/(tabs)/applications";
+import { ApiError } from "../src/api/errors";
 import { trackerView } from "../src/lib/myApplications";
 
 const mockPush = jest.fn();
@@ -102,5 +103,24 @@ describe("Applications screen", () => {
     await render(<ApplicationsScreen />);
     await fireEvent.press(screen.getByText("Find gigs"));
     expect(mockPush).toHaveBeenCalledWith("/(tabs)/feed");
+  });
+});
+
+describe("applications screen polish", () => {
+  it("keeps the list when a refresh fails, and says it may be out of date", async () => {
+    mockApps = { ...loaded([app("1", "Desk staff", "accepted")]), isError: true, error: new ApiError(503, "SERVER_ERROR", "Busy") };
+    await render(<ApplicationsScreen />);
+    expect(screen.getByText("Desk staff")).toBeOnTheScreen();
+    expect(screen.getByRole("alert")).toHaveTextContent(/may be out of date/);
+  });
+
+  it("keeps Unlock and Withdraw outside the button that opens the gig", async () => {
+    mockApps = loaded([app("1", "Desk staff", "accepted")]);
+    await render(<ApplicationsScreen />);
+    const open = screen.getByRole("button", { name: /Desk staff/ });
+    expect(within(open).queryByText("Unlock contact")).toBeNull();
+    expect(screen.getByRole("button", { name: "Unlock contact" })).toBeOnTheScreen();
+    await fireEvent.press(open);
+    expect(mockPush).toHaveBeenCalledWith("/jobs/job-1");
   });
 });

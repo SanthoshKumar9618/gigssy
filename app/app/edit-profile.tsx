@@ -4,6 +4,7 @@ import { StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../src/api/client";
 import { useRemoveAvatar, useSaveProfile, useSetAvatar } from "../src/api/profile";
 import { useMe, useMeta } from "../src/api/queries";
+import { failedToLoad } from "../src/api/queryState";
 import { CityPicker, SkillPicker } from "../src/components/ProfilePickers";
 import { BIO_MAX, editableName, nameProblem, tidyName } from "../src/lib/profile";
 import { pickPhoto, UploadFailed } from "../src/media/upload";
@@ -78,7 +79,7 @@ export default function EditProfileScreen() {
   const [error, setError] = useState<string | null>(null);
 
   if (me.isPending || meta.isPending) return <LoadingState label="Loading your profile…" />;
-  if (me.isError || meta.isError) {
+  if (failedToLoad(me) || failedToLoad(meta)) {
     return (
       <ErrorState
         message={friendlyMessage(me.error ?? meta.error)}

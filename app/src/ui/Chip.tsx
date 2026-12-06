@@ -1,6 +1,6 @@
 import React from "react";
 import { Pressable, StyleSheet } from "react-native";
-import { colors, radii, spacing } from "../theme/tokens";
+import { colors, radii, spacing, touch } from "../theme/tokens";
 import { Text } from "./Text";
 
 export interface ChipProps {
@@ -9,13 +9,12 @@ export interface ChipProps {
   onPress: () => void;
 }
 
-/** A filter toggle. 40 dp tall plus a 4 dp hit slop = 48 dp tap target. */
+/** A filter toggle. A real 48 dp: Android cuts hitSlop off at the parent's edge. */
 export function Chip({ label, selected = false, onPress }: ChipProps) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected }}
-      hitSlop={4}
       onPress={onPress}
       style={[styles.chip, selected && styles.selected]}
     >
@@ -28,7 +27,8 @@ export function Chip({ label, selected = false, onPress }: ChipProps) {
 
 const styles = StyleSheet.create({
   chip: {
-    minHeight: 40,
+    minHeight: touch.minHeight,
+    minWidth: touch.minHeight,
     justifyContent: "center",
     paddingHorizontal: spacing.md,
     borderRadius: radii.pill,

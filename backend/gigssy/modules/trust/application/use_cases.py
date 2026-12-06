@@ -305,7 +305,10 @@ class DecidePoliceCheck:
                     action="police.clear" if cmd.clear else "police.reject",
                     entity_type="police_check",
                     entity_id=check.id,
-                    data={"valid_until": cmd.valid_until.isoformat() if cmd.valid_until else None},
+                    data={
+                        "valid_until": cmd.valid_until.isoformat() if cmd.valid_until else None,
+                        "note": cmd.note,
+                    },
                     ip=cmd.reviewer_ip,
                 )
             )

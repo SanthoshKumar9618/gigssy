@@ -5,6 +5,7 @@ import { Linking, Platform, StyleSheet, View } from "react-native";
 import { friendlyMessage, isApiError, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
 import { queryKeys, useMeta } from "../../src/api/queries";
+import { failedToLoad } from "../../src/api/queryState";
 import { areaNameFor, preciseFix, useCurrentLocation, type Coords } from "../../src/lib/location";
 import {
   buildPostJobBody,
@@ -112,7 +113,7 @@ export default function PostGigScreen() {
   }
 
   if (loc.status === "loading" || meta.isPending) return <LoadingState label="Getting ready…" />;
-  if (meta.isError) return <ErrorState message={friendlyMessage(meta.error)} onRetry={() => void meta.refetch()} />;
+  if (failedToLoad(meta)) return <ErrorState message={friendlyMessage(meta.error)} onRetry={() => void meta.refetch()} />;
   if (loc.status !== "ready") {
     return (
       <ErrorState
@@ -138,7 +139,7 @@ export default function PostGigScreen() {
         ))}
       </View>
       {fieldErrors.category ? (
-        <Text variant="caption" color="coralInk">
+        <Text variant="caption" color="coralInk" role="alert">
           {fieldErrors.category}
         </Text>
       ) : null}
@@ -213,7 +214,7 @@ export default function PostGigScreen() {
           Stand at the gig's place and tap "Pin my exact spot". Workers navigate to this pin.
         </Text>
         {fieldErrors.pin ? (
-          <Text variant="caption" color="coralInk">
+          <Text variant="caption" color="coralInk" role="alert">
             {fieldErrors.pin}
           </Text>
         ) : null}
@@ -240,7 +241,7 @@ export default function PostGigScreen() {
 
       {error ? (
         <Card>
-          <Text variant="caption" color="coralInk">
+          <Text variant="caption" color="coralInk" role="alert">
             {error}
           </Text>
         </Card>

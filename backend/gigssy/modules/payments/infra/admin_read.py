@@ -39,9 +39,23 @@ class SqlPaymentsAdminRead:
             """
             SELECT o.id AS order_id, o.user_id, p.display_name AS user_name, o.kind,
                    o.application_id, o.amount_paise, o.gateway, o.gateway_order_id, o.status,
-                   o.created_at, o.paid_at
+                   o.created_at, o.paid_at, cp.payment_id,
+                   CASE WHEN cp.payment_id IS NULL THEN 0
+                        ELSE cp.amount_paise - cp.refunded END AS refundable_paise
             FROM payments.orders o
             LEFT JOIN identity.public_profiles p ON p.id = o.user_id
+            -- The captured payment (if any) and what is still refundable on it: same rule as
+            -- ManualRefunds.request (requested + approved + processed count as taken).
+            LEFT JOIN LATERAL (
+                SELECT pay.id AS payment_id, pay.amount_paise,
+                       COALESCE((SELECT sum(x.amount_paise) FROM payments.refunds x
+                                 WHERE x.payment_id = pay.id
+                                   AND x.status IN ('requested','approved','processed')), 0)
+                           AS refunded
+                FROM payments.payments pay
+                WHERE pay.order_id = o.id AND pay.status IN ('captured', 'refunded')
+                ORDER BY pay.created_at LIMIT 1
+            ) cp ON true
             WHERE (CAST(:status AS text) IS NULL OR o.status = :status)
               AND (CAST(:u AS uuid) IS NULL OR o.user_id = CAST(:u AS uuid))
             ORDER BY o.created_at DESC LIMIT :limit

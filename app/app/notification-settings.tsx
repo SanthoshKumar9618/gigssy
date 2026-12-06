@@ -4,6 +4,7 @@ import { StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../src/api/client";
 import { api } from "../src/api/instance";
 import { queryKeys, useNotificationPrefs } from "../src/api/queries";
+import { failedToLoad } from "../src/api/queryState";
 import type { Schemas } from "../src/api/types";
 import { preciseFix } from "../src/lib/location";
 import { ALERT_RADII_KM, hhmm, parseQuietHours } from "../src/lib/notifications";
@@ -20,7 +21,7 @@ type Prefs = Schemas["PreferencesOut"];
 export default function NotificationSettingsScreen() {
   const prefs = useNotificationPrefs();
   if (prefs.isPending) return <LoadingState label="Loading your settings…" />;
-  if (prefs.isError) {
+  if (failedToLoad(prefs)) {
     return <ErrorState message={friendlyMessage(prefs.error)} onRetry={() => void prefs.refetch()} retrying={prefs.isFetching} />;
   }
   return <SettingsForm initial={prefs.data} />;
@@ -144,12 +145,12 @@ function SettingsForm({ initial }: { initial: Prefs }) {
       </Card>
 
       {error ? (
-        <Text variant="caption" color="coralInk">
+        <Text variant="caption" color="coralInk" role="alert">
           {error}
         </Text>
       ) : null}
       {saved ? (
-        <Text variant="caption" color="tealInk">
+        <Text variant="caption" color="tealInk" role="status">
           Saved.
         </Text>
       ) : null}

@@ -3,6 +3,7 @@ import { useRouter, type Href } from "expo-router";
 import { Pressable, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../../src/api/client";
 import { useMe, useMeta } from "../../src/api/queries";
+import { failedToLoad } from "../../src/api/queryState";
 import { useSession } from "../../src/auth/SessionContext";
 import { useRoleMode } from "../../src/state/RoleContext";
 import { colors, radii, spacing, touch } from "../../src/theme/tokens";
@@ -12,8 +13,11 @@ import { ChevronRight } from "../../src/ui/icons";
 const LINKS: { label: string; href: Href }[] = [
   { label: "Edit profile & skills", href: "/edit-profile" },
   { label: "Identity verification (KYC)", href: "/(auth)/kyc" },
+  { label: "Police verification", href: "/police-check" },
   { label: "Notifications inbox", href: "/inbox" },
   { label: "Notification settings", href: "/notification-settings" },
+  { label: "Blocked people", href: "/blocked" },
+  { label: "Privacy & your data", href: "/privacy" },
 ];
 
 function MeCard() {
@@ -22,7 +26,7 @@ function MeCard() {
   const categoryName = (code: string) =>
     meta.data?.categories.find((c) => c.code === code)?.name ?? code;
   if (me.isPending) return <LoadingState label="Loading your profile…" />;
-  if (me.isError) {
+  if (failedToLoad(me)) {
     return (
       <ErrorState
         message={friendlyMessage(me.error)}

@@ -7,7 +7,7 @@ import { friendlyMessage } from "../../src/api/client";
 import { useSession } from "../../src/auth/SessionContext";
 import { toLoginIdentifier } from "../../src/lib/identifier";
 import { colors, radii, spacing } from "../../src/theme/tokens";
-import { Button, Logo, PasswordField, Text, TextField, TextLink } from "../../src/ui";
+import { Button, Logo, OfflineBanner, PasswordField, Text, TextField, TextLink } from "../../src/ui";
 import { ShieldCheck, Smartphone } from "../../src/ui/icons";
 
 const NOTCHES = 14; // ticket perforation along the bottom of the brand header
@@ -75,6 +75,7 @@ export default function LoginScreen() {
         </View>
 
         <View style={styles.card}>
+          <OfflineBanner />
           <TextField
             label="Mobile number or email"
             value={identifier}

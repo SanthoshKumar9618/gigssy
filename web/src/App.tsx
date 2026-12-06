@@ -6,7 +6,11 @@ import { AdminDashboardPage } from "./pages/AdminDashboardPage";
 import { AdminLoginPage } from "./pages/AdminLoginPage";
 import { KycQueuePage } from "./pages/KycQueuePage";
 import { LandingPage } from "./pages/LandingPage";
+import { DeadLettersPage } from "./pages/DeadLettersPage";
+import { OrdersPage } from "./pages/OrdersPage";
 import { PaymentsRefundsPage } from "./pages/PaymentsRefundsPage";
+import { PoliceChecksPage } from "./pages/PoliceChecksPage";
+import { WebhooksPage } from "./pages/WebhooksPage";
 import { ReportsModerationPage } from "./pages/ReportsModerationPage";
 import { SafetyPrivacyPage } from "./pages/SafetyPrivacyPage";
 import { JobDetailPage } from "./pages/JobDetailPage";
@@ -30,12 +34,16 @@ export function App() {
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<AdminDashboardPage />} />
             <Route path="kyc" element={<KycQueuePage />} />
+            <Route path="police-checks" element={<PoliceChecksPage />} />
             <Route path="users" element={<UsersPage />} />
             <Route path="users/:userId" element={<UserDetailPage />} />
             <Route path="jobs" element={<JobsPage />} />
             <Route path="jobs/:jobId" element={<JobDetailPage />} />
             <Route path="reports" element={<ReportsModerationPage />} />
+            <Route path="orders" element={<OrdersPage />} />
             <Route path="payments" element={<PaymentsRefundsPage />} />
+            <Route path="webhooks" element={<WebhooksPage />} />
+            <Route path="dead-letters" element={<DeadLettersPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

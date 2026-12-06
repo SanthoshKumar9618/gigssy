@@ -12,8 +12,10 @@ import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
+import { connectOnline } from "../src/api/online";
 import { connectAppFocus, makeQueryClient } from "../src/api/queryClient";
 import { SessionProvider } from "../src/auth/SessionContext";
+import { ChatSocketProvider } from "../src/realtime/ChatSocketProvider";
 import { RoleProvider } from "../src/state/RoleContext";
 import { colors, fonts } from "../src/theme/tokens";
 
@@ -39,6 +41,7 @@ export default function RootLayout() {
   }, [ready]);
 
   useEffect(connectAppFocus, []);
+  useEffect(() => connectOnline(queryClient), []);
 
   if (!ready) return null;
 
@@ -46,6 +49,7 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <QueryClientProvider client={queryClient}>
         <SessionProvider>
+        <ChatSocketProvider>
         <RoleProvider>
           <StatusBar style="dark" />
           <Stack
@@ -66,6 +70,12 @@ export default function RootLayout() {
             <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
             <Stack.Screen name="edit-profile" options={{ title: "Edit profile" }} />
             <Stack.Screen name="notification-settings" options={{ title: "Notification settings" }} />
+            <Stack.Screen name="pano/[jobId]" options={{ title: "360° entrance" }} />
+            <Stack.Screen name="rate/[jobId]" options={{ title: "Rate your gig" }} />
+            <Stack.Screen name="report/[userId]" options={{ title: "Report or block" }} />
+            <Stack.Screen name="blocked" options={{ title: "Blocked people" }} />
+            <Stack.Screen name="police-check" options={{ title: "Police verification" }} />
+            <Stack.Screen name="privacy" options={{ title: "Privacy & your data" }} />
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="jobs/new" options={{ title: "Post a gig" }} />
             <Stack.Screen name="jobs/posted" options={{ title: "Gig posted", headerBackVisible: false, gestureEnabled: false }} />
@@ -75,6 +85,7 @@ export default function RootLayout() {
             <Stack.Screen name="inbox" options={{ title: "Alerts" }} />
           </Stack>
         </RoleProvider>
+        </ChatSocketProvider>
         </SessionProvider>
       </QueryClientProvider>
     </SafeAreaProvider>

@@ -55,6 +55,12 @@ class SafetyServices:
         with self._uow() as uow:
             return uow.safety.blocked_between(a, b)
 
+    def hidden_from(self, user_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        """People this user must not see (blocked in either direction). Other modules get this
+        as a function from the composition root; they never read ``safety.blocks`` themselves."""
+        with self._uow() as uow:
+            return frozenset(uow.safety.blocked_either_way(user_id))
+
     # -- DPDP (Phase 4d)
     def has_open_report_against(self, user_id: uuid.UUID) -> bool:
         from sqlalchemy import text

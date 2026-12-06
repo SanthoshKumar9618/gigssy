@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -56,6 +57,12 @@ class JobsServices:
     cipher: AddressCipher
     media: MediaPort | None = None  # Media's gateway, for the 360° photo (composition root)
     clock: Clock = field(default_factory=SystemClock)
+    # Safety's answer (composition root): people blocked either way disappear from the feed
+    # and from applicant lists (F4.2). None = nobody hidden (tests without Safety).
+    hidden_from: Callable[[uuid.UUID], frozenset[uuid.UUID]] | None = None
+
+    def hidden(self, user_id: uuid.UUID) -> frozenset[uuid.UUID]:
+        return self.hidden_from(user_id) if self.hidden_from else frozenset()
 
     def __post_init__(self) -> None:
         self.rules = SqlCategoryRules(self.session_factory)

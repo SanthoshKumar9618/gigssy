@@ -194,6 +194,17 @@ class SqlSafety:
             ).scalar_one()
         )
 
+    def blocked_either_way(self, user_id: uuid.UUID) -> set[uuid.UUID]:
+        """Everyone this user blocked AND everyone who blocked this user (F4.2: both sides)."""
+        rows = self._s.execute(
+            text(
+                "SELECT blocked_id AS other FROM safety.blocks WHERE blocker_id = :u "
+                "UNION SELECT blocker_id FROM safety.blocks WHERE blocked_id = :u"
+            ),
+            {"u": user_id},
+        ).scalars()
+        return {uuid.UUID(str(r)) for r in rows}
+
     # ------------------------------------------------------------ suspensions
     def insert_suspension(
         self,
@@ -261,23 +272,36 @@ class SqlSafety:
             )
         ]
 
-    def open_reports(self, limit: int, since_24h: datetime) -> list[dict[str, Any]]:
+    def reports(
+        self, status: str, user_id: uuid.UUID | None, limit: int, now: datetime, since_24h: datetime
+    ) -> list[dict[str, Any]]:
+        """Staff list. Open ones oldest first (a queue); decided ones newest first (a log)."""
+        order = "r.created_at ASC" if status == "open" else "r.resolved_at DESC"
         return [
             dict(r)
             for r in self._rows(
-                """
+                f"""
                 SELECT r.id AS report_id, r.reporter_id, r.reported_user_id,
                        p.display_name AS reported_name,  -- NULL once hidden/suspended
                        r.job_id, r.reason, r.details, r.status, r.created_at,
+                       r.resolved_at,
                        (SELECT count(DISTINCT x.reporter_id) FROM safety.reports x
                         WHERE x.reported_user_id = r.reported_user_id
-                          AND x.created_at >= :since) AS reporters_24h
+                          AND x.created_at >= :since) AS reporters_24h,
+                       (SELECT count(*) FROM safety.reports x
+                        WHERE x.reported_user_id = r.reported_user_id
+                          AND x.status = 'open') AS open_reports,
+                       -- 'staff' wins over 'auto' (max); NULL = not suspended
+                       (SELECT max(s.source) FROM safety.suspensions s
+                        WHERE s.user_id = r.reported_user_id AND s.lifted_at IS NULL
+                          AND (s.ends_at IS NULL OR s.ends_at > :now)) AS suspended_by
                 FROM safety.reports r
                 LEFT JOIN identity.public_profiles p ON p.id = r.reported_user_id
-                WHERE r.status = 'open'
-                ORDER BY r.created_at ASC LIMIT :n
+                WHERE r.status = :status
+                  AND (CAST(:u AS uuid) IS NULL OR r.reported_user_id = CAST(:u AS uuid))
+                ORDER BY {order} LIMIT :n
                 """,
-                {"n": limit, "since": since_24h},
+                {"n": limit, "since": since_24h, "now": now, "status": status, "u": user_id},
             )
         ]
 

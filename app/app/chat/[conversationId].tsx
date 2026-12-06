@@ -1,24 +1,40 @@
 import React, { useEffect, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useLocalSearchParams } from "expo-router";
-import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, View } from "react-native";
+import { useQueryClient } from "@tanstack/react-query";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from "react-native";
 import { friendlyMessage, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
-import { queryKeys, useMe, useMessages } from "../../src/api/queries";
+import { queryKeys, useConversations, useMe, useMessages } from "../../src/api/queries";
+import { failedToLoad } from "../../src/api/queryState";
 import type { Schemas } from "../../src/api/types";
+import {
+  addPending,
+  hasMaskedContact,
+  markFailed,
+  markSending,
+  type PendingMessage,
+  removePending,
+  threadRows,
+} from "../../src/lib/chatOutbox";
 import { formatUtcToIst } from "../../src/lib/format";
-import { colors, radii, spacing } from "../../src/theme/tokens";
-import { Button, ErrorState, LoadingState, Screen, Text, TextField } from "../../src/ui";
+import { reportHref } from "../../src/lib/safety";
+import { useChatSocket } from "../../src/realtime/ChatSocketProvider";
+import { colors, radii, spacing, touch } from "../../src/theme/tokens";
+import { Button, Card, ErrorState, LoadingState, Screen, Text, TextField, TextLink } from "../../src/ui";
 
 type Message = Schemas["MessageOut"];
 
 export default function ChatThreadScreen() {
   const { conversationId } = useLocalSearchParams<{ conversationId: string }>();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const me = useMe();
   const messages = useMessages(conversationId);
+  const chats = useConversations();
+  const chat = chats.data?.find((c) => c.conversation_id === conversationId);
+  const { socket, state: socketState } = useChatSocket();
   const [draft, setDraft] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState<PendingMessage[]>([]);
 
   // Mark as read whenever new messages arrive while the thread is open.
   const newest = messages.data?.[0]?.message_id;
@@ -30,28 +46,70 @@ export default function ChatThreadScreen() {
       .catch(() => undefined);
   }, [conversationId, newest, queryClient]);
 
-  const send = useMutation({
-    // client_msg_id makes a retried send land once (the server de-duplicates on it).
-    mutationFn: (body: string) =>
-      api.post("/v1/conversations/{conversation_id}/messages", {
+  const myId = me.data?.user_id;
+
+  /** Sends (or re-sends) one message under its own client_msg_id; the server de-duplicates on it. */
+  async function deliver(clientMsgId: string, body: string) {
+    setPending((list) => markSending(list, clientMsgId));
+    try {
+      let msg: Message | null = null;
+      try {
+        // Live path: the server acks, and the message.new push puts it in the thread.
+        const ack = await socket?.sendMessage(conversationId!, body, clientMsgId);
+        if (ack) {
+          msg = {
+            message_id: String(ack.message_id),
+            conversation_id: conversationId!,
+            sender_id: myId ?? null,
+            client_msg_id: clientMsgId,
+            kind: "text",
+            body,
+            created_at: String(ack.created_at),
+          } as Message;
+        }
+      } catch {
+        msg = null; // socket down or no ack in time: REST below, same client_msg_id (no double post)
+      }
+      msg ??= await api.post("/v1/conversations/{conversation_id}/messages", {
         path: { conversation_id: conversationId! },
-        body: { body, client_msg_id: makeIdempotencyKey() },
-      }),
-    onSuccess: (msg) => {
+        body: { body, client_msg_id: clientMsgId },
+      });
+      const saved = msg;
       queryClient.setQueryData<Message[]>(queryKeys.messages(conversationId!), (old) =>
-        old?.some((m) => m.message_id === msg.message_id) ? old : [msg, ...(old ?? [])]
+        old?.some((m) => m.message_id === saved.message_id) ? old : [saved, ...(old ?? [])],
       );
-      setDraft("");
-      setError(null);
-    },
-    onError: (err) => setError(friendlyMessage(err)),
-  });
+      setPending((list) => removePending(list, clientMsgId));
+      void queryClient.invalidateQueries({ queryKey: queryKeys.conversations });
+    } catch {
+      setPending((list) => markFailed(list, clientMsgId));
+    }
+  }
+
+  function send() {
+    const body = draft.trim();
+    if (!body) return;
+    const id = makeIdempotencyKey();
+    setPending((list) => addPending(list, id, body));
+    setDraft(""); // the text lives on in the "sending" bubble; failed ones keep a Retry
+    void deliver(id, body);
+  }
 
   if (messages.isPending || me.isPending) return <LoadingState label="Loading chat…" />;
-  if (messages.isError) {
-    return <ErrorState message={friendlyMessage(messages.error)} onRetry={() => void messages.refetch()} />;
+  // Without my own id every bubble would look like the other person's.
+  if (failedToLoad(messages) || !me.data) {
+    return (
+      <ErrorState
+        message={friendlyMessage(messages.error ?? me.error)}
+        onRetry={() => {
+          void messages.refetch();
+          void me.refetch();
+        }}
+      />
+    );
   }
-  const myId = me.data?.user_id;
+  const rows = threadRows(messages.data, pending);
+  const masked = hasMaskedContact(messages.data);
+  const iAmWorker = chat?.my_role === "freelancer";
 
   return (
     <KeyboardAvoidingView
@@ -60,32 +118,87 @@ export default function ChatThreadScreen() {
       keyboardVerticalOffset={90}
     >
       <Screen>
+        {chat ? (
+          <View style={styles.header}>
+            <Text variant="bodyStrong" style={styles.flex}>
+              {chat.other_name ?? "Gigssy user"} · {iAmWorker ? "Client" : "Worker"}
+            </Text>
+            <TextLink
+              title="Report or block"
+              onPress={() => router.push(reportHref(chat.other_user_id, chat.other_name, chat.job_id) as never)}
+            />
+          </View>
+        ) : null}
+        {socketState !== "open" ? (
+          <Text variant="caption" color="inkMuted">
+            {socketState === "connecting" ? "Connecting…" : "Offline: checking for new messages every few seconds."}
+          </Text>
+        ) : null}
+        {masked ? (
+          <Card>
+            <Text variant="caption" color="inkMuted">
+              Phone numbers and links are hidden until the contact is unlocked.
+            </Text>
+            {iAmWorker && chat?.application_id ? (
+              <Button
+                title="Unlock contact"
+                variant="secondary"
+                onPress={() => router.push(`/unlock/${chat.application_id}?jobId=${chat.job_id}`)}
+              />
+            ) : null}
+          </Card>
+        ) : null}
         <FlatList
           style={styles.flex}
           inverted
-          data={messages.data}
-          keyExtractor={(m) => m.message_id}
+          data={rows}
+          keyExtractor={(r) => r.key}
           contentContainerStyle={styles.list}
+          ListEmptyComponent={
+            <Text variant="caption" color="inkMuted" style={styles.empty}>
+              Say hello and agree the details. Messages stay in Gigssy.
+            </Text>
+          }
           renderItem={({ item }) => {
-            const system = item.sender_id == null || item.kind !== "text";
-            const mine = item.sender_id === myId;
+            if (item.type === "pending") {
+              const p = item.message;
+              return (
+                <View style={[styles.bubble, styles.mine, p.status === "failed" && styles.failed]}>
+                  <Text variant="body">{p.body}</Text>
+                  {p.status === "sending" ? (
+                    <Text variant="caption" color="inkMuted">
+                      Sending…
+                    </Text>
+                  ) : (
+                    <Pressable
+                      accessibilityRole="button"
+                      style={styles.retry}
+                      onPress={() => void deliver(p.client_msg_id, p.body)}
+                    >
+                      <Text variant="caption" color="coralInk">
+                        Not sent. Tap to retry.
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              );
+            }
+            const m = item.message;
+            const system = m.sender_id == null || m.kind !== "text";
+            const mine = m.sender_id === myId;
             return (
               <View style={[styles.bubble, system ? styles.system : mine ? styles.mine : styles.theirs]}>
                 <Text variant="body" color={system ? "inkMuted" : "ink"}>
-                  {item.body}
+                  {m.body}
                 </Text>
-                <Text variant="caption" color="inkFaint">
-                  {formatUtcToIst(item.created_at)}
+                <Text variant="caption" color="inkMuted">
+                  {formatUtcToIst(m.created_at)}
+                  {mine ? " · Sent" : ""}
                 </Text>
               </View>
             );
           }}
         />
-        {error ? (
-          <Text variant="caption" color="coralInk">
-            {error}
-          </Text>
-        ) : null}
         <View style={styles.composer}>
           <View style={styles.flex}>
             <TextField
@@ -94,17 +207,11 @@ export default function ChatThreadScreen() {
               onChangeText={setDraft}
               placeholder="Type a message"
               maxLength={2000}
-              onSubmitEditing={() => draft.trim() && send.mutate(draft.trim())}
+              onSubmitEditing={send}
               returnKeyType="send"
             />
           </View>
-          <Button
-            title="Send"
-            variant="accent"
-            disabled={!draft.trim()}
-            loading={send.isPending}
-            onPress={() => send.mutate(draft.trim())}
-          />
+          <Button title="Send" variant="accent" disabled={!draft.trim()} onPress={send} />
         </View>
       </Screen>
     </KeyboardAvoidingView>
@@ -113,10 +220,14 @@ export default function ChatThreadScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  list: { gap: spacing.sm, paddingVertical: spacing.sm },
+  list: { gap: spacing.sm, paddingVertical: spacing.sm, flexGrow: 1 },
+  empty: { textAlign: "center", transform: [{ scaleY: -1 }] }, // the list is inverted
   bubble: { padding: spacing.md, borderRadius: radii.md, maxWidth: "85%", gap: 2 },
   system: { alignSelf: "center", backgroundColor: colors.border },
   mine: { alignSelf: "flex-end", backgroundColor: colors.tealSoft },
+  retry: { minHeight: touch.minHeight, justifyContent: "center" },
+  failed: { borderWidth: 1, borderColor: colors.coral },
   theirs: { alignSelf: "flex-start", backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
   composer: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm },
+  header: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
 });

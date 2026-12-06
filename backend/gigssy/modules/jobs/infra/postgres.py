@@ -657,6 +657,7 @@ class SqlJobsReadModel:
         category: str | None,
         limit: int,
         cursor: str | None,
+        hidden: frozenset[uuid.UUID] = frozenset(),
     ) -> FeedPage:
         """Open jobs within ``radius_km``: URGENT, then TODAY, then nearest (doc 3).
 
@@ -687,6 +688,8 @@ class SqlJobsReadModel:
                   AND j.ends_at > now()
                   AND ST_DWithin(j.location, {_POINT}, :radius_m)
                   AND (CAST(:category AS text) IS NULL OR j.category_code = :category)
+                  -- F4.2: jobs of people blocked either way never show
+                  AND NOT (j.client_id = ANY(CAST(:hidden AS uuid[])))
             )
             SELECT * FROM ranked
             WHERE CAST(:after_rank AS int) IS NULL
@@ -699,6 +702,7 @@ class SqlJobsReadModel:
                 "lng": point.lng,
                 "radius_m": radius_km * 1000.0,
                 "category": category,
+                "hidden": [str(h) for h in hidden],
                 "after_rank": after[0] if after else None,
                 "after_dist": after[1] if after else None,
                 "after_id": after[2] if after else None,
@@ -834,7 +838,12 @@ class SqlJobsReadModel:
             for r in rows
         ]
 
-    def applicants(self, job_id: uuid.UUID, client_id: uuid.UUID) -> list[Applicant]:
+    def applicants(
+        self,
+        job_id: uuid.UUID,
+        client_id: uuid.UUID,
+        hidden: frozenset[uuid.UUID] = frozenset(),
+    ) -> list[Applicant]:
         owner = self._q("SELECT client_id FROM jobs.jobs WHERE id = :id", {"id": job_id})
         if not owner:
             raise NotFound("job")
@@ -848,9 +857,11 @@ class SqlJobsReadModel:
                    p.rating_avg, COALESCE(p.jobs_done, 0) AS jobs_done
             FROM jobs.applications a
             LEFT JOIN identity.public_profiles p ON p.id = a.freelancer_id
-            WHERE a.job_id = :id ORDER BY a.created_at
+            WHERE a.job_id = :id
+              AND NOT (a.freelancer_id = ANY(CAST(:hidden AS uuid[])))  -- F4.2
+            ORDER BY a.created_at
             """,
-            {"id": job_id},
+            {"id": job_id, "hidden": [str(h) for h in hidden]},
         )
         return [
             Applicant(
@@ -1037,7 +1048,14 @@ class SqlJobsAdminReadModel:
             if len(rows) > limit and items
             else None
         )
-        counts = self._q("SELECT status, count(*) AS n FROM jobs.jobs GROUP BY status", {})
+        counts = self._q(
+            """
+            SELECT status, count(*) AS n FROM jobs.jobs
+            WHERE (CAST(:client AS uuid) IS NULL OR client_id = CAST(:client AS uuid))
+            GROUP BY status
+            """,
+            {"client": client_id},
+        )
         return AdminJobPage(items, next_cursor, {r["status"]: int(r["n"]) for r in counts})
 
     def applications_of(self, freelancer_id: uuid.UUID, limit: int = 100) -> list[AdminApplication]:

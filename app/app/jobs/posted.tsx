@@ -23,6 +23,9 @@ export default function GigPostedScreen() {
         </Text>
       </Card>
       <Button title="View gig" variant="accent" block onPress={() => router.replace(`/jobs/${id}`)} />
+      <Text variant="caption" color="inkMuted">
+        Tip: on the gig page you can add a 360° photo of the entrance so the worker finds the right gate.
+      </Text>
       <Button title="Back to My posts" variant="secondary" block onPress={() => router.replace("/(tabs)/post")} />
     </Screen>
   );

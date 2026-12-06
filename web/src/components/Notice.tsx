@@ -1,6 +1,10 @@
+import { Link } from "react-router-dom";
+
 export interface NoticeValue {
   tone: "teal" | "coral";
   text: string;
+  /** The next thing to do, when there is one. */
+  link?: { to: string; label: string };
 }
 
 /** Result of a staff action: green for done, red for refused/failed. Screen readers hear it. */
@@ -18,7 +22,9 @@ export function Notice({ value, onClose }: { value: NoticeValue; onClose?: () =>
         background: teal ? "var(--color-teal-soft)" : "var(--color-coral-soft)",
       }}
     >
-      <span>{value.text}</span>
+      <span>
+        {value.text} {value.link && <Link to={value.link.to}>{value.link.label}</Link>}
+      </span>
       {onClose && (
         <button type="button" className="btn btn-outline" onClick={onClose} aria-label="Dismiss message">
           ×

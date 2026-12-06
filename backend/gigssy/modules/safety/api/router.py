@@ -93,21 +93,31 @@ class LiftBody(BaseModel):
 
 @admin_router.get("/reports")
 def reports_queue(
-    safety: Safety, limit: Annotated[int, Query(ge=1, le=200)] = 50
+    safety: Safety,
+    status: Literal["open", "actioned", "dismissed"] = "open",
+    user_id: uuid.UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[dict[str, Any]]:
-    """Open reports, oldest first, with how many different people reported that user in 24 h."""
-    return safety.staff().reports(limit)
+    """Open reports oldest first, decided ones newest first; ``user_id`` = about that person.
+    Each row says how many different people reported them in 24 h and if they're suspended."""
+    return safety.staff().reports(limit, status, user_id)
 
 
 @admin_router.post("/reports/{report_id}/resolve")
 def resolve_report(
     report_id: uuid.UUID, body: ResolveBody, staff: CurrentStaff, safety: Safety
-) -> dict[str, str]:
+) -> dict[str, object]:
+    """``user_suspended`` true after dismiss or warn = the account is still hidden (BR-20 or an
+    earlier suspension); lift it with ``/users/{id}/unsuspend`` if they should be back."""
     s = _admin(staff)
-    status = safety.staff().resolve(
+    res = safety.staff().resolve(
         s.user_id, report_id, body.action, body.note, body.duration_days, s.ip
     )
-    return {"report_id": str(report_id), "status": status}
+    return {
+        "report_id": str(report_id),
+        "status": res.status,
+        "user_suspended": res.user_suspended,
+    }
 
 
 @admin_router.post("/users/{user_id}/suspend", status_code=201)

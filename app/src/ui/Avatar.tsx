@@ -37,7 +37,11 @@ export function Avatar({ name, url, size = 56 }: AvatarProps) {
       {showPhoto ? (
         <Image testID="avatar-photo" source={{ uri: apiUrl(url) }} style={circle} onError={() => setFailedUrl(url)} />
       ) : (
-        <Text style={[styles.letters, { fontSize: size * 0.38, lineHeight: size * 0.46 }]} color="tealInk">
+        <Text
+          allowFontScaling={false} // the circle has a fixed size
+          style={[styles.letters, { fontSize: size * 0.38, lineHeight: size * 0.46 }]}
+          color="tealInk"
+        >
           {initials(name)}
         </Text>
       )}

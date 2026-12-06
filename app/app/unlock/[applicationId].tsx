@@ -5,13 +5,14 @@ import { Alert, StyleSheet, View } from "react-native";
 import { friendlyMessage, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
 import { queryKeys, useJob, useMeta } from "../../src/api/queries";
+import { failedToLoad } from "../../src/api/queryState";
 import { LocationBlock } from "../../src/components/LocationBlock";
 import { PosterAvatar } from "../../src/components/PosterAvatar";
 import { formatRupeesFromPaise } from "../../src/lib/format";
 import { alreadyUnlocked, unlockErrorMessage, unlockPriceFor } from "../../src/lib/unlock";
 import { openCheckout, type UnlockOrder } from "../../src/payments/checkout";
 import { spacing } from "../../src/theme/tokens";
-import { Badge, Button, Card, LoadingState, Screen, Text } from "../../src/ui";
+import { Badge, Button, Card, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
 
 type Phase = "idle" | "creating" | "checkout" | "confirming" | "unlocked" | "pending" | "error";
 
@@ -109,6 +110,12 @@ export default function UnlockScreen() {
 
   if (jobId && job.isPending) return <LoadingState label="Loading the gig…" />;
 
+  // Never offer "Pay" for a gig we couldn't load: it may be unlocked already, or gone. A payment
+  // in progress stays on screen whatever happens to the gig.
+  if (jobId && phase === "idle" && failedToLoad(job)) {
+    return <ErrorState message={friendlyMessage(job.error)} onRetry={() => void job.refetch()} retrying={job.isFetching} />;
+  }
+
   const j = job.data;
   const unlocked = phase === "unlocked" || alreadyUnlocked(j);
   const price = order?.amount_paise ?? unlockPriceFor(meta.data?.categories, j?.category);
@@ -141,6 +148,8 @@ export default function UnlockScreen() {
             exactAddress={j.address ?? undefined}
             lat={j.lat ?? undefined}
             lng={j.lng ?? undefined}
+            hasPano={j.has_pano}
+            onOpenPano={() => router.push(`/pano/${j.job_id}`)}
           />
         ) : j ? (
           <Card>
@@ -207,7 +216,7 @@ export default function UnlockScreen() {
 
       {message ? (
         <Card>
-          <Text variant="caption" color="coralInk">
+          <Text variant="caption" color="coralInk" role="alert">
             {message}
           </Text>
         </Card>

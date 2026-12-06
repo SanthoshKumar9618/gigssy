@@ -11,6 +11,7 @@ const mockRefetch = jest.fn();
 let mockJob: Record<string, unknown>;
 let mockMe: Record<string, unknown> | undefined;
 let mockAvatars: Record<string, string | null>;
+let mockPolice: Record<string, unknown> | undefined;
 
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => ({ id: "job-1" }),
@@ -25,6 +26,8 @@ jest.mock("../src/api/queries", () => ({
     applicants: (id: string) => ["job", id, "applicants"],
   },
   useJob: () => ({ isPending: false, isError: false, isRefetching: false, data: mockJob, refetch: mockRefetch }),
+  usePendingRatings: () => ({ data: undefined }),
+  usePoliceCheck: () => ({ data: mockPolice }),
   useMe: () => ({ data: mockMe, refetch: jest.fn() }),
   useMeta: () => ({
     data: {
@@ -86,6 +89,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockJob = job();
   mockMe = { kyc_status: "verified", police_status: "none" };
+  mockPolice = undefined;
   mockAvatars = { "user-rohan": "/v1/dev-storage/avatars/rohan.jpg" };
 });
 
@@ -155,12 +159,27 @@ describe("Job detail: every refusal says why and offers the fix", () => {
     expect(screen.getByRole("button", { name: "Check status" })).toBeOnTheScreen();
   });
 
-  it("police check needed: explains and points to other gigs", async () => {
+  it("police check needed: explains and opens the police verification screen", async () => {
     mockJob = job({ category: "tuition" });
     await show();
     expect(screen.getByText("This gig needs a police verification")).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole("button", { name: "Find other gigs" }));
-    expect(mockReplace).toHaveBeenCalledWith("/(tabs)/feed");
+    await fireEvent.press(screen.getByRole("button", { name: "Get police verified" }));
+    expect(mockPush).toHaveBeenCalledWith("/police-check");
+  });
+
+  it("police request already sent: says it is being checked, no second upload", async () => {
+    mockJob = job({ category: "tuition" });
+    mockPolice = { check_id: "p1", status: "requested" }; // badge still "none" until a reviewer decides
+    await show();
+    expect(screen.getByText("Your police verification is being checked")).toBeOnTheScreen();
+  });
+
+  it("expired police verification: asks to renew", async () => {
+    mockJob = job({ category: "tuition" });
+    mockMe = { kyc_status: "verified", police_status: "expired" };
+    await show();
+    expect(screen.getByText("Your police verification has expired")).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Renew verification" })).toBeOnTheScreen();
   });
 
   it("full gig: no button, offers other gigs", async () => {

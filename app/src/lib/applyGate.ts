@@ -8,7 +8,7 @@
  *   judge: the precheck is only a courtesy, and a stale badge still ends here.
  */
 
-export type ApplyFix = "kyc" | "feed" | "refresh";
+export type ApplyFix = "kyc" | "police" | "feed" | "refresh";
 
 export interface ApplyBlock {
   code: string;
@@ -28,8 +28,8 @@ const REFUSALS: Record<string, Omit<ApplyBlock, "code">> = {
     title: "This gig needs a police verification",
     message:
       "Gigs in this category (for example tuition or home help) need a police verification on your profile. " +
-      "Requesting one from the app opens soon; until then you can apply to other gigs.",
-    action: { label: "Find other gigs", fix: "feed" },
+      "Upload your police clearance certificate once; our team checks it, usually within 2 working days.",
+    action: { label: "Get police verified", fix: "police" },
   },
   APPLY_BANNED: {
     title: "Applying is paused for now",
@@ -93,6 +93,22 @@ export function applyPrecheck(me: ApplicantBadges, categoryNeedsPolice: boolean)
     };
   }
   if (me.kycStatus !== "verified") return applyRefusal("KYC_REQUIRED");
+  if (categoryNeedsPolice && me.policeStatus === "in_review") {
+    return {
+      code: "POLICE_IN_REVIEW",
+      title: "Your police verification is being checked",
+      message: "You can apply to this gig once it is approved. We'll send you a notification.",
+      action: { label: "Check status", fix: "police" },
+    };
+  }
+  if (categoryNeedsPolice && me.policeStatus === "expired") {
+    return {
+      code: "POLICE_EXPIRED",
+      title: "Your police verification has expired",
+      message: "Upload a new certificate to apply to gigs in this category again.",
+      action: { label: "Renew verification", fix: "police" },
+    };
+  }
   if (categoryNeedsPolice && me.policeStatus !== "cleared") return applyRefusal("POLICE_CHECK_REQUIRED");
   return null;
 }

@@ -65,7 +65,7 @@ export function Button({
       ) : (
         <View style={styles.row}>
           {icon}
-          <Text variant="bodyStrong" color={v.text}>
+          <Text variant="bodyStrong" color={v.text} style={styles.title}>
             {title}
           </Text>
         </View>
@@ -77,6 +77,8 @@ export function Button({
 const styles = StyleSheet.create({
   base: {
     minHeight: touch.minHeight,
+    maxWidth: "100%",
+    paddingVertical: spacing.xs,
     paddingHorizontal: spacing.lg,
     borderRadius: radii.sm,
     borderWidth: 1,
@@ -84,6 +86,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignSelf: "flex-start",
   },
+  title: { flexShrink: 1, textAlign: "center" }, // wraps at large font sizes
   block: { alignSelf: "stretch" },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   pressed: { opacity: 0.85 },

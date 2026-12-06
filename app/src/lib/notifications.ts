@@ -15,10 +15,14 @@ export function inboxTarget(item: { type: string; data?: Record<string, unknown>
   switch (item.type) {
     case "kyc_decided":
       return "/(auth)/kyc";
+    case "police_decided":
+      return "/police-check";
     case "application_accepted":
       // The next thing the freelancer does is unlock the contact.
       if (app) return job ? `/unlock/${app}?jobId=${job}` : `/unlock/${app}`;
       return job ? `/jobs/${job}` : "/(tabs)/applications";
+    case "rate_gig":
+      return job ? `/rate/${job}` : null;
     case "apply_banned":
     case "no_show":
       return job ? `/jobs/${job}` : "/(tabs)/applications";

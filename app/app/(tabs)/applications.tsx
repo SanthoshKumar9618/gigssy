@@ -1,10 +1,12 @@
 import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { Alert, FlatList, RefreshControl, StyleSheet, View } from "react-native";
+import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../../src/api/client";
 import { api } from "../../src/api/instance";
 import { queryKeys, useMyApplications } from "../../src/api/queries";
+import { failedToLoad } from "../../src/api/queryState";
+import { RefreshNote } from "../../src/components/RefreshNote";
 import { formatUtcToIst } from "../../src/lib/format";
 import { trackerView } from "../../src/lib/myApplications";
 import { colors, spacing } from "../../src/theme/tokens";
@@ -40,7 +42,7 @@ export default function ApplicationsScreen() {
   }
 
   if (apps.isPending) return <LoadingState label="Loading your applications…" />;
-  if (apps.isError) {
+  if (failedToLoad(apps)) {
     return (
       <ErrorState message={friendlyMessage(apps.error)} onRetry={() => void apps.refetch()} retrying={apps.isFetching} />
     );
@@ -50,6 +52,7 @@ export default function ApplicationsScreen() {
 
   return (
     <Screen edges={[]}>
+      <RefreshNote query={apps} />
       <View style={styles.filters}>
         <Chip label="Active" selected={filter === "active"} onPress={() => setFilter("active")} />
         <Chip label="Past" selected={filter === "past"} onPress={() => setFilter("past")} />
@@ -83,22 +86,29 @@ export default function ApplicationsScreen() {
         renderItem={({ item }) => {
           const v = trackerView(item);
           return (
-            <Card onPress={() => router.push(`/jobs/${item.job_id}`)}>
-              <View style={styles.row}>
-                <Badge label={v.label} tone={v.tone} />
+            // Only the text part opens the gig: VoiceOver can't reach buttons inside a button.
+            <Card>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.push(`/jobs/${item.job_id}`)}
+                style={({ pressed }) => [styles.info, pressed && styles.pressed]}
+              >
+                <View style={styles.row}>
+                  <Badge label={v.label} tone={v.tone} />
+                  <Text variant="caption" color="inkMuted">
+                    {formatUtcToIst(item.starts_at)}
+                  </Text>
+                </View>
+                <Text variant="heading">{item.job_title}</Text>
                 <Text variant="caption" color="inkMuted">
-                  {formatUtcToIst(item.starts_at)}
+                  {item.area_label} · applied {formatUtcToIst(item.applied_at)}
                 </Text>
-              </View>
-              <Text variant="heading">{item.job_title}</Text>
-              <Text variant="caption" color="inkMuted">
-                {item.area_label} · applied {formatUtcToIst(item.applied_at)}
-              </Text>
-              {v.hint ? (
-                <Text variant="caption" color={v.tone === "teal" ? "tealInk" : "inkMuted"}>
-                  {v.hint}
-                </Text>
-              ) : null}
+                {v.hint ? (
+                  <Text variant="caption" color={v.tone === "teal" ? "tealInk" : "inkMuted"}>
+                    {v.hint}
+                  </Text>
+                ) : null}
+              </Pressable>
               {v.canUnlock || v.canWithdraw ? (
                 <View style={styles.actions}>
                   {v.canUnlock ? (
@@ -130,6 +140,8 @@ export default function ApplicationsScreen() {
 const styles = StyleSheet.create({
   filters: { flexDirection: "row", gap: spacing.sm, paddingTop: spacing.md },
   list: { gap: spacing.md, paddingVertical: spacing.md, flexGrow: 1 },
-  row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  info: { gap: spacing.sm },
+  pressed: { opacity: 0.7 },
+  row: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, justifyContent: "space-between", alignItems: "center" },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.sm },
 });

@@ -1,6 +1,7 @@
 import { secureTokenStore } from "../auth/tokenStore";
 import { API_BASE_URL } from "../config/env";
 import { createApiClient } from "./client";
+import { connectivity } from "./online";
 
 /**
  * The app's one API client. The URL comes from src/config/env.ts: app/.env in development
@@ -19,5 +20,6 @@ export function onSessionEnded(listener: () => void): () => void {
 export const api = createApiClient({
   baseUrl: API_BASE_URL,
   store: secureTokenStore,
+  onReachable: (ok) => connectivity.report(ok),
   onSessionEnded: () => sessionEndedListeners.forEach((l) => l()),
 });

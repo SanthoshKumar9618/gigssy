@@ -10,7 +10,7 @@ import type { TextStyle } from "react-native";
 export const colors = {
   ink: "#16213D", // logo navy: text, primary buttons, splash/icon background
   inkMuted: "#52514B", // 7.4:1 on paper, fine for body text
-  inkFaint: "#8A877E", // placeholders and disabled text only (not for content)
+  inkFaint: "#6E6B63", // placeholders, quiet icons, input outlines; 5:1 on paper
   paper: "#FAF7F2",
   cream: "#F7F4EB", // logo ticket body
   surface: "#FFFFFF",
@@ -19,10 +19,10 @@ export const colors = {
   amber: "#F1A93B", // logo ticket stub
   amberSoft: "#FEF3C7",
   amberInk: "#92400E",
-  teal: "#0D9488",
+  teal: "#0F766E", // white text on it is 5.5:1 (was #0D9488 = 3.7:1, too low)
   tealSoft: "#CCFBF1",
   tealInk: "#115E59",
-  coral: "#F43F5E",
+  coral: "#F43F5E", // icons and outlines only; text uses coralInk
   coralSoft: "#FFE4E6",
   coralInk: "#9F1239",
   onDark: "#FFFFFF",

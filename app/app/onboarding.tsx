@@ -4,6 +4,7 @@ import { StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../src/api/client";
 import { useSaveProfile } from "../src/api/profile";
 import { useMe, useMeta } from "../src/api/queries";
+import { failedToLoad } from "../src/api/queryState";
 import { useSession } from "../src/auth/SessionContext";
 import { CityPicker, SkillPicker } from "../src/components/ProfilePickers";
 import { editableName, nameProblem, rolesFor, startModeFor, tidyName, type Intent } from "../src/lib/profile";
@@ -38,7 +39,7 @@ export default function OnboardingScreen() {
 
   if (status === "signedOut") return <Redirect href="/(auth)/login" />;
   if (me.isPending || meta.isPending) return <LoadingState label="Getting things ready…" />;
-  if (me.isError || meta.isError) {
+  if (failedToLoad(me) || failedToLoad(meta)) {
     const err = me.error ?? meta.error;
     return (
       <ErrorState

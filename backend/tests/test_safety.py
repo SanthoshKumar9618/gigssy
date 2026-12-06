@@ -99,7 +99,7 @@ def _status(user: dict[str, Any]) -> str:
     return s
 
 
-def _job(client: Any, owner: dict[str, Any]) -> Any:
+def _job(client: Any, owner: dict[str, Any], lat: float = -21.5, lng: float = 64.5) -> Any:
     start = datetime.now(UTC) + timedelta(days=1)
     return client.post(
         "/v1/jobs",
@@ -110,8 +110,8 @@ def _job(client: Any, owner: dict[str, Any]) -> Any:
             "pay_amount_paise": 30000,
             "starts_at": start.isoformat(),
             "ends_at": (start + timedelta(hours=1)).isoformat(),
-            "lat": -21.5,
-            "lng": 64.5,
+            "lat": lat,
+            "lng": lng,
             "area_label": "Jayanagar",
             "address": "#8, 9th Block, Jayanagar, Bengaluru 560069",
         },
@@ -184,6 +184,57 @@ def test_block_either_way_stops_applying_and_chat() -> None:
         assert msg.status_code == 403 and msg.json()["code"] == "BLOCKED"
 
 
+def test_blocked_people_disappear_from_both_sides() -> None:
+    """F4.2: after a block (either way) the feed, the applicant list and the chat list no
+    longer show the other person; unblocking brings them back."""
+    with _client() as client:
+        owner, worker = _user(client, "Client Mira"), _user(client, "Worker Dev")
+        job_id = _job(client, owner).json()["job_id"]
+        app = client.post(f"/v1/jobs/{job_id}/applications", json={}, headers=worker["auth"])
+        assert app.status_code == 201, app.text
+        client.post(
+            f"/v1/applications/{app.json()['application_id']}/accept", headers=owner["auth"]
+        )
+        _relay(client)  # chat opens
+
+        def feed_ids() -> list[str]:
+            r = client.get(
+                "/v1/jobs",
+                params={"lat": spot[0], "lng": spot[1], "radius_km": 1},
+                headers=worker["auth"],
+            )
+            return [i["job_id"] for i in r.json()["items"]]
+
+        def applicant_ids() -> list[str]:
+            r = client.get(f"/v1/jobs/{job_id}/applications", headers=owner["auth"])
+            return [a["freelancer_id"] for a in r.json()]
+
+        def chat_partners(who: dict[str, Any]) -> list[str]:
+            r = client.get("/v1/conversations", headers=who["auth"])
+            return [c["other_user_id"] for c in r.json()]
+
+        # Still open, at a spot of its own (other tests' gigs don't push it off the page).
+        spot = (round(random.uniform(-40, 40), 4), round(random.uniform(-150, 150), 4))
+        open_job = _job(client, owner, *spot).json()["job_id"]
+        assert open_job in feed_ids()
+        assert worker["user_id"] in applicant_ids()
+        assert owner["user_id"] in chat_partners(worker)
+
+        # The OWNER blocks; the WORKER's screens must change too (both sides).
+        client.post(
+            "/v1/blocks", json={"blocked_user_id": worker["user_id"]}, headers=owner["auth"]
+        )
+        assert open_job not in feed_ids()
+        assert worker["user_id"] not in applicant_ids()
+        assert owner["user_id"] not in chat_partners(worker)
+        assert worker["user_id"] not in chat_partners(owner)
+
+        client.delete(f"/v1/blocks/{worker['user_id']}", headers=owner["auth"])
+        assert open_job in feed_ids()
+        assert worker["user_id"] in applicant_ids()
+        assert owner["user_id"] in chat_partners(worker)
+
+
 def test_staff_queue_warn_suspend_unsuspend_audited() -> None:
     with _client() as client:
         target, reporter = _user(client, "Rude Raj"), _user(client, "Polite Pam")
@@ -193,7 +244,9 @@ def test_staff_queue_warn_suspend_unsuspend_audited() -> None:
         )
         rid = _report(client, reporter, target, "harassment").json()["report_id"]
 
-        queue = client.get("/admin/v1/reports?limit=200", headers=reviewer["auth"]).json()
+        queue = client.get(
+            f"/admin/v1/reports?user_id={target['user_id']}", headers=reviewer["auth"]
+        ).json()
         row = next(q for q in queue if q["report_id"] == rid)
         assert row["reporters_24h"] == 1 and row["reported_name"] == "Rude Raj"
 
@@ -266,3 +319,74 @@ def test_timed_suspension_runs_out_and_reinstates() -> None:
         assert client.app.state.safety.expire_suspensions()() >= 1
         _relay(client)
         assert _status(target) == "active"
+
+
+def _resolve(client: Any, admin: dict[str, Any], report_id: str, **body: object) -> Any:
+    return client.post(
+        f"/admin/v1/reports/{report_id}/resolve",
+        json={"note": "checked the chat", **body},
+        headers=admin["auth"],
+    )
+
+
+def _auto_hidden(client: Any, name: str) -> tuple[dict[str, Any], list[str]]:
+    target = _user(client, name)
+    ids = [
+        _report(client, _user(client, f"Witness {i}"), target).json()["report_id"] for i in range(3)
+    ]
+    _relay(client)
+    assert _status(target) == "suspended"
+    return target, ids
+
+
+def test_timed_suspension_replaces_the_auto_hide_and_still_ends() -> None:
+    """The auto hide has no end date: if it stayed active, "7 days" would never end."""
+    with _client() as client:
+        admin = _user(client, "Admin Anu", "admin")
+        target, ids = _auto_hidden(client, "Hidden Hari")
+        r = _resolve(client, admin, ids[0], action="suspend", duration_days=7).json()
+        assert r == {"report_id": ids[0], "status": "actioned", "user_suspended": True}
+        _relay(client)
+        assert _status(target) == "suspended"  # no gap between the hide and the suspension
+        _sql(
+            "update safety.suspensions set ends_at = now() - interval '1 minute' "
+            "where user_id = $1 and source = 'staff'",
+            uuid.UUID(target["user_id"]),
+        )
+        assert client.app.state.safety.expire_suspensions()() >= 1
+        _relay(client)
+        assert _status(target) == "active"
+
+
+def test_dismissing_says_the_user_is_still_hidden_and_the_log_keeps_the_report() -> None:
+    with _client() as client:
+        admin = _user(client, "Admin Arun", "admin")
+        target, ids = _auto_hidden(client, "Wronged Wasim")
+        uid = target["user_id"]
+
+        def rows(status: str) -> list[dict[str, Any]]:
+            r = client.get(
+                f"/admin/v1/reports?status={status}&user_id={uid}", headers=admin["auth"]
+            )
+            assert r.status_code == 200, r.text
+            listed: list[dict[str, Any]] = r.json()
+            return listed
+
+        queue = rows("open")
+        assert [q["report_id"] for q in queue] == ids  # oldest first, only this person
+        assert {(q["open_reports"], q["suspended_by"]) for q in queue} == {(3, "auto")}
+
+        for rid in ids:
+            assert _resolve(client, admin, rid, action="dismiss").json()["user_suspended"] is True
+        assert rows("open") == []
+        assert [q["report_id"] for q in rows("dismissed")] == ids[::-1]  # newest decision first
+        assert rows("dismissed")[0]["resolved_at"] is not None
+
+        client.post(
+            f"/admin/v1/users/{uid}/unsuspend", json={"note": "false"}, headers=admin["auth"]
+        )
+        _relay(client)
+        assert _status(target) == "active"
+        assert rows("dismissed")[0]["suspended_by"] is None
+        bad = client.get("/admin/v1/reports?status=nonsense", headers=admin["auth"])
+        assert bad.status_code == 422

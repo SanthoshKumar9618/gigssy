@@ -182,6 +182,9 @@ class NotifyNearbyFreelancers:
     # Boosts (BR-18): a "wide" boost reaches each freelancer's own radius + extra_km.
     extra_km: int = 0
     title_prefix: str = "New gig near you"
+    # Safety's answer (composition root): people blocked either way with the client hear
+    # nothing about the client's gigs (F4.2: blocked people disappear from both sides).
+    hidden_from: Callable[[uuid.UUID], frozenset[uuid.UUID]] | None = None
 
     def __call__(self, event: DomainEvent) -> None:
         p = event.payload
@@ -196,6 +199,11 @@ class NotifyNearbyFreelancers:
         )
         if not candidates:
             return
+        if client_id is not None and self.hidden_from is not None:
+            hidden = self.hidden_from(client_id)
+            candidates = [c for c in candidates if c.user_id not in hidden]
+            if not candidates:
+                return
         category = str(p.get("category", ""))
         wanted = self.audience([c.user_id for c in candidates], category)
         prefs = {c.user_id: c for c in candidates if c.user_id in wanted}
@@ -353,6 +361,39 @@ def kyc_decided_handler(store: NotifyStore, push: PushSender, clock: Clock) -> N
             if approved(p)
             else "Open Gigssy to see what to fix, then submit again."
         ),
+    )
+
+
+_POLICE_TEXT = {
+    "cleared": (
+        "Police verification done",
+        "You can now apply for gigs that need a police check.",
+    ),
+    "expired": (
+        "Police verification expired",
+        "Open Gigssy to send a new certificate.",
+    ),
+}
+_POLICE_REJECTED = (
+    "Police verification not accepted",
+    "Open Gigssy to send a clearer or newer certificate.",
+)
+
+
+def police_decided_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Trust PoliceCheckDecided (cleared | rejected | expired) -> the person."""
+
+    def text(p: dict[str, object]) -> tuple[str, str]:
+        return _POLICE_TEXT.get(str(p.get("outcome")), _POLICE_REJECTED)
+
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.POLICE_DECIDED,
+        title=lambda p: text(p)[0],
+        body=lambda p: text(p)[1],
     )
 
 

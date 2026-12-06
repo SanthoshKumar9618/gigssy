@@ -2,6 +2,7 @@ import React from "react";
 import { ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { SafeAreaView, type Edge } from "react-native-safe-area-context";
 import { colors, spacing } from "../theme/tokens";
+import { OfflineBanner } from "./OfflineBanner";
 
 export interface ScreenProps {
   children: React.ReactNode;
@@ -12,10 +13,12 @@ export interface ScreenProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/** Page wrapper: paper background, standard padding, safe-area insets (notch, gesture bar). */
+/** Page wrapper: paper background, standard padding, safe-area insets (notch, gesture bar),
+ * and the offline banner. */
 export function Screen({ children, scroll = false, edges = ["bottom"], style }: ScreenProps) {
   return (
     <SafeAreaView edges={edges} style={styles.safe}>
+      <OfflineBanner />
       {scroll ? (
         <ScrollView
           contentContainerStyle={[styles.content, style]}

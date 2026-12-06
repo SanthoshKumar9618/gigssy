@@ -213,6 +213,35 @@ def test_job_posted_reaches_only_nearby_interested_freelancers() -> None:
 
 
 @needs_db
+def test_no_gig_alert_across_a_block_either_way() -> None:
+    """F4.2: a blocked person hears nothing about the other's gigs, whoever blocked whom."""
+    lat, lng = _spot()
+    with _client() as client:
+        poster = _user(client, "Poster Priya")
+        blocked_by_poster = _user(client, "Blocked Bala")  # the poster blocked them
+        blocker = _user(client, "Blocker Bina")  # they blocked the poster
+        friend = _user(client, "Friend Farah")  # no block: still alerted
+        for who in (blocked_by_poster, blocker, friend):
+            _alerts_at(client, who, lat, lng)
+        client.post(
+            "/v1/blocks",
+            json={"blocked_user_id": blocked_by_poster["user_id"]},
+            headers=poster["auth"],
+        )
+        client.post(
+            "/v1/blocks", json={"blocked_user_id": poster["user_id"]}, headers=blocker["auth"]
+        )
+
+        _post(client, poster, lat, lng)
+        _relay(client)
+
+        assert [i["type"] for i in _inbox(client, friend)["items"]] == ["job_nearby"]
+        for nobody in (blocked_by_poster, blocker):
+            assert _inbox(client, nobody)["items"] == []
+            assert _pushes_to(client, nobody) == []
+
+
+@needs_db
 def test_redelivered_event_does_not_duplicate_inbox_or_push() -> None:
     lat, lng = _spot()
     with _client() as client:

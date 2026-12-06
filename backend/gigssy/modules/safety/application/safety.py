@@ -54,6 +54,7 @@ class SafetyStore(Protocol):
     def remove_block(self, blocker_id: uuid.UUID, blocked_id: uuid.UUID) -> bool: ...
     def blocks_of(self, blocker_id: uuid.UUID) -> list[dict[str, Any]]: ...
     def blocked_between(self, a: uuid.UUID, b: uuid.UUID) -> bool: ...
+    def blocked_either_way(self, user_id: uuid.UUID) -> set[uuid.UUID]: ...
     def insert_suspension(
         self,
         suspension_id: uuid.UUID,
@@ -67,7 +68,9 @@ class SafetyStore(Protocol):
     def lift(self, suspension_id: uuid.UUID, at: datetime, by: uuid.UUID | None) -> None: ...
     def expired_unlifted(self, now: datetime, limit: int) -> list[Any]: ...
     def suspensions_of(self, user_id: uuid.UUID) -> list[dict[str, Any]]: ...
-    def open_reports(self, limit: int, since_24h: datetime) -> list[dict[str, Any]]: ...
+    def reports(
+        self, status: str, user_id: uuid.UUID | None, limit: int, now: datetime, since_24h: datetime
+    ) -> list[dict[str, Any]]: ...
 
 
 class StrikesStore(Protocol):
@@ -138,6 +141,25 @@ def _lift(uow: SafetyUnitOfWork, susp: Any, now: datetime, by: uuid.UUID | None)
         return False
     uow.outbox.add([_event("UserReinstated", susp.user_id, user_id=susp.user_id)])
     return True
+
+
+def _staff_suspend(
+    uow: SafetyUnitOfWork,
+    user_id: uuid.UUID,
+    reason: str,
+    staff_id: uuid.UUID,
+    now: datetime,
+    duration_days: int | None,
+) -> uuid.UUID:
+    """A staff decision replaces the BR-20 auto hide, which only lasts "until an admin reviews".
+    The hide has no end date: left active, it would keep a "7 days" suspension going forever."""
+    ends = now + timedelta(days=duration_days) if duration_days else None
+    sid = _suspend(uow, user_id, reason, "staff", staff_id, ends)
+    assert sid is not None  # staff suspensions have no uniqueness limit
+    for s in uow.safety.active_suspensions(user_id, now):
+        if s.source == "auto":
+            uow.safety.lift(s.id, now, staff_id)
+    return sid
 
 
 # ---------------------------------------------------------------- users
@@ -226,14 +248,24 @@ class Blocks:
 
 
 # ---------------------------------------------------------------- staff
+@dataclass(frozen=True)
+class Resolution:
+    status: str
+    # Dismiss and warn don't lift a hide or suspension: staff must decide that separately.
+    user_suspended: bool
+
+
 @dataclass
 class StaffSafety:
     uow_factory: UowFactory
     clock: Clock
 
-    def reports(self, limit: int) -> list[dict[str, Any]]:
+    def reports(
+        self, limit: int, status: str = "open", user_id: uuid.UUID | None = None
+    ) -> list[dict[str, Any]]:
+        now = self.clock.now()
         with self.uow_factory() as uow:
-            return uow.safety.open_reports(limit, self.clock.now() - WINDOW)
+            return uow.safety.reports(status, user_id, limit, now, now - WINDOW)
 
     def resolve(
         self,
@@ -243,7 +275,7 @@ class StaffSafety:
         note: str,
         duration_days: int | None,
         ip: str | None,
-    ) -> str:
+    ) -> Resolution:
         """dismiss | warn | suspend. Warn and suspend count as 'actioned'."""
         if action not in {"dismiss", "warn", "suspend"}:
             raise DomainError("action must be dismiss, warn or suspend")
@@ -261,9 +293,13 @@ class StaffSafety:
                     [_event("UserWarned", report_id, user_id=r.reported_user_id, reason=r.reason)]
                 )
             elif action == "suspend":
-                ends = now + timedelta(days=duration_days) if duration_days else None
-                _suspend(
-                    uow, r.reported_user_id, f"report {r.reason}: {note}", "staff", staff_id, ends
+                _staff_suspend(
+                    uow,
+                    r.reported_user_id,
+                    f"report {r.reason}: {note}",
+                    staff_id,
+                    now,
+                    duration_days,
                 )
             uow.audit.append(
                 AuditEntry(
@@ -276,8 +312,9 @@ class StaffSafety:
                     ip,
                 )
             )
+            suspended = bool(uow.safety.active_suspensions(r.reported_user_id, now))
             uow.commit()
-            return status
+            return Resolution(status, suspended)
 
     def suspend(
         self,
@@ -288,10 +325,8 @@ class StaffSafety:
         ip: str | None,
     ) -> uuid.UUID:
         now = self.clock.now()
-        ends = now + timedelta(days=duration_days) if duration_days else None
         with self.uow_factory() as uow:
-            sid = _suspend(uow, user_id, reason, "staff", staff_id, ends)
-            assert sid is not None  # staff suspensions have no uniqueness limit
+            sid = _staff_suspend(uow, user_id, reason, staff_id, now, duration_days)
             uow.audit.append(
                 AuditEntry(
                     staff_id,

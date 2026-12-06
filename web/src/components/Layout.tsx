@@ -79,10 +79,14 @@ function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; 
   const navItems = [
     { to: "/admin", label: "KPIs & Ops", end: true },
     { to: "/admin/kyc", label: "KYC Queue" },
+    { to: "/admin/police-checks", label: "Police checks" },
     { to: "/admin/users", label: "Users" },
     { to: "/admin/jobs", label: "Jobs" },
     { to: "/admin/reports", label: "Reports & Safety" },
+    { to: "/admin/orders", label: "Orders" },
     { to: "/admin/payments", label: "Refunds" },
+    { to: "/admin/webhooks", label: "Webhook log" },
+    { to: "/admin/dead-letters", label: "Dead letters" },
   ];
 
   return (

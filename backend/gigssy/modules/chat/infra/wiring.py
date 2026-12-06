@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -29,6 +30,7 @@ class ChatServices:
     is_unlocked: UnlockLookup  # Payments' answer, via the composition root
     blocked: BlockLookup | None = None  # Safety's answer: a block either way stops chat
     clock: Clock = field(default_factory=SystemClock)
+    hidden_from: Callable[[uuid.UUID], frozenset[uuid.UUID]] | None = None  # F4.2 chat list
 
     def __post_init__(self) -> None:
         self.hub = ChatHub()  # this API instance's sockets
@@ -41,7 +43,7 @@ class ChatServices:
         return SendMessage(self._uow, self.is_unlocked, self.clock, self.blocked)
 
     def queries(self) -> ChatQueries:
-        return ChatQueries(self._uow, self.clock)
+        return ChatQueries(self._uow, self.clock, self.hidden_from)
 
     def on_applicant_accepted(self, event: DomainEvent) -> None:
         OpenChatOnAccept(self._uow, self.clock)(event)

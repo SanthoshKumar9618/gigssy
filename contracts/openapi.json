@@ -5181,9 +5181,41 @@
     },
     "/admin/v1/reports": {
       "get": {
-        "description": "Open reports, oldest first, with how many different people reported that user in 24 h.",
+        "description": "Open reports oldest first, decided ones newest first; ``user_id`` = about that person.\nEach row says how many different people reported them in 24 h and if they're suspended.",
         "operationId": "reports_queue_admin_v1_reports_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "actioned",
+                "dismissed"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
           {
             "in": "query",
             "name": "limit",
@@ -5237,6 +5269,7 @@
     },
     "/admin/v1/reports/{report_id}/resolve": {
       "post": {
+        "description": "``user_suspended`` true after dismiss or warn = the account is still hidden (BR-20 or an\nearlier suspension); lift it with ``/users/{id}/unsuspend`` if they should be back.",
         "operationId": "resolve_report_admin_v1_reports__report_id__resolve_post",
         "parameters": [
           {
@@ -5265,9 +5298,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
+                  "additionalProperties": true,
                   "title": "Response Resolve Report Admin V1 Reports  Report Id  Resolve Post",
                   "type": "object"
                 }
@@ -7136,7 +7167,7 @@
     },
     "/v1/jobs/{job_id}/applications": {
       "get": {
-        "description": "The client's applicant list: badges, rating, jobs done. Never a phone number.",
+        "description": "The client's applicant list: badges, rating, jobs done. Never a phone number.\nHides anyone blocked either way (F4.2).",
         "operationId": "list_job_applicants_v1_jobs__job_id__applications_get",
         "parameters": [
           {

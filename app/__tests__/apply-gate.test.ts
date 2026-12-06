@@ -3,7 +3,7 @@ import { applyPrecheck, applyRefusal, closedJobBlock } from "../src/lib/applyGat
 describe("applyRefusal", () => {
   it.each([
     ["KYC_REQUIRED", "kyc"],
-    ["POLICE_CHECK_REQUIRED", "feed"],
+    ["POLICE_CHECK_REQUIRED", "police"],
     ["BLOCKED", "feed"],
     ["SLOTS_FULL", "feed"],
     ["JOB_NOT_OPEN", "feed"],
@@ -44,7 +44,9 @@ describe("applyPrecheck", () => {
   it("asks for police verification only on flagged categories, and KYC comes first", () => {
     expect(applyPrecheck(verified, true)?.code).toBe("POLICE_CHECK_REQUIRED");
     expect(applyPrecheck({ kycStatus: "verified", policeStatus: "cleared" }, true)).toBeNull();
-    expect(applyPrecheck({ kycStatus: "verified", policeStatus: "expired" }, true)?.code).toBe("POLICE_CHECK_REQUIRED");
+    expect(applyPrecheck({ kycStatus: "verified", policeStatus: "expired" }, true)?.code).toBe("POLICE_EXPIRED");
+    expect(applyPrecheck({ kycStatus: "verified", policeStatus: "in_review" }, true)?.code).toBe("POLICE_IN_REVIEW");
+    expect(applyPrecheck({ kycStatus: "verified", policeStatus: "rejected" }, true)?.action?.fix).toBe("police");
     expect(applyPrecheck({ kycStatus: "none", policeStatus: "none" }, true)?.code).toBe("KYC_REQUIRED");
   });
 });

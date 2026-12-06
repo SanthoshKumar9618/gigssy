@@ -11,9 +11,16 @@ import type {
   KycSubmissionDetail,
   Me,
   OpsKpiSnapshot,
+  PoliceCheckDetail,
+  PoliceCheckResult,
+  PoliceQueueItem,
   ProblemDetail,
   PublicProfile,
   RefundQueueItem,
+  AdminOrder,
+  AdminUnlock,
+  DeadLetter,
+  WebhookEvent,
   RefundStatus,
   ReportAction,
   SafetyReportItem,
@@ -209,6 +216,19 @@ export function createApiClient(
         body: JSON.stringify(decision),
       }),
 
+    // ---------------------------------------------------------------- police checks (Trust)
+    getPoliceQueue: (limit = 100) =>
+      request<PoliceQueueItem[]>(`/admin/v1/police-checks/queue?limit=${limit}`),
+
+    /** Opens the certificate. The server writes a `pii.view` audit row on EVERY call. */
+    openPoliceCheck: (checkId: string) => request<PoliceCheckDetail>(`/admin/v1/police-checks/${checkId}`),
+
+    decidePoliceCheck: (checkId: string, body: { clear: boolean; valid_until?: string; note?: string }) =>
+      request<PoliceCheckResult>(`/admin/v1/police-checks/${checkId}/decision`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+
     // ---------------------------------------------------------------- refunds (Payments)
     /** status=requested: waiting for a SECOND admin; status=failed: the gateway refused. */
     listRefunds: (status?: RefundStatus, limit = 100) =>
@@ -223,14 +243,56 @@ export function createApiClient(
         { method: "POST" }
       ),
 
+    /** Step 1 of 2 (admin only): a DIFFERENT admin must approve before money moves. */
+    requestRefund: (body: { payment_id: string; amount_paise: number; reason: string; note: string }) =>
+      request<{ refund_id: string; status: string }>(`/admin/v1/refunds`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+
+    /** A refund the gateway refused 5 times goes back to the worker. */
+    retryRefund: (refundId: string) =>
+      request<{ refund_id: string; status: string }>(`/admin/v1/refunds/${refundId}/retry`, {
+        method: "POST",
+      }),
+
+    // ---------------------------------------------------------------- dead letters (F3.6)
+    listDeadLetters: (onlyOpen: boolean, limit = 200) =>
+      request<DeadLetter[]>(`/admin/v1/dead-letters?only_open=${onlyOpen}&limit=${limit}`),
+
+    /** Admin only. 409 = the handler failed again (message says why); it stays parked. */
+    replayDeadLetter: (id: number) =>
+      request<{ id: number; status: string }>(`/admin/v1/dead-letters/${id}/replay`, {
+        method: "POST",
+      }),
+
+    // ---------------------------------------------------------------- orders & webhooks (F3.5)
+    listOrders: (f: { status?: string; userId?: string; limit?: number } = {}) => {
+      const q = new URLSearchParams({ limit: String(f.limit ?? 200) });
+      if (f.status) q.set("status", f.status);
+      if (f.userId) q.set("user_id", f.userId);
+      return request<AdminOrder[]>(`/admin/v1/orders?${q}`);
+    },
+
+    listUserUnlocks: (userId: string, limit = 50) =>
+      request<AdminUnlock[]>(`/admin/v1/unlocks?user_id=${encodeURIComponent(userId)}&limit=${limit}`),
+
+    /** only_problems: bad signature or an error while handling it. */
+    listWebhooks: (onlyProblems: boolean, limit = 200) =>
+      request<WebhookEvent[]>(`/admin/v1/webhooks?only_problems=${onlyProblems}&limit=${limit}`),
+
     // ---------------------------------------------------------------- reports (Safety)
-    getReports: (limit = 100) => request<SafetyReportItem[]>(`/admin/v1/reports?limit=${limit}`),
+    getReports: (f: { status?: SafetyReportItem["status"]; userId?: string; limit?: number } = {}) => {
+      const q = new URLSearchParams({ status: f.status ?? "open", limit: String(f.limit ?? 100) });
+      if (f.userId) q.set("user_id", f.userId);
+      return request<SafetyReportItem[]>(`/admin/v1/reports?${q}`);
+    },
 
     resolveReport: (
       reportId: string,
       payload: { action: ReportAction; note: string; duration_days?: number | null }
     ) =>
-      request<{ report_id: string; status: string }>(`/admin/v1/reports/${reportId}/resolve`, {
+      request<{ report_id: string; status: string; user_suspended: boolean }>(`/admin/v1/reports/${reportId}/resolve`, {
         method: "POST",
         body: JSON.stringify(payload),
       }),
@@ -271,16 +333,18 @@ export function createApiClient(
         body: JSON.stringify({ reason }),
       }),
 
-    // ---------------------------------------------------------------- not yet wired
+    // ---------------------------------------------------------------- account actions (admins)
     suspendUser: (userId: string, payload: { reason: string; duration_days?: number }) =>
       request<{ user_id: string; status: string }>(`/admin/v1/users/${userId}/suspend`, {
         method: "POST",
         body: JSON.stringify(payload),
       }),
 
-    replayDeadLetter: (id: number) =>
-      request<{ id: number; status: string }>(`/admin/v1/dead-letters/${id}/replay`, {
+    /** Lifts every active suspension, the automatic BR-20 hide included. 409 = none active. */
+    unsuspendUser: (userId: string, note: string) =>
+      request<{ user_id: string; lifted: number; status: string }>(`/admin/v1/users/${userId}/unsuspend`, {
         method: "POST",
+        body: JSON.stringify({ note }),
       }),
   };
 }

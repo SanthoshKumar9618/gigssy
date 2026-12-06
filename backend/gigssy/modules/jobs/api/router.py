@@ -320,7 +320,9 @@ def list_nearby_jobs(
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> FeedOut:
     """Nearby open jobs as tickets: URGENT, then TODAY, then nearest. Area only, no address."""
-    page = jobs.read.nearby_feed(GeoPoint(lat, lng), radius_km, category, limit, cursor)
+    page = jobs.read.nearby_feed(
+        GeoPoint(lat, lng), radius_km, category, limit, cursor, hidden=jobs.hidden(user_id)
+    )
     return FeedOut(
         items=[_feed_item(i) for i in page.items], next_cursor=page.next_cursor, radius_km=radius_km
     )
@@ -361,8 +363,11 @@ def post_job(body: PostJobBody, user_id: CurrentUser, jobs: Jobs) -> JobCreated:
 
 @router.get("/jobs/{job_id}/applications", response_model=list[ApplicantOut])
 def list_job_applicants(job_id: uuid.UUID, user_id: CurrentUser, jobs: Jobs) -> list[ApplicantOut]:
-    """The client's applicant list: badges, rating, jobs done. Never a phone number."""
-    return [_applicant(a) for a in jobs.read.applicants(job_id, user_id)]
+    """The client's applicant list: badges, rating, jobs done. Never a phone number.
+    Hides anyone blocked either way (F4.2)."""
+    return [
+        _applicant(a) for a in jobs.read.applicants(job_id, user_id, hidden=jobs.hidden(user_id))
+    ]
 
 
 @router.post("/applications/{application_id}/accept", response_model=ApplicationOut)

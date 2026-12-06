@@ -1,6 +1,6 @@
 # Gigssy: development status
 
-**Last updated:** 4 Dec 2026, 21:20 IST · branch `feature/marketplace` · last commit `12f99cb` (pushed)
+**Last updated:** 6 Dec 2026, 20:49 IST · branch `feature/marketplace` · last commit `a54f888`
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
@@ -34,6 +34,116 @@ of each step is in `DEVELOPER_GUIDE.md`.
   optional note, and a reason card with the fix for every refusal (new codes `OWN_JOB`,
   `ALREADY_APPLIED`, `JOB_NOT_OPEN`; contract unchanged). Owner asked for F2.2 in the same
   chat as F2.1 ("if F2.1 is done go to next").
+- **F4.6 Admin reports + police checks: code + tests done 6 Dec 2026 (guide 58), awaiting the owner's check.**
+  New console page Police checks (audited 60 s certificate view, clear with a date, reject with a note).
+  Reports: Open / Warned or suspended / Dismissed tabs, filter by user, "still hidden" notice; admins
+  suspend and reinstate on the user page. The person now gets an inbox alert for a police decision.
+  Bugs fixed: a timed suspension of an auto-hidden user never ended; a dismissed report left the user
+  hidden with no way back in the console; the user page counted everybody's jobs; disabled console
+  buttons looked clickable. No migration.
+  Checks: backend 346 passed, ruff + mypy clean; web 66 passed; app 277 passed; tsc + lint clean; Android
+  export OK. Tried in a browser on the local DB without the worker (clear, reject, dismiss, reinstate);
+  a staff suspension, reviewer-only view and the alert on a phone were not tried by hand.
+- **F4.5 Polish pass: code + tests done 6 Dec 2026 (guide 57), awaiting the owner's phone check.
+  App only, no API change, no new package.** Offline banner above the content of every screen (`Connectivity`: judged
+  from real requests + a `/healthz` check every 8 s while down; refetches when back). Loaded data and
+  half-filled forms survive a failed refresh (`failedToLoad`; a 403/404 still replaces them). Unlock
+  shows an error, not "Pay", when the gig didn't load. Accessibility: text contrast at least 4.5:1
+  (teal and faint grey are darker), real 48 dp targets, text up to 200%, headings and alerts for
+  screen readers, buttons no longer nested in the application cards. Tickets show the pay unit and
+  the client's rating. Checks: app Jest 277 passed (31 suites), tsc, lint, Android export OK.
+  Not checked: how it looks at large text and with TalkBack/VoiceOver on a real phone.
+- **F4.4 Privacy: code + tests done 6 Dec 2026 (guide 56), awaiting the owner's phone check.
+  App only, no API change.** Profile -> Privacy & your data (`/privacy`): consents on record
+  (agreed/withdrawn, date, notice version) with Withdraw for the optional ones; "Download my data"
+  (`GET /v1/me/data-export`) opens the phone's share sheet; "Delete my account" needs DELETE typed,
+  then shows the erase date and "Undo: keep my account" (7 days, also after signing in again).
+  Checks: app Jest 243 passed (30 suites), tsc, lint and Android export OK; `test_dpdp.py` 4 passed.
+  Limits: the export is shared as JSON text, not a file (a file needs `expo-file-system` +
+  `expo-sharing`, not installed), so a very large export may not fit Android's share sheet. After
+  reopening the screen the exact erase date isn't shown (`/v1/me` only has the status).
+- **F4.3 Police verification: code + tests done 6 Dec 2026 (guide 55), awaiting the owner's
+  phone check. App only, no API change.** Profile -> Police verification (`/police-check`):
+  status (not started / in review / verified until <date> / not accepted / expired), warning
+  30 days before expiry with a renew upload, certificate photo (camera or gallery, 2000 px so the
+  text stays readable) -> `uploadPhoto(..., "police_certificate")` -> `POST /v1/police-checks`;
+  409 = already in review, explained. Apply gate on flagged categories: "Get police verified"
+  opens the screen; "being checked" while a request is open (the profile badge only changes when
+  a reviewer decides, so the job page also reads `/police-checks/me`); "expired" asks to renew.
+  Not done: PDF upload (needs `expo-document-picker`, not installed; photos only for now).
+- **F4.2 Report and block: code + tests done 6 Dec 2026 (guide 54), awaiting the owner's phone
+  check.** Backend: Safety's `hidden_from(user)` (blocked either way) is passed by the
+  composition root to Jobs (feed, applicant list) and Chat (chat list), so blocked people
+  disappear from BOTH sides; Jobs/Chat never read `safety.blocks` themselves. Test
+  `test_blocked_people_disappear_from_both_sides`. Contract re-exported (one docstring) +
+  `gen:api` in app and web. App: "Report or block" on the gig's Posted-by card, each applicant
+  card and the chat header -> `/report/[userId]` (reason chips, details, "Also block" on by
+  default, separate Block with confirm, 112 line); new-gig and boost alerts also skip people
+  blocked either way (`notifications.hidden_from`, test `test_no_gig_alert_across_a_block_either_way`);
+  Profile -> Blocked people (`/blocked`,
+  Unblock with confirm); every list refetched after a block. Error hit: the contract test
+  failed after the docstring change; fixed by `python -m gigssy.openapi_export` + `gen:api`.
+- **F4.1 Finish a gig + "Rate your gig": code + tests done 6 Dec 2026 (guide 53), awaiting the
+  owner's phone check. App only, no API change.** Client: "Mark gig as done" asks first (open
+  with a worker / filled / in progress); "Didn't show up" on an accepted worker from start
+  + 30 min (BR-14) with a confirm that explains the penalty, and a hint until then. Both sides:
+  "How did it go?" card on a completed gig while ratings are pending; new screen `/rate/[jobId]`
+  (stars 1-5 + optional comment <= 500, one card per person, ALREADY_RATED / 72 h closed shown
+  plainly); the inbox's `rate_gig` item opens it. Files: `src/lib/finishGig.ts`,
+  `app/rate/[jobId].tsx`, `usePendingRatings` in queries, `ApplicantCard`, `jobs/[id].tsx`,
+  `notifications.ts`, `_layout.tsx`; tests `finish-gig.test.tsx` (+ mock in job-detail test).
+  Note: only workers who UNLOCKED become `completed` on the server; an accepted-but-unpaid
+  worker can't be rated (server rule, unchanged).
+- **F3.7 F3 exit test: Part A (chat) NOT run on phones yet. Part B (₹1 unlock + refund) is
+  BLOCKED on Razorpay test keys.** Automated checks for Part A (6 Dec 2026, local DB):
+  backend `test_chat.py` 7 passed (X1 live delivery + ack + read, X2 masking, X3 same
+  `client_msg_id` = one message, bad token -> 4401); app `chat-socket.test.ts` +
+  `chat.test.tsx` 17 passed (reconnect backoff, fresh token after 4401, heartbeat, ack/REST
+  fallback, push dedupe, retry with same id). One run of 10 had 1 failing test that did not
+  come back in 9 reruns (cause unknown; watch for it). Not covered by tests, phones only:
+  real network drops, AppState background/foreground (X4), API restart over Wi-Fi (X5),
+  React Native's own WebSocket. Checked (no values
+  printed): local `PAYMENT_GATEWAY` resolves to `fake`, `RAZORPAY_KEY_SECRET` is not set, the
+  `razorpay` SDK is not installed, and the app's `openCheckout` refuses on purpose until an EAS
+  build with `react-native-razorpay` exists. Pre-flight: backend 341, app Jest 216, web 59 passed;
+  ruff, mypy, tsc, lint clean.
+- **F3.6 Admin refunds + dead letters: done 6 Dec 2026 (guide 51).** Orders page: admins get
+  "Refund…" on a paid order (amount in rupees up to what is left, reason, audit note) =
+  step 1; Refunds page: a different admin approves (step 2), new "Approved, sending" filter,
+  Retry on failed refunds, reviewers see but can't act. New Dead letters page
+  (`/admin/dead-letters`, open/all, admin Replay with confirm, 409 = failed again). Backend:
+  `admin_read.orders` now also returns `payment_id` + `refundable_paise` (read-only, dict, no
+  contract change; test in `test_refunds.py`).
+- **F3.5 Admin orders & payments: done 6 Dec 2026 (guide 50), web only, no API change.**
+  New pages Orders (`/admin/orders`, status chips + user id filter in the URL, paid total) and
+  Webhook log (`/admin/webhooks`, problems only / all); "Unlocks (as a worker)" section on the
+  user page. Logic in `web/src/pages/payments/logic.ts` (tested). The API returns plain dicts
+  for these three endpoints, so the row types are written by hand in `web/src/api/types.ts`.
+- **F3.4 Live chat (WebSocket): code + tests done (6 Dec 2026, guide 49), awaiting the
+  owner's two-phone check.** App only. The old `src/hooks/useChatSocket.ts` (never used,
+  never sent the auth frame, so the server would have closed it) is replaced by
+  `src/realtime/chatSocket.ts` (token in the first frame, backoff 1-30 s with jitter, 4401 ->
+  fresh token, ping 25 s / pong 10 s, ack-matched sends) and `ChatSocketProvider` (signed in +
+  foreground only, closes in background, catch-up refetch on every "ready", pushed messages
+  merged once by message_id). Thread sends over the socket, falls back to REST with the same
+  `client_msg_id`; polling runs only while the socket is down. `api.socketToken()` added.
+  Jest 216 passed, tsc + lint clean, Android export OK.
+- **F3.3 Chat list + thread: code + tests done (6 Dec 2026, guide 48), awaiting the owner's
+  phone check.** App only (REST polling stays; live socket is F3.4). `src/lib/chatOutbox.ts`:
+  per-message `client_msg_id` kept through retry (before: a new id per attempt, so a retry
+  could post twice), pending rows merged with server rows without doubles, mask detection,
+  unread badge. Thread: Sending… / Sent / "Not sent. Tap to retry", masked-contact note with
+  "Unlock contact" for the worker only, empty state. List: avatar, role, bold unread. Chat
+  tab badge with total unread. Jest 206 passed, tsc + lint clean, Android export OK.
+- **F3.2 Location block + 360°: code + tests done (6 Dec 2026, guide 47), awaiting the
+  owner's phone check.** App only. `usePano` (signed link, refreshed every 4 min), new
+  `pano/[jobId].tsx` viewer (drag sideways; `PANO_LOCKED` explained), `PanoManager` on the
+  client's live gig (add/replace from the gallery as `job_360` at 4096 px, view, remove with
+  confirm), `LocationBlock` takes `hasPano` + `onOpenPano` (button only after unlock and only
+  if a photo exists), unlock contact card and the "gig posted" screen point to it.
+  Jest **199 passed**; the flaky test was `feed-screen` going over Jest's 5 s default under
+  parallel load: `testTimeout` 15000 in `app/package.json`. Note: typed routes regenerate
+  only when `expo start` runs; a new screen fails `tsc` until then.
 - **F3.1 Unlock screen: code + tests done (4 Dec 2026, guide 46), awaiting the owner's phone
   check; real payment 🔒 Razorpay keys + app build.** App only. Price from the category's
   `unlock_paise` before paying (order amount wins once created), "what you get" list,
@@ -114,9 +224,23 @@ of each step is in `DEVELOPER_GUIDE.md`.
 | Docker/Supabase switch: `DB_TARGET=local\|supabase` (`config.py`), Supabase pooler tenant-id + port check, dev-only `[DEV] 401 ...` reason line, `tests/conftest.py` refuses a non-local DB; tests `test_db_target.py` + new cases in `test_passwords.py` | 46 |
 | New password rules (owner, 4 Dec): 8-64, no spaces, A-Z/a-z/0-9/special, not common, not phone/email name; `models.py` `password_problems()`, router sign-up/reset `max_length=64` (login keeps 128), contract + `gen:api`, app `passwordProblems()` in `identifier.ts` used by signup + forgot-password, tool prompts; tests updated | 47 |
 | F3.1 unlock: `src/lib/unlock.ts`, rewritten `unlock/[applicationId].tsx` (price, contact card); test `unlock-screen.test.tsx` | 46 |
+| Phone and email rules (owner, 4 Dec): phone 10 digits, `+91` optional (API `IndianPhone`/`Identifier`, `normalise_indian_phone`, app + console `toIndianE164`, CLI tools); email required at sign-up, stricter format (server, app, console); tests `test_contact_rules.py`, `phone.test.ts`, `identifier.test.ts`, `logic.test.ts` | 48 |
+| F3.2 360°: `usePano`, `pano/[jobId].tsx`, `PanoManager`, `LocationBlock` props, wiring in job detail / unlock / posted / `_layout`; jest `testTimeout`; test `pano.test.tsx` | 47 |
+| F3.3 chat: `src/lib/chatOutbox.ts`, rewritten `chat/[conversationId].tsx`, list avatars in `(tabs)/chat.tsx`, unread badge in `(tabs)/_layout.tsx`; test `chat.test.tsx` | 48 |
+| F4.6 admin: backend `safety` (service, postgres, router), `notifications` (police alert), `trust` (audit note), `jobs/infra/postgres.py` (count per client), `composition.py`; web `PoliceChecksPage`, `police/`, `safety/`, `ReportsModerationPage`, `UserDetailPage`, `Notice`, `App`, `Layout`, `global.css`, API client; app `lib/notifications.ts`; contract + both `schema.d.ts`; tests | 58 |
+| F4.5 polish: `src/api/connectivity.ts`, `online.ts`, `queryState.ts`, `client.ts`/`instance.ts` (`onReachable`), `src/ui/OfflineBanner.tsx`, `src/components/RefreshNote.tsx`, `theme/tokens.ts`, UI kit (Text, TextField, Button, Chip, TextLink, PasswordField, Avatar, Screen), `JobTicketCard`, most screens; tests `polish.test.tsx`, `ui`, `unlock-screen`, `applications-screen` | 57 |
+| F4.4 privacy: `src/lib/privacy.ts`, `app/privacy.tsx`, `useConsents`, Profile link, route; test `privacy.test.tsx` | 56 |
+| F4.3 police: `src/lib/policeCheck.ts`, `app/police-check.tsx`, `usePoliceCheck`, `applyGate.ts` (police fix, in-review/expired cards), `jobs/[id].tsx`, Profile link, route; tests `police-check.test.tsx`, `job-detail-screen.test.tsx`, `apply-gate.test.ts` | 55 |
+| F4.2 report/block: backend `safety` `blocked_either_way`/`hidden_from`, `jobs` feed + applicants filter, `chat` list filter, `composition.py`, test in `test_safety.py`, contract + both `schema.d.ts`; app `src/lib/safety.ts`, `app/report/[userId].tsx`, `app/blocked.tsx`, `useBlocks`, links in `ApplicantCard`/`jobs/[id].tsx`/chat thread, Profile link, routes; test `safety.test.tsx` | 54 |
+| F4.1 finish a gig: `src/lib/finishGig.ts`, `app/rate/[jobId].tsx`, `usePendingRatings`, `ApplicantCard` no-show, confirm + rate card in `jobs/[id].tsx`, inbox `rate_gig`, route in `_layout.tsx`; test `finish-gig.test.tsx` | 53 |
+| F3.6 admin: `web/src/pages/payments/RefundForm.tsx`, `DeadLettersPage.tsx`, refund + retry in `OrdersPage.tsx`/`PaymentsRefundsPage.tsx`, client `requestRefund`/`retryRefund`/`listDeadLetters`/`replayDeadLetter`, logic + tests; backend `payments/infra/admin_read.py` orders query, `tests/test_refunds.py` | 51 |
+| F3.5 admin: `web/src/pages/OrdersPage.tsx`, `WebhooksPage.tsx`, `pages/payments/logic.ts` + test, client `listOrders`/`listUserUnlocks`/`listWebhooks`, types `AdminOrder`/`AdminUnlock`/`WebhookEvent`, routes + nav, unlocks section in `UserDetailPage.tsx` | 50 |
+| F3.4 live chat: `src/realtime/chatSocket.ts`, `ChatSocketProvider.tsx` (in `_layout.tsx`), `api.socketToken`, socket-aware `useMessages`, socket send in the thread; old `useChatSocket` hook removed; test `chat-socket.test.ts` | 49 |
 | Session-continuity docs: `CLAUDE.md`, `docs/PROJECT_OVERVIEW.md`, `docs/ARCHITECTURE.md`, this file; `.gitignore` lets these three through | — |
 
 **Last test runs (4 Dec 2026):**
+- ~22:05 (phone + email rules), Docker DB: backend **341 passed**, ruff + format + mypy
+  clean; app **192 passed**, tsc + lint clean, Android export OK; web **49 passed**, tsc + lint clean.
 - ~21:25 (new password rules), Docker DB: backend **307 passed**, ruff + mypy clean; app
   **165 passed**, tsc + lint clean; web **49 passed**, tsc + lint clean.
 - ~21:20 (Docker/Supabase switch), Docker DB up: backend **296 passed**, ruff + format +
@@ -186,7 +310,93 @@ F3.1 Unlock (B accepted on A's gig): B opens Applications -> "Unlock contact":
 30. Price "Pay ₹29 to unlock" (the category's price) and the what-you-get list show before paying.
 31. Tap Pay: "Online payment isn't switched on yet ... Nothing was charged." (expected until Razorpay).
 32. (Only with a dev unlock granted, e.g. later via F3.7) the screen opens on the contact card with address + "Chat with the client".
+F3.2 360° (A = client, B = accepted freelancer):
+33. A: take a photo in the camera's Panorama mode; open your live gig -> "Add 360° photo" -> pick it: card says "Replace photo", "View" opens the viewer; drag sideways.
+34. B before unlock: Location says the 360° photo appears after unlock, no button. (After an unlock: "360° entrance view" opens it.)
+35. A: "Remove" asks first; afterwards the card offers "Add 360° photo" again.
+F3.3 Chat (A and B after an accept):
+36. B sends "call me 98765 43210": both see "[phone hidden until unlock]" and the note; B has "Unlock contact", A doesn't.
+37. Turn on airplane mode, send: "Sending…" then "Not sent. Tap to retry"; airplane off, tap: it sends once (A sees one copy).
+38. A's Chat tab shows a red badge with the unread count; opening the chat clears it within ~15 s.
+F3.4 Live chat (two phones in one chat, API running):
+39. Messages appear on the other phone within a second (no "Offline" line under the name).
+40. Airplane mode on one phone: the line says "Offline: checking ..."; send fails -> retry after airplane off; it reconnects by itself and shows missed messages, no duplicates.
+41. Put the app in the background for a minute, message it from the other phone, come back: the message is there.
+F3.5 Admin orders (console, API running):
+42. Orders: chips filter by status; paste a user id + Apply filters; a bad id shows "Paste the full user id"; Clear resets.
+43. A user who paid an unlock: their page shows "Unlocks (as a worker)" and the link opens Orders filtered to them.
+44. Webhook log: "Problems only" is empty on a clean DB; "All events" lists webhooks once Razorpay test keys exist.
+F4.6 Admin (console as an admin, with the API **and the worker** running):
+71. Send a police certificate from the phone. Console > Police checks > Review: the photo shows and the link expires after 60 s.
+72. Clear it with a future date: the phone gets an inbox alert, and tapping it opens the police-check screen.
+73. Send one from another account and reject it with a note: that phone's alert says it was rejected, without showing the note.
+74. Report a test user, then suspend them for 1 day from Reports: the report moves to "Warned or suspended".
+75. On that user's page, reinstate them: after the worker runs and you refresh, the badge is active again.
+F4.5 Polish (one phone, one open gig in the feed):
+66. Open Jobs, then turn on airplane mode and pull down: the gigs stay, the amber "No connection to Gigssy" strip shows. Turn it off: the strip goes within about 10 seconds by itself.
+67. Profile -> Edit profile, type a new name, airplane mode on, switch to another app and back: the typed name is still there.
+68. Phone settings -> largest font: check Jobs, a gig page, Applications, Chat and Sign in for cut-off or overlapping text.
+69. TalkBack on: on Applications, swipe reaches "Unlock contact" and "Withdraw" separately; a gig ticket reads the pay with "per hour" or "fixed".
+70. Look at the new darker teal buttons, taller chips and star rating: say if you don't like the look.
+F4.4 Privacy (one phone; use a throwaway test account for 64-65):
+62. Profile -> Privacy & your data: the consents you gave are listed; Terms/Privacy have no Withdraw. Withdraw "ID verification" (if listed) -> it shows "Withdrawn".
+63. "Download my data" -> the share sheet opens; save it and check it holds your own profile.
+64. "Delete my account" stays disabled until you type DELETE; then the card shows the erase date, 7 days ahead.
+65. Sign out, sign in again: the screen still says "Deletion requested". Undo -> the delete form is back and the account works.
+F4.3 Police verification (one phone with verified KYC; admin console for the decision):
+58. Open a tuition (flagged) gig: "This gig needs a police verification" -> "Get police verified" opens the screen ("Not started").
+59. Take a photo of a certificate -> preview -> "Send for review" -> "We're checking your certificate"; the tuition gig now says "being checked".
+60. Console (reviewer) clears it with a valid-until date: the screen shows "Verified until <date>" and the tuition gig shows "I'm interested".
+61. Reject one instead: the screen shows "Not accepted" with "Upload again".
+F4.2 Report and block (two phones, A = client with an open gig, B = worker who applied and chats with A):
+54. B: gig page -> "Report or block" -> Send without a reason says "Choose what happened"; pick a reason, untick "Also block", Send -> "Thanks for reporting"; console Reports shows it.
+55. B: "Report or block" -> Block -> confirm -> "is blocked". B's feed no longer shows A's gigs; B's chat list no longer shows A. A posts a new gig near B's alert spot: B gets no "New gig near you".
+56. A (without doing anything): B is gone from the applicant list and from A's chat list.
+57. B: Profile -> Blocked people lists A -> Unblock -> confirm: A's gigs and the chat come back on both phones.
+F4.1 Finish a gig (two phones, a gig where B is accepted AND unlocked; for no-show use a gig
+that started 30+ min ago; API + worker running):
+49. A on the gig: before start + 30 min each accepted worker shows "you can mark a no-show from <time>".
+50. After start + 30 min: "Didn't show up" -> confirm explains the penalty -> worker shows "No-show"; B gets a no-show inbox item.
+51. A: "Mark gig as done" asks first; after confirming the gig shows completed and a "How did it go?" card.
+52. Both inboxes get "How was <gig>?"; tapping opens Rate your gig. Send without stars -> "Tap the stars"; 4 stars + comment -> "Thanks for rating".
+53. Open the rate screen again: "Nothing to rate". B's rating shows on A's profile (and the reverse).
+F3.6 Refunds and dead letters (console, two admin accounts):
+45. Admin 1: Orders -> a paid order -> Refund… -> "39.01" on a ₹39 order says "more than is left"; a 3-letter note is refused; a valid request says a second admin must approve.
+46. Admin 1 on Refunds: the row says "Needs another admin". Admin 2: Approve -> status approved, then processed once the worker runs (needs Razorpay test keys; with the fake gateway it processes locally).
+47. A reviewer account sees Refunds and Dead letters but no Approve / Retry / Replay / Refund buttons.
+48. Dead letters: "Open" is empty on a clean DB ("Nothing is parked").
 F2.3 checks passed (owner, 4 Dec 2026). Then say "F2.1 done", "F2.2 done", "F2.4 done", "F2.5 done", "F2.6 done", "F2.7 done" and "F2.8 done" (or which item failed).
+
+**F3.7 F3 exit test (owner). Part A not run on phones yet; Part B waiting for keys.** Write down failures as "step, what you saw".
+Part A, chat (now): two phones, A = client, B = worker, B accepted on one of A's gigs; API +
+worker running (`python -m gigssy.workers`).
+X1. A and B open the same chat. Each sends 3 messages: each appears on the other phone within
+    ~1 s, once, in order; no "Offline" line.
+X2. B sends a phone number: both see "[phone hidden until unlock]" and the explanation card;
+    B sees "Unlock contact", A does not.
+X3. B: airplane mode, send "test 1": "Not sent. Tap to retry". Airplane off: the line goes back
+    from "Offline" to nothing by itself (no app restart); tap retry: A sees "test 1" exactly once.
+X4. B: home button for 2 minutes; A sends 2 messages. B reopens: both are there, once each;
+    the Chat tab badge shows the unread count and clears after opening the chat.
+X5. Stop the API for 30 s while both chats are open, start it again: both phones reconnect by
+    themselves within ~30 s; send one message each way: no duplicates.
+X6. Kill and reopen the app on A: history loads, no duplicate bubbles.
+Part B, money (BLOCKED until Razorpay test keys; then follow these in order):
+Y0. Owner setup: Razorpay dashboard in Test mode -> API keys + webhook secret into
+    `backend/.env` (`PAYMENT_GATEWAY=razorpay`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`,
+    `RAZORPAY_WEBHOOK_SECRET`); `pip install -e ".[razorpay]"` in `backend/`; a public tunnel to
+    `/v1/webhooks/razorpay` as the dashboard webhook URL; admin Prices: unlock = ₹1 for the test
+    category; app: EAS dev build with `react-native-razorpay` and `openCheckout` wired (a code
+    step for Claude when the keys exist).
+Y1. B: Unlock contact -> pays ₹1 with a Razorpay test card/UPI. The screen polls and shows the
+    contact card only after the webhook (not on the checkout's success callback).
+Y2. Console: Orders shows the order `paid`; Webhook log "All events" shows `payment.captured`
+    handled; B's user page lists the unlock.
+Y3. Admin 1: Orders -> Refund… ₹1, reason goodwill, note. Admin 1 cannot approve it.
+Y4. Admin 2: Refunds -> Approve. The worker sends it; status becomes `processed`; the order
+    shows `refunded`; Razorpay dashboard shows the refund.
+Y5. Console: Dead letters "Open" is empty; KPI ledger check shows 0 unbalanced.
+When Part A passes say "F3.7 A passed"; F3 closes when Part B passes too.
 
 **F2.9 F2 exit test (owner) - PASSED 4 Dec 2026.** (script kept below for reference) Two phones: A = client (area 1, e.g. Indiranagar),
 B = freelancer (area 2, 3-8 km away, e.g. Koramangala). API + worker running
@@ -205,8 +415,9 @@ E6. A: Accept B. Counter shows the slot filled; B's inbox "accepted" -> unlock s
 E7. Admin console: Jobs -> the gig (applicants, history open -> filled); Users -> A shows
     it under Posted jobs, B shows the application.
 E8. Edge: set B's radius to 2 km and post another gig from A: B gets no alert.
-**Next step: F3.2 (location block + 360° viewer/upload).** Start a new chat with:
-`Read CLAUDE.md, docs/DEVELOPMENT_STATUS.md and docs/BUILD_PHASES.md. Do step F3.2 only.`
+**Next step: F4.7 (admin: no-show disputes, deletion tracker, KPI page).** Owner still to run: F3.7 Part A (chat), F4.1 checks 49-53,
+F4.2 checks 54-57, F4.3 checks 58-61, F4.4 checks 62-65, F4.5 checks 66-70 and F4.6 checks 71-75; F3.7 Part B waits for Razorpay test keys. Start a new chat with:
+`Read CLAUDE.md, docs/DEVELOPMENT_STATUS.md and docs/BUILD_PHASES.md. Do step F4.7 only.`
 Commit F2.1-F2.8 before the test (eight steps of work are uncommitted).
 At the end of each step, update this line to the next step. Note: old test accounts that submitted KYC before
 consent was enforced have no consent row; the app records it on the next submit.
@@ -225,8 +436,6 @@ give the admin a strong password of its own before real staff use it.
 
 ## Found along the way (outside the current step)
 
-- F2.1: the feed ticket ignores `pay_unit` (an hourly gig shows "₹200", not "₹200/hr") and
-  doesn't show `client_rating` (the detail screen shows both). Candidate for F4.5 polish.
 - F2.2: there is no police-verification screen in the app yet (F4.3), so the police refusal
   can only point to other gigs. The apply-ban card can't say the end date: the API only
   returns a yes/no ban flag to Jobs.

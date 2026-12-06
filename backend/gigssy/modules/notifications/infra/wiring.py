@@ -29,6 +29,7 @@ from gigssy.modules.notifications.application.use_cases import (
     job_expired_handler,
     kyc_decided_handler,
     no_show_handler,
+    police_decided_handler,
     rate_gig_handler,
     refund_issued_handler,
     unlock_granted_handler,
@@ -55,6 +56,8 @@ class NotificationsServices:
     clock: Clock = field(default_factory=SystemClock)
     # Chat presence (wired by the composition root): is this user's socket alive right now?
     online: Callable[[uuid.UUID], bool] | None = None
+    # Safety's "blocked either way" (composition root): no gig alerts across a block.
+    hidden_from: Callable[[uuid.UUID], frozenset[uuid.UUID]] | None = None
 
     def __post_init__(self) -> None:
         self.store = SqlNotifyStore(self.session_factory)
@@ -75,7 +78,9 @@ class NotificationsServices:
 
     # -- outbox event handlers (run by the worker's relay)
     def on_job_posted(self, event: DomainEvent) -> None:
-        NotifyNearbyFreelancers(self.store, self.audience, self.push, self.clock)(event)
+        NotifyNearbyFreelancers(
+            self.store, self.audience, self.push, self.clock, hidden_from=self.hidden_from
+        )(event)
 
     def on_job_promoted(self, event: DomainEvent) -> None:
         """JobPromoted (Jobs, after a paid boost) -> alert again. Same BR-19 cap and quiet
@@ -89,6 +94,7 @@ class NotificationsServices:
             self.clock,
             extra_km=WIDE_BOOST_EXTRA_KM if wide else 0,
             title_prefix="Gig near you" if wide else "URGENT gig near you",
+            hidden_from=self.hidden_from,
         )(event)
 
     def on_application_submitted(self, event: DomainEvent) -> None:
@@ -153,6 +159,10 @@ class NotificationsServices:
 
     def on_kyc_decided(self, event: DomainEvent) -> None:
         handler: NotifyOneUser = kyc_decided_handler(self.store, self.push, self.clock)
+        handler(event)
+
+    def on_police_check_decided(self, event: DomainEvent) -> None:
+        handler: NotifyOneUser = police_decided_handler(self.store, self.push, self.clock)
         handler(event)
 
     def on_refund_issued(self, event: DomainEvent) -> None:

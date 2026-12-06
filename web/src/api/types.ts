@@ -118,8 +118,12 @@ export interface KycDecision {
   note?: string;
 }
 
-// ---------------------------------------------------------------- not yet wired (Phase 3/4)
-/** Row of GET /admin/v1/reports (open reports, oldest first). */
+/** Police-check review (F4.6). */
+export type PoliceQueueItem = Schemas["PoliceQueueItem"];
+export type PoliceCheckDetail = Schemas["PoliceCheckDetail"];
+export type PoliceCheckResult = Schemas["PoliceCheckResponse"];
+
+/** Row of GET /admin/v1/reports (open: oldest first; decided: newest first). */
 export interface SafetyReportItem {
   report_id: string;
   reporter_id: string;
@@ -133,6 +137,11 @@ export interface SafetyReportItem {
   created_at: string;
   /** different people who reported this user in the last 24 h (3 = auto-hidden, BR-20) */
   reporters_24h: number;
+  resolved_at: string | null;
+  /** open reports about this person, this one included */
+  open_reports: number;
+  /** "auto" = hidden by BR-20, "staff" = suspended by an admin, null = neither */
+  suspended_by: "auto" | "staff" | null;
 }
 
 export type ReportAction = "dismiss" | "warn" | "suspend";
@@ -158,6 +167,59 @@ export interface RefundQueueItem {
   processed_at: string | null;
 }
 
+/** Row of GET /admin/v1/orders (newest first). The API returns plain dicts, so typed here. */
+export interface AdminOrder {
+  order_id: string;
+  user_id: string;
+  user_name: string | null;
+  kind: string;
+  application_id: string | null;
+  amount_paise: number;
+  gateway: string;
+  gateway_order_id: string | null;
+  status: string;
+  created_at: string;
+  paid_at: string | null;
+  /** The captured payment, or null before payment. A refund is opened on this. */
+  payment_id: string | null;
+  /** Captured minus refunds already requested/approved/processed. */
+  refundable_paise: number;
+}
+
+/** Row of GET /admin/v1/unlocks?user_id= (what a worker paid to unlock). */
+export interface AdminUnlock {
+  unlock_id: string;
+  application_id: string;
+  job_id: string;
+  order_id: string;
+  granted_at: string;
+  amount_paise: number;
+  order_status: string;
+}
+
+/** Row of GET /admin/v1/webhooks. The payload stays on the server. */
+export interface WebhookEvent {
+  id: string;
+  gateway: string;
+  event_id: string;
+  event_type: string;
+  signature_ok: boolean;
+  error: string | null;
+  received_at: string;
+  processed_at: string | null;
+}
+
+/** Row of GET /admin/v1/dead-letters: an outbox event a handler could not process. */
+export interface DeadLetter {
+  id: number;
+  handler: string;
+  event_id: string;
+  error: string;
+  attempts: number;
+  failed_at: string;
+  replayed_at: string | null;
+}
+
 // ---------------------------------------------------------------- staff user lookup (F1)
 // Taken from the generated contract so they can never drift from the API.
 type Schemas = import("./schema").components["schemas"];
@@ -180,7 +242,7 @@ export interface SuspensionRecord {
   id: string;
   user_id: string;
   reason: string;
-  /** "manual" by an admin, "auto" for the BR-20 three-reports hide */
+  /** "staff" by an admin, "auto" for the BR-20 three-reports hide */
   source: string;
   starts_at: string;
   ends_at: string | null;

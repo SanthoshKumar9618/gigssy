@@ -3,6 +3,8 @@ import { useRouter } from "expo-router";
 import { FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../../src/api/client";
 import { useMyJobs } from "../../src/api/queries";
+import { failedToLoad } from "../../src/api/queryState";
+import { RefreshNote } from "../../src/components/RefreshNote";
 import { formatUtcToIst } from "../../src/lib/format";
 import { filterMyPosts, jobStatusInfo, type MyPostsFilter } from "../../src/lib/postJob";
 import { colors, spacing } from "../../src/theme/tokens";
@@ -28,9 +30,10 @@ export default function MyGigsScreen() {
           <Chip key={f.code} label={f.label} selected={filter === f.code} onPress={() => setFilter(f.code)} />
         ))}
       </View>
+      {jobs.data ? <RefreshNote query={jobs} /> : null}
       {jobs.isPending ? (
         <LoadingState label="Loading your gigs…" />
-      ) : jobs.isError ? (
+      ) : failedToLoad(jobs) ? (
         <ErrorState
           message={friendlyMessage(jobs.error)}
           onRetry={() => void jobs.refetch()}
@@ -80,5 +83,5 @@ export default function MyGigsScreen() {
 const styles = StyleSheet.create({
   list: { gap: spacing.md, paddingVertical: spacing.md, flexGrow: 1 },
   filters: { flexDirection: "row", gap: spacing.sm, paddingTop: spacing.md },
-  row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  row: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, justifyContent: "space-between", alignItems: "center" },
 });

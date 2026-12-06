@@ -23,7 +23,7 @@ export function TextField({
   ...rest
 }: TextFieldProps) {
   const [focused, setFocused] = useState(false);
-  const borderColor = error ? colors.coral : focused ? colors.teal : colors.border;
+  const borderColor = error ? colors.coral : focused ? colors.teal : colors.inkFaint;
   return (
     <View style={styles.wrap}>
       <Text variant="label" color="inkMuted">
@@ -32,6 +32,7 @@ export function TextField({
       <View>
       <TextInput
         accessibilityLabel={label}
+        maxFontSizeMultiplier={2}
         accessibilityHint={hint}
         placeholderTextColor={colors.inkFaint}
         style={[styles.input, { borderColor }, right ? styles.withRight : null, style]}

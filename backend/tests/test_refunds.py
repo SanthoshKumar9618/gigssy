@@ -318,6 +318,9 @@ def test_admin_money_views_and_ledger_check() -> None:
         assert [o["order_id"] for o in orders] == [order["order_id"]] and orders[0][
             "status"
         ] == "paid"
+        # F3.6: the console needs the captured payment to open a refund on it.
+        assert orders[0]["payment_id"] is not None
+        assert orders[0]["refundable_paise"] == orders[0]["amount_paise"]
         unlocks = client.get(
             "/admin/v1/unlocks", params={"user_id": worker["user_id"]}, headers=h
         ).json()

@@ -1,9 +1,12 @@
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
-import { ApiError, gigssyWebApi } from "../api/client";
+import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
 import { StatusBadge } from "../components/StatusBadge";
 import { applicationTone, jobTone, totalCount } from "./jobs/logic";
+import { orderTone } from "./payments/logic";
+import { AccountActions } from "./safety/AccountActions";
 import { accountTone, badgeTone, isActiveSuspension, label, when } from "./users/logic";
 
 function describeError(err: unknown): string {
@@ -31,6 +34,8 @@ function Muted({ children }: { children: ReactNode }) {
 /** One account for staff (F1): profile, badges, consents, suspensions and applications. */
 export function UserDetailPage() {
   const { userId = "" } = useParams();
+  const { state } = useAuth();
+  const isAdmin = state.status === "authenticated" && state.me.roles.includes("admin");
   const user = useQuery({
     queryKey: ["admin", "user", userId],
     queryFn: () => gigssyWebApi.getUserDetail(userId),
@@ -50,6 +55,12 @@ export function UserDetailPage() {
   const posted = useQuery({
     queryKey: ["admin", "user", userId, "posted-jobs"],
     queryFn: () => gigssyWebApi.listAdminJobs({ clientId: userId }),
+    enabled: user.isSuccess,
+  });
+
+  const unlocks = useQuery({
+    queryKey: ["admin", "user", userId, "unlocks"],
+    queryFn: () => gigssyWebApi.listUserUnlocks(userId),
     enabled: user.isSuccess,
   });
 
@@ -170,6 +181,14 @@ export function UserDetailPage() {
             </tbody>
           </table>
         )}
+        {isAdmin && suspensions.data && u.status !== "deleted" && (
+          <AccountActions
+            key={userId}
+            userId={userId}
+            suspended={suspensions.data.some((s) => isActiveSuspension(s))}
+          />
+        )}
+        <Link to={`/admin/reports?user=${userId}`}>Reports about this user →</Link>
       </Section>
 
       <Section
@@ -214,6 +233,44 @@ export function UserDetailPage() {
               </tbody>
             </table>
             {posted.data.next_cursor && <Muted>Showing the newest 50.</Muted>}
+          </>
+        )}
+      </Section>
+
+      <Section title="Unlocks (as a worker)">
+        {unlocks.isError ? (
+          <p role="alert" style={{ margin: 0 }}>{describeError(unlocks.error)}</p>
+        ) : unlocks.isLoading ? (
+          <Muted>Loading…</Muted>
+        ) : !unlocks.data?.length ? (
+          <Muted>No contact unlocks paid.</Muted>
+        ) : (
+          <>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Unlocked</th>
+                  <th>Gig</th>
+                  <th>Paid</th>
+                  <th>Order</th>
+                </tr>
+              </thead>
+              <tbody>
+                {unlocks.data.map((u) => (
+                  <tr key={u.unlock_id}>
+                    <td>{when(u.granted_at)}</td>
+                    <td>
+                      <Link to={`/admin/jobs/${u.job_id}`}>Open gig</Link>
+                    </td>
+                    <td className="mono">{formatPaise(u.amount_paise)}</td>
+                    <td>
+                      <StatusBadge label={label(u.order_status)} tone={orderTone(u.order_status)} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <Link to={`/admin/orders?user=${userId}`}>All orders of this user →</Link>
           </>
         )}
       </Section>

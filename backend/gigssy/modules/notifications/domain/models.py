@@ -33,6 +33,7 @@ class InboxType:
     NO_SHOW = "no_show"
     APPLY_BANNED = "apply_banned"
     KYC_DECIDED = "kyc_decided"
+    POLICE_DECIDED = "police_decided"
 
 
 def ist_day_start(now: datetime) -> datetime:

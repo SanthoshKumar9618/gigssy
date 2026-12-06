@@ -212,3 +212,40 @@ def test_renewal_is_not_downgraded_when_the_old_certificate_expires() -> None:
         )
         assert {str(r["id"]): r["status"] for r in statuses} == {old: "expired", new: "cleared"}
         assert _police_status(client, driver) == "cleared"  # badge kept
+
+
+def test_every_outcome_reaches_the_inbox_and_the_note_the_audit_log() -> None:
+    with _client() as client:
+        driver, reviewer = _user(client, "Driver Dinesh"), _user(client, "Rev Reena", "reviewer")
+
+        def titles() -> list[str]:
+            items = client.get("/v1/inbox", headers=driver["auth"]).json()["items"]
+            return [i["title"] for i in items if i["type"] == "police_decided"]
+
+        first = _request_check(client, driver)
+        r = client.post(
+            f"/admin/v1/police-checks/{first}/decision",
+            json={"clear": False, "note": "seal not readable"},
+            headers=reviewer["auth"],
+        )
+        assert r.json()["status"] == "rejected"
+        _relay(client)
+        assert titles() == ["Police verification not accepted"]
+        (audit,) = _sql(
+            "select data::text as data from ops.audit_log "
+            "where entity_id = $1 and action = 'police.reject'",
+            uuid.UUID(first),
+        )
+        assert "seal not readable" in audit["data"]
+
+        second = _request_check(client, driver)
+        assert _clear(client, reviewer, second).status_code == 200
+        _relay(client)
+        assert "Police verification done" in titles()
+        _sql(
+            "update trust.police_checks set valid_until = current_date - 1 where id = $1",
+            uuid.UUID(second),
+        )
+        client.app.state.trust.expire_police_clearances()()
+        _relay(client)
+        assert "Police verification expired" in titles() and len(titles()) == 3

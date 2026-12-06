@@ -123,6 +123,12 @@ def test_list_filters_and_pages() -> None:
         ).json()
         assert [i["job_id"] for i in rest["items"]] == [ids[0]] and rest["next_cursor"] is None
 
+        # The user page shows this total: one person's jobs, not everybody's.
+        mine = client.get(
+            "/admin/v1/jobs", params={"client_id": owner["user_id"]}, headers=staff["auth"]
+        ).json()
+        assert mine["status_counts"] == {"open": 3}
+
         none = client.get(
             "/admin/v1/jobs", params={"q": tag, "status": "cancelled"}, headers=staff["auth"]
         ).json()

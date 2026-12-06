@@ -1,7 +1,6 @@
 import React from "react";
 import { Linking, Platform, StyleSheet, View } from "react-native";
 import { Lock, MapPin } from "../ui/icons";
-import { apiUrl } from "../config/env";
 import { colors, spacing } from "../theme/tokens";
 import { Button, Card, Text } from "../ui";
 
@@ -11,7 +10,9 @@ interface LocationBlockProps {
   exactAddress?: string;
   lat?: number;
   lng?: number;
-  panoUrl?: string | null;
+  /** The job has a 360° entrance photo; the button opens the in-app viewer. */
+  hasPano?: boolean;
+  onOpenPano?: () => void;
 }
 
 export function LocationBlock({
@@ -20,7 +21,8 @@ export function LocationBlock({
   exactAddress,
   lat,
   lng,
-  panoUrl,
+  hasPano,
+  onOpenPano,
 }: LocationBlockProps) {
   function openMaps() {
     if (lat == null || lng == null) return;
@@ -45,12 +47,8 @@ export function LocationBlock({
           <Text variant="body">{exactAddress}</Text>
           <View style={styles.actions}>
             <Button title="Open in Maps" variant="accent" onPress={openMaps} />
-            {panoUrl ? (
-              <Button
-                title="360° entrance view"
-                variant="secondary"
-                onPress={() => void Linking.openURL(apiUrl(panoUrl))}
-              />
+            {hasPano && onOpenPano ? (
+              <Button title="360° entrance view" variant="secondary" onPress={onOpenPano} />
             ) : null}
           </View>
         </>
@@ -58,7 +56,9 @@ export function LocationBlock({
         <View style={styles.area}>
           <Lock color={colors.inkFaint} size={16} />
           <Text variant="caption" color="inkMuted" style={styles.flex}>
-            Exact address, phone and 360° entrance photo appear after you unlock.
+            {hasPano
+              ? "Exact address, map pin and the 360° entrance photo appear after you unlock."
+              : "Exact address and map pin appear after you unlock."}
           </Text>
         </View>
       )}

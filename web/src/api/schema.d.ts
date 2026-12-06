@@ -449,7 +449,8 @@ export interface paths {
         };
         /**
          * Reports Queue
-         * @description Open reports, oldest first, with how many different people reported that user in 24 h.
+         * @description Open reports oldest first, decided ones newest first; ``user_id`` = about that person.
+         *     Each row says how many different people reported them in 24 h and if they're suspended.
          */
         get: operations["reports_queue_admin_v1_reports_get"];
         put?: never;
@@ -469,7 +470,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resolve Report */
+        /**
+         * Resolve Report
+         * @description ``user_suspended`` true after dismiss or warn = the account is still hidden (BR-20 or an
+         *     earlier suspension); lift it with ``/users/{id}/unsuspend`` if they should be back.
+         */
         post: operations["resolve_report_admin_v1_reports__report_id__resolve_post"];
         delete?: never;
         options?: never;
@@ -1126,6 +1131,7 @@ export interface paths {
         /**
          * List Job Applicants
          * @description The client's applicant list: badges, rating, jobs done. Never a phone number.
+         *     Hides anyone blocked either way (F4.2).
          */
         get: operations["list_job_applicants_v1_jobs__job_id__applications_get"];
         put?: never;
@@ -4206,6 +4212,8 @@ export interface operations {
     reports_queue_admin_v1_reports_get: {
         parameters: {
             query?: {
+                status?: "open" | "actioned" | "dismissed";
+                user_id?: string | null;
                 limit?: number;
             };
             header?: never;
@@ -4258,7 +4266,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        [key: string]: string;
+                        [key: string]: unknown;
                     };
                 };
             };

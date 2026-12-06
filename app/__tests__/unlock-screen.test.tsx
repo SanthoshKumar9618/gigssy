@@ -120,3 +120,14 @@ describe("Unlock screen", () => {
     expect(await screen.findByText("Unlocked")).toBeTruthy();
   });
 });
+
+describe("unlock screen without the gig", () => {
+  it("shows an error, not a Pay button, when the gig can't be loaded", async () => {
+    const refetch = jest.fn();
+    mockJob = { isPending: false, isError: true, data: undefined, error: apiError(0, "NETWORK_ERROR"), refetch } as never;
+    await render(<UnlockScreen />);
+    expect(screen.queryByText(/to unlock/)).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalled();
+  });
+});

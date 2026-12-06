@@ -119,7 +119,9 @@ class SqlChat:
         )
         return rows[0]["id"] if rows else None
 
-    def list_for(self, user_id: uuid.UUID, limit: int) -> list[dict[str, Any]]:
+    def list_for(
+        self, user_id: uuid.UUID, limit: int, hidden: frozenset[uuid.UUID] = frozenset()
+    ) -> list[dict[str, Any]]:
         """Inbox of chats: newest activity first, with the other person and unread count."""
         return [
             dict(r)
@@ -141,10 +143,11 @@ class SqlChat:
                   ON other.conversation_id = c.id AND other.user_id <> me.user_id
                 LEFT JOIN identity.public_profiles pp ON pp.id = other.user_id
                 WHERE me.user_id = :u
+                  AND NOT (other.user_id = ANY(CAST(:hidden AS uuid[])))
                 ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
                 LIMIT :limit
                 """,
-                {"u": user_id, "limit": limit},
+                {"u": user_id, "limit": limit, "hidden": [str(h) for h in hidden]},
             )
         ]
 

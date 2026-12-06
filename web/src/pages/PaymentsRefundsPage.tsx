@@ -9,6 +9,7 @@ import { StatusBadge } from "../components/StatusBadge";
 
 const FILTERS: Array<{ value: RefundStatus | "all"; label: string }> = [
   { value: "requested", label: "Waiting for 2nd admin" },
+  { value: "approved", label: "Approved, sending" },
   { value: "failed", label: "Failed at gateway" },
   { value: "all", label: "All" },
 ];
@@ -39,6 +40,7 @@ const when = (iso: string) =>
 export function PaymentsRefundsPage() {
   const { state } = useAuth();
   const myId = state.status === "authenticated" ? state.me.user_id : null;
+  const isAdmin = state.status === "authenticated" && state.me.roles.includes("admin");
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<RefundStatus | "all">("requested");
   const [notice, setNotice] = useState<NoticeValue | null>(null);
@@ -54,6 +56,14 @@ export function PaymentsRefundsPage() {
       gigssyWebApi.decideRefund(id, approve),
     onSuccess: (res) =>
       setNotice({ tone: "teal", text: `Refund ${short(res.refund_id)} is now ${res.status}.` }),
+    onError: (err) => setNotice({ tone: "coral", text: describeError(err) }),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ["admin", "refunds"] }),
+  });
+
+  const retry = useMutation({
+    mutationFn: (id: string) => gigssyWebApi.retryRefund(id),
+    onSuccess: (res) =>
+      setNotice({ tone: "teal", text: `Refund ${short(res.refund_id)} is queued again (${res.status}).` }),
     onError: (err) => setNotice({ tone: "coral", text: describeError(err) }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["admin", "refunds"] }),
   });
@@ -75,7 +85,7 @@ export function PaymentsRefundsPage() {
           <h1 style={{ marginBottom: "0.25rem" }}>Refunds</h1>
           <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
             Two-person rule: the admin who requested a refund can't approve it. No money moves
-            until a second admin approves.
+            until a second admin approves. Start a refund from a paid order on the Orders page.
           </p>
         </div>
         <button type="button" className="btn btn-outline" onClick={() => void refunds.refetch()}>
@@ -153,7 +163,9 @@ export function PaymentsRefundsPage() {
                       )}
                     </td>
                     <td style={{ whiteSpace: "nowrap" }}>
-                      {r.status === "requested" ? (
+                      {r.status === "requested" && !isAdmin ? (
+                        <span style={{ color: "var(--color-ink-muted)" }}>Waiting for an admin</span>
+                      ) : r.status === "requested" ? (
                         mine ? (
                           <span style={{ color: "var(--color-ink-muted)" }}>Needs another admin</span>
                         ) : (
@@ -176,6 +188,18 @@ export function PaymentsRefundsPage() {
                             </button>
                           </span>
                         )
+                      ) : r.status === "failed" && isAdmin ? (
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          disabled={retry.isPending}
+                          onClick={() => {
+                            if (window.confirm(`Send the ${formatPaise(r.amount_paise)} refund to the gateway again?`))
+                              retry.mutate(r.refund_id);
+                          }}
+                        >
+                          Retry
+                        </button>
                       ) : (
                         <span className="mono">{r.approved_by ? `by ${short(r.approved_by)}` : "—"}</span>
                       )}

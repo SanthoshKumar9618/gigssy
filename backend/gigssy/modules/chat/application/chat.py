@@ -35,7 +35,9 @@ class ChatStore(Protocol):
     ) -> bool: ...
     def get(self, conversation_id: uuid.UUID, *, lock: bool = False) -> Any: ...
     def by_application(self, application_id: uuid.UUID) -> uuid.UUID | None: ...
-    def list_for(self, user_id: uuid.UUID, limit: int) -> list[dict[str, Any]]: ...
+    def list_for(
+        self, user_id: uuid.UUID, limit: int, hidden: frozenset[uuid.UUID] = ...
+    ) -> list[dict[str, Any]]: ...
     def find_retry(
         self, conversation_id: uuid.UUID, sender_id: uuid.UUID, client_msg_id: uuid.UUID
     ) -> Any: ...
@@ -201,10 +203,13 @@ class SendMessage:
 class ChatQueries:
     uow_factory: UowFactory
     clock: Clock
+    hidden_from: Callable[[uuid.UUID], frozenset[uuid.UUID]] | None = None
 
     def conversations(self, user_id: uuid.UUID, limit: int) -> list[dict[str, Any]]:
+        """F4.2: chats with someone blocked either way leave the list (history is kept)."""
+        hidden = self.hidden_from(user_id) if self.hidden_from else frozenset()
         with self.uow_factory() as uow:
-            return uow.chat.list_for(user_id, limit)
+            return uow.chat.list_for(user_id, limit, hidden)
 
     def history(
         self,

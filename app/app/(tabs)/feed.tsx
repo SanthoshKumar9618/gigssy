@@ -53,7 +53,7 @@ export default function FeedScreen() {
 
   const footer = !hasData ? null : feed.isFetchNextPageError ? (
     <View style={styles.footer}>
-      <Text variant="caption" color="coral" style={styles.centerText}>
+      <Text variant="caption" color="coralInk" style={styles.centerText}>
         Couldn&apos;t load more gigs. {friendlyMessage(feed.error)}
       </Text>
       <Button title="Try again" variant="secondary" onPress={() => void feed.fetchNextPage()} />
@@ -101,7 +101,7 @@ export default function FeedScreen() {
 
       {/* A failed refresh keeps the tickets already shown and says so, instead of blanking them. */}
       {hasData && feed.isRefetchError ? (
-        <Text variant="caption" color="coral" role="alert" style={styles.banner}>
+        <Text variant="caption" color="coralInk" role="alert" style={styles.banner}>
           Couldn&apos;t refresh. {friendlyMessage(feed.error)} Pull down to try again.
         </Text>
       ) : null}

@@ -1943,6 +1943,298 @@ Interview points:
   reveals it; in-app chat after unlock is the contact channel, which keeps both sides' numbers
   private (doc 3 privacy).
 
+## 48. Phone and email rules (4 Dec 2026)
+
+**Phone (India):** required; exactly 10 digits starting 6, 7, 8 or 9; `+91` in front is
+optional (`9876543210` and `+919876543210` are the same account); no letters or special
+characters; unique (one account per phone, via the unique `phone_hash`); checked on the
+backend; ownership proved by OTP (sign-up and OTP login).
+- Server: `normalise_indian_phone()` in `identity/domain/models.py` (error `INVALID_PHONE`);
+  the API's `IndianPhone` / `Identifier` types in `identity/api/router.py` accept both forms
+  and hand the use cases E.164. Field names stay `phone_e164` so old clients keep working.
+- App and admin console: `toIndianE164()` accepts the same, and drops spaces typed for
+  readability (`98765 43210`). Dashes, brackets, letters and a leading `0` are refused.
+- CLI tools (`create_account`, `set_password`) take `--phone 9876543210` too.
+
+**Email:** required at sign-up (the app's field is no longer "optional"); valid format;
+exactly one `@`; a real-looking domain (`gmail.com`, `mail.example.in`: labels of
+letters/digits/hyphens, 2+ letter ending); no spaces; at most 254 characters; one account
+per email (`EMAIL_TAKEN`); invalid or incomplete ones refused (`INVALID_EMAIL`).
+- Compared lower-cased. The rule says "lower-case the domain"; we lower-case the **whole**
+  address, as before, because Gmail and most providers treat `Asha@` and `asha@` as one
+  inbox, so they must be one account. Changing it now would also break the stored hashes.
+- Accounts made by OTP login (and by the CLI without `--email`) still have no email; the
+  rule applies to the sign-up form.
+
+**Interview points**
+- *Why normalise at the edge?* The API accepts what people type, then turns it into one
+  canonical form (E.164) before anything else sees it. Every hash, lookup and SMS uses one
+  form, so the same phone can never become two accounts.
+- *Why not strip any non-digit on the server?* The owner's rule says no special characters;
+  being strict on the server and friendly in the app (spaces only) keeps both honest.
+- *Why one email regex in three places?* App and console check for a fast message; the
+  server is the one that counts. Tests in all three pin the same examples.
+
+## 47. F3.2 Location block and the 360° entrance photo (6 Dec 2026)
+
+What changed (app only; `PUT/GET/DELETE /v1/jobs/{id}/pano` existed):
+- `usePano`: fetches the 5-minute signed link; refetched every 4 minutes.
+- `app/pano/[jobId].tsx`: the photo at 60% screen height in a horizontal scroll (drag to look
+  around); width from the image's own ratio. `PANO_LOCKED` -> "opens after you unlock".
+- `PanoManager`: client's live gig, pick from gallery -> `uploadPhoto(uri, "job_360", 4096)` ->
+  `PUT .../pano {media_id}`; view; remove with confirm.
+- `LocationBlock`: `hasPano` + `onOpenPano` instead of a raw URL.
+- `app/package.json` jest `testTimeout: 15000` (fixes the flaky feed-screen test).
+
+Interview points:
+- **Why signed URLs that expire?** The bucket stays private; a leaked link dies in 5 minutes.
+  The server checks "client or unlocked freelancer" (BR-06) every time it signs one.
+- **Why refetch at 4 minutes?** Refresh before expiry, so an open viewer never shows a dead link.
+- **Why a scroll viewer, not a WebGL sphere?** No extra native module (works in Expo Go and the
+  store build), small, and good enough to find a gate. A sphere viewer can replace it later
+  behind the same screen.
+- **Why 4096 px for panoramas but 1600 px for other photos?** A panorama is ~4x wider than tall;
+  at 1600 px it would be too blurry to read a door number.
+- **Flaky test lesson:** a test that fails only under full-suite load is usually a timeout,
+  not a logic bug. Read the error ("Exceeded timeout of 5000 ms") before changing code.
+- **Typed routes:** expo-router writes `.expo/types/router.d.ts` when `expo start` runs. A new
+  screen fails `tsc` until it has run once.
+
+## 48. F3.3 Chat list and thread (6 Dec 2026)
+
+What changed (app only): `src/lib/chatOutbox.ts` (pending messages, merge, mask detection,
+unread badge); the thread shows Sending… / Sent / failed + retry and a masked-contact note;
+the list shows avatars, role and bold unread; the Chat tab has an unread badge.
+
+Interview points:
+- **Idempotent send:** each message gets ONE `client_msg_id` when typed; every retry reuses it
+  and the server's unique key on it makes the second insert a no-op. The old code made a new
+  id per attempt, which defeats de-duplication.
+- **Optimistic UI without lying:** the bubble appears at once as "Sending…" and turns into the
+  server's message only when the server answers; failures stay visible with Retry instead of
+  silently vanishing.
+- **Why the server masks, not the app:** masking in the app could be bypassed by a modified
+  client; the server rewrites the stored text before anyone can read it (fee-bypass control).
+- **Merge by client id:** a poll can return the message before the POST does; matching on
+  `client_msg_id` shows it once.
+
+## 49. F3.4 Live chat over WebSocket (6 Dec 2026)
+
+What changed (app only; `/v1/ws` existed): `src/realtime/chatSocket.ts` (connection, backoff,
+heartbeat, acks), `ChatSocketProvider` (lifecycle with sign-in and AppState, cache updates),
+socket-first send with REST fallback, polling only while the socket is down.
+
+Interview points:
+- **Why the token in the first frame?** Query strings are logged by proxies and servers; a
+  token in a URL leaks. The server waits 10 s for `{"type":"auth"}` and closes with 4401.
+- **Exponential backoff with jitter:** after an outage every phone reconnects; without jitter
+  they all retry at the same second (thundering herd). Reset to 1 s after a good `ready`.
+- **Heartbeat:** mobile networks drop sockets silently (NAT timeouts). Ping every 25 s; no pong
+  in 10 s means dead, so reconnect instead of waiting for TCP to notice (minutes).
+- **At-least-once + idempotency = effectively once:** the app may send a message twice (socket
+  timeout, then REST). The same `client_msg_id` makes the server return the first row.
+- **Pushes are hints, the DB is the truth:** on every `ready` the app refetches over REST, so
+  frames missed while offline or in the background are never lost.
+- **Background:** the OS kills idle sockets; closing on purpose and reconnecting on `active`
+  is predictable and saves battery. Offline push (FCM) covers the gap later.
+- **Testability:** the socket class takes a WebSocket factory and timer functions, so tests
+  drive reconnects and timeouts with a fake clock in milliseconds.
+
+## 50. F3.5 Admin orders, unlocks and webhook log (6 Dec 2026)
+
+What changed (web only; the `/admin/v1/orders|unlocks|webhooks` endpoints existed): Orders page,
+Webhook log page, "Unlocks (as a worker)" on the user page, helpers in `pages/payments/logic.ts`.
+
+Interview points:
+- **Read-only by design:** viewing money is for any staff member; moving money (refunds) is
+  admin-only, two-person and audited (F3.6). Separate pages keep that line obvious.
+- **Paid comes only from the signed webhook:** the console shows `created` (amber) until the
+  gateway's webhook arrives; the app's "payment done" screen is never trusted.
+- **Webhook log as the first debugging tool:** bad signature (possible forgery, ignored),
+  amount mismatch, unknown order. `UNIQUE (gateway, event_id)` makes replays harmless.
+- **Filters in the URL:** a support agent can send a link to "this user's failed orders".
+- **Validate before the server does:** a partial user id would be a 422; the page explains it.
+- **Typed by hand where the API is loose:** these endpoints return `dict[str, Any]`, so the
+  generated contract has no row type. The hand-written types mirror the SQL columns; a later
+  fix is Pydantic response models on the server so `gen:api` covers them.
+
+## 51. F3.6 Refunds with a second admin, and dead letters (6 Dec 2026)
+
+What changed: refund request form on paid orders, Retry on failed refunds, admin-only buttons,
+a Dead letters page with Replay; the admin orders query now returns `payment_id` and
+`refundable_paise`.
+
+Interview points:
+- **Two-person rule (maker-checker):** one admin requests, a different admin approves; the
+  server refuses self-approval (`TWO_PERSON_RULE`). Banks use it so one compromised or careless
+  account can't move money alone. The UI hides the button, but the server is the guard.
+- **No double refund:** the server locks the payment row (`FOR UPDATE`) and counts requested +
+  approved + processed refunds before accepting a new one. The console shows the same number.
+- **Money as integer paise:** "19.50" is parsed as text into 1950, never `parseFloat * 100`
+  (0.07 * 100 = 7.000000000000001 in floating point).
+- **Dead-letter queue:** after N failed tries an event is parked instead of blocking the
+  outbox. Replay only after fixing the cause; handlers are idempotent, so replay is safe.
+  409 means it failed again and stays parked.
+- **Payload not shown:** event payloads can hold personal data; staff see handler, error and
+  tries. Least privilege for an ops screen.
+- **Small backend read change, no contract change:** the endpoint returns dicts, so adding
+  columns didn't change `openapi.json` (the reason to move to Pydantic models later).
+
+## 52. F3.7 F3 exit test: split by what is really ready (6 Dec 2026)
+
+No code. Checked the real config (without printing secrets): the local server uses the fake
+gateway, and the Razorpay secret and SDK are missing. So the chat half runs now and the money
+half waits for keys, instead of faking a "passed" payment.
+
+Interview points:
+- **Exit test = end to end on real devices:** unit tests prove the parts; the exit test proves
+  the flow (socket reconnect, background, retry) where real networks misbehave.
+- **Don't fake the gate:** a payment test on the fake gateway proves nothing about signatures,
+  webhook delivery or refunds at the bank. Blocked is an honest status.
+- **What the money test really checks:** paid only after the signed webhook; refund needs two
+  admins; order goes to `refunded`; the ledger balances; nothing parked in dead letters.
+- **Test mode before live:** Razorpay test keys + a tunnel for webhooks give the full flow with
+  no real money; live keys come only after this passes.
+
+## 53. F4.1 Finish a gig and "Rate your gig" (6 Dec 2026)
+
+What changed (app only; `/complete`, `/no-show`, `/ratings`, `/ratings/pending` existed):
+confirm before done, no-show button from start + 30 min, rate card on the gig page, the
+`/rate/[jobId]` screen, inbox `rate_gig` opens it.
+
+Interview points:
+- **The server owns the rules, the app explains them:** no-show only after start + 30 min
+  (BR-14), ratings only within 72 h, once, other side only (BR-16). The app hides or explains
+  buttons, but a direct API call still gets refused.
+- **Ask the server who is left to rate** (`/ratings/pending`) instead of re-deriving the 72 h
+  window on the phone: the phone's clock can be wrong, the server's can't be skipped.
+- **Destructive actions confirm and say the consequence:** no-show counts toward a 7-day apply
+  pause; "done" can't be undone and opens ratings.
+- **Idempotent UI for refusals:** `ALREADY_RATED` (double tap, second phone) is treated as done,
+  not as an error loop.
+- **Event-driven prompt:** `GigCompleted` -> outbox -> Notifications puts "How was ...?" in both
+  inboxes (deduped per user + event), so Jobs doesn't call Notifications directly.
+- **Test hygiene:** a real QueryClient in a test leaves a 5-minute mutation clean-up timer and
+  Jest never exits; `gcTime: Infinity` in the test client fixed it.
+
+## 54. F4.2 Report and block (6 Dec 2026)
+
+What changed: blocked people (either direction) are filtered out of the feed, applicant lists
+and chat lists on the server; the app gets a Report or block screen and a Blocked people list.
+
+Interview points:
+- **Module boundaries:** Jobs and Chat don't query `safety.blocks`. Safety offers
+  `hidden_from(user)` and the composition root injects it (the same customer-supplier pattern
+  as `blocked_between`). Swapping Safety for a service later changes one function, not SQL in
+  three modules.
+- **Filter on the server, not the phone:** hiding on the client still leaks the data in the
+  API response. `NOT (client_id = ANY(:hidden))` keeps blocked people out of the payload.
+- **Both directions:** if B blocks A, A must not see B either; otherwise a harasser just sees
+  who blocked them by what is missing on one side only.
+- **Silent block, anonymous report:** the blocked person isn't told; the reporter isn't told
+  the outcome. Both reduce retaliation and gaming.
+- **Idempotent report:** one key per screen visit (and the server's 24 h de-dup) means a retry
+  after a network error doesn't file two reports.
+- **Contract discipline:** even a docstring is part of `openapi.json`; the contract test caught
+  it, fixed with `openapi_export` + `gen:api`.
+- **Alerts too:** new-gig and boost alerts (`NotifyNearbyFreelancers`) drop anyone blocked
+  either way with the client before the inbox row or push; a test proves it fails without the
+  fix (the "test the test" habit).
+
+## 55. F4.3 Police verification (6 Dec 2026)
+
+What changed (app only; `/v1/police-checks` existed): a Police verification screen with status,
+expiry and certificate upload; the apply gate sends people there instead of a dead end.
+
+Interview points:
+- **Turn a refusal into a path:** "needs police verification" used to say "coming soon"; now
+  the same card opens the screen that fixes it.
+- **Two sources of truth, different speeds:** the profile badge changes only when a reviewer
+  decides (event `PoliceCheckDecided`); the request itself is in Trust. The job page reads the
+  open request so it says "being checked" instead of asking for a second upload, and the server
+  still refuses a second open request (409).
+- **Expiry as calendar days in IST:** "valid until 30 Jun" is an Indian date, so "today" is
+  computed in IST; a UTC date would be a day off after 18:30 UTC.
+- **Warn before it bites:** 30 days before expiry the screen asks for a new certificate, so a
+  worker isn't locked out of tuition gigs on the day it lapses.
+- **Sensitive upload:** signed link straight to storage, EXIF stripped by the server, only staff
+  open it through an audited view; 2000 px keeps small print readable.
+- **Scope honesty:** PDFs need `expo-document-picker` (a new native package), so v1 takes photos.
+
+## 56. F4.4 Privacy: consents, data export, account deletion (6 Dec 2026)
+
+What changed (app only; the `/v1/me/consents`, `/data-export` and `/deletion-request` endpoints
+existed): one screen, Profile -> Privacy & your data, for the rights the DPDP Act gives a user.
+
+Interview points:
+- **Consent is a record, not a switch:** each row has a purpose, the notice version and the
+  granted/withdrawn times. The screen shows the newest record per purpose and no switch for a
+  consent that was never asked for.
+- **Required vs optional:** terms and privacy can't be withdrawn while using the service; the
+  screen points to account deletion, and the server enforces the same rule.
+- **Deletion has friction and an undo:** typing DELETE stops accidents; the 7-day window covers
+  regret or a stolen phone. Sign-in stays allowed while pending, or nobody could undo.
+- **Erasure is a saga:** after 7 days the worker publishes `AccountErasureDue`; each module erases
+  its own data and reports a step, so no module deletes another's rows and a retry is safe.
+- **Say what is kept:** payment records, safety reports and star ratings stay without the name;
+  message text stays only while a report about that person is open. The text on the screen was
+  checked against each module's `erase_user`.
+- **Trade-off:** the export uses React Native's built-in `Share` (JSON text), so no new native
+  package. A real file, needed for very large exports, would take `expo-file-system` + `expo-sharing`.
+
+## 57. F4.5 Polish: offline, honest states, accessibility (6 Dec 2026)
+
+What changed (app only): an offline banner, screens that keep their data when a refresh fails, and
+an accessibility pass over the UI kit, so every screen gets it.
+
+Interview points:
+- **Offline means "can't reach our server":** Wi-Fi can be on with no internet, and the server can
+  be down. So the app judges from real requests: any HTTP answer, even a 500, is "reachable". No
+  native package needed.
+- **Don't cry wolf:** one lost request starts a check (`/healthz`); the banner shows only if that
+  fails too. Several failures share one check, and checks stop while the app is in the background.
+- **`isError` doesn't mean "no data":** React Query sets it when a background refresh fails, with
+  the old data still there. Checking only `isError` blanked lists and half-filled forms.
+  `failedToLoad` keeps data through temporary failures, but a 403/404 replaces it (a blocked
+  person's gig must disappear).
+- **Never sell what you couldn't load:** the unlock screen used to show "Pay" when the gig failed
+  to load; now it shows the error.
+- **Contrast is arithmetic, so test it:** WCAG AA asks 4.5:1 for text and 3:1 for icons. White on
+  the old teal was 3.7:1. A unit test computes the ratios from the tokens, so a future brand change
+  can't quietly break them.
+- **48 dp must be real:** Android cuts `hitSlop` off at the parent's edge, so the size is in the
+  layout now.
+- **No button inside a button:** iOS VoiceOver treats a tappable card as one element, which hid
+  Unlock and Withdraw. Only the text part of the card is tappable now.
+- **Not by colour alone:** picked stars are filled, others are outlines; unread alerts say "New".
+- **Limits of tests:** they prove sizes, roles and ratios, not how large text looks; that needs a phone.
+
+## 58. F4.6 Admin: reports queue and police checks (6 Dec 2026)
+
+What changed: a Police checks page in the console, decided reports and a user filter in the reports
+queue, suspend/reinstate on the user page, and an inbox alert when a police check is decided.
+
+Interview points:
+- **Opening PII is a mutation, not a query:** React Query re-runs queries on window focus. Each open
+  writes a `pii.view` audit row, so a query would log views nobody made. It is a click, and the
+  link lives 60 seconds.
+- **Two suspensions, one account:** 3 reporters in 24 h hide an account with no end date (BR-20). If
+  staff then suspended it for 7 days, the open-ended hide stayed active, so the 7 days never ended.
+  Now the staff decision replaces the automatic one, in the same transaction.
+- **Dismissing a report is not reinstating a person:** other reports may still be open. So the API
+  returns `user_suspended`, and the console says "still hidden" with a link to the user.
+- **Who can do what:** reviewers read the reports and decide police checks; only admins act on
+  accounts. The server enforces it; hiding the buttons is only politeness.
+- **Events keep modules apart:** Trust publishes `PoliceCheckDecided`; Notifications subscribes in
+  `composition.py`. Trust doesn't know that an inbox exists.
+- **The audit note stays internal:** the reviewer's reason goes in the audit log, not in the alert.
+- **Eventual consistency, said out loud:** the account badge changes after the worker delivers the
+  event, so the console says so instead of pretending it is instant.
+- **Look at the screen too:** all tests were green while the user page said "3920 posted jobs" for
+  someone with none. The list was filtered by client, the count wasn't. Fixed, with a test.
+- **Tests on a shared database:** the queue returns the oldest 200, and old runs had left 206 open
+  reports. The test now filters by its own user instead of hoping to be in the first page.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |

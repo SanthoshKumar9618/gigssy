@@ -37,6 +37,8 @@ export interface ApiClientOptions {
   appVersion?: string;
   /** Called once when the refresh token stops working (show the login screen). */
   onSessionEnded?: () => void;
+  /** After every request: did the server answer at all? (drives the offline banner) */
+  onReachable?: (reachable: boolean) => void;
 }
 
 export function makeIdempotencyKey(): string {
@@ -98,12 +100,14 @@ export function createApiClient(opts: ApiClientOptions) {
       });
     } catch {
       if (signal?.aborted) throw new ApiError(0, "CANCELLED");
+      opts.onReachable?.(false);
       if (ctrl.signal.aborted) throw new ApiError(0, "TIMEOUT");
       throw new ApiError(0, "NETWORK_ERROR");
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
     }
+    opts.onReachable?.(true);
     if (res.status === 204) return undefined;
     const text = await res.text();
     let json: unknown = undefined;
@@ -199,6 +203,15 @@ export function createApiClient(opts: ApiClientOptions) {
       request("patch", path, options),
     delete: <P extends PathsWith<"delete">>(path: P, options?: RequestOptions<Operation<P, "delete">>) =>
       request("delete", path, options),
+
+    /**
+     * An access token for the chat WebSocket's first frame. `fresh` forces a refresh: the
+     * socket asks for that after the server closed it with 4401 (token expired).
+     */
+    async socketToken(fresh = false): Promise<string> {
+      if (fresh) accessToken = null;
+      return accessToken ?? (await refreshAccessToken());
+    },
 
     // ---------------------------------------------------------------- session
     async hasSession(): Promise<boolean> {

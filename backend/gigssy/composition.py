@@ -288,6 +288,11 @@ def build_event_bus(
     bus.subscribe(
         "PoliceCheckDecided", "identity.badge_from_police", identity.on_police_check_decided
     )
+    bus.subscribe(
+        "PoliceCheckDecided",
+        "notifications.police_decided",
+        notifications.on_police_check_decided,
+    )
     return bus
 
 
@@ -332,6 +337,10 @@ def build_container(settings: Settings) -> Container:
         settings, session_factory, _facts_from_jobs(jobs), jobs=_job_facts_from_jobs(jobs)
     )
     chat = build_chat(session_factory, payments.is_unlocked, safety.blocked_between)
+    # F4.2: blocked people (either way) disappear from the feed, applicants and chat list.
+    jobs.hidden_from = safety.hidden_from
+    chat.hidden_from = safety.hidden_from
+    notifications.hidden_from = safety.hidden_from  # no new-gig alerts across a block
     notifications.online = chat.is_online
     reviews = build_reviews(session_factory, jobs.rating_facts)
     stats = PublicStatsUpdater(identity, reviews, jobs)

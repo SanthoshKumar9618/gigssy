@@ -2,13 +2,25 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 import { ApiError, gigssyWebApi } from "../api/client";
 import type { ReportAction, SafetyReportItem } from "../api/types";
+import { useAuth } from "../auth/AuthContext";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { StatusBadge } from "../components/StatusBadge";
+import {
+  AUTO_HIDE_AT,
+  daysValid as checkDays,
+  noteValid,
+  parseStatus,
+  REPORT_TABS,
+  resolvedMessage,
+  suspensionLabel,
+} from "./safety/logic";
+import { when } from "./users/logic";
 
 const KEY = ["admin", "reports"] as const;
-const AUTO_HIDE_AT = 3; // BR-20: 3 different reporters in 24 h hides the account
+const LIMIT = 100;
 
 const ACTIONS: Array<{ value: ReportAction; label: string; hint: string }> = [
   { value: "dismiss", label: "Dismiss", hint: "Nothing wrong found." },
@@ -25,17 +37,31 @@ function describeError(err: unknown): string {
   return "Can't reach the Gigssy API.";
 }
 
-const when = (iso: string) =>
-  new Date(iso).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
-
 export function ReportsModerationPage() {
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<NoticeValue | null>(null);
   const [open, setOpen] = useState<SafetyReportItem | null>(null);
 
-  const reports = useQuery({ queryKey: KEY, queryFn: () => gigssyWebApi.getReports(100), refetchInterval: 60_000 });
+  const { state } = useAuth();
+  const isAdmin = state.status === "authenticated" && state.me.roles.includes("admin");
+  // In the address bar, so a list can be linked (the user page links here) and survives reload.
+  const [params, setParams] = useSearchParams();
+  const status = parseStatus(params.get("status"));
+  const userId = params.get("user") ?? undefined;
+
+  const reports = useQuery({
+    queryKey: [...KEY, status, userId ?? "all"],
+    queryFn: () => gigssyWebApi.getReports({ status, userId, limit: LIMIT }),
+    refetchInterval: 60_000,
+  });
 
   const rows = reports.data ?? [];
+  const tab = REPORT_TABS.find((t) => t.value === status)!;
+
+  function show(nextStatus: string, user?: string) {
+    setOpen(null);
+    setParams({ ...(nextStatus !== "open" ? { status: nextStatus } : {}), ...(user ? { user } : {}) });
+  }
 
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
@@ -43,7 +69,7 @@ export function ReportsModerationPage() {
         <div>
           <h1 style={{ marginBottom: "0.25rem" }}>Safety reports</h1>
           <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            Open reports, oldest first. An account reported by {AUTO_HIDE_AT} different people in 24 hours
+            Open reports are oldest first, decided ones newest first. An account reported by {AUTO_HIDE_AT} different people in 24 hours
             is hidden automatically until an admin decides (BR-20).
           </p>
         </div>
@@ -52,16 +78,50 @@ export function ReportsModerationPage() {
         </button>
       </div>
 
+      <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+        {REPORT_TABS.map((t) => (
+          <button
+            key={t.value}
+            type="button"
+            className={t.value === status ? "btn btn-primary" : "btn btn-outline"}
+            aria-pressed={t.value === status}
+            onClick={() => show(t.value, userId)}
+          >
+            {t.label}
+          </button>
+        ))}
+        {userId && (
+          <span>
+            Only about{" "}
+            <Link to={`/admin/users/${userId}`} className="mono">
+              {userId.slice(0, 8)}…
+            </Link>{" "}
+            <button type="button" className="btn btn-outline" onClick={() => show(status)}>
+              Show everyone
+            </button>
+          </span>
+        )}
+      </div>
+      {!isAdmin && (
+        <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>You can read reports. Only admins can decide them.</p>
+      )}
+
       {notice && <Notice value={notice} onClose={() => setNotice(null)} />}
 
       {open && (
         <ResolveForm
+          key={open.report_id}
           report={open}
           onCancel={() => setOpen(null)}
-          onDone={(text) => {
+          onDone={(text, stillHidden) => {
+            setNotice({
+              tone: "teal",
+              text,
+              link: stillHidden ? { to: `/admin/users/${open.reported_user_id}`, label: "Open the user" } : undefined,
+            });
             setOpen(null);
-            setNotice({ tone: "teal", text });
             void queryClient.invalidateQueries({ queryKey: KEY });
+            void queryClient.invalidateQueries({ queryKey: ["admin", "user", open.reported_user_id] });
           }}
           onError={(err) => {
             setNotice({ tone: "coral", text: describeError(err) });
@@ -81,7 +141,7 @@ export function ReportsModerationPage() {
         ) : reports.isLoading ? (
           <p style={{ margin: 0 }}>Loading reports…</p>
         ) : rows.length === 0 ? (
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>No open reports. All clear.</p>
+          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>{tab.empty}</p>
         ) : (
           <table className="table">
             <thead>
@@ -91,7 +151,7 @@ export function ReportsModerationPage() {
                 <th>Reason</th>
                 <th>Details</th>
                 <th>Reporters (24 h)</th>
-                <th />
+                {status !== "open" ? <th>Decided</th> : isAdmin ? <th aria-label="Actions" /> : null}
               </tr>
             </thead>
             <tbody>
@@ -101,28 +161,49 @@ export function ReportsModerationPage() {
                   <td>
                     {r.reported_name ?? <em style={{ color: "var(--color-ink-muted)" }}>hidden</em>}
                     <div className="mono" style={{ fontSize: "0.8rem" }} title={r.reported_user_id}>
-                      {r.reported_user_id.slice(0, 8)}…
+                      <Link to={`/admin/users/${r.reported_user_id}`}>{r.reported_user_id.slice(0, 8)}…</Link>
                     </div>
+                    {r.suspended_by && <StatusBadge label={suspensionLabel(r.suspended_by) ?? ""} tone="coral" />}
+                    {!userId && r.open_reports > 1 && (
+                      <div style={{ fontSize: "0.8rem" }}>
+                        <Link to={`/admin/reports?user=${r.reported_user_id}`}>{r.open_reports} open reports</Link>
+                      </div>
+                    )}
                   </td>
                   <td>
                     <StatusBadge label={r.reason.replace(/_/g, " ")} tone="amber" />
                   </td>
-                  <td style={{ maxWidth: 360 }}>{r.details || "—"}</td>
+                  <td style={{ maxWidth: 360 }}>
+                    {r.details || "—"}
+                    <div style={{ fontSize: "0.8rem", display: "flex", gap: "0.75rem" }}>
+                      {r.job_id && <Link to={`/admin/jobs/${r.job_id}`}>Gig</Link>}
+                      <Link to={`/admin/users/${r.reporter_id}`}>Reporter</Link>
+                    </div>
+                  </td>
                   <td className="mono">
                     <StatusBadge
                       label={String(r.reporters_24h)}
                       tone={r.reporters_24h >= AUTO_HIDE_AT ? "coral" : "ink"}
                     />
                   </td>
-                  <td>
-                    <button type="button" className="btn btn-primary" onClick={() => setOpen(r)}>
-                      Review
-                    </button>
-                  </td>
+                  {status !== "open" ? (
+                    <td>{when(r.resolved_at)}</td>
+                  ) : isAdmin ? (
+                    <td>
+                      <button type="button" className="btn btn-primary" onClick={() => setOpen(r)}>
+                        Review
+                      </button>
+                    </td>
+                  ) : null}
                 </tr>
               ))}
             </tbody>
           </table>
+        )}
+        {rows.length === LIMIT && (
+          <p style={{ color: "var(--color-ink-muted)" }}>
+            Showing the {status === "open" ? "oldest" : "newest"} {LIMIT}.
+          </p>
         )}
       </div>
     </div>
@@ -137,7 +218,7 @@ function ResolveForm({
 }: {
   report: SafetyReportItem;
   onCancel: () => void;
-  onDone: (text: string) => void;
+  onDone: (text: string, stillHidden: boolean) => void;
   onError: (err: unknown) => void;
 }) {
   const [action, setAction] = useState<ReportAction>("dismiss");
@@ -151,12 +232,12 @@ function ResolveForm({
         note: note.trim(),
         duration_days: action === "suspend" && days ? Number(days) : null,
       }),
-    onSuccess: (res) => onDone(`Report ${res.status} (${action}).`),
+    onSuccess: (res) => onDone(resolvedMessage(action, res.user_suspended), action !== "suspend" && res.user_suspended),
     onError,
   });
 
-  const daysValid = days === "" || (/^\d+$/.test(days) && Number(days) >= 1 && Number(days) <= 365);
-  const valid = note.trim().length >= 3 && (action !== "suspend" || daysValid);
+  const daysValid = checkDays(days);
+  const valid = noteValid(note) && (action !== "suspend" || daysValid);
 
   function submit(e: FormEvent) {
     e.preventDefault();
