@@ -69,3 +69,36 @@ class MediaFile:
             raise DomainError("unsupported media content type")
         if not 1 <= self.size_bytes <= MAX_MEDIA_BYTES:
             raise DomainError("file size must be between 1 byte and 8 MB")
+
+
+class UploadRejected(DomainError):
+    """The bytes in the bucket are not what the uploader declared (type, size) or unreadable."""
+
+    code = "UPLOAD_REJECTED"
+    http_status = 422
+
+
+class UploadMissing(DomainError):
+    """``complete`` was called but no object exists in the bucket yet."""
+
+    code = "UPLOAD_MISSING"
+    http_status = 409
+
+
+# Magic bytes: the declared Content-Type is the uploader's claim; the file header is the truth.
+_MAGIC: tuple[tuple[bytes, int, str], ...] = (
+    (b"\xff\xd8\xff", 0, "image/jpeg"),
+    (b"\x89PNG\r\n\x1a\n", 0, "image/png"),
+    (b"WEBP", 8, "image/webp"),  # RIFF....WEBP
+    (b"%PDF-", 0, "application/pdf"),
+)
+
+
+def sniff_content_type(head: bytes) -> str | None:
+    """The real type from the first bytes of a file, or None if it is none we accept."""
+    for magic, offset, content_type in _MAGIC:
+        if head[offset : offset + len(magic)] == magic:
+            if content_type == "image/webp" and not head.startswith(b"RIFF"):
+                continue
+            return content_type
+    return None

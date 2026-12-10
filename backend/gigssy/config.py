@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -21,6 +22,72 @@ def _load_dotenv_if_present() -> None:
         os.environ.setdefault(key.strip(), value.strip().strip("'\""))
 
 
+DEV_ENVS = frozenset({"local", "test"})
+
+DB_TARGETS = frozenset({"local", "supabase"})
+
+
+class DatabaseConfigError(RuntimeError):
+    """DB_TARGET / DATABASE_URL / SUPABASE_DATABASE_URL can't be used as written."""
+
+
+def check_supabase_pooler_url(database_url: str) -> None:
+    """Supabase's pooler (Supavisor) serves many projects on one host, so it finds yours
+    from the user name: it must be ``postgres.<project-ref>`` (the "tenant id"). Plain
+    ``postgres`` fails at the first query with "Tenant or user not found"; say so up front.
+    Port 6543 (transaction mode) breaks LISTEN/NOTIFY (live chat): use 5432 (session mode).
+    Messages never include the password or the project ref."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(database_url.replace("+asyncpg", "").replace("+psycopg", ""))
+    host = parts.hostname or ""
+    if not host.endswith(".pooler.supabase.com"):
+        return
+    user = parts.username or ""
+    name, _, tenant = user.partition(".")
+    if name != "postgres" or not tenant:
+        raise DatabaseConfigError(
+            "Supabase pooler URL needs the user 'postgres.<project-ref>' (the tenant id), "
+            "e.g. postgresql+asyncpg://postgres.<project-ref>:<password>@"
+            f"{host}:5432/postgres?ssl=require. Copy it from Supabase -> Connect -> Session pooler."
+        )
+    if parts.port == 6543:
+        raise DatabaseConfigError(
+            "Supabase pooler port 6543 is transaction mode: live chat (LISTEN/NOTIFY) can't "
+            "work there. Use port 5432 (Session pooler)."
+        )
+
+
+def resolve_database_url(env: Mapping[str, str]) -> str:
+    """Pick the database from DB_TARGET: ``local`` (default) -> DATABASE_URL,
+    ``supabase`` -> SUPABASE_DATABASE_URL. One word switches every process (API, worker,
+    Alembic, seed tools) in that window, instead of copying a URL with a password around."""
+    target = env.get("DB_TARGET", "local").strip().lower() or "local"
+    if target not in DB_TARGETS:
+        raise DatabaseConfigError(f"DB_TARGET={target!r}: use 'local' or 'supabase'.")
+    if target == "supabase":
+        url = env.get("SUPABASE_DATABASE_URL", "").strip()
+        if not url:
+            raise DatabaseConfigError(
+                "DB_TARGET=supabase but SUPABASE_DATABASE_URL is not set in backend/.env."
+            )
+    else:
+        url = env.get("DATABASE_URL", "postgresql+asyncpg://gigssy:gigssy@localhost:5432/gigssy")
+    check_supabase_pooler_url(url)
+    return url
+
+
+# Development-only secrets. They make `docker compose up` work offline, and are refused
+# outside DEV_ENVS so a misconfigured staging/prod never runs on publicly known keys.
+_DEV_JWT_SECRET = "dev-only-jwt-secret-change-me-32+bytes"
+_DEV_PHONE_PEPPER = "dev-only-phone-pepper-change-me"
+_DEV_PII_KEY = "ZGV2LW9ubHktcGlpLWtleS0zMi1ieXRlcy0hISEhISE="  # base64 of 32 dev bytes
+
+
+class InsecureConfiguration(RuntimeError):
+    """A development default or console adapter was configured outside local/test."""
+
+
 @dataclass(frozen=True)
 class Settings:
     """Runtime settings for API and worker processes."""
@@ -28,6 +95,8 @@ class Settings:
     app_env: str
     database_url: str
     jwt_secret: str
+    phone_pepper: str
+    pii_key_b64: str
     admin_jwt_audience: str
     payment_gateway: str
     razorpay_key_id: str
@@ -36,6 +105,55 @@ class Settings:
     push_provider: str
     min_app_version: str
     cors_origins: tuple[str, ...]
+    razorpay_key_secret: str = ""  # Razorpay API secret (orders + reconciliation)
+    # Media storage (B5): "local" stand-in or "gcs" (Google Cloud Storage)
+    storage_backend: str = "local"
+    gcs_bucket_prefix: str = ""  # e.g. "gigssy-staging" -> gigssy-staging-kyc-private
+    gcs_signer_email: str = ""  # Cloud Run service account that signs URLs via IAM
+    # SMS OTP (B5): MSG91 (DLT-registered template in India)
+    msg91_auth_key: str = ""
+    msg91_template_id: str = ""
+    # Push (B5): Firebase Cloud Messaging HTTP v1
+    fcm_project_id: str = ""
+
+    @property
+    def is_dev(self) -> bool:
+        return self.app_env in DEV_ENVS
+
+    def assert_safe_for_environment(self) -> None:
+        """Refuse to start staging/production with dev secrets or console adapters."""
+        if self.is_dev:
+            return
+        problems = [
+            name
+            for name, value, dev in (
+                ("JWT_SECRET", self.jwt_secret, _DEV_JWT_SECRET),
+                ("PHONE_PEPPER", self.phone_pepper, _DEV_PHONE_PEPPER),
+                ("PII_KEY", self.pii_key_b64, _DEV_PII_KEY),
+            )
+            if value == dev
+        ]
+        if self.sms_provider == "console":
+            problems.append("SMS_PROVIDER=console")
+        if self.push_provider == "console":
+            problems.append("PUSH_PROVIDER=console")
+        if self.storage_backend == "local":
+            problems.append("STORAGE_BACKEND=local")
+        # A known webhook secret = anyone can forge "payment.captured" and unlock for free.
+        if self.payment_gateway == "fake":
+            problems.append("PAYMENT_GATEWAY=fake")
+        if self.razorpay_webhook_secret == "whsec_test":
+            problems.append("RAZORPAY_WEBHOOK_SECRET")
+        # main.py sends allow_credentials=True: with "*" Starlette echoes ANY site's origin,
+        # so any web page could call the API with a signed-in browser's cookies/headers.
+        # Plain http (localhost dev servers) has no place outside local/test either.
+        bad_origins = [o for o in self.cors_origins if o == "*" or not o.startswith("https://")]
+        if bad_origins:
+            problems.append(f"CORS_ORIGINS ({', '.join(bad_origins)}: https origins only)")
+        if problems:
+            raise InsecureConfiguration(
+                f"APP_ENV={self.app_env} must not use dev values: {', '.join(problems)}"
+            )
 
 
 @lru_cache(maxsize=1)
@@ -47,11 +165,10 @@ def get_settings() -> Settings:
     )
     return Settings(
         app_env=os.getenv("APP_ENV", "local"),
-        database_url=os.getenv(
-            "DATABASE_URL",
-            "postgresql+asyncpg://gigssy:gigssy@localhost:5432/gigssy",
-        ),
-        jwt_secret=os.getenv("JWT_SECRET", "dev-only-jwt-secret-change-me"),
+        database_url=resolve_database_url(os.environ),
+        jwt_secret=os.getenv("JWT_SECRET", _DEV_JWT_SECRET),
+        phone_pepper=os.getenv("PHONE_PEPPER", _DEV_PHONE_PEPPER),
+        pii_key_b64=os.getenv("PII_KEY", _DEV_PII_KEY),
         admin_jwt_audience=os.getenv("ADMIN_JWT_AUDIENCE", "gigssy-admin"),
         payment_gateway=os.getenv("PAYMENT_GATEWAY", "fake"),
         razorpay_key_id=os.getenv("RAZORPAY_KEY_ID", "rzp_test_local"),
@@ -60,4 +177,11 @@ def get_settings() -> Settings:
         push_provider=os.getenv("PUSH_PROVIDER", "console"),
         min_app_version=os.getenv("MIN_APP_VERSION", "1.0.0"),
         cors_origins=tuple(o.strip() for o in raw_origins.split(",") if o.strip()),
+        razorpay_key_secret=os.getenv("RAZORPAY_KEY_SECRET", ""),
+        storage_backend=os.getenv("STORAGE_BACKEND", "local"),
+        gcs_bucket_prefix=os.getenv("GCS_BUCKET_PREFIX", ""),
+        gcs_signer_email=os.getenv("GCS_SIGNER_EMAIL", ""),
+        msg91_auth_key=os.getenv("MSG91_AUTH_KEY", ""),
+        msg91_template_id=os.getenv("MSG91_TEMPLATE_ID", ""),
+        fcm_project_id=os.getenv("FCM_PROJECT_ID", ""),
     )

@@ -1,0 +1,8 @@
+project_id        = "gigssy-prod"
+env               = "prod"
+image_tag         = "REPLACE_WITH_GIT_SHA"
+fcm_project_id    = "gigssy-prod"
+razorpay_key_id   = "rzp_live_REPLACE"
+msg91_template_id = "REPLACE_WITH_DLT_TEMPLATE_ID"
+cors_origins      = "https://admin.gigssy.com"
+api_min_instances = 1

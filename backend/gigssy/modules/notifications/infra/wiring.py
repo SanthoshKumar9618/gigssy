@@ -1,0 +1,242 @@
+"""Composition root for Notifications (doc 5, DIP).
+
+The push channel and its circuit breaker are shared and long-lived (the breaker must remember
+failures across events); the store opens a fresh session per call, so it is thread-safe.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from gigssy.modules.notifications.application.dispatch import NotificationChannel
+from gigssy.modules.notifications.application.use_cases import (
+    AudienceFilter,
+    GetInbox,
+    GetPreferences,
+    MarkInboxRead,
+    NotifyNearbyFreelancers,
+    NotifyOneUser,
+    PushSender,
+    UpdatePreferences,
+    account_suspended_handler,
+    account_warning_handler,
+    application_accepted_handler,
+    application_new_handler,
+    apply_banned_handler,
+    job_expired_handler,
+    kyc_decided_handler,
+    no_show_handler,
+    no_show_voided_handler,
+    police_decided_handler,
+    rate_gig_handler,
+    refund_issued_handler,
+    unlock_granted_handler,
+)
+from gigssy.modules.notifications.infra.adapters import ConsolePushChannel, FcmPushChannel
+from gigssy.modules.notifications.infra.postgres import SqlNotifyStore
+from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
+from gigssy.shared.resilience import CircuitBreaker
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session, sessionmaker
+
+    from gigssy.config import Settings
+
+
+WIDE_BOOST_EXTRA_KM = 5  # a "wide" boost reaches each freelancer's own radius + 5 km
+
+
+@dataclass
+class NotificationsServices:
+    session_factory: sessionmaker[Session]
+    audience: AudienceFilter
+    channel: NotificationChannel
+    clock: Clock = field(default_factory=SystemClock)
+    # Chat presence (wired by the composition root): is this user's socket alive right now?
+    online: Callable[[uuid.UUID], bool] | None = None
+    # Safety's "blocked either way" (composition root): no gig alerts across a block.
+    hidden_from: Callable[[uuid.UUID], frozenset[uuid.UUID]] | None = None
+
+    def __post_init__(self) -> None:
+        self.store = SqlNotifyStore(self.session_factory)
+        self.push = PushSender(self.channel, CircuitBreaker("push"))
+
+    # -- API use cases
+    def inbox(self) -> GetInbox:
+        return GetInbox(self.store)
+
+    def mark_read(self) -> MarkInboxRead:
+        return MarkInboxRead(self.store)
+
+    def get_prefs(self) -> GetPreferences:
+        return GetPreferences(self.store)
+
+    def update_prefs(self) -> UpdatePreferences:
+        return UpdatePreferences(self.store)
+
+    # -- outbox event handlers (run by the worker's relay)
+    def on_job_posted(self, event: DomainEvent) -> None:
+        NotifyNearbyFreelancers(
+            self.store, self.audience, self.push, self.clock, hidden_from=self.hidden_from
+        )(event)
+
+    def on_job_promoted(self, event: DomainEvent) -> None:
+        """JobPromoted (Jobs, after a paid boost) -> alert again. Same BR-19 cap and quiet
+        hours as any job alert; freelancers already told about this job get one more line
+        in the inbox only if it is a NEW event (dedupe is per event)."""
+        wide = event.payload.get("tier") == "wide"
+        NotifyNearbyFreelancers(
+            self.store,
+            self.audience,
+            self.push,
+            self.clock,
+            extra_km=WIDE_BOOST_EXTRA_KM if wide else 0,
+            title_prefix="Gig near you" if wide else "URGENT gig near you",
+            hidden_from=self.hidden_from,
+        )(event)
+
+    def on_application_submitted(self, event: DomainEvent) -> None:
+        handler: NotifyOneUser = application_new_handler(self.store, self.push, self.clock)
+        handler(event)
+
+    def on_applicant_accepted(self, event: DomainEvent) -> None:
+        handler: NotifyOneUser = application_accepted_handler(self.store, self.push, self.clock)
+        handler(event)
+
+    def on_job_expired(self, event: DomainEvent) -> None:
+        handler: NotifyOneUser = job_expired_handler(self.store, self.push, self.clock)
+        handler(event)
+
+    def on_contact_unlocked(self, event: DomainEvent) -> None:
+        handler: NotifyOneUser = unlock_granted_handler(self.store, self.push, self.clock)
+        handler(event)
+
+    def on_message_sent(self, event: DomainEvent) -> None:
+        """Chat: push only when the recipient is OFFLINE (doc 1); online users get the live
+        socket frame instead. No inbox row: the conversation itself is the record. The push
+        text never contains the message (lock screens are public)."""
+        raw = str(event.payload.get("recipient_id") or "")
+        if not raw:
+            return
+        user_id = uuid.UUID(raw)
+        if self.online is not None and self.online(user_id):
+            return
+        if self.store.get_prefs(user_id).push_enabled:
+            self.push.try_send(user_id, "New message", "Open Gigssy to read and reply.")
+
+    def on_gig_completed(self, event: DomainEvent) -> None:
+        """Ask BOTH sides to rate: the client and every freelancer who completed it."""
+        p = event.payload
+        people = [str(p.get("client_id") or "")]
+        people += [f for f in str(p.get("freelancer_ids") or "").split(",") if f]
+        handler = rate_gig_handler(self.store, self.push, self.clock)
+        for person in filter(None, people):
+            # same event id; the inbox dedupes per (user, event), so each person gets one item
+            handler(
+                DomainEvent(
+                    event.type,
+                    event.aggregate_id,
+                    {**p, "user_id": person},
+                    event.version,
+                    event.event_id,
+                    event.occurred_at,
+                )
+            )
+
+    def on_no_show_recorded(self, event: DomainEvent) -> None:
+        no_show_handler(self.store, self.push, self.clock)(event)
+
+    def on_no_show_voided(self, event: DomainEvent) -> None:
+        no_show_voided_handler(self.store, self.push, self.clock)(event)
+
+    def on_apply_banned(self, event: DomainEvent) -> None:
+        apply_banned_handler(self.store, self.push, self.clock)(event)
+
+    def on_user_warned(self, event: DomainEvent) -> None:
+        account_warning_handler(self.store, self.push, self.clock)(event)
+
+    def on_user_suspended(self, event: DomainEvent) -> None:
+        account_suspended_handler(self.store, self.push, self.clock)(event)
+
+    def on_kyc_decided(self, event: DomainEvent) -> None:
+        handler: NotifyOneUser = kyc_decided_handler(self.store, self.push, self.clock)
+        handler(event)
+
+    def on_police_check_decided(self, event: DomainEvent) -> None:
+        handler: NotifyOneUser = police_decided_handler(self.store, self.push, self.clock)
+        handler(event)
+
+    def on_refund_issued(self, event: DomainEvent) -> None:
+        handler: NotifyOneUser = refund_issued_handler(self.store, self.push, self.clock)
+        handler(event)
+
+    # -- DPDP (Phase 4d)
+    def erase_user(self, user_id: uuid.UUID) -> None:
+        """Inbox and preferences (which hold their alert location) deleted."""
+        from sqlalchemy import text
+
+        with self.session_factory.begin() as s:
+            s.execute(text("DELETE FROM notify.inbox WHERE user_id = :u"), {"u": user_id})
+            s.execute(text("DELETE FROM notify.preferences WHERE user_id = :u"), {"u": user_id})
+
+    def export_for(self, user_id: uuid.UUID) -> dict[str, object]:
+        from sqlalchemy import text
+
+        with self.session_factory() as s:
+            inbox = [
+                dict(r)
+                for r in s.execute(
+                    text(
+                        "SELECT type, title, body, read_at, created_at FROM notify.inbox "
+                        "WHERE user_id = :u ORDER BY created_at"
+                    ),
+                    {"u": user_id},
+                ).mappings()
+            ]
+        prefs = self.store.get_prefs(user_id)
+        loc = prefs.alert_location
+        return {
+            "inbox": inbox,
+            "notification_preferences": {
+                "push_enabled": prefs.push_enabled,
+                "job_alert_radius_km": prefs.job_alert_radius_km,
+                "alert_location": {"lat": loc.lat, "lng": loc.lng} if loc else None,
+            },
+        }
+
+
+PushTokens = Callable[[uuid.UUID], list[str]]
+
+
+def _build_channel(
+    settings: Settings,
+    push_tokens: PushTokens | None,
+    forget_token: Callable[[str], None] | None,
+) -> NotificationChannel:
+    if settings.push_provider == "console":
+        return ConsolePushChannel()
+    if settings.push_provider == "fcm":
+        if push_tokens is None or forget_token is None:
+            raise RuntimeError("PUSH_PROVIDER=fcm needs the device-token lookup wired in")
+        return FcmPushChannel(settings.fcm_project_id, push_tokens, forget_token)
+    raise RuntimeError(f"unknown PUSH_PROVIDER={settings.push_provider!r}")
+
+
+def build_notifications(
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    audience: AudienceFilter,
+    push_tokens: PushTokens | None = None,
+    forget_token: Callable[[str], None] | None = None,
+) -> NotificationsServices:
+    """``audience`` is Identity's "active freelancers with this skill" query, and
+    ``push_tokens`` / ``forget_token`` are Identity's device registry, all passed in by the
+    app's composition root (modules never import each other)."""
+    return NotificationsServices(
+        session_factory=session_factory,
+        audience=audience,
+        channel=_build_channel(settings, push_tokens, forget_token),
+    )

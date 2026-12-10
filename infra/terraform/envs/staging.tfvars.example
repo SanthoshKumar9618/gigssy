@@ -1,0 +1,9 @@
+# Copy to staging.tfvars (git-ignored). No secrets here: those go to Secret Manager.
+project_id        = "gigssy-staging"
+env               = "staging"
+image_tag         = "REPLACE_WITH_GIT_SHA"
+fcm_project_id    = "gigssy-staging"
+razorpay_key_id   = "rzp_test_REPLACE"
+msg91_template_id = "REPLACE_WITH_DLT_TEMPLATE_ID"
+cors_origins      = "https://admin.staging.gigssy.com"
+api_min_instances = 0

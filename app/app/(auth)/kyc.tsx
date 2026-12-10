@@ -1,84 +1,275 @@
 import React, { useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { colors, radii, spacing } from "../../src/theme/tokens";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Image, StyleSheet, View } from "react-native";
+import { friendlyMessage } from "../../src/api/client";
+import { api } from "../../src/api/instance";
+import { queryKeys, useKycStatus } from "../../src/api/queries";
+import { failedToLoad } from "../../src/api/queryState";
+import { formatUtcToIst } from "../../src/lib/format";
+import {
+  KYC_CONSENT_VERSION,
+  missingForSubmit,
+  progressLabel,
+  rejectText,
+  uploadPlan,
+  type Slot,
+} from "../../src/lib/kyc";
+import { pickPhoto, uploadPhoto, UploadFailed } from "../../src/media/upload";
+import { radii, spacing } from "../../src/theme/tokens";
+import { Badge, Button, Card, Checkbox, Chip, ErrorState, LoadingState, Screen, Text, TextField } from "../../src/ui";
+import { type StringKey, translate, useT } from "../../src/i18n";
 
 type IdType = "pan" | "driving_licence" | "voter_id" | "aadhaar";
 
+// PAN is a name, not a word: the same in every language.
+const ID_TYPES: { code: IdType; label: StringKey | "PAN" }[] = [
+  { code: "pan", label: "PAN" },
+  { code: "driving_licence", label: "kyc.dl" },
+  { code: "voter_id", label: "kyc.voter" },
+  { code: "aadhaar", label: "kyc.aadhaar" },
+];
+
+const EMPTY: Record<Slot, string | null> = { front: null, back: null, selfie: null, business: null };
+
+function PhotoSlot({
+  label,
+  hint,
+  uri,
+  onPick,
+  selfie,
+}: {
+  label: string;
+  hint?: string;
+  uri: string | null;
+  onPick: (uri: string) => void;
+  selfie?: boolean;
+}) {
+  const { t } = useT();
+  return (
+    <Card>
+      <Text variant="bodyStrong">{label}</Text>
+      {hint ? (
+        <Text variant="caption" color="inkMuted">
+          {hint}
+        </Text>
+      ) : null}
+      {uri ? <Image source={{ uri }} style={styles.preview} accessibilityLabel={t("kyc.photoA11y", { label })} /> : null}
+      <View style={styles.row}>
+        <Button
+          title={uri ? t("kyc.retake") : t("kyc.takePhoto")}
+          variant="secondary"
+          onPress={() => void pickPhoto("camera", selfie).then((u) => u && onPick(u))}
+        />
+        {!selfie ? (
+          <Button
+            title={t("kyc.gallery")}
+            variant="ghost"
+            onPress={() => void pickPhoto("library").then((u) => u && onPick(u))}
+          />
+        ) : null}
+      </View>
+    </Card>
+  );
+}
+
+function uploadMessage(err: unknown): string {
+  if (err instanceof UploadFailed) {
+    if (err.status === 413) return translate("kyc.tooLarge");
+    if (err.status === 403) return translate("kyc.linkExpired");
+    return translate("kyc.uploadFailed");
+  }
+  return friendlyMessage(err);
+}
+
+/**
+ * KYC (F1): pick the ID type, photos of the ID and a selfie, agree to the check, submit.
+ * Then one of three status screens: in review (refreshes itself), verified, or not
+ * accepted with the reason and the form again.
+ */
 export default function KycScreen() {
+  const { t } = useT();
+  const queryClient = useQueryClient();
+  const status = useKycStatus();
   const [idType, setIdType] = useState<IdType>("pan");
   const [last4, setLast4] = useState("");
-  const [stateMsg, setStateMsg] = useState("Ready: upload front, back & live selfie.");
+  const [photos, setPhotos] = useState<Record<Slot, string | null>>(EMPTY);
+  const [consent, setConsent] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const setPhoto = (slot: Slot) => (uri: string) => setPhotos((p) => ({ ...p, [slot]: uri }));
+
+  const submit = useMutation({
+    mutationFn: async () => {
+      // DPDP: record the consent first, so no photo is processed without it.
+      await api.post("/v1/me/consents", {
+        body: { purpose: "kyc_processing", version: KYC_CONSENT_VERSION },
+      });
+      const plan = uploadPlan(photos);
+      const ids: Partial<Record<Slot, string>> = {};
+      for (const [i, item] of plan.entries()) {
+        setProgress(progressLabel(i, plan.length));
+        ids[item.slot] = await uploadPhoto(item.uri, item.purpose);
+      }
+      setProgress(progressLabel(plan.length, plan.length));
+      return api.post("/v1/kyc/submissions", {
+        body: {
+          id_type: idType,
+          id_last4: last4.toUpperCase(),
+          front_media_id: ids.front!,
+          back_media_id: ids.back ?? null,
+          selfie_media_id: ids.selfie!,
+          business_proof_media_id: ids.business ?? null,
+        },
+      });
+    },
+    onSuccess: (res) => {
+      queryClient.setQueryData(queryKeys.kyc, res);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+      setPhotos(EMPTY);
+    },
+    onError: (err) => setError(uploadMessage(err)),
+    onSettled: () => setProgress(null),
+  });
+
+  if (status.isPending) return <LoadingState label={t("kyc.checking")} />;
+  if (failedToLoad(status)) {
+    return <ErrorState message={friendlyMessage(status.error)} onRetry={() => void status.refetch()} />;
+  }
+
+  const s = status.data;
+
+  if (s.status === "approved") {
+    return (
+      <Screen scroll>
+        <Text variant="title">{t("kyc.title")}</Text>
+        <Card>
+          <Badge label={t("kyc.verified")} tone="teal" />
+          <Text variant="body">{t("kyc.verifiedBody")}</Text>
+          {s.decided_at ? (
+            <Text variant="caption" color="inkMuted">
+              {t("kyc.verifiedAt", { when: formatUtcToIst(s.decided_at) })}
+            </Text>
+          ) : null}
+        </Card>
+      </Screen>
+    );
+  }
+
+  if (s.status === "in_review") {
+    return (
+      <Screen scroll>
+        <Text variant="title">{t("kyc.title")}</Text>
+        <Card>
+          <Badge label={t("kyc.inReview")} tone="amber" />
+          <Text variant="body">
+            {t("kyc.inReviewBody")}
+          </Text>
+          {s.submitted_at ? (
+            <Text variant="caption" color="inkMuted">
+              {t("kyc.submittedAt", { when: formatUtcToIst(s.submitted_at) })}
+            </Text>
+          ) : null}
+          <Button
+            title={t("unlock.checkAgain")}
+            variant="secondary"
+            loading={status.isFetching}
+            onPress={() => void status.refetch()}
+          />
+        </Card>
+      </Screen>
+    );
+  }
+
+  const missing = missingForSubmit(last4, photos, consent);
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Identity Verification (KYC)</Text>
-      <Text style={styles.note}>
-        We never store full Aadhaar numbers. Images compress to ≤1600 px and upload via short-lived
-        signed URLs.
+    <Screen scroll>
+      <Text variant="title">{t("kyc.title")}</Text>
+      {s.status === "rejected" ? (
+        <Card>
+          <Badge label={t("kyc.notAccepted")} tone="coral" />
+          <Text variant="body">{rejectText(s.reject_reason)}</Text>
+          {s.decided_at ? (
+            <Text variant="caption" color="inkMuted">
+              {t("kyc.checkedAt", { when: formatUtcToIst(s.decided_at) })}
+            </Text>
+          ) : null}
+        </Card>
+      ) : (
+        <Text variant="body" color="inkMuted">
+          {t("kyc.intro")}
+        </Text>
+      )}
+      <Text variant="caption" color="inkMuted">
+        {t("kyc.privacy")}
       </Text>
 
-      <View style={styles.chipRow}>
-        {(["pan", "driving_licence", "voter_id", "aadhaar"] as const).map((t) => (
-          <Pressable
-            key={t}
-            style={[styles.chip, idType === t && styles.chipActive]}
-            onPress={() => setIdType(t)}
-          >
-            <Text style={[styles.chipText, idType === t && styles.chipTextActive]}>{t}</Text>
-          </Pressable>
+      <Text variant="label" color="inkMuted">
+        {t("kyc.idType")}
+      </Text>
+      <View style={styles.chips}>
+        {ID_TYPES.map((it) => (
+          <Chip
+            key={it.code}
+            label={it.label === "PAN" ? "PAN" : t(it.label)}
+            selected={idType === it.code}
+            onPress={() => setIdType(it.code)}
+          />
         ))}
       </View>
 
-      <TextInput
-        style={styles.input}
+      <TextField
+        label={t("kyc.last4")}
         value={last4}
-        onChangeText={setLast4}
+        onChangeText={(v) => setLast4(v.replace(/[^0-9a-z]/gi, ""))}
         maxLength={4}
         autoCapitalize="characters"
-        placeholder="Last 4 characters (e.g. AB12)"
       />
 
-      <Pressable
-        style={styles.btn}
-        onPress={() => setStateMsg(`Submitted ${idType} (****${last4}) -> status: in_review`)}
-      >
-        <Text style={styles.btnText}>Upload Docs &amp; Submit KYC</Text>
-      </Pressable>
+      <PhotoSlot label={t("kyc.front")} hint={t("kyc.frontHint")} uri={photos.front} onPick={setPhoto("front")} />
+      <PhotoSlot label={t("kyc.back")} uri={photos.back} onPick={setPhoto("back")} />
+      <PhotoSlot label={t("kyc.selfie")} hint={t("kyc.selfieHint")} selfie uri={photos.selfie} onPick={setPhoto("selfie")} />
+      <PhotoSlot
+        label={t("kyc.business")}
+        hint={t("kyc.businessHint")}
+        uri={photos.business}
+        onPick={setPhoto("business")}
+      />
 
-      <Text style={styles.status}>{stateMsg}</Text>
-    </View>
+      <Checkbox label={t("kyc.consent")} checked={consent} onChange={setConsent} />
+
+      {error ? (
+        <Text variant="caption" color="coralInk" accessibilityRole="alert">
+          {error}
+        </Text>
+      ) : null}
+      {progress ? (
+        <Text variant="caption" color="inkMuted" accessibilityLiveRegion="polite">
+          {progress}
+        </Text>
+      ) : missing ? (
+        <Text variant="caption" color="inkMuted">
+          {missing}
+        </Text>
+      ) : null}
+      <Button
+        title={s.status === "rejected" ? t("kyc.submitAgain") : t("kyc.submit")}
+        variant="accent"
+        block
+        disabled={missing != null}
+        loading={submit.isPending}
+        onPress={() => {
+          setError(null);
+          submit.mutate();
+        }}
+      />
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: spacing.lg, gap: spacing.md, backgroundColor: colors.paper },
-  title: { fontSize: 22, fontWeight: "700", color: colors.ink },
-  note: { fontSize: 13, color: colors.inkMuted },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  chip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  chipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
-  chipText: { fontSize: 12, fontWeight: "600", color: colors.ink },
-  chipTextActive: { color: colors.paper },
-  input: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radii.sm,
-    padding: spacing.md,
-  },
-  btn: {
-    backgroundColor: colors.teal,
-    padding: spacing.md,
-    borderRadius: radii.sm,
-    alignItems: "center",
-  },
-  btnText: { color: "#FFFFFF", fontWeight: "700" },
-  status: { fontSize: 13, color: colors.teal },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  row: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
+  preview: { width: "100%", aspectRatio: 1.6, borderRadius: radii.sm },
 });

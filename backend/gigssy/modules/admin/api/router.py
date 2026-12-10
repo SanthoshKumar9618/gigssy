@@ -2,96 +2,131 @@
 
 from __future__ import annotations
 
-import uuid
+import datetime as dt
+from dataclasses import asdict
+from typing import Annotated, Any, Protocol
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
-from gigssy.modules.admin.application.use_cases import default_pilot_kpi_snapshot
-from gigssy.shared.kernel import new_id
+from gigssy.modules.admin.infra.kpis import read_kpis
+from gigssy.modules.admin.infra.metrics import COHORT_WEEKS, read_cohorts, read_weekly
+from gigssy.shared.auth import CurrentStaff, current_staff
+from gigssy.shared.kernel import Conflict, DomainError, Forbidden, NotFound
 
-router = APIRouter(prefix="/admin/v1", tags=["admin"])
-
-
-class KycDecisionBody(BaseModel):
-    approve: bool
-    reject_reason: str | None = None
-    note: str | None = None
+# Every /admin/v1 endpoint requires a reviewer/admin token (doc 3: staff-only role).
+# Router-level dependency, so a new endpoint can't be added without it by accident.
+router = APIRouter(prefix="/admin/v1", tags=["admin"], dependencies=[Depends(current_staff)])
 
 
-class SuspendUserBody(BaseModel):
-    reason: str = Field(..., min_length=3, max_length=300)
-    duration_days: int | None = Field(default=None, ge=1, le=365)
-
-
-class RefundRequestBody(BaseModel):
-    payment_id: uuid.UUID
-    amount_paise: int = Field(..., gt=0)
-    reason: str
-
-
-@router.get("/kyc/queue")
-def get_kyc_queue() -> dict[str, object]:
-    return {"items": [], "oldest_age_minutes": 0}
-
-
-@router.post("/kyc/{submission_id}/decision")
-def decide_kyc(submission_id: uuid.UUID, body: KycDecisionBody) -> dict[str, str]:
-    return {
-        "submission_id": str(submission_id),
-        "status": "approved" if body.approve else "rejected",
-    }
-
-
-@router.get("/reports")
-def get_reports_queue() -> dict[str, object]:
-    return {"items": []}
-
-
-@router.post("/reports/{report_id}/resolve")
-def resolve_report(report_id: uuid.UUID, actioned: bool = True) -> dict[str, str]:
-    return {"report_id": str(report_id), "status": "actioned" if actioned else "dismissed"}
-
-
-@router.post("/users/{user_id}/suspend")
-def suspend_user(user_id: uuid.UUID, body: SuspendUserBody) -> dict[str, str]:
-    return {"user_id": str(user_id), "status": "suspended", "reason": body.reason}
-
-
-@router.get("/orders")
-def list_orders() -> dict[str, object]:
-    return {"items": []}
-
-
-@router.post("/refunds", status_code=201)
-def create_or_approve_refund(body: RefundRequestBody) -> dict[str, object]:
-    return {"refund_id": str(new_id()), "payment_id": str(body.payment_id), "status": "requested"}
-
-
-@router.get("/webhooks")
-def list_webhooks() -> dict[str, object]:
-    return {"items": []}
-
-
-@router.get("/dead-letters")
-def list_dead_letters() -> dict[str, object]:
-    return {"items": []}
-
-
-@router.post("/dead-letters/{dead_letter_id}/replay")
-def replay_dead_letter(dead_letter_id: int) -> dict[str, object]:
-    return {"id": dead_letter_id, "status": "requeued"}
+# KYC review endpoints (/admin/v1/kyc/...) live in the Trust module's admin_router,
+# because Trust owns the decision and modules may not import each other (doc 2). Likewise
+# /admin/v1/jobs (Jobs), /admin/v1/users (Identity), /admin/v1/orders|refunds|webhooks|
+# unlocks|ledger (Payments), /admin/v1/reports + users/{id}/suspend (Safety).
+# Dead letters are ops-wide: /admin/v1/dead-letters (here, via the worker relay).
 
 
 @router.get("/kpis")
-def get_kpis() -> dict[str, object]:
-    snap = default_pilot_kpi_snapshot()
-    return {
-        "open_jobs": snap.open_jobs,
-        "applications_today": snap.applications_today,
-        "unlocks_today": snap.unlocks_today,
-        "unlock_to_hire_pct": snap.unlock_to_hire_pct,
-        "kyc_queue_depth": snap.kyc_queue_depth,
-        "oldest_kyc_minutes": snap.oldest_kyc_minutes,
-        "dead_letters_count": snap.dead_letters_count,
-    }
+def get_kpis(request: Request) -> dict[str, object]:
+    """Live pilot numbers from the database ("today" = IST calendar day), plus the
+    safety/privacy queues: open reports, police checks waiting, no-shows (7 days), running
+    apply bans, deletion requests pending and stuck (in progress over an hour)."""
+    snap = read_kpis(request.app.state.container.identity.session_factory)
+    return asdict(snap)
+
+
+# ---------------------------------------------------------------- weekly metrics (F5.3)
+class WeekMetricsOut(BaseModel):
+    week_start: dt.date = Field(description="Monday, IST")
+    partial: bool = Field(description="The current week: still counting")
+    new_freelancers: int
+    new_clients: int
+    jobs_posted: int
+    applications: int
+    hires: int = Field(description="Applications accepted that week")
+    unlocks: int
+    unlock_to_hire_pct: float | None = Field(description="Of that week's unlocks, % completed")
+    median_response_minutes: float | None = Field(description="Apply -> accept/decline")
+    finished: int = Field(description="Completed + no-show, gigs ending that week")
+    no_shows: int = Field(description="Counted (not voided)")
+    no_show_rate_pct: float | None
+    unlock_paid_paise: int = Field(description="Gross, by payment time")
+    boost_paid_paise: int
+
+
+class CohortOut(BaseModel):
+    week_start: dt.date = Field(description="Signup week (Monday, IST)")
+    size: int
+    retention_pct: list[float | None] = Field(
+        description=f"% active in weeks 1..{COHORT_WEEKS} after; null = week not over"
+    )
+
+
+class WeeklyMetricsOut(BaseModel):
+    generated_at: dt.datetime
+    timezone: str = "Asia/Kolkata"
+    weeks: list[WeekMetricsOut] = Field(description="Newest first")
+    freelancer_cohorts: list[CohortOut] = Field(description="Active = applied to a gig")
+    client_cohorts: list[CohortOut] = Field(description="Active = posted a gig")
+
+
+@router.get("/metrics/weekly", response_model=WeeklyMetricsOut)
+def weekly_metrics(
+    request: Request,
+    staff: CurrentStaff,
+    weeks: Annotated[int, Query(ge=4, le=52)] = 12,
+) -> WeeklyMetricsOut:
+    """Admin only. Pilot metrics per IST week (unlock-to-hire, median response, no-show rate,
+    growth, money) and signup cohorts, for the ops view and the investor export. Counts only:
+    no personal data."""
+    if "admin" not in staff.roles:
+        raise Forbidden("only admins can export metrics")
+    sf = request.app.state.container.identity.session_factory
+    return WeeklyMetricsOut(
+        generated_at=dt.datetime.now(dt.UTC),
+        weeks=[WeekMetricsOut(**asdict(w)) for w in read_weekly(sf, weeks)],
+        freelancer_cohorts=[CohortOut(**asdict(c)) for c in read_cohorts(sf, "freelancer", weeks)],
+        client_cohorts=[CohortOut(**asdict(c)) for c in read_cohorts(sf, "client", weeks)],
+    )
+
+
+# ---------------------------------------------------------------- dead letters (ops-wide)
+class DeadLetterStore(Protocol):
+    """``gigssy.workers.relay.DeadLetters`` on the app container (modules never import workers)."""
+
+    def list(self, only_open: bool, limit: int) -> list[dict[str, Any]]: ...
+    def replay(self, dead_letter_id: int) -> str: ...
+
+
+def _dead_letters(request: Request) -> DeadLetterStore:
+    store: DeadLetterStore = request.app.state.container.dead_letters
+    return store
+
+
+@router.get("/dead-letters")
+def list_dead_letters(
+    request: Request,
+    only_open: bool = True,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> list[dict[str, Any]]:
+    """Events a handler could not process (bad payload, bug). ``only_open`` = not replayed."""
+    return _dead_letters(request).list(only_open, limit)
+
+
+@router.post("/dead-letters/{dead_letter_id}/replay")
+def replay_dead_letter(
+    dead_letter_id: int, request: Request, staff: CurrentStaff
+) -> dict[str, object]:
+    """Admin only. Re-delivers the event to its handlers (they are idempotent); if it fails
+    again it stays parked and the error is returned (409)."""
+    if "admin" not in staff.roles:
+        raise Forbidden("only admins can replay events")
+    try:
+        status = _dead_letters(request).replay(dead_letter_id)
+    except LookupError:
+        raise NotFound("dead letter") from None
+    except DomainError:
+        raise
+    except Exception as exc:
+        raise Conflict(f"replay failed again: {exc!r}"[:300]) from exc
+    return {"id": dead_letter_id, "status": status}

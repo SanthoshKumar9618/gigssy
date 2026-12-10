@@ -1,85 +1,158 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useRouter } from "expo-router";
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
-import { JobTicketCard, type JobTicketItem } from "../../src/components/JobTicketCard";
-import { colors, radii, spacing } from "../../src/theme/tokens";
-
-const PREVIEW_JOBS: JobTicketItem[] = [
-  {
-    id: "0194b1a0-1001-7000-8000-000000000001",
-    title: "Event registration desk (Indiranagar)",
-    category: "event_staff",
-    areaLabel: "Indiranagar • 1.2 km",
-    payPaise: 80_000,
-    slots: 2,
-    filledSlots: 0,
-    urgency: "urgent",
-    startsAt: "2026-12-06T03:30:00Z",
-    clientName: "Rohan S",
-    clientVerified: true,
-  },
-  {
-    id: "0194b1a0-1002-7000-8000-000000000002",
-    title: "Class 10 Maths revision session",
-    category: "tuition",
-    areaLabel: "Koramangala • 2.8 km",
-    payPaise: 70_000,
-    slots: 1,
-    filledSlots: 0,
-    urgency: "today",
-    startsAt: "2026-12-06T10:30:00Z",
-    clientName: "Meera K",
-    clientVerified: true,
-  },
-];
+import { FlatList, Linking, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { friendlyMessage } from "../../src/api/client";
+import { DEFAULT_FEED_RADIUS_KM, FEED_RADII_KM, useFeed, useMeta } from "../../src/api/queries";
+import { feedItemToTicket, JobTicketCard, type JobTicketItem } from "../../src/components/JobTicketCard";
+import { useCurrentLocation } from "../../src/lib/location";
+import { colors, spacing } from "../../src/theme/tokens";
+import { Button, Chip, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
+import { useT } from "../../src/i18n";
 
 export default function FeedScreen() {
   const router = useRouter();
-  const [filter, setFilter] = useState<string>("all");
+  const { t } = useT();
+  const [category, setCategory] = useState<string | null>(null);
+  const [radiusKm, setRadiusKm] = useState<number>(DEFAULT_FEED_RADIUS_KM);
+  const { state: loc, retry: retryLocation } = useCurrentLocation();
+  const meta = useMeta();
+  const coords = loc.status === "ready" ? loc.coords : null;
+  const feed = useFeed(coords, category, radiusKm);
 
-  const items =
-    filter === "all" ? PREVIEW_JOBS : PREVIEW_JOBS.filter((j) => j.category === filter);
+  // Pages are flattened; the keyset cursor guarantees no ticket appears on two pages, but a
+  // refresh racing "load more" could still repeat one, so keep the first copy only.
+  const tickets = useMemo(() => {
+    const seen = new Set<string>();
+    const out: JobTicketItem[] = [];
+    for (const page of feed.data?.pages ?? []) {
+      for (const item of page.items) {
+        if (seen.has(item.job_id)) continue;
+        seen.add(item.job_id);
+        out.push(feedItemToTicket(item));
+      }
+    }
+    return out;
+  }, [feed.data]);
 
-  return (
-    <View style={styles.container}>
-      <View style={styles.filterRow}>
-        {["all", "event_staff", "tuition", "delivery"].map((cat) => (
-          <Pressable
-            key={cat}
-            style={[styles.chip, filter === cat && styles.chipActive]}
-            onPress={() => setFilter(cat)}
-          >
-            <Text style={[styles.chipText, filter === cat && styles.chipTextActive]}>
-              {cat.replace("_", " ")}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+  if (loc.status === "loading") return <LoadingState label={t("feed.finding")} />;
+  if (loc.status === "denied") {
+    return (
+      <EmptyState
+        title={t("feed.locationOffTitle")}
+        message={t("feed.locationOffBody")}
+        actionTitle={loc.canAskAgain ? t("feed.allowLocation") : t("feed.openSettings")}
+        onAction={() => (loc.canAskAgain ? void retryLocation() : void Linking.openSettings())}
+      />
+    );
+  }
+  if (loc.status === "error") {
+    return <ErrorState message={loc.message} onRetry={() => void retryLocation()} />;
+  }
 
-      <FlatList
-        data={items}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={{ gap: spacing.md, paddingBottom: spacing.xl }}
-        renderItem={({ item }) => (
-          <JobTicketCard job={item} onPress={() => router.push(`/jobs/${item.id}`)} />
-        )}
+  const categories = meta.data?.categories ?? [];
+  const hasData = feed.data != null;
+  const wider = FEED_RADII_KM.find((r) => r > radiusKm);
+
+  const footer = !hasData ? null : feed.isFetchNextPageError ? (
+    <View style={styles.footer}>
+      <Text variant="caption" color="coralInk" style={styles.centerText}>
+        {t("feed.loadMoreFailed", { reason: friendlyMessage(feed.error) })}
+      </Text>
+      <Button title={t("common.tryAgain")} variant="secondary" onPress={() => void feed.fetchNextPage()} />
+    </View>
+  ) : feed.hasNextPage ? (
+    <View style={styles.footer}>
+      <Button
+        title={t("feed.loadMore")}
+        variant="secondary"
+        loading={feed.isFetchingNextPage}
+        onPress={() => void feed.fetchNextPage()}
       />
     </View>
+  ) : tickets.length > 0 ? (
+    <Text variant="caption" color="inkMuted" style={[styles.centerText, styles.footer]}>
+      {t("feed.allShown", { km: radiusKm })}
+    </Text>
+  ) : null;
+
+  return (
+    <Screen edges={[]}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filters}
+        style={styles.filterBar}
+        accessibilityLabel={t("feed.categoryFilter")}
+      >
+        <Chip label={t("feed.all")} selected={category === null} onPress={() => setCategory(null)} />
+        {categories.map((c) => (
+          <Chip key={c.code} label={c.name} selected={category === c.code} onPress={() => setCategory(c.code)} />
+        ))}
+      </ScrollView>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filters}
+        style={styles.filterBar}
+        accessibilityLabel={t("feed.distanceFilter")}
+      >
+        {FEED_RADII_KM.map((r) => (
+          <Chip key={r} label={t("feed.within", { km: r })} selected={radiusKm === r} onPress={() => setRadiusKm(r)} />
+        ))}
+      </ScrollView>
+
+      {/* A failed refresh keeps the tickets already shown and says so, instead of blanking them. */}
+      {hasData && feed.isRefetchError ? (
+        <Text variant="caption" color="coralInk" role="alert" style={styles.banner}>
+          {t("feed.refreshFailed", { reason: friendlyMessage(feed.error) })}
+        </Text>
+      ) : null}
+
+      {feed.isPending ? (
+        <LoadingState label={t("feed.finding")} />
+      ) : !hasData ? (
+        <ErrorState
+          message={friendlyMessage(feed.error)}
+          onRetry={() => void feed.refetch()}
+          retrying={feed.isFetching}
+        />
+      ) : (
+        <FlatList
+          data={tickets}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.list}
+          refreshControl={
+            <RefreshControl
+              refreshing={feed.isRefetching && !feed.isFetchingNextPage}
+              onRefresh={() => void feed.refetch()}
+              colors={[colors.teal]}
+            />
+          }
+          ListEmptyComponent={
+            <EmptyState
+              title={t("feed.emptyTitle")}
+              message={
+                category
+                  ? t("feed.emptyCategory", { km: radiusKm })
+                  : t("feed.emptyAll", { km: radiusKm })
+              }
+              actionTitle={category ? t("feed.showAll") : wider ? t("feed.lookWithin", { km: wider }) : undefined}
+              onAction={category ? () => setCategory(null) : wider ? () => setRadiusKm(wider) : undefined}
+            />
+          }
+          ListFooterComponent={footer ?? undefined}
+          renderItem={({ item }) => <JobTicketCard job={item} onPress={() => router.push(`/jobs/${item.id}`)} />}
+        />
+      )}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: spacing.md, backgroundColor: colors.paper, gap: spacing.md },
-  filterRow: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
-  chip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: 6,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  chipActive: { backgroundColor: colors.ink, borderColor: colors.ink },
-  chipText: { fontSize: 12, fontWeight: "600", color: colors.ink },
-  chipTextActive: { color: colors.paper },
+  filterBar: { flexGrow: 0 },
+  filters: { gap: spacing.sm, paddingBottom: spacing.sm },
+  list: { gap: spacing.md, paddingBottom: spacing.xl, flexGrow: 1 },
+  footer: { gap: spacing.sm, paddingVertical: spacing.md },
+  centerText: { textAlign: "center" },
+  banner: { paddingBottom: spacing.sm },
 });

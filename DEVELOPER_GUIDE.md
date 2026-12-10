@@ -364,24 +364,2524 @@ flowchart LR
 | 3 | Claude | Phone encryption (`phone_enc`) and the HMAC `phone_hash`, with the key from env | PII protection, hashing vs encryption |
 | 4 | Claude | Wire the router to the SQL adapters; keep the in-memory ones for unit tests | Dependency injection |
 | 5 | Claude | Integration tests: sign-up → login → refresh → logout, against real Postgres | Integration testing |
-| 6 | **You** | `pytest -q`, then call `POST /v1/auth/otp/request` from http://localhost:8080/docs and see the OTP printed in the console | Running and testing an API |
+| 6 | **You** | `pytest -q`, then in http://localhost:8080/docs: `POST /v1/auth/otp/request` → copy the code from the `[DEV OTP]` line in the uvicorn terminal → `POST /v1/auth/otp/verify` → click **Authorize**, paste the `access_token` → `GET /v1/me` | Running and testing an API |
 | 7 | **You** | `docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy` → `SELECT id, display_name, status FROM identity.users;` | Checking data in SQL |
 | 8 | **You** | Run section 5 against Supabase; your user appears in the Supabase Table Editor | Multi-environment migrations |
 | 9 | **You** | `git add` → `git commit` → `git push -u origin feature/identity-postgres` → open a PR | The full PR flow |
 
-**Phase 1 exit checklist (doc 10):**
-- [ ] Sign up and log in work end to end, and a user survives an API restart
-- [ ] OTP rate limit proven: the 4th request for one phone within 10 min is refused
-- [ ] No phone number or OTP appears in any log line
-- [ ] Refresh-token reuse revokes the whole session family
-- [ ] `pytest -q` is green locally and in CI
+**Phase 1 (Identity part) exit checklist (doc 10):**
+- [x] Sign up and log in work end to end, and a user survives an API restart (`test_user_survives_api_restart_and_second_login_is_same_account`)
+- [x] OTP rate limit proven: the 4th request for one phone within 10 min is refused (`test_fourth_otp_request_in_10_minutes_is_429`)
+- [x] No phone number or OTP appears in any log line (live smoke test; the dev console line shows only the last 4 digits, and it's disabled outside local/test)
+- [x] Refresh-token reuse revokes the whole session family (`test_refresh_rotation_and_reuse_revokes_family`)
+- [x] Phone stored encrypted with AES-256-GCM, never in plain text (`test_signup_creates_encrypted_user_and_outbox_event`)
+- [x] CI's 80% coverage gate passes: **81.95%** (it was already failing on `main` at 74%). `tests/test_module_use_cases.py` adds 26 business-rule tests for Chat, Media, Payments, Reviews and Notifications. Business-logic layers (`domain/` + `application/`, the scope doc 02 names) went from 74.3% to **87.4%**. The 81.95% is measured *without* the database; CI also runs the DB tests, so its number is higher.
+- [ ] Still to come in Phase 1: Trust / KYC on Postgres, the real SMS adapter (MSG91 / Twilio) after DLT approval, device registration
+
+### 9.1 How the Identity code is laid out now
+
+```mermaid
+flowchart TB
+    R["api/router.py<br/>thin endpoints + Bearer auth"] --> W["infra/wiring.py<br/>IdentityServices: fresh UoW per request"]
+    W --> UC["application/use_cases.py<br/>RequestOtp · VerifyOtp · RotateRefreshToken · Logout · GetMe · ToggleRoles"]
+    UC --> D["domain/models.py<br/>UserAccount · OtpChallenge · rate limits · errors"]
+    W --> PG["infra/postgres.py<br/>SqlUsers · SqlOtpChallenges · SqlIdentityUoW · SqlSessionStore"]
+    W --> AD["infra/adapters.py<br/>AesGcmPhoneCipher · JwtAccessTokens · ConsoleOtpSender · InMemory* (tests)"]
+    PG --> OB["shared/sql_outbox.py<br/>events -> ops.outbox, same transaction"]
+```
+
+**Interview points from this phase:**
+- *Why a fresh unit of work per request?* It holds an open DB session, and FastAPI runs sync endpoints concurrently in a thread pool, so a shared one would mix transactions between users.
+- *Hash vs encrypt the phone?* Both. `phone_hash` (HMAC with a secret pepper) is for **lookup**: deterministic, one-way. `phone_enc` (AES-GCM, random nonce) is for **reveal after unlock**: reversible only with the key. Even equal phones produce different ciphertexts.
+- *Why rotate refresh tokens?* If an old token is ever presented again, someone copied it, so we revoke the whole family and force a fresh OTP login.
+- *Why `FOR UPDATE` on the OTP row?* Two parallel guesses would both read `attempts = 4` and both get a try. The row lock serialises them, so the 5-attempt limit holds.
+- *"Your coverage gate failed. What did you do?"* "I measured coverage per layer first. Narrowing the gate's scope to `domain/` and `application/` would have hidden the problem, because those layers were only at 74% too. So I wrote tests that pin real business rules (chat masks phone numbers before unlock, ratings close after 72 h, KYC files go to the private bucket) instead of lowering the bar."
+- *Why do DB tests skip instead of fail when Postgres is down?* So unit tests still run anywhere. CI always provides Postgres, so there the DB tests always run. Watch the "skipped" count: a sudden jump means your database is down.
+- *Why Protocol properties, not attributes?* mypy treats Protocol attributes as invariant, so `SqlUsers` couldn't satisfy `users: UserRepository`. Read-only properties are covariant.
 
 ---
+
+### 9.2 Trust / KYC: how verification flows
+
+```mermaid
+sequenceDiagram
+    participant App as 📱 App (user)
+    participant API as ⚙️ API
+    participant DB as 🐘 Postgres
+    participant W as 🔁 Worker
+    participant Rev as 🖥️ Reviewer
+    App->>API: POST /v1/media/upload-url ×3 (front, back, selfie)
+    API->>DB: media.files rows (owner, purpose)
+    App->>API: POST /v1/kyc/submissions
+    API->>DB: check each photo is yours + right slot; insert kyc_submissions + KycSubmitted (outbox)
+    W->>DB: relay KycSubmitted → identity.users.kyc_status = in_review
+    Rev->>API: GET /admin/v1/kyc/queue (oldest first)
+    Rev->>API: GET /admin/v1/kyc/{id} → 60 s image URLs
+    API->>DB: ops.audit_log 'pii.view'
+    Rev->>API: POST /admin/v1/kyc/{id}/decision
+    API->>DB: decision + KycDecided (outbox) + audit 'kyc.approve' in ONE transaction
+    W->>DB: relay KycDecided → kyc_status = verified (≈1 s)
+```
+
+**Your hands-on steps for Trust:**
+
+| # | Command / action | You learn |
+|---|---|---|
+| 1 | Terminal 1 (`backend/`, venv on): `uvicorn gigssy.main:app --reload --port 8080` | The API process |
+| 2 | Terminal 2 (`backend/`, venv on): `python -m gigssy.workers` and watch `[worker] relayed N event(s)` | **The worker is a separate process**: that is the "event-driven edge" of the architecture |
+| 3 | In http://localhost:8080/docs: log in, then `POST /v1/media/upload-url` with `kyc_id_front`, then `kyc_selfie` | Signed uploads |
+| 4 | `POST /v1/kyc/submissions` with both `media_id`s → `GET /v1/me` shows `kyc_status: in_review` | Async badge update |
+| 5 | Make yourself a reviewer (below), log in again, then `GET /admin/v1/kyc/queue` → `POST /admin/v1/kyc/{id}/decision` with `{"approve": true}` | Role-based access |
+| 6 | See the audit trail (below) | Append-only audit log |
+
+Note: reviewers can't approve their **own** KYC, so use two phone numbers, one user and one reviewer.
+
+Grant the reviewer role (staff roles are never self-service):
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "INSERT INTO identity.user_roles (user_id, role) SELECT id, 'reviewer' FROM identity.users WHERE display_name = 'YOUR NAME';"
+```
+
+Read the audit trail (try `UPDATE` or `DELETE` on it: the trigger refuses):
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT created_at, action, entity_type, actor_id FROM ops.audit_log ORDER BY id DESC LIMIT 10;"
+```
+
+See the outbox, the "to-do list" of events the worker relays:
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT seq, event_type, published_at FROM ops.outbox ORDER BY seq DESC LIMIT 10;"
+```
+
+**Interview points from Trust / KYC:**
+- *"How do modules talk if they can't import each other?"* Each module declares the port it needs (Trust's `MediaLookup`). Media publishes a gateway. One **composition root** (`gigssy/composition.py`, outside `modules/`) plugs one into the other. import-linter enforces it in CI. That's the customer-supplier pattern from doc 6.
+- *"What's the transactional outbox, and why not just call Identity directly?"* The decision, its `KycDecided` event and its audit row commit in **one** transaction. A worker relays the event later. If the worker is down, nothing is lost: the badge catches up when it restarts. A direct call could succeed for Trust and fail for Identity, leaving them out of sync forever.
+- *"What's a poison message?"* An event whose handler always fails. Without care it blocks the queue forever. Our relay parks it in `ops.dead_letters` for an admin to replay and moves on.
+- *"Why `FOR UPDATE SKIP LOCKED`?"* So you can run several workers. Each one grabs different rows, and none waits on another.
+- *"How do you stop someone verifying with stolen photos?"* Every `media_id` is checked for **owner** and **purpose** before the submission is accepted. A wrong owner gets the same "not found" as a missing file, so attackers can't probe which IDs exist.
+- *Bug we found in the smoke test:* the worker's `print` output vanished. When stdout isn't a terminal (Docker, a file), Python buffers it. Fix: `flush=True` (or `PYTHONUNBUFFERED=1`, which the Dockerfile already sets).
+
+### 9.3 Admin web console: KYC review (React)
+
+The staff console (`web/`, http://localhost:5173/admin) now talks to the real API: staff sign in with phone OTP, and only `reviewer` / `admin` accounts get in.
+
+```mermaid
+flowchart LR
+    L["/admin/login<br/>phone → OTP"] --> G{"AdminLayout guard"}
+    G -->|no session| L
+    G -->|signed in, not staff| NA["Not authorised page"]
+    G -->|reviewer / admin| Q["/admin/kyc<br/>queue polls every 30 s"]
+    Q -->|click Review| D["GET /admin/v1/kyc/{id}<br/>pii.view audited · images 60 s"]
+    D -->|Approve / Reject + reason| X["POST …/decision<br/>audited · KycDecided"]
+```
+
+**Web commands (in `web/`):**
+
+| # | Command | Why |
+|---|---|---|
+| 1 | `npm ci` | Installs **exactly** the versions in `package-lock.json` (what CI uses). `npm install` may update the lockfile; `npm ci` never does |
+| 2 | `npm run dev` | Dev server on :5173 with hot reload |
+| 3 | `npm test` | Vitest: 29 tests (token refresh, open-redirect guard, SLO colours) |
+| 4 | `npm run typecheck ; npm run lint` | TypeScript strict + ESLint, the same as CI |
+| 5 | `npm run build` | Production bundle in `dist/`, served by nginx in Docker |
+
+**Try it:** run the API (`uvicorn … --port 8080`), the worker, and `npm run dev`. Open http://localhost:5173/admin, sign in with your reviewer phone (the code is in the API terminal), review a submission, and approve it. The applicant's `GET /v1/me` turns `verified` within about 1 second.
+
+**Interview points from the console:**
+- *Where do you keep tokens in a browser?* The access token in **memory only** (gone on reload, unreadable from storage by injected script). The refresh token in **sessionStorage** (survives reload, dies with the tab). Every storage call is wrapped in try/catch, because privacy modes block storage.
+- *Why does the client share one refresh between parallel requests?* Three requests hit 401 together. Three refreshes would present the same refresh token three times, and the backend reads reuse as theft and revokes the session. One shared promise means one refresh.
+- *Why is "open submission" a mutation, not a query?* Opening writes a `pii.view` audit row. A query would re-run on window focus or StrictMode double-mount and write fake "views". It must be a deliberate click.
+- *What's an open redirect?* A login page that sends you to `?from=//evil.com` after sign-in. `safeAdminRedirect` only allows paths inside `/admin`, and the tests cover `//`, `/\`, and full URLs.
+- *Is hiding the menu enough for security?* No. The UI guard is convenience. The **API** enforces `reviewer` on every `/admin/v1` route (a router-level dependency), which the backend tests check.
+
+## 11. Phase 2a: Marketplace core (jobs on Postgres)
+
+```mermaid
+flowchart LR
+    C["Client (verified)"] -->|POST /v1/jobs| J[("jobs.jobs<br/>address encrypted<br/>PostGIS location")]
+    F["Freelancer"] -->|GET /v1/jobs?lat&lng| FEED["Nearby feed<br/>URGENT → TODAY → nearest<br/>area only, no address"]
+    FEED --> J
+    F -->|POST /jobs/{id}/applications| GATE{"Eligibility chain<br/>suspended? KYC? police?"}
+    GATE -->|ok| A[("jobs.applications")]
+    C -->|POST /applications/{id}/accept| LOCK["SELECT … FOR UPDATE<br/>on the job row"]
+    LOCK -->|slot free| OK["accepted · ApplicantAccepted"]
+    LOCK -->|last slot taken| FULL["409 SLOTS_FULL"]
+```
+
+**Your hands-on steps (http://localhost:8080/docs):**
+
+| # | Action | You learn |
+|---|---|---|
+| 1 | Log in as a client with a **verified** KYC (approve one in the console, section 9.3), then `POST /v1/jobs` | BR-01: only verified clients post |
+| 2 | As a second, verified user: `GET /v1/jobs?lat=12.97&lng=77.64&radius_km=10` | The PostGIS feed: distance, ranking, no address |
+| 3 | `POST /v1/jobs/{id}/applications`, then `GET /v1/jobs/{id}` → `address_revealed: false` | BR-06: trust before contact |
+| 4 | As the client: `GET /v1/jobs/{id}/applications`, then `POST /v1/applications/{id}/accept` | The row-locked accept |
+| 5 | See the rows (below) | How the outbox records `JobPosted`, `ApplicationSubmitted`, `ApplicantAccepted` |
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT title, status, filled_slots, slots, applications_count, ST_AsText(location) FROM jobs.jobs ORDER BY created_at DESC LIMIT 5;"
+```
+
+See the PostGIS plan yourself. On a small table you'll see a scan; at 20,000 rows the test proves it switches to `jobs_open_geo`:
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "EXPLAIN SELECT id FROM jobs.jobs WHERE status='open' AND ST_DWithin(location, ST_SetSRID(ST_MakePoint(77.6,12.97),4326)::geography, 3000);"
+```
+
+**Interview points from Phase 2a:**
+- *"How do you stop two clients filling the last slot twice?"* `SELECT … FOR UPDATE` on the job row inside the accept transaction. The second request waits for the lock, then sees `filled_slots == slots` and gets `409 SLOTS_FULL`. The test fires both at once with a `threading.Barrier`. A DB `CHECK (filled_slots <= slots)` is the second line of defence.
+- *"Why keyset (cursor) pagination, not OFFSET?"* New jobs arrive while someone scrolls. OFFSET then skips or repeats items, and it gets slower with every page. A cursor of `(rank, distance, id)` means "continue after this exact row": stable and index-friendly.
+- *"Your index wasn't used. Is that a bug?"* Not on a small table. Postgres's cost model rightly prefers a scan. The test seeds 20,000 jobs, runs `ANALYZE`, checks the plan, and **rolls back**. Always test plans at realistic data sizes.
+- *"Why does the repository replay status steps?"* The DB trigger allows only legal single steps (`open → in_progress → completed`), as a last line of defence. The aggregate records each step, and the repository writes them in order, so both rule layers agree.
+- *"Why encrypt the address but not the location?"* The pin must be searchable (`ST_DWithin`), so it stays in clear but is never sent before unlock. The street address is never searched, so it's AES-GCM encrypted with its own purpose label (`job_address`): a phone ciphertext can't be decrypted as an address.
+- *"How do modules check each other without imports?"* Jobs declares `ApplicantDirectory`, and the composition root builds it from Identity's badges. "Blocked by client" waits for Safety in Phase 4: the port already exists, so wiring it is one line.
+
+## 12. Phase 2b: Notifications (inbox, nearby fan-out, daily cap)
+
+```mermaid
+flowchart LR
+    POST["POST /v1/jobs"] -->|same transaction| OB[("ops.outbox<br/>JobPosted")]
+    OB -->|worker relay, every 1 s| H["notifications.nearby"]
+    H --> CAND["notify.preferences<br/>alert point within<br/>the user's radius (GiST)"]
+    CAND --> AUD["Identity: active freelancer<br/>+ matching skill"]
+    AUD --> INBOX[("notify.inbox<br/>UNIQUE (user, event)")]
+    INBOX -->|only new rows| CAP{"BR-19<br/>push on? quiet hours?<br/>&lt; 20 pushes today (IST)?"}
+    CAP -->|yes| PUSH["push (console now, FCM later)<br/>sets pushed_at"]
+    CAP -->|no| STAY["inbox only"]
+```
+
+What's new:
+- **Migration `0002_notify_alert_location`** adds `notify.preferences.alert_location` (where "jobs near me" is measured from, with its own GiST index) and `notify.inbox.pushed_at` (the daily cap counts pushes, not inbox rows).
+- **API:** `GET /v1/inbox?limit&before`, `POST /v1/inbox/read` (`{"item_ids": [...]}`, or `{}` for all), `GET|PUT /v1/me/notification-prefs` (radius, cap, quiet hours, `alert_lat`/`alert_lng`).
+- **Worker handlers:** `JobPosted` → nearby freelancers; `ApplicationSubmitted` → the client; `ApplicantAccepted` → the freelancer.
+- Jobs events now also carry `client_id` and `title`. Adding fields keeps the event at v1, because old consumers just ignore them.
+
+**Your hands-on steps.** First, the migration. Local Docker is already on `0002`; Supabase is not:
+
+```powershell
+cd backend; .venv\Scripts\alembic current
+```
+
+```powershell
+$env:DATABASE_URL = (Select-String -Path .env -Pattern '^SUPABASE_DATABASE_URL=(.+)$').Matches[0].Groups[1].Value; .venv\Scripts\alembic upgrade head; Remove-Item Env:DATABASE_URL
+```
+
+(If `SUPABASE_DATABASE_URL` isn't set in your shell, copy it from `backend/.env`.) To practise rolling back, run this on local Docker only, then `upgrade head` again:
+
+```powershell
+.venv\Scripts\alembic downgrade -1
+```
+
+| # | Action (http://localhost:8080/docs) | You learn |
+|---|---|---|
+| 1 | Freelancer: `PUT /v1/me/notification-prefs` with `alert_lat: 12.97, alert_lng: 77.64` | Where alerts are measured from |
+| 2 | Client (another user): `POST /v1/jobs` near that point | The outbox row is written with the job |
+| 3 | Start the worker: `python -m gigssy.workers` (or `docker compose up worker`) | Relay → handler → inbox |
+| 4 | Freelancer: `GET /v1/inbox` → one `job_nearby` item | Inbox = source of truth |
+| 5 | Apply, then accept as the client, and check both inboxes | `application_new`, `application_accepted` |
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT type, title, pushed_at IS NOT NULL AS pushed, read_at FROM notify.inbox ORDER BY created_at DESC LIMIT 10;"
+```
+
+**Interview points from Phase 2b:**
+- *"How do you avoid a dual write (DB commit + push)?"* The job and its `JobPosted` event commit together (transactional outbox). The push happens later in the worker, after the inbox row is committed. If the push fails, the inbox still has it: "pushes are hints, the inbox is the truth".
+- *"At-least-once delivery means duplicates. How do you avoid double pushes?"* `notify.inbox` is `UNIQUE (user_id, source_event_id)`. The insert uses `ON CONFLICT DO NOTHING RETURNING id`, and only rows that are really new get a push. A redelivered event changes nothing (`test_redelivered_event_does_not_duplicate_inbox_or_push`).
+- *"Each user has their own radius. How is that still indexed?"* A per-row radius alone can't use the GiST index. So the query has two `ST_DWithin`s: one with a constant (the 25 km cap), which uses `preferences_alert_geo`, and then each user's own radius on that small set. Check it with `EXPLAIN` (section 11 shows how).
+- *"How do you enforce '20 pushes a day'?"* Count `job_nearby` rows with `pushed_at` since **midnight IST** (one query for the whole batch, never one per user). Above the cap, the inbox row is still written. Only the push is skipped.
+- *"What if the worker falls behind during a burst of URGENT posts?"* Doc 8 backpressure: if a `JobPosted` waited more than 2 minutes, the fan-out radius drops to 2 km. Fewer recipients, so it catches up faster.
+- *"Why ask Identity for skills instead of joining its tables?"* Module boundaries. Notifications owns `notify.*`. Identity answers "which of these users are active freelancers with this skill?" through a function the composition root passes in. It's one batched query (no N+1). Users with no skills chosen yet get every category.
+
+## 13. Phase 2c: Job expiry sweep (BR-17)
+
+**Rule:** an `open` job with **no filled slot** expires at its **start time**. Its pending applications become `cancelled`, a `JobExpired` event goes out, and the client gets a `job_expired` inbox item. A job with even one accepted person never expires.
+
+```mermaid
+flowchart LR
+    W["worker loop<br/>every 5 min"] --> F["SELECT due ids<br/>(index jobs_due_expiry)"]
+    F --> L["per job: own transaction<br/>SELECT … FOR UPDATE"]
+    L --> R{"Job.expire(now)<br/>still open + 0 filled?"}
+    R -->|yes| E["expired · pending → cancelled<br/>JobExpired → outbox"]
+    R -->|no, someone was accepted| S["skip (rollback, nothing changed)"]
+```
+
+- **Migration `0003_jobs_due_expiry_index`:** a partial index `(starts_at) WHERE status='open' AND filled_slots=0`.
+- **Fixed:** `workers/cron.py` had a bulk `UPDATE … SET status='expired' WHERE status IN ('open','filled')`. The DB trigger rejects `filled → expired`, it used the wrong time (`ends_at`), and it skipped the aggregate (no event, pending applications left hanging). It's gone. The sweep is the `ExpireDueJobs` use case, run from `python -m gigssy.workers`.
+
+**Your steps:** run `alembic upgrade head` again (local and Supabase, as in section 12). Then post a job, backdate it and start the worker:
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "UPDATE jobs.jobs SET starts_at = now() - interval '5 minutes', ends_at = now() + interval '3 hours' WHERE id = '<job id>';"
+```
+
+```powershell
+cd backend; .venv\Scripts\python -m gigssy.workers
+```
+
+The worker sweeps once at startup and prints `expired 1 unfilled job(s) (BR-17)`.
+
+**Interview points from Phase 2c:**
+- *"Why not one bulk UPDATE?"* It bypasses the domain: no event, no cascade to applications, and a different rule from the one the API enforces. Load the aggregate, call `expire()`, save, outbox. Same path as every other state change.
+- *"What if a client accepts while the sweep runs?"* The SELECT is only a hint. Each job is locked with `FOR UPDATE`, and the aggregate re-checks the rule under the lock. If the accept got there first, `filled_slots = 1` and the sweep skips it (`test_accept_that_lands_first_beats_the_sweep`).
+- *"Two workers both running the sweep?"* Safe without a distributed lock. The second one waits for the row lock, sees `expired`, and does nothing. That makes the job idempotent, which is cheaper than a leader election.
+- *"Why one transaction per job, not one per batch?"* A long batch transaction would hold many row locks (blocking accepts), and one bad row would roll back everything.
+
+
+## 14. Phase 2d (backend): Admin jobs API
+
+> From now on we build **backend first for every phase, then the frontend** (see [docs/BUILD_PHASES.md](docs/BUILD_PHASES.md)). So 2d is the API only; the admin web Jobs page waits for the frontend track (F2).
+
+| Endpoint | Who | What |
+|---|---|---|
+| `GET /admin/v1/jobs?status&q&client_id&cursor&limit` | reviewer, admin | Newest first, keyset pages, `status_counts` for filter chips |
+| `GET /admin/v1/jobs/{id}` | reviewer, admin | Applicants, **status history**, staff actions. No address or exact pin. |
+| `POST /admin/v1/jobs/{id}/cancel` `{"reason": "..."}` | **admin only** | Cancels with a reason. Writes the `JobCancelled` event and a `job.cancel` audit row in one transaction. |
+
+- **Migration `0004_jobs_status_history`:** a table plus an `AFTER INSERT OR UPDATE OF status` trigger, so every status change is recorded, whoever makes it. Existing jobs are backfilled (their `from_status` is NULL, because the real path is unknown).
+- `test_db_integration` now expects 44 tables (43 + `jobs.status_history`).
+
+**Your steps:** `alembic upgrade head` (local + Supabase). Then give yourself the admin role and log in again (roles are read at login):
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "INSERT INTO identity.user_roles (user_id, role) SELECT id, 'admin' FROM identity.users WHERE display_name = '<your name>' ON CONFLICT DO NOTHING;"
+```
+
+Then in Swagger: `GET /admin/v1/jobs`, open one, cancel one, and read the history:
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT job_id, from_status, to_status, changed_at FROM jobs.status_history ORDER BY id DESC LIMIT 10;"
+```
+
+**Interview points from Phase 2d:**
+- *"Why a trigger for history and not application code?"* Application code only records the changes that go through it. A trigger also catches the expiry sweep, a migration, or someone fixing data by hand in SQL. History you can't bypass is the point of an audit view.
+- *"Why not read history from the outbox?"* The outbox is a delivery queue, not a record. Published rows are purged after 7 days.
+- *"Why can reviewers view but not cancel?"* Least privilege. Reviewers decide KYC. Cancelling someone's job is a moderation action with money side effects (unlocks get refunded in Phase 3), so only admins can, and every cancel is audited with a reason.
+- *"Why doesn't the admin detail show the address?"* Staff don't need it to moderate, and every view of personal data would have to be audited as `pii.view`. Not returning it at all is simpler and safer (data minimisation, DPDP).
+
+## 15. B1/B2 backend leftovers (skills, consents, devices, staff user search, retention, partitions)
+
+| What | Endpoint / job |
+|---|---|
+| Skills | `PUT /v1/me/skills {"category_codes": [...]}`. Max 10, must be active categories, `[]` = all. `GET /v1/me` now returns `skills`. |
+| Consents (DPDP) | `GET/POST /v1/me/consents {"purpose","version"}`, `DELETE /v1/me/consents/{purpose}`. Terms/privacy can't be withdrawn. |
+| Push tokens | `POST /v1/me/devices` now really saves the token (it was a stub). |
+| Staff user search | `GET /admin/v1/users?q=` with a full phone (`+91…` or 10 digits) or a name; `GET /admin/v1/users/{id}` |
+| A user's jobs | `GET /admin/v1/jobs?client_id=` (posted), `GET /admin/v1/applications?freelancer_id=` (applied) |
+| KYC retention | `KycDecided` carries `media_ids` → Media sets `delete_after = decision + 30 days` → daily purge deletes the object, then marks the row `deleted` |
+| Partitions | The worker creates the **next 3 months** of `chat.messages` / `ops.audit_log` partitions daily |
+
+The worker now has a small scheduler (`PeriodicJob`): expiry every 5 min; partitions and KYC purge daily. Each runs once at startup.
+
+**Supabase:** migrated to `0004` on 30 Nov 2026 (44 tables). These leftovers need **no new migration**.
+
+**Real error we hit (worth knowing):** the first worker run failed with `updated partition constraint for default partition "audit_log_default" would be violated`. November 2026 audit rows were already in the DEFAULT partition, because the schema's first partition is December. Postgres won't create a partition for rows that sit in DEFAULT. Moving them would mean deleting from the append-only audit log (its trigger forbids that), so the job creates **future months only**.
+
+**Interview points:**
+- *"How do you search users by phone if phones are encrypted?"* We don't decrypt everything and grep. The phone is also stored as an HMAC (`phone_hash`, keyed with a secret pepper). Hash the searched number the same way and do an exact index lookup. No partial matching on numbers, and results show only `+91 ••••••3210`.
+- *"How do you implement data retention?"* Stamp the deadline when the clock starts (`delete_after`, set from the `KycDecided` event), with a partial index on it. A daily job deletes storage first, then marks the row. If the job crashes in between, the next run deletes again, which is harmless (idempotent).
+- *"Why create partitions ahead of time?"* Rows for a missing month go to DEFAULT, and after that you can't create that month's partition without moving rows. A daily, idempotent "ensure next 3 months" job means a missed run or two never matters.
+- *"Consent design?"* One active row per (user, purpose), via a partial unique index, tied to the notice version the user saw. A new version closes the old row, so history is kept. Withdrawing is as easy as granting (DPDP).
+
+## 16. Phase 3a: Pay to unlock (orders, signed webhooks, ledger, reconciliation)
+
+```mermaid
+sequenceDiagram
+    participant F as Freelancer app
+    participant API as Gigssy API
+    participant GW as Gateway (Razorpay / fake)
+    participant W as Worker
+    F->>API: POST /v1/unlocks {application_id} (+ Idempotency-Key)
+    API->>API: accepted? price in force? live order already?
+    API->>GW: create_order (outside any DB transaction)
+    API-->>F: order_id, gateway_order_id, ₹29
+    F->>GW: checkout (UPI/card)
+    Note over F: app callback is NOT trusted, it only starts polling
+    GW->>API: POST /v1/webhooks/{provider} + signature
+    API->>API: verify HMAC → one transaction: payment, order paid,<br/>ledger (D=C), unlock row, ContactUnlocked
+    F->>API: GET /v1/unlocks/{order_id} (every 2 s, ≤30 s)
+    W->>API: relay ContactUnlocked → Jobs: application 'unlocked' (address shown) + inbox
+    W->>GW: every 15 min: orders still 'created' → fetch_capture → same grant path
+```
+
+- **Migration `0005`** allows `gateway = 'fake'` in `payments.orders`, for local/test only. The app refuses to start outside local/test with `PAYMENT_GATEWAY=fake` or the default webhook secret, and it doesn't even register the fake gateway there.
+- **The fake gateway signs webhooks** (HMAC-SHA256, the same as Razorpay). Before this, the stub accepted any body, which would have broken BR-07.
+- **Prices:** the seeded unlock prices start **1 Dec 2026** (launch). Before that, `POST /v1/unlocks` answers `409 PRICE_NOT_SET`, by design. Tests add a temporary pre-launch price and remove it afterwards.
+- **Real Razorpay:** the adapter code is ready (`RazorpayGateway`, including `fetch_capture` for reconciliation). Set `PAYMENT_GATEWAY=razorpay`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` and `RAZORPAY_WEBHOOK_SECRET`, and run `pip install razorpay`.
+
+**Try it locally** (Swagger, after 1 Dec, or with a pre-launch price row): accept an applicant → as the freelancer, `POST /v1/unlocks` → copy `gateway_order_id`. Then sign a fake webhook in Python:
+
+```powershell
+cd backend; .venv\Scripts\python -c "import hmac,hashlib,json; b=json.dumps({'event':'payment.captured','event_id':'evt_1','order_id':'<gateway_order_id>','payment_id':'pay_1','amount_paise':2900}).encode(); print(b.decode()); print(hmac.new(b'whsec_test',b,hashlib.sha256).hexdigest())"
+```
+
+Send that body to `POST /v1/webhooks/fake` with header `X-Razorpay-Signature: <hex>`, then `GET /v1/unlocks/{order_id}`.
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT txn_id, account, direction, amount_paise FROM payments.ledger_entries ORDER BY id DESC LIMIT 6;"
+```
+
+**Interview points from Phase 3a:**
+- *"Why not trust the app's 'payment success' callback?"* The client is under the user's control and can be faked. Only the gateway's signed server-to-server webhook proves the money moved. The app just polls our API.
+- *"How do you get exactly-once unlocks with at-least-once webhooks?"* Unique keys at every layer: `webhook_events (gateway, event_id)` for the same delivery, `payments.gateway_payment_id` for the same payment arriving under a new event id or via reconciliation, and `unlocks.application_id` for one unlock ever. The inserts use `ON CONFLICT DO NOTHING RETURNING`, so a duplicate is a normal answer, not an exception. The tests send the same webhook 3 times plus a replay: 1 unlock, 1 payment, 1 event.
+- *"What if the webhook never comes?"* Reconciliation every 15 minutes asks the gateway about orders still `created`. A capture goes through the **same** grant function (one code path, one set of rules). After 24 h unpaid, the order is `expired`.
+- *"Why read the raw body in the webhook?"* The HMAC covers the exact bytes. Parsing to JSON and re-serialising changes spacing or key order, and the signature fails.
+- *"Why call the gateway outside the DB transaction?"* A slow vendor must never hold row locks or a pooled connection. If two taps race, `orders_one_live_unlock` keeps one order, and the extra gateway order simply expires unpaid.
+- *"Why double-entry?"* Every paid order posts balanced lines (D gateway_clearing = C revenue + C GST). `SUM(D) - SUM(C) = 0` per `txn_id` is a one-line check that catches money bugs. It's also the nightly check in 3b.
+- *"Why a 'fake' gateway in the DB check constraint?"* Honest data: dev orders say `fake`, not `razorpay`. Production can't produce them, because startup refuses the fake gateway. A downgrade re-adds the stricter rule as `NOT VALID`, because money history is never deleted.
+
+## 17. Phase 3b: Refunds, two-person approval, admin money views
+
+```mermaid
+flowchart LR
+    C["JobCancelled<br/>(client or staff)"] --> S["system refund<br/>source=system, status=approved"]
+    L["money arrives after the<br/>application closed (saga 2)"] --> S
+    A1["admin A: POST /admin/v1/refunds"] --> R["manual refund<br/>status=requested"]
+    R -->|"admin B approves<br/>(never A: TWO_PERSON_RULE + DB CHECK)"| AP["approved"]
+    S --> W{"worker, every minute<br/>one refund per transaction<br/>SKIP LOCKED"}
+    AP --> W
+    W -->|gateway ok| P["processed · ledger D refunds / C clearing<br/>order refunded · RefundIssued → inbox"]
+    W -->|gateway down| RT["attempts+1 → retry next minute"]
+    RT -->|5 failures| F["failed = admin queue<br/>POST /refunds/{id}/retry"]
+```
+
+- **Migration `0006`:** `refunds.source` ('manual' needs a requester, 'system' has none), `attempts`, `last_error`, at most one system refund per payment (so a redelivered `JobCancelled` does nothing), and an index for the worker's queue.
+- **Admin endpoints:** `GET /admin/v1/orders|unlocks|refunds|webhooks`, `GET /admin/v1/ledger/check`, `POST /admin/v1/refunds` (+ `/approve`, `/reject`, `/retry`), `GET /admin/v1/dead-letters`, `POST /admin/v1/dead-letters/{id}/replay`. Viewing is for any staff member; every money action and replay is **admin-only** and audited. The old stubs in the admin module are gone (they would have shadowed the real routes).
+- **Worker:** refunds every minute; ledger balance check daily (logs an error if any transaction has debits ≠ credits).
+
+**Your steps:** `alembic upgrade head` on Supabase (section 12 command). Two admin accounts are needed to try a manual refund. Cancel a job after an unlock, and watch:
+
+```powershell
+docker exec -it gigssy_bundle-db-1 psql -U gigssy -d gigssy -c "SELECT source, status, attempts, amount_paise, reason FROM payments.refunds ORDER BY created_at DESC LIMIT 5;"
+```
+
+**Interview points from Phase 3b:**
+- *"How do you refund safely with retries?"* Our refund id goes to the gateway as the receipt (the idempotency key), so a crash after the gateway refunded but before we saved can't pay out twice on retry. One refund per transaction, locked with `FOR UPDATE SKIP LOCKED`, so two workers never take the same refund.
+- *"What's the two-person rule and where is it enforced?"* A refund needs one admin to request it and a different admin to approve it. It's checked in the use case (`TWO_PERSON_RULE`) **and** by a database `CHECK (approved_by <> requested_by)`, so even a direct SQL update can't break it.
+- *"What's a saga here?"* Cancelling a job can't roll back a payment. Instead, a compensating action runs later (a refund), driven by the `JobCancelled` event, and retried until it succeeds or a human takes over. The job stays cancelled either way.
+- *"What if a handler keeps failing?"* The relay parks the event in `ops.dead_letters`, so the queue keeps moving. An admin fixes the cause and replays it. Handlers are idempotent, so a replay is safe.
+
+## 18. Phase 3c: Chat (REST + one WebSocket per device)
+
+```mermaid
+sequenceDiagram
+    participant A as Worker's phone
+    participant API1 as API instance 1
+    participant DB as Postgres
+    participant API2 as API instance 2
+    participant B as Client's phone
+    A->>API1: WS {"type":"auth","token":...}
+    B->>API2: WS {"type":"auth","token":...}
+    A->>API1: {"type":"message.send", body, client_msg_id}
+    API1->>DB: BEGIN; lock conversation; retry? → same message;<br/>INSERT message; outbox MessageSent; pg_notify(gigssy_chat); COMMIT
+    API1-->>A: message.ack
+    DB-->>API1: NOTIFY (only after COMMIT)
+    DB-->>API2: NOTIFY
+    API2-->>B: message.new
+    Note over DB: worker: MessageSent → push ONLY if B's heartbeat is older than 60 s
+```
+
+- **Opens on accept:** `ApplicantAccepted` → conversation + 2 participants + a system line. Before the unlock, phone numbers and links are replaced with `[phone hidden until unlock]`, so nobody can skip the fee.
+- **REST:** `GET /v1/conversations`, `GET /v1/applications/{id}/conversation`, `GET|POST /v1/conversations/{id}/messages`, `POST /v1/conversations/{id}/read`.
+- **WebSocket `/v1/ws`:** the first frame is `{"type":"auth","token":...}` (a bad token closes with 4401). Then `ping`/`pong` every 25 s, `message.send` → `message.ack`, `read`, plus server `message.new` frames.
+- **Migration `0007`:** `chat.presence` (heartbeat time) and an index for retry lookups.
+
+**Your steps:** run `alembic upgrade head` on Supabase (0006 + 0007). Try it: accept an applicant, then `GET /v1/applications/{id}/conversation`, then `POST /v1/conversations/{id}/messages` with a phone number in the text. It comes back masked.
+
+**Interview points from Phase 3c:**
+- *"Why doesn't the unique index stop duplicate messages?"* `chat.messages` is partitioned by month, and Postgres requires the partition key (`created_at`) in every unique index. A retry has a new `created_at`, so the index can't see it as a duplicate. The fix: lock the conversation row, look up `(sender, client_msg_id)`, and only then insert.
+- *"How do sockets on different servers get the message?"* `pg_notify` inside the same transaction as the insert. Postgres delivers it to every listening API instance **only after commit**, so nobody sees a rolled-back message. Redis pub/sub is the usual next step at bigger scale (doc 9).
+- *"How do you know if someone is offline?"* A heartbeat every 25 s writes `chat.presence`. If the last one is older than 60 s, the worker sends a push. It's stored in the DB, not in API memory, because there can be several API instances.
+- *"Why is the token in the first frame and not the URL?"* URLs get written to proxy and server logs, and anyone with log access could replay the token.
+- *"What if a phone misses a frame?"* Pushes and frames are hints; the database is the truth. After a reconnect, the app fetches history over REST.
+
+## 19. Phase 3d: 360° photo, viewable only after unlock
+
+| Step | Who | Endpoint |
+|---|---|---|
+| 1. Get an upload URL | client | `POST /v1/media/upload-url {"purpose":"job_360","content_type":"image/jpeg","size_bytes":...}` |
+| 2. Upload the bytes | app | `PUT` to the signed URL (bytes never pass through our API) |
+| 3. Mark it done | client | `POST /v1/media/{media_id}/complete` |
+| 4. Attach to the job | client | `PUT /v1/jobs/{job_id}/pano {"media_id": ...}` (or `DELETE` to remove) |
+| 5. View | client / **unlocked** freelancer | `GET /v1/jobs/{job_id}/pano` → 5-minute signed URL; anyone else gets `403 PANO_LOCKED` |
+
+`GET /v1/jobs/{id}` now has `has_pano`, so everyone can see that a 360° view exists, as a reason to unlock.
+
+**Not built yet (B5, with Google Cloud Storage):** in production, step 3 is done by a storage "object finalized" notification. It also **strips EXIF data** (phone photos carry the GPS location of the home), and enforces the real file size. Locally the app calls `/complete`.
+
+**Interview points from Phase 3d:**
+- *"Why does a photo need protection?"* A 360° view of a home's interior is as sensitive as its address, so it follows the same rule (BR-06): only after a verified, paid unlock. The URL is signed and expires in 5 minutes, so a copied link soon stops working.
+- *"Why tell people a photo exists if they can't see it?"* Knowing it exists is useful for deciding to unlock, and it doesn't leak anything private. The rule hides **content**, not the fact that it exists.
+- *"Why direct-to-storage uploads?"* Large files never pass through the API (no memory or bandwidth cost, no request timeouts), and the API only hands out a 10-minute, single-object signed PUT.
+- *"Why 404 for someone else's file, not 403?"* Saying "forbidden" would confirm that the id exists. "Not found" gives an attacker nothing to probe.
+
+## 20. Phase 4a: Reports, blocks, suspensions (BR-20)
+
+```mermaid
+flowchart LR
+    R["POST /v1/reports"] --> C{"3 DIFFERENT people<br/>in 24 h? (BR-20)"}
+    C -->|yes| AUTO["auto suspension<br/>(source=auto, pending review)"]
+    ADM["admin: resolve report<br/>dismiss · warn · suspend"] --> STAFF["staff suspension<br/>(audited)"]
+    AUTO --> EV["UserSuspended"]
+    STAFF --> EV
+    EV --> ID["Identity: status = suspended<br/>(can't post/apply, public card hidden)"]
+    EV --> N["inbox: account on hold"]
+    LIFT["admin unsuspend / timer ends (worker)"] --> RE["UserReinstated → status = active<br/>(only when the LAST suspension ends)"]
+```
+
+- **User endpoints:** `POST /v1/reports`, `POST /v1/blocks`, `DELETE /v1/blocks/{user_id}`, `GET /v1/blocks`.
+- **Admin endpoints:** `GET /admin/v1/reports` (oldest first, with how many different people reported that user in 24 h), `POST /admin/v1/reports/{id}/resolve {action: dismiss|warn|suspend, note}`, `POST /admin/v1/users/{id}/suspend|unsuspend`, `GET /admin/v1/users/{id}/suspensions`. Viewing: any staff member. Actions: admins only, written to the audit log.
+- **Blocks** (either direction) now fill Jobs' `blocked_by_client` check: no applying to each other's jobs. Chat refuses with `403 BLOCKED`.
+- **Migration `0008`:** suspensions get a `source` (`staff`/`auto`) and `lifted_by`, and at most one active auto-hide per user.
+
+**Interview points from Phase 4a:**
+- *"How do you stop one person abusing reports to hide someone?"* Count **distinct reporters**, not reports. A repeat report from the same person within 24 h returns the same report, and each reporter is capped at 10 a day. The auto-hide is temporary and goes to human review.
+- *"Who changes the account status: Safety or Identity?"* Safety decides; Identity owns the status and applies it from events. One owner per piece of data, which is the same pattern as KYC badges.
+- *"Two suspensions overlap and one is lifted. Is the user active?"* No. They're reinstated only when the **last** active suspension ends. The test covers a timed suspension running out via the worker.
+- *"Why don't reporters see the outcome?"* Feedback such as "this person is now hidden" would teach people how to game the system. Support handles appeals.
+
+## 21. Phase 4b: Ratings (BR-16) and no-show strikes (BR-15)
+
+| Endpoint | Who |
+|---|---|
+| `POST /v1/jobs/{id}/ratings {ratee_id, stars 1-5, comment}` | client ↔ each freelancer who **completed** the gig, within 72 h, once |
+| `GET /v1/jobs/{id}/ratings/pending` | who you can still rate on that gig |
+| `GET /v1/users/{id}/ratings` | average, count, latest ratings with the rater's name |
+| `POST /admin/v1/users/{id}/lift-apply-ban {note}` | admin (audited): end a BR-15 ban early |
+
+```mermaid
+flowchart LR
+    C["client: POST /jobs/{id}/complete"] --> GC["GigCompleted<br/>(+ freelancer_ids)"]
+    GC --> JD["Identity: jobs_done = count from Jobs"]
+    GC --> RG["inbox to both sides: rate your gig"]
+    R["POST /jobs/{id}/ratings"] --> RS["RatingSubmitted"] --> RA["Identity: rating_avg/count = summary from Reviews"]
+    NS["client: POST /jobs/{id}/no-show<br/>(after start + 30 min)"] --> NSR["NoShowRecorded"]
+    NSR --> ST{"Safety strikes in 30 days"}
+    ST -->|2| BAN["7-day apply ban (APPLY_BANNED)"]
+    ST -->|3+| REV["report into staff queue"]
+```
+
+- **Migration `0009`:** `safety.strikes` (one per application) and `safety.apply_bans`. The schema test now expects 41 tables.
+- **Bug found and fixed:** recording a no-show on a **full** job freed the slot but left the job `filled`. The database rule "filled ⇒ every slot taken" rejected the update. A full job now goes back to `open`, so the client can hire a replacement (the same rule as a withdrawal). There's a regression test.
+- **Gotcha:** Alembic revision ids must fit in **32 characters** (`alembic_version.version_num` is `varchar(32)`). `0009_safety_strikes_and_apply_bans` failed at 34, so it was renamed `0009_strikes_and_apply_bans`.
+
+**Interview points from Phase 4b:**
+- *"Why recompute averages instead of `count + 1`?"* Events are delivered at least once. `+1` on a redelivery double counts, while "ask Reviews for the real average" is idempotent. The same goes for `jobs_done`.
+- *"Why isn't a no-show just a 1-star rating?"* They mean different things. A rating is an opinion; a no-show is a fact with a rule attached (BR-15). Mixing them would let one bad day ruin a rating, and would hide the pattern the rule is meant to catch.
+- *"Why an apply ban and not a suspension?"* It's proportionate. The freelancer can still finish current gigs, chat and get paid; only new applications stop for 7 days. Suspension is for safety problems.
+- *"Your DB constraint caught a bug. Isn't that bad?"* It's the point of defence in depth: the domain should prevent it, and the database refuses it if the domain fails. Without that rule, a "filled" job with 0 people would have silently left the feed.
+
+## 22. Phase 4c: Police-check gate, end to end
+
+```mermaid
+flowchart LR
+    U["freelancer: upload certificate<br/>POST /v1/police-checks"] --> Q["GET /admin/v1/police-checks/queue"]
+    Q --> V["GET /admin/v1/police-checks/{id}<br/>60 s URL · pii.view audited"]
+    V --> D["POST .../decision {clear, valid_until}"]
+    D --> B["badge: cleared → may apply to driving / tuition / senior tech"]
+    B --> E{"daily worker:<br/>valid_until passed?"}
+    E -->|yes, no newer clearance| X["badge: expired → POLICE_CHECK_REQUIRED again"]
+    E -->|yes, but renewed| K["old check expired, badge stays cleared"]
+```
+
+- **The gap that was fixed:** before 4c, nothing ever expired a clearance. The badge said `cleared` forever, so an outdated certificate kept unlocking police-gated categories.
+- **New endpoints:** `GET /admin/v1/police-checks/queue` (oldest first, no certificate in the list), `GET /admin/v1/police-checks/{id}` (signed URL, and every open is audited, like KYC).
+- **Which categories are gated** comes from `kernel.categories.requires_police_check` (seeded: driving, tuition, senior_tech).
+
+**Also fixed: the flaky test from Phase 3b.** `test_feed_shows_nearby_jobs_today_first_without_address` put jobs at a random point and expected the feed to contain *exactly* those jobs. The Docker DB keeps every old test's jobs, so as it grew, an old job sometimes landed within 5 km and the exact-list check failed. Both feed tests now check order, no duplicates, and exclusion **for their own jobs only**.
+
+**Interview points from Phase 4c:**
+- *"How do you expire something time-based?"* Store the deadline (`valid_until`) with a partial index on it, and have a daily job move rows past it to `expired`. That emits the same event as a human decision, so every consumer (here, Identity's badge) reacts with no special code.
+- *"Renewal edge case?"* Before downgrading the badge, check whether the user holds **another** valid clearance. Expiring yesterday's certificate must not undo today's renewal.
+- *"Your test was flaky. How did you find out why?"* It passed alone but failed in the full run, so the cause was shared state rather than the code. Random coordinates plus a database that's never wiped meant leftover rows sometimes fell inside the search radius. The fix: assert on what the test owns, not on the whole result.
+
+## 23. Phase 4d: DPDP right to erasure and right of access
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant ID as Identity
+    participant W as Worker (hourly)
+    participant M as Each module
+    U->>ID: POST /v1/me/deletion-request
+    ID-->>U: deletion_pending, erase_after = +7 days
+    opt within 7 days
+        U->>ID: POST /v1/me/deletion-request/cancel → active again
+    end
+    W->>ID: due requests → in_progress
+    ID->>M: AccountErasureDue (one event)
+    M->>M: identity · jobs · chat · notifications · safety · media · reviews<br/>(each erases ITS OWN data)
+    M->>ID: completion flag per step → all 7 = completed
+```
+
+| What happens to | After erasure |
+|---|---|
+| Profile | "Deleted user", phone wiped + hash randomised (the same number can sign up again as a **new** account), bio/avatar/skills cleared |
+| Devices / sessions / consents | deleted / revoked / withdrawn (consent history kept as proof) |
+| Their jobs | open ones cancelled (freelancers who paid get the unlock fee back via the BR-12 saga), street address replaced with `[erased]` |
+| Their applications | withdrawn |
+| Chat | their messages lose the sender. The text becomes `[message deleted]`, unless a report about them is **open** (then it's kept as evidence) |
+| Inbox, alert preferences, blocks, presence | deleted |
+| Files (KYC, avatar, 360°, certificate) | deleted from storage now |
+| Ratings | stars kept (other people's averages); their comments removed |
+| Payments, ledger, audit log, reports | **kept** with the anonymous id (financial and safety records must be retained by law) |
+
+- **Endpoints:** `POST /v1/me/deletion-request`, `POST /v1/me/deletion-request/cancel`, `GET /v1/me/data-export` (JSON, one section per module, audited as `data.export`), `GET /admin/v1/deletion-requests?status=` (per-module `steps`, `stuck` = in progress for over 1 h).
+- **Migration `0010`:** `erase_after`, `steps` (jsonb), `started_at`, status `cancelled`, one open request per user.
+- A user with a pending deletion can still refresh their session, so they can open the app and press "cancel".
+
+**Bugs hit while building (both the same kind):** Postgres couldn't work out the type of a bare parameter used inside `CASE WHEN :keep …` and `jsonb_build_object(…, :at)` (`IndeterminateDatatype`). The fix is an explicit `CAST(:x AS boolean / text)`. Because the first failing step stopped the remaining steps for that event, the test showed four modules "not erased", but the cause was one cast in the step-recording code. Calling each module's erase function directly found it in one go.
+
+**Open item:** one `test_dpdp.py` run failed once and then passed 5 times in a row. The cause isn't known yet (a leftover worker was ruled out).
+
+**Interview points from Phase 4d:**
+- *"Why anonymise instead of deleting the user row?"* Payments, ledger and audit rows must be kept by law and reference the user id. Anonymising removes the person and keeps the records consistent. Deleting the row would break foreign keys or force deleting financial history.
+- *"How do 7 modules erase without breaking module boundaries?"* One event, `AccountErasureDue`. Each module erases **its own** tables and records a completion flag. Identity owns the request and marks it completed when all flags are in. A failed step is dead-lettered and replayed; every step is idempotent.
+- *"Why a 7-day undo?"* Accidental or coerced deletions are real, and erasure can't be undone. A short grace period is the usual balance, and DPDP allows a reasonable time to act.
+- *"What goes in a data export?"* Everything about the person, including their own phone and job addresses in full, but **not** reports other people filed about them, which would expose the reporters.
+
+## 24. Phase B5 (code part): real vendor adapters, paid boosts, Terraform
+
+B5 is the "go live" phase. Much of it needs outside accounts (GCP, Razorpay live keys, MSG91 with a DLT template, Firebase). So we built **everything that is code** now, behind the same ports the console/fake adapters already used. When an account arrives, it is a config change, not a code change (Strategy + Adapter patterns, doc 7).
+
+```mermaid
+flowchart LR
+    C["Client"] -->|POST /v1/boosts| P["Payments<br/>order at gateway"]
+    G["Razorpay"] -->|signed webhook| P
+    P -->|JobBoosted| J["Jobs<br/>urgency=urgent<br/>boosted_until"]
+    J -->|JobPromoted<br/>with area + pin| N["Notifications<br/>re-alert (wide: +5 km)"]
+    J -.-> F["Feed: URGENT first<br/>only while boosted_until > now"]
+```
+
+**What was built**
+- **Media**: `GcsObjectStore` (V4 signed URLs; on Cloud Run it signs through IAM, so no key file). On `POST /v1/media/{id}/complete` the API now checks the bytes: the object exists, isn't bigger than declared, and its **magic bytes** match the declared type. Photos are **re-encoded without EXIF** (GPS, camera serial, time), after applying the orientation tag. A bad file → `422 UPLOAD_REJECTED`, row `rejected`, object deleted.
+- **SMS**: `Msg91OtpSender` (`SMS_PROVIDER=msg91`). India requires a DLT-registered template, so we send the template id + the code, never free text. 5xx/timeouts: one retry, then `503 SMS_UNAVAILABLE` ("tap resend").
+- **Push**: `FcmPushChannel` (`PUSH_PROVIDER=fcm`), FCM HTTP v1. One message per device token. Tokens FCM calls dead are deleted. An outage raises `TransientError`, so the circuit breaker opens and the inbox stays the source of truth.
+- **Boosts (BR-18)**: `urgent` (job must start within 24 h; URGENT until it starts) and `wide` (+5 km reach for 24 h). Same money path as unlocks: price book → gateway order → only a **signed webhook** grants it → balanced ledger (`revenue_boost` + GST) → `JobBoosted`. If the job closed while the client was paying, there is no boost and a full refund is scheduled.
+- **Config guard**: staging/prod refuse to start with `PUSH_PROVIDER=console` or `STORAGE_BACKEND=local` (as with the dev secrets).
+- **Terraform** in `infra/terraform/`: Cloud Run (api, worker, migrate job), Artifact Registry, 4 private buckets (CMEK on `kyc-private`), Secret Manager, one service account per role, GitHub → GCP via Workload Identity Federation (no JSON keys).
+
+**Commands (run these yourself)**
+
+```powershell
+cd backend
+.venv\Scripts\python.exe -m pip install -e ".[dev]"
+```
+Installs the new `pillow` dependency (EXIF strip). `.[gcp,razorpay]` adds the cloud SDKs; only the Docker image needs them.
+
+```powershell
+.venv\Scripts\alembic.exe upgrade head
+```
+Local Docker DB: `0011_boosts` (boost prices + "one unpaid boost order per job and tier" index). Already applied locally.
+
+```powershell
+$env:DATABASE_URL = (Select-String -Path .env -Pattern '^SUPABASE_DATABASE_URL=(.+)$').Matches[0].Groups[1].Value; .venv\Scripts\alembic.exe upgrade head; Remove-Item Env:DATABASE_URL
+```
+Supabase: takes it from `0005` to `0011`. Never run pytest in this window.
+
+```powershell
+.venv\Scripts\python.exe -m pytest tests/test_b5_adapters.py tests/test_boosts.py -q
+```
+24 new tests. Vendor HTTP is mocked with `httpx.MockTransport`, so no account is needed.
+
+```powershell
+cd ..\infra\terraform; terraform init -backend=false; terraform validate
+```
+Needs the Terraform CLI. Checks the syntax without touching GCP.
+
+**Prices are set by admins, not code.** Migration `0011` only seeds starting values (₹49 urgent, ₹29 wide). After that, an admin changes prices through the API (the console page comes in F5):
+
+| Endpoint | Who | What it does |
+|---|---|---|
+| `GET /admin/v1/prices` | any staff | Current price and next scheduled change, per kind (`unlock`, `boost_urgent`, `boost_wide`) and category |
+| `POST /admin/v1/prices` | admin | New price now or at `starts_at` (≤ 90 days ahead), for one `category_code` or every category if left empty. A `reason` is required |
+| `POST /admin/v1/prices/cancel-scheduled` | admin | Drops a change that hasn't started yet |
+
+How a change is stored: the current row gets `valid_to = start`, and a new row starts there. Old rows are never edited, so every past order still matches the price it was charged (ledger and GST stay correct). Only one scheduled change at a time per kind and category (`409 PRICE_CHANGE_PENDING`). Every change is in `ops.audit_log` as `price.change` / `price.cancel_scheduled`.
+
+- *Interview: "Why not just UPDATE the price?"* Prices are effective-dated data. Overwriting loses the answer to "what did we charge on 3 March?", which accounting and refund disputes need. Ending a row and adding a new one keeps a full timeline, and the `EXCLUDE` constraint guarantees two prices never overlap.
+
+**Interview points from B5:**
+- *"Why check magic bytes when you already validate Content-Type?"* Content-Type is the client's claim. The first bytes of the file are the truth. Without this check, a "JPEG" could be an HTML page that a reviewer's browser renders.
+- *"Why re-encode photos instead of deleting EXIF tags?"* Re-encoding keeps only pixels, so no metadata block of any kind (EXIF, XMP, comments) can slip through. Apply the orientation first, or portrait photos end up sideways.
+- *"How do you sign GCS URLs on Cloud Run without a key file?"* Through the IAM `signBlob` API with the runtime service account, which has Token Creator on itself only. No long-lived key exists to leak.
+- *"Why does Jobs emit `JobPromoted` instead of Notifications handling `JobBoosted`?"* Payments doesn't know the job's location. Jobs owns that data, so it re-publishes the facts Notifications needs. Each module only publishes facts about its own data.
+- *"Why only one unpaid boost order per job, enforced in the DB?"* Two taps can race past any check in the app. A partial unique index (`WHERE status = 'created'`) settles it in one place, and the loser's insert becomes `ON CONFLICT DO NOTHING`.
+- *"Why Workload Identity Federation?"* GitHub swaps its short-lived OIDC token for GCP access, and only our repository is allowed to. There is no service-account JSON key in CI secrets to leak or rotate.
+
+## 25. F0 step 0: one API contract for the app and the admin console
+
+Frontend order (decided 2 Dec 2026): **step 0 (shared contract) → F0-A mobile app shell → F0-B admin finish-up**, one at a time.
+
+The backend already describes itself as OpenAPI (that's what `/docs` shows). Step 0 saves that description to a file and generates TypeScript types from it, so the app and the console can never call a field the API doesn't have.
+
+```mermaid
+flowchart LR
+    B["FastAPI code"] -->|python -m gigssy.openapi_export| C["contracts/openapi.json<br/>(committed)"]
+    C -->|npm run gen:api| A["app/src/api/schema.d.ts"]
+    C -->|npm run gen:api| W["web/src/api/schema.d.ts"]
+    CI["CI"] -.->|--check / check:api| C
+```
+
+**When you change the API (3 commands, then commit all 3 files together)**
+
+```powershell
+cd backend; .venv\Scripts\python.exe -m gigssy.openapi_export
+```
+Rewrites `contracts/openapi.json`. Keys are sorted, so `git diff` shows exactly what changed in the API. No database needed.
+
+```powershell
+cd web; npm run gen:api
+```
+Regenerates the admin console's types (`openapi-typescript`).
+
+```powershell
+cd app; npm run gen:api
+```
+The same for the mobile app (after `npm install` in `app/`, which is F0-A step 1).
+
+**Guards:** `tests/test_openapi_contract.py` fails if the contract file is stale. CI runs `python -m gigssy.openapi_export --check` (backend) and `npm run check:api` (app, web), which regenerates the types and fails if they differ from what's committed. Changes under `contracts/` also trigger the app and web CI.
+
+**Interview points:**
+- *"Contract-first or code-first?"* Code-first generation with a committed contract. FastAPI's models are the source of truth, and the committed `openapi.json` is the reviewable contract. A PR that changes it is visibly an API change, and the frontends' compiler catches every caller it breaks.
+- *"Why commit generated files?"* So a reviewer sees the API change in the diff, and the frontends build without a running backend. CI makes sure the committed copy can't drift from the code.
+
+## 26. F0-A step 1: app upgraded to Expo SDK 58, running on your phone
+
+The app was scaffolded on Expo SDK 52 (Nov 2024). The Expo Go app in the Play Store / App Store only opens projects on the **current** SDK, so the first job was the upgrade.
+
+| | before | now |
+|---|---|---|
+| Expo SDK | 52 | **58.1.1** |
+| React / React Native | 18.3.1 / 0.76.3 | **19.3.0 / 0.88.1** |
+| expo-router | 4.0 | 58.0 (router now versioned with the SDK) |
+| TypeScript / Jest | 5.9 / 29 | 6.0 / 30 |
+| Node (CI + `.nvmrc`) | 20 (end-of-life Apr 2026) | **22** |
+
+**What changed, and why**
+- `npx expo install --fix` sets every Expo/React Native package to the exact version the SDK was tested with. Don't hand-pick versions for these; mismatches crash at runtime, not at build.
+- Added `expo-constants`, `expo-linking` (the router needs them), `react-native-svg` (the icon library needs it), and `react-dom` **pinned to 19.3.0**: npm otherwise picked 19.3.1, which demands react 19.3.1 and made `npm ci` fail.
+- `overrides: { "openapi-typescript": { "typescript": "$typescript" } }`: the type generator still says "TypeScript 5 only", but it works with 6. The override tells npm to use our TypeScript. We proved it by regenerating `schema.d.ts`, and the output was byte-identical.
+- `tsconfig.json`: removed `baseUrl` (deprecated in TS 6; `paths` now written as `./src/*`), and added `"types": ["jest"]`, because TS 6 no longer loads every `@types/*` package automatically.
+- `eslint.config.js` → `eslint.config.mjs`: marks just that file as an ES module, instead of setting `"type": "module"` for the whole app (which would confuse Metro/Babel).
+- CI: `npm ci` instead of `npm install`. It installs exactly what `package-lock.json` says and fails if that file is out of sync with `package.json`. Node comes from `app/.nvmrc`.
+- `expo-env.d.ts` is git-ignored: Expo regenerates it on every start.
+
+**Checked:** `tsc`, `eslint`, `jest` (3 passed), a full Android bundle (`npx expo export --platform android`, 2.6 MB Hermes bytecode), and `npx expo-doctor` (20/20).
+
+**Run it on your phone (you do this)**
+
+1. Install **Expo Go** from the Play Store / App Store. The phone and the PC must be on the same Wi-Fi.
+
+```powershell
+cd app; npm install
+```
+Installs the exact versions in `package-lock.json` into `node_modules/`. Already done on this PC; needed after a fresh clone.
+
+```powershell
+npx expo start
+```
+Starts **Metro**, the bundler that turns our TypeScript into one JavaScript bundle and serves it to the phone. It prints a QR code. On Android, scan it inside Expo Go; on iPhone, scan it with the Camera app. Edits on the PC reload on the phone in about a second ("Fast Refresh").
+
+If the phone can't connect (office/college Wi-Fi often blocks device-to-device traffic), use a tunnel:
+```powershell
+npx expo start --tunnel
+```
+
+**Phone → your backend:** on a phone, `localhost` means *the phone*, not your PC. You don't need to edit anything for this: keep `EXPO_PUBLIC_API_URL=http://localhost:8080` in `app/.env`. In development the app swaps `localhost` for the IP your PC is serving the app from (the `exp://192.168.x.x:8081` line), so it follows you when you change Wi-Fi. See `src/config/env.ts` and section 28. When the app opens, the Expo terminal prints `[gigssy] API http://<ip>:8080`. `EXPO_PUBLIC_*` values are baked into the bundle at build time, so they must never be secrets.
+
+**Interview points:**
+- *"Expo Go vs a development build?"* Expo Go is a ready-made app with a fixed set of native modules: fast to start, no Android Studio needed. A development build (`eas build --profile development`) is your own app binary, needed once you add a native module Expo Go doesn't contain. We use Expo Go until then.
+- *"`npm install` vs `npm ci`?"* `install` may update the lock file; `ci` deletes `node_modules` and installs exactly the lock file, or fails. Use `ci` in CI for reproducible builds.
+- *"What's a peer dependency conflict?"* A library says "I work with react X". If two libraries need different versions of react, npm refuses (`ERESOLVE`). Fix it by aligning versions or with a scoped `overrides` entry. Avoid `--legacy-peer-deps`, which hides the problem for every package.
+
+## 27. F0-A step 2: design tokens and the UI kit
+
+**Rule:** screens never hard-code a colour, font size or font. They use components from `src/ui/`, and those use `src/theme/tokens.ts`. Changing the brand is then one file, and every button in the app looks and behaves the same.
+
+```mermaid
+flowchart LR
+    T["src/theme/tokens.ts<br/>colours, type scale, spacing, radii, touch"] --> U["src/ui/*<br/>Text, Button, TextField, Card,<br/>Badge, Chip, Screen, state views, icons"]
+    U --> C["src/components/*<br/>JobTicketCard, LocationBlock"]
+    U --> S["app/* screens"]
+    C --> S
+```
+
+| Piece | What it does |
+|---|---|
+| `tokens.ts` | Colours (incl. dark "ink" shades of amber/teal/coral for readable text on soft backgrounds), `type` scale (display, title, heading, body, caption, label, money), spacing, radii, `touch.minHeight = 48` |
+| `Text` | Every string; picks a type variant + colour; respects the phone's font size up to 1.6× |
+| `Button` | primary / accent / secondary / ghost / danger; `loading` shows a spinner **and ignores taps** (no double payments/OTPs); 48 dp tall |
+| `TextField` | Label above the box (placeholders disappear when you type), error in red and read aloud, hint text |
+| `Card`, `Badge`, `Chip` | Surfaces, status pills (Urgent / Today / accepted), filter toggles |
+| `Screen` | Paper background, padding, safe-area insets (notch, gesture bar), optional scroll |
+| `LoadingState` / `EmptyState` / `ErrorState` | Every data screen shows exactly one of these or its data; error has "Try again" |
+| `icons.ts` | The only place icons are imported (see bundle size below) |
+
+**Fonts:** Space Grotesk (headings), Inter (text), IBM Plex Mono (money), loaded with `expo-font` in `app/_layout.tsx`. The splash screen stays up until they're loaded, so text doesn't flash in the system font. If a font fails, the app still opens with the system font.
+
+**Bundle size, a real catch:** after adding fonts and icons the Android bundle went from 2.6 MB to **5.4 MB**. Two causes:
+1. `import { Inter_400Regular } from "@expo-google-fonts/inter"` bundles *every* weight and italic of the family. Fix: `@expo-google-fonts/inter/400Regular`.
+2. `import { Inbox } from "lucide-react-native"` bundles all ~1,600 icons, because Metro (React Native's bundler) doesn't remove unused exports. Fix: one file per icon, collected in `src/ui/icons.ts`.
+
+Result: **2.9 MB**, 5 font files. An ESLint `no-restricted-imports` rule now fails the build if anyone imports either package root again.
+
+**Tests:** `__tests__/ui.test.tsx` uses React Native Testing Library. It finds elements the way a user or screen reader does (`getByRole("button", { name: "Send OTP" })`, `getByLabelText("Mobile number")`), so the tests also check accessibility. Jest is pointed at lucide's CommonJS files (`moduleNameMapper` in `package.json`) because Jest can't load the `.mjs` build.
+
+```powershell
+cd app; npm test
+```
+Runs all app tests (11).
+
+```powershell
+npx expo start
+```
+Reload the app on your phone to see the new look: fonts, tab icons, job tickets, buttons with spinners.
+
+**Interview points:**
+- *"Why a design-token layer?"* One source of truth for colours, type and spacing. Components consume tokens and screens consume components, so design changes are cheap and consistent, and dark mode later means swapping one token set.
+- *"How do you keep a React Native bundle small?"* Measure it (`npx expo export`), import deep paths for icon and font packs (Metro doesn't tree-shake), and add a lint rule so it can't regress.
+- *"Why test by role and label?"* Tests that query like a screen reader break when accessibility breaks, and don't break when you restyle.
+- *"How do you prevent double submits on mobile?"* The button goes into a loading state that is also disabled while the request runs, and the API is idempotent (`Idempotency-Key` header) as a second line of defence.
+
+## 28. F0-A step 3: the typed API client, tokens and error messages
+
+**One way to call the API**, checked by the compiler against `contracts/openapi.json`:
+
+```ts
+const me = await api.get("/v1/me");                                   // me.display_name: string
+await api.post("/v1/jobs/{job_id}/applications", { path: { job_id }, body: {} });
+api.get("/v1/nope");                                                  // ✗ compile error
+```
+
+| File | Job |
+|---|---|
+| `src/api/types.ts` | Type helpers: which paths exist per method, their path/query/body, and the success response |
+| `src/api/client.ts` | `createApiClient`: headers, timeout (15 s), idempotency keys, tokens, refresh, retry |
+| `src/api/errors.ts` | `ApiError` (`status`, `code`, `fields`), and `friendlyMessage(err)`: every backend code → one plain sentence |
+| `src/api/instance.ts` | The app's single client (`EXPO_PUBLIC_API_URL` + SecureStore) |
+| `src/api/queryClient.ts` | React Query: retry only transient errors, never retry mutations, refetch when the app returns to the foreground |
+| `src/auth/tokenStore.ts` | Refresh token in the OS keystore via `expo-secure-store` |
+| `src/auth/SessionContext.tsx` | `status` (loading / signedIn / signedOut), `requestOtp`, `verifyOtp`, `signOut` |
+| `src/api/queries.ts` | Query hooks and keys (`useMe` so far) |
+
+**How login and tokens work**
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant Store as SecureStore
+    participant API
+    App->>API: POST /v1/auth/otp/request (no token)
+    App->>API: POST /v1/auth/otp/verify
+    API-->>App: access (15 min) + refresh
+    App->>Store: save refresh (access stays in memory)
+    App->>API: GET /v1/me + Bearer access
+    API-->>App: 401 (access expired)
+    App->>API: POST /v1/auth/refresh (old refresh)
+    API-->>App: NEW access + NEW refresh (old one is now dead)
+    App->>Store: save new refresh
+    App->>API: GET /v1/me again (same request, once)
+```
+
+- **Only the refresh token is stored**, in Android Keystore / iOS Keychain, readable after the first unlock and never copied to backups or a new phone. The 15-minute access token lives in memory, so a restart costs one refresh call.
+- **Single-flight refresh.** The backend rotates the refresh token on every use, and a reused one counts as theft (the whole session family is revoked). If three screens hit 401 together and each refreshed, the second refresh would log the user out. So all callers wait on **one** refresh promise. A test proves only one refresh call is made.
+- **Retry once, same key.** After a refresh the original request is retried once, with the same `Idempotency-Key`, so the server treats it as one action (no double apply or double payment).
+- **Session ended vs offline.** If the refresh gets `SESSION_INVALID` / `SESSION_REVOKED`, the token is deleted and the app goes to sign-in. If the refresh fails because there's **no network**, nothing is deleted: the user is just offline.
+- **Errors.** The backend sends `{"code": "KYC_REQUIRED", "detail": …}`. The phone adds `NETWORK_ERROR`, `TIMEOUT` and `VALIDATION_ERROR` (FastAPI's 422 list, turned into `fields`). Screens call `friendlyMessage(err)`; raw text from a 5xx is never shown.
+
+**Changing Wi-Fi needs no edits.** Your PC gets a different IP on each network (home, office, phone hotspot). `src/config/env.ts` reads the IP Expo serves the app from (`Constants.expoConfig.hostUri`, e.g. `192.168.1.226:8081`) and puts it in place of `localhost` in the API and WebSocket URLs. Rules: development builds only; only `localhost`/`127.0.0.1` is swapped (an explicit IP or domain in `.env` wins); with `expo start --tunnel` there is no LAN IP, so nothing is swapped. Tests: `__tests__/env.test.ts`. If the phone can't reach the API after switching networks, check that uvicorn runs with `--host 0.0.0.0` and that Windows marks the new network as **Private** (the firewall rule you allowed is for private networks).
+
+**A generator setting changed.** `npm run gen:api` now passes `--default-non-nullable false` (app and web). Without it, every field with a server default counted as *required*, so the login call had to invent a `display_name` and `city_code`. Now defaults are optional. A few response fields (e.g. `skills`, `has_pano`) become optional too; read them with `?? default`.
+
+**Tests (25):** `api-client.test.ts` runs the client against a fake server (refresh on launch, 401 → refresh → retry with the same key, one shared refresh, revoked → logout, offline → stay signed in, timeout, error mapping); `api-types.test.ts` is checked by `tsc` (wrong path / method / param / body must not compile); `phone.test.ts` checks phone-number normalising.
+
+**Try login on your phone (you do this)**
+
+The API must be reachable from the phone, so start it on all network interfaces, not just `127.0.0.1`:
+
+```powershell
+docker compose up -d db
+```
+Starts Postgres (it stops after a reboot).
+
+```powershell
+cd backend; .venv\Scripts\activate; uvicorn gigssy.main:app --reload --host 0.0.0.0 --port 8080
+```
+`--host 0.0.0.0` means "accept connections from other devices on this Wi-Fi". If Windows Firewall asks, allow **Private networks** only.
+
+Leave `app/.env` at `http://localhost:8080`: the app swaps in your PC's current Wi-Fi IP by itself (below). In a second terminal:
+
+```powershell
+cd app; npx expo start --clear
+```
+`--clear` empties Metro's cache, needed after changing `.env`. In Expo Go: Profile → Sign in → your number → the 6-digit code is printed in the uvicorn terminal as `[DEV OTP]`. Profile then shows your name, KYC status and a Sign out button.
+
+**Interview points:**
+- *"Where do you store tokens on mobile?"* Refresh token in the OS keystore (SecureStore), access token in memory only. Never AsyncStorage: it's a plain file.
+- *"How do you handle token refresh with concurrent requests?"* Single flight: one shared promise, everyone awaits it. Essential with rotating refresh tokens and reuse detection.
+- *"What do you retry?"* Reads on network errors and 5xx only, max 2. Never 4xx, never mutations automatically. Safe retries rely on idempotency keys.
+- *"Why generate types instead of writing them?"* The compiler then checks every call against the real API; a backend rename breaks the build, not a user's phone.
+
+## 29. Local stack audit (3 Dec 2026) and the logo
+
+**What was wrong when "the database connection is wrong":**
+
+| Symptom | Real cause | Fix |
+|---|---|---|
+| uvicorn: `chat_listen_failed ... Connect call failed ('127.0.0.1', 5434)` | The Postgres container had stopped when Docker Desktop restarted (`Exited (255)`), and nothing started it again | `docker-compose.yml`: `restart: unless-stopped` on `db`. It now comes back whenever Docker starts. Data was safe in the `pgdata` volume (still at `0011_boosts`) |
+| Live chat stayed off even after the DB was back | The chat LISTEN connection tried once at startup and gave up | `PgNotifyBridge` now retries in the background (1 s → 30 s backoff) and reconnects after a drop, logging one short `chat_listen_unavailable` line instead of a traceback. Tests: `tests/test_chat_bridge.py` |
+| `npx expo start` → `ConfigError ... app\app\package.json does not exist` | Running from `app\app` (the screens folder) | Always run from `D:\Gigssy_Architecture_Bundle\gigssy_bundle\app` |
+| 2 backend tests failed (`test_expiry`, `test_safety`) | 243 old test jobs passed their start time (no local worker to expire them), and 57 old open reports filled the first page | Tests now drain the sweep / ask for `limit=200`. 205 passed |
+
+**Check the whole chain yourself (each should answer):**
+
+```powershell
+docker compose ps
+```
+`gigssy_bundle-db-1` must say `Up ... (healthy)`.
+
+```powershell
+curl.exe http://192.168.1.226:8080/readyz
+```
+Use your current Wi-Fi IP (Expo shows it as `exp://<ip>:8081`). `{"status":"ready","checks":{"database":"ok"}}` means the phone can reach the API and the API can reach the DB. On a new network, Windows must mark the Wi-Fi as **Private**.
+
+```powershell
+curl.exe http://192.168.1.226:8081/status
+```
+`packager-status:running` means Metro (the app server) is reachable from the phone.
+
+Start only **one** uvicorn. A second one can't get port 8080 and just confuses the logs.
+
+**The logo.** `Gigssy logo.pdf` holds one 3600×1920 picture (not vectors). `app/scripts/brand_assets.py` cuts the app images from it, without redrawing:
+
+| File | Used for |
+|---|---|
+| `assets/images/icon.png` (1024², square) | iOS/store icon; the OS rounds the corners |
+| `assets/images/adaptive-icon.png` + `#16213D` | Android launcher (ticket inside the 66% safe zone) |
+| `assets/images/splash-icon.png` on `#16213D` | Splash screen |
+| `assets/images/logo-mark.png`, `wordmark.png` | In-app `<Logo />` (sign-in screen) |
+
+Theme colours now come from the logo: ink = navy `#16213D`, amber `#F1A93B`, cream `#F7F4EB`. **Expo Go shows its own icon:** the app icon and splash appear only in a real build (`eas build`); in Expo Go you see the logo on the sign-in screen. Ask the designer for an SVG: crisper, and no pixel boxes to maintain.
+
+**Interview points:**
+- *"A service starts before its database: what do you do?"* Don't crash and don't give up: retry with exponential backoff and a cap, log briefly, and expose readiness (`/readyz`) separately from liveness (`/healthz`).
+- *"Why `restart: unless-stopped`?"* Dev containers survive reboots, but a deliberate `docker compose stop` is respected (unlike `always`).
+
+## 30. Real data everywhere: every screen on the live API (3 Dec 2026)
+
+**Rule:** the app shows only what the server returns. No sample jobs, chats, alerts or "demo pay" buttons. An empty database means empty screens with a helpful message. That's correct, not a bug.
+
+| Screen | API |
+|---|---|
+| Start (`app/index.tsx`) | Session status: loading → splash text, signed in → Jobs, signed out → Sign in. Tabs redirect to Sign in after sign-out (auth gate) |
+| Jobs (feed) | `GET /v1/jobs?lat&lng&radius_km=10&category`, categories from `GET /v1/meta`. Phone location via `expo-location` ("while using the app" only) |
+| Gig details | `GET /v1/jobs/{id}`; apply / withdraw; owner sees applicants (`GET /v1/jobs/{id}/applications`), Accept/Decline, Mark done, Cancel; "Open chat" via `GET /v1/applications/{id}/conversation` |
+| Post tab | `GET /v1/me/jobs` + **Post a new gig** (`app/jobs/new.tsx` → `POST /v1/jobs`, pinned at your precise GPS fix, times typed in IST) |
+| Applications | `GET /v1/me/applications` |
+| Chat list / thread | `GET /v1/conversations`; messages `GET …/messages` polled every 4 s while open, send `POST …/messages` with `client_msg_id`, `POST …/read` |
+| Alerts | `GET /v1/inbox`, marks shown items read |
+| KYC | `GET /v1/kyc/status`; camera/gallery (`expo-image-picker`), shrink to 1600 px (`expo-image-manipulator`), `POST /v1/media/upload-url` → PUT to cloud storage → `POST /v1/media/{id}/complete` → `POST /v1/kyc/submissions` |
+| Unlock | `POST /v1/unlocks` (idempotent) → gateway checkout → poll `GET /v1/unlocks/{id}` every 2 s for 30 s. The phone never decides a payment succeeded: only the signed webhook does |
+| Profile | `GET /v1/me`; the Find Work / Need Help toggle is saved on the phone (SecureStore) |
+
+**What still needs outside accounts before it works end to end (no code can fake these honestly):**
+
+| Feature | Needs | Until then |
+|---|---|---|
+| SMS OTP to real phones | MSG91 auth key + DLT template (`SMS_PROVIDER=msg91`) | Code printed in the uvicorn terminal as `[DEV OTP]` |
+| KYC / 360° photo uploads | A GCS bucket + service account (`STORAGE_BACKEND=gcs`) | The local store hands out a link that can't take uploads, so the app says "Couldn't upload the photo" |
+| Paying to unlock | Razorpay keys (`PAYMENT_GATEWAY=razorpay`) **and** an EAS build with `react-native-razorpay` (Expo Go can't load it) | The Unlock screen creates the real order, then says online payment isn't available. Nothing is charged |
+| Push notifications | Firebase project (`PUSH_PROVIDER=fcm`) + EAS build | Alerts tab (inbox) still shows every alert |
+
+**Run it against Supabase (you do this):**
+
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate
+```
+```powershell
+$env:DATABASE_URL = (Select-String -Path .env -Pattern '^SUPABASE_DATABASE_URL=(.+)$').Matches[0].Groups[1].Value; alembic upgrade head
+```
+Brings Supabase from `0005` to `0011_boosts` (same migrations as local). `alembic current` should then print `0011_boosts (head)`. If `SUPABASE_DATABASE_URL` isn't set in this window, paste the URL from `backend/.env` instead.
+```powershell
+uvicorn gigssy.main:app --host 0.0.0.0 --port 8080
+```
+Same window, so the API now reads and writes Supabase. Check: `curl.exe http://<your-ip>:8080/readyz`. **Never run `pytest` in this window**: tests write test data into the database they point at.
+
+**Try the whole flow with two phones (or two accounts):** A signs in → Profile → KYC (blocked by uploads until GCS) … because apply and post need verified KYC, approve test users from the admin console, or in Supabase SQL for your own test accounts only. Then A posts a gig → B sees it in Jobs (within 10 km) → B taps "I'm interested" → A gets an alert, opens the gig, Accept → both see the chat → B sees "Unlock contact".
+
+**Interview points:**
+- *"Why no mock data in the app?"* Mocks in UI code hide integration bugs and can ship to production. Use real empty states, and seed test data on the server side (a dev/staging DB), never in the client.
+- *"How does the client know a payment succeeded?"* It doesn't trust the gateway's in-app callback. The server marks the order paid only from the HMAC-signed webhook (or reconciliation); the app polls the server.
+- *"Why do uploads go straight to storage?"* The API hands out a short-lived signed PUT URL, so big files never pass through the API servers. `complete` then verifies type and size and strips EXIF/GPS.
+
+## 31. Password login, sign-up and forgot password (3 Dec 2026)
+
+**What you see now:** Sign in = *Mobile number or email* + *Password* (with a show/hide eye), **Forgot password?** under it, then **Sign in**, then "Sign in with a one-time code instead", and at the bottom **Create a new account**.
+
+**Decision (yours):** passwords are added *next to* OTP, not instead of it. The phone stays the account's anchor: sign-up proves it with an SMS code, and "forgot password" texts a code to that same phone. Email reset is not built yet: you haven't picked an email provider. Add it once you choose one (SES / SendGrid / Resend).
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant API
+    Note over App,API: Sign up
+    App->>API: POST /v1/auth/otp/request (phone)
+    App->>API: POST /v1/auth/signup (phone, code, name, email?, password)
+    API-->>App: 201 tokens (signed in)
+    Note over App,API: Sign in
+    App->>API: POST /v1/auth/password/login (phone or email, password)
+    API-->>App: 200 tokens / 401 INVALID_CREDENTIALS / 429 LOGIN_LOCKED
+    Note over App,API: Forgot password
+    App->>API: POST /v1/auth/password/forgot (phone or email)
+    API-->>App: 202 always (code texted to the account's phone, if it exists)
+    App->>API: POST /v1/auth/password/reset (phone or email, code, new password)
+    API-->>App: 200 tokens, every other device signed out
+```
+
+| Piece | Where |
+|---|---|
+| Rules: password policy, lockout, `Credentials` | `backend/gigssy/modules/identity/domain/models.py` |
+| Use cases `SignUp`, `PasswordLogin`, `ForgotPassword`, `ResetPassword` | `backend/gigssy/modules/identity/application/passwords.py` |
+| Argon2id hasher, email cipher | `backend/gigssy/modules/identity/infra/adapters.py` |
+| Table `identity.credentials` | migration `0012_password_login` |
+| Screens | `app/app/(auth)/login.tsx`, `signup.tsx`, `forgot-password.tsx`, `otp-login.tsx` |
+| Tests | `backend/tests/test_passwords.py` (19), `app/__tests__/identifier.test.ts`, `ui.test.tsx` (PasswordField) |
+
+**Security choices:**
+- **Argon2id** (`argon2-cffi`), 64 MiB / 3 passes. The salt and settings are stored inside the hash string, and `needs_rehash` upgrades old hashes at the next login.
+- **Email** stored like the phone: an HMAC for lookups (`email_hash`, UNIQUE) and an AES-GCM copy (`email_enc`). Never in plain text.
+- **Same answer for every failure:** a wrong password, an unknown phone and an unknown email all give `INVALID_CREDENTIALS`. A dummy hash check makes them take the same time too. "Forgot password" always answers 202.
+- **5 wrong passwords lock password login for 15 minutes.** OTP sign-in and reset still work, so an attacker can't lock the owner out for good.
+- **Password rules:** first NIST 800-63B (length only); **replaced on 4 Dec 2026 by the owner's rules, see section 47.** Checked *before* the SMS code is used up (`WEAK_PASSWORD`).
+- **Reset signs out every other device** (`revoke_all_for_user`), then signs in this one.
+- **Someone who joined with OTP** can use "Create a new account" with the same number to add a password; they keep the same account.
+- **DPDP:** erasure deletes the credentials row; the data export says whether an email/password is on file.
+
+**You run (local DB, then Supabase):**
+
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; pip install -e ".[dev]"
+```
+Installs the new `argon2-cffi` dependency (already installed on this PC's venv; needed after a fresh clone or on CI).
+
+```powershell
+alembic upgrade head
+```
+Local DB is already at `0012_password_login`. For Supabase, set `$env:DATABASE_URL = (Select-String -Path .env -Pattern '^SUPABASE_DATABASE_URL=(.+)$').Matches[0].Groups[1].Value` first (see section 30); it goes `0005` → `0012`.
+
+```powershell
+python -m pytest tests/test_passwords.py -q
+```
+19 tests: policy, sign-up, phone/email login, lockout, forgot + reset, plus 2 end-to-end tests against Postgres.
+
+**Try it on the phone:** Create a new account → name, number, password → the code appears in the uvicorn terminal as `[DEV OTP]` → you're in. Sign out (Profile) → sign in with the password. Then "Forgot password?" → code from the terminal → new password.
+
+**Interview points:**
+- *"How do you store passwords?"* A slow, memory-hard, salted hash (Argon2id; bcrypt/scrypt are acceptable), never encryption. Settings live in the hash, so cost can be raised and old hashes upgraded on login.
+- *"How do you stop account enumeration?"* The same error and the same timing for "no such user" and "wrong password", and "forgot password" always answers "accepted".
+- *"Brute force?"* Per-account lockout (5 tries / 15 min) with a recovery path that still works (OTP / reset), plus the OTP limits per phone and per IP.
+- *"Why revoke sessions on reset?"* If the old password leaked, the attacker's sessions must die too.
+- *"Why are a reset code and a login code the same thing here?"* Both prove the same phone. A reset code grants nothing an OTP login doesn't already grant, so one mechanism with one set of rate limits is simpler and safer.
+
+## 32. Build profiles, new sign-in screen, admin on real data, first accounts (3 Dec 2026)
+
+### 32.1 Three builds of one app (F0-A step 5)
+
+| `APP_ENV` (eas.json profile) | App name | Package id | API |
+|---|---|---|---|
+| `development` | Gigssy Dev | `com.gigssy.app.dev` | your PC (`expo start`) |
+| `preview` | Gigssy Staging | `com.gigssy.app.staging` | `https://api.staging.gigssy.com` |
+| `production` | Gigssy | `com.gigssy.app` | `https://api.gigssy.com` |
+
+- `app/app.config.ts` takes `app.json` and changes only the name, ids and scheme per build, so all three can sit on one phone.
+- Fixed: preview and production had **no WebSocket URL**, so a staging build would have chatted with the production server. Every profile now sets both URLs.
+- A staging or store build **refuses to start** if its API URL is `http://`, `localhost`, an IP or `*.supabase.co` (`releaseUrlProblem` in `src/config/env.ts`, with tests).
+- OTA updates and EAS builds stay **off** until the project has an id. You make one once with an Expo account:
+
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\app; npx eas-cli login; npx eas-cli init
+```
+`init` prints a project id. Paste it into `EAS_PROJECT_ID_FROM_INIT` in `app/app.config.ts` and commit it. It is not a secret, and it has to be in the file because EAS's own build machines read `app.config.ts` too: a value kept only in your shell or in a GitHub secret would be missing there, and the cloud build would fail. Only `EXPO_TOKEN` is a GitHub secret. CI now ships from `master` (it said `main`, which this repo doesn't use).
+
+- `expo-dev-client` is installed: the `development` profile needs it, and it's the step after Expo Go (Razorpay, push).
+
+### 32.2 The sign-in screen
+
+A navy brand header (same colour as the icon and splash) with a ticket-perforation edge, and the form in a raised card. Below that: **Forgot password?**, **Sign in**, an "or" line, **Sign in with OTP**, then "New to Gigssy? **Create an account**" and a privacy line. The eye button shows or hides the password. Tests: `__tests__/login-screen.test.tsx` (4).
+
+### 32.3 Admin console: no made-up data
+
+| Page | Before | Now |
+|---|---|---|
+| Dashboard | API returned fixed zeros | `GET /admin/v1/kpis` counts real rows (`admin/infra/kpis.py`, "today" = IST); "—" if it can't load |
+| Refunds | one fake ₹49 refund, button changed only the browser | `GET /admin/v1/refunds` with filters, Approve/Reject call the API; your own request shows "Needs another admin" |
+| Reports | one fake report | `GET /admin/v1/reports`, Review → dismiss / warn / suspend with an audit note |
+| Public landing | three invented gigs and fixed ₹29–₹49 prices | "How Gigssy works" (prices are set by admins) |
+
+Checked live in a browser against the API: staff login, the "Not authorised" page for a normal user, KPIs, KYC queue, refunds, and dismissing a report (`POST .../resolve → 200`).
+
+**Your local database is a test database.** Every `pytest` run leaves accounts, jobs and reports in it ("Flaky Farhan", "asked for cash"). The admin shows them because they really are in that database. Supabase stays clean as long as you never run `pytest` against it.
+
+### 32.4 Making the first admin and test accounts (you run this)
+
+The first admin can't be made from the console (nobody can sign in to it yet), and the API never hands out staff roles. So there is a command-line tool. It asks for the password with hidden typing, checks it with the app's rules, stores only the Argon2 hash, writes an audit row for staff roles, and shows which database it will write to before asking "yes".
+
+1. Upgrade Supabase (it is at `0005`):
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; $env:DATABASE_URL = (Select-String -Path .env -Pattern '^SUPABASE_DATABASE_URL=(.+)$').Matches[0].Groups[1].Value; alembic upgrade head
+```
+**Why this long line:** `SUPABASE_DATABASE_URL` is a line in `backend\.env`, not a Windows environment variable, so `$env:SUPABASE_DATABASE_URL` is **empty** in a new window. Setting `DATABASE_URL` to that empty value deletes it, and the app falls back to `.env`'s local URL: you'd be working on localhost without knowing. `Select-String` reads the URL out of `.env` instead, without printing the password. It lasts only for this window.
+
+Check before going on (both must point at Supabase):
+```powershell
+alembic current
+```
+must say `0012_password_login (head)`, and `create_account` must print `Database : aws-0-ap-northeast-1.pooler.supabase.com`. If it says `localhost`, press Ctrl+C: the line above wasn't run in this window.
+
+2. Same window, one admin and two app users. **Replace every placeholder** with the real number, name and email (the tool refuses `"Your Name"` and `@example.com`), or leave `--email` out:
+```powershell
+python -m gigssy.create_account --phone +91XXXXXXXXXX --name "<real name>" --email <real email> --role admin
+```
+```powershell
+python -m gigssy.create_account --phone +91XXXXXXXXXX --name "App User One"
+```
+```powershell
+python -m gigssy.create_account --phone +91XXXXXXXXXX --name "App User Two"
+```
+
+**Password rules** (the tool prints them before asking; section 47): 8-64 characters, no spaces, at least one A-Z, a-z, 0-9 and a special character (`@ # $ % & !`); not a well-known password; must not contain the phone number or the part of the email before `@`. The shape `Monsoon@Kite42` works. Nothing shows while you type, not even dots. Ctrl+C cancels cleanly, and nothing is written until you type `yes`.
+
+3. Start the API on Supabase (same window) with `uvicorn gigssy.main:app --host 0.0.0.0 --port 8080`. The app users sign in on the phone with number + password. The admin signs in at `http://localhost:5173/admin/login` with the **Password** tab (mobile number or email + the password typed in step 2). The **One-time code** tab still works; the code is printed in that uvicorn window until MSG91 is set up.
+
+### 32.5 Admin console password sign-in
+
+`web/src/pages/AdminLoginPage.tsx` has two tabs: **Password** (default) and **One-time code**. Both call the same API as the app (`POST /v1/auth/password/login`, or the OTP endpoints), so the same lockout applies: 5 wrong passwords lock password sign-in for 15 minutes, and the OTP tab is the way back in. A wrong password and an unknown account give the same message, "Wrong mobile number, email or password." The password field is cleared after every attempt. A signed-in account without the `reviewer`/`admin` role still sees "Not authorised": the password proves *who* you are, and the role decides *what* you may open.
+
+There is no "forgot password" page in the console on purpose: staff reset it from the Gigssy app, or sign in with a one-time code. Checked live: wrong password shows the error, right password opens the KPI dashboard.
+
+**Interview points:**
+- *"Why does the staff console use the same login endpoint as the app?"* One set of rules (hashing, lockout, timing equaliser, session revocation) to test and audit; staff powers come from roles checked on every admin request, not from a separate login.
+- *"Authentication vs authorisation?"* Authentication = proving who you are (password or OTP). Authorisation = what that identity may do (roles). The console checks both.
+
+**Interview points (32.4):**
+- *"How do you create the first admin?"* With an out-of-band bootstrap tool run by an operator against the database: never a public "make me admin" endpoint, never a default password. Grant the role, audit it, then do everything else in the console.
+- *"Why separate package ids per environment?"* Test builds can't overwrite the store app, can't receive its OTA updates, and testers can run both side by side.
+- *"How do you stop a misconfigured release build?"* Validate configuration at startup and fail loudly (https, real domain) instead of quietly sending tokens to the wrong place.
+
+### 32.6 Audit before the commit (3 Dec 2026, 23:12)
+
+Before committing sections 31–32, the uncommitted work was read through again and all three test suites were re-run. Fixed:
+
+| Found | Fix |
+|---|---|
+| `POST /v1/auth/signup` without first requesting a code gave **404** (the "no challenge" error leaked out) | Now `INVALID_OTP`, the same as a wrong code. New test in `test_passwords.py` |
+| `create_account --role admin` saved the role and its audit row in **two** transactions, so a crash between them could grant admin without an audit row | Both are in one transaction now (`uow.audit`, in `SqlIdentityUoW`) |
+| The EAS project id came only from an env var or GitHub secret, but **EAS's build machines read `app.config.ts` too** and would not have it | You paste the id into `EAS_PROJECT_ID_FROM_INIT` in `app.config.ts` (it is not a secret); CI no longer needs an `EAS_PROJECT_ID` secret |
+
+Known limits, kept on purpose for now:
+- **Emails are not verified yet.** Someone could sign up with your email first, and you would then get `EMAIL_TAKEN`. Reset still goes to the *account's phone*, so this can't take over an account. Fix: send a verification link once an email provider is chosen.
+- **`LOGIN_LOCKED` shows that an account exists** (only real accounts can be locked). Most sites accept this; the lock lasts only 15 minutes, and the OTP limits still apply.
+
+**Interview points:**
+- *"Why should 'no code was requested' look the same as 'wrong code'?"* Different errors (404 vs 400) tell an attacker something about the system's state. Auth endpoints should fail in one uniform way.
+- *"Why write the audit row in the same transaction?"* Audit is part of the change. If the change commits and the audit doesn't, you have a privilege grant nobody can trace: the outbox pattern applies the same idea to events.
+- *"Is an unverified email a security hole?"* Only if the email can be used to recover the account. Here recovery goes to the verified phone, so the risk is that someone takes your email first, not that they take over your account.
+
+### 32.7 Project memory lives in the repo (3 Dec 2026)
+
+| File | Purpose |
+|---|---|
+| `CLAUDE.md` (root) | Permanent rules: read the docs first, inspect code, test before claiming done, the stack as it really is, your rules (you run git/Alembic, no pytest on Supabase, no dummy data, native-only app) |
+| `docs/PROJECT_OVERVIEW.md` | What Gigssy is, who uses what, repo map |
+| `docs/ARCHITECTURE.md` | Modules, layers, outbox, auth, environments, dated decisions |
+| `docs/DEVELOPMENT_STATUS.md` | Where things stand, what is uncommitted, next steps, commands, known issues. **Updated at the end of every task** |
+
+`docs/` used to be ignored completely (confidential client PDFs). `.gitignore` now says `docs/*` and then lets these three files through with `!docs/...`. You can't do that with `docs/` (a trailing slash ignores the folder itself, and Git never looks inside an ignored folder to find exceptions). The PDFs and `BUILD_PHASES.md` stay out of Git.
+
+Checking the stated stack against the code found two differences, now written down: repositories use **psycopg 3 (sync)**, with asyncpg only for `/readyz` and Alembic; and `procrastinate` is installed but unused, because the worker is our own outbox relay.
+
+**Interview points:**
+- *"How do you keep a project understandable when people (or AI sessions) change?"* Put the decisions and status in version control next to the code, with dates, and make reading them the first step. Chat logs and memories are not a source of truth.
+- *"`docs/` vs `docs/*` in .gitignore?"* `docs/` ignores the directory, so negations inside it can't work. `docs/*` ignores its contents, so `!docs/file.md` can bring single files back.
+
+## 33. Is F0 done? The check (4 Dec 2026)
+
+**F0 = the shells** (doc 10): an Expo project with design tokens, a generated API client and EAS profiles, plus an admin shell with staff login. All of that is in the code:
+
+| F0 item | Where | Checked how |
+|---|---|---|
+| Expo SDK 58 app, tokens + UI kit | `app/src/theme/tokens.ts`, `app/src/ui/` | 43 tests, tsc, lint, expo-doctor 20/20 |
+| Typed API client from the contract | `app/src/api/`, `contracts/openapi.json` | `openapi_export --check` says up to date |
+| Auth gate, role toggle, password + OTP sign-in, sign-up, forgot password | `app/app/(auth)/`, `app/app/index.tsx` | screen tests |
+| Build profiles | `app/app.config.ts`, `app/eas.json` | env tests; Android bundle exports (3.0 MB Hermes) |
+| Admin shell + staff login | `web/src/components/Layout.tsx`, `AdminLoginPage.tsx` | 34 tests, tsc, lint, production build |
+
+**Not signed off yet,** because a shell is only proven when a real person signs in on a real phone against the real database:
+1. Supabase upgraded to `0012` and the first accounts created (section 32.4).
+2. The firewall fix, then sign in on the phone (section 32 / `docs/DEVELOPMENT_STATUS.md`).
+3. Commit the work.
+
+**Fixed during the check:** the admin sidebar said "STAFF 2FA", but there is no second factor; it now says "STAFF DECISIONS AUDITED". The menu said "Orders, Refunds & DLQ" for a page that only lists refunds; it now says "Refunds".
+
+**Not F0:** the admin pages for jobs, users, police checks, dead letters and prices. `docs/BUILD_PHASES.md` places them in F2-F5, next to the app screens that create that data.
+
+**Interview points:**
+- *"When is a phase done?"* When its exit check passes in the real environment, not when the code is written. Green unit tests prove the parts; an end-to-end sign-in proves the wiring (network, config, database, secrets).
+- *"Why is a false security label a bug?"* Staff trust what the console says. "2FA" on screen when there is none makes people skip protections they think they have. UI text is a claim, and claims must be true.
+- *"Tests skipped vs failed?"* The DB tests skip when no database is reachable, so CI without Postgres still runs the pure tests. The catch: a skip can look like a pass. Always read the skipped count (today 107 skipped because Docker Desktop was off).
+
+## 34. F1 Onboarding & KYC, part 1 (4 Dec 2026)
+
+**What was built**
+
+| Where | What |
+|---|---|
+| Backend | `PATCH /v1/me` (name, home city, bio; send only what changes, an empty bio clears it). `/v1/me` now also returns `bio` and `profile_complete`. Rules live in `UserAccount.update_profile` (domain); the city must be live in `kernel.cities`. No migration: the columns already existed |
+| App | `app/onboarding.tsx`: name + city + "Find work / Need help / Both" (+ skills when finding work). The tabs layout sends every account there until `profile_complete` is true. `app/edit-profile.tsx`: name, city, bio, skills. Profile tab shows bio + skills. KYC screen: optional business-proof photo |
+| Admin console | `/admin/users` (search by full number or name, query kept in the URL) and `/admin/users/:id` (profile, badges, consents, suspensions, applications). Sidebar link "Users" |
+| Bug fix | `media.erase_user` mixed Postgres' `now()` with the app clock, so `test_dpdp` failed about 1 run in 3 (`files: 1 != 0`). Both now use the app clock; 8/8 runs pass |
+
+**How "needs onboarding" is decided.** An account made by phone OTP gets the name `Gigssy User` (`PLACEHOLDER_NAME`). `profile_complete = name != placeholder AND city set`. Nobody can save the placeholder as their name, so the flag can't get stuck. Password sign-ups already ask for a name, so they skip the step.
+
+**Try it**
+1. Start the API and the app (startup commands in `docs/DEVELOPMENT_STATUS.md`).
+2. Sign in with an OTP on a number with no account: the app opens "Welcome to Gigssy". Fill it in: you land on the feed.
+3. Profile tab -> "Edit profile & skills": change the bio, save, see it on the Profile tab.
+4. Admin console -> Users: search the full number (masked in the results), open the user.
+
+**Interview points:**
+- *"Why PATCH and not PUT for the profile?"* PUT replaces the whole resource; the app only sends what changed. With PATCH, `null`/missing means "leave it", so two screens editing different fields can't wipe each other.
+- *"Why not a `onboarded_at` column?"* It needs a migration (and a Supabase upgrade) to answer a question the data already answers. A derived flag from a named constant is enough, and the rule that blocks saving the placeholder keeps it honest. If onboarding grows (terms accepted, photo), a column becomes worth it.
+- *"Why check rules in the app if the server checks them?"* Only for a quick, clear message. The server is the source of truth; `src/lib/profile.ts` mirrors it and says so.
+- *"Why can't staff search part of a phone number?"* Phones are stored as an HMAC + an encrypted copy. A hash only matches the whole number, which is the point: no `LIKE '%3210'` over phone numbers, so staff can't trawl for numbers.
+- *"How did you find the flaky test?"* Ran it alone 4 times, read the diff (`files: 1`), followed `media.files.delete_after`: written with the database clock, compared with the Python clock. Measured the skew (about ±2 ms between Windows and the Docker VM). Rule: **one clock per comparison**.
+
+**Not in this part (still F1):** "My verification" status screen polish, avatar photo, a real-phone run of onboarding + KYC upload (needs the GCS bucket or the local storage stand-in reachable from the phone).
+
+## 35. F1 part 2: KYC from a real phone, status screens, decision alert (4 Dec 2026)
+
+**The problem.** In local dev the API handed out fake `storage.googleapis.com` upload links (`LocalObjectStore`). Fine for tests, but a phone's PUT went nowhere, so KYC could never be submitted from a phone.
+
+**What was built**
+
+| Where | What |
+|---|---|
+| Backend | `DiskObjectStore` (`media/infra/adapters.py`): files under `backend/.local-storage/` (git-ignored, it holds ID photos). Links are **relative** paths on our own API, `/v1/dev-storage/{bucket}/{key}?exp=..&sig=..`, signed with an HMAC over method + bucket + key + expiry. Two routes (`PUT`, `GET`) answer only when that store is active and are left out of `openapi.json`. Chosen automatically when `APP_ENV=local` (the API you run by hand); tests (`APP_ENV=test`) keep the in-memory store. Real bytes mean `complete` now really checks them (size, magic bytes) and strips EXIF/GPS, same as production |
+| Backend | `KycDecided` -> new `notifications.kyc_decided` handler: inbox item + push ("You're verified" / "Verification not accepted"). The text never says why: lock screens are public |
+| App | `apiUrl()` in `src/config/env.ts` puts the API base in front of relative links (uploads, 360° photo), so links follow the PC's Wi-Fi IP. KYC screen: consent checkbox (recorded as `kyc_processing` consent, version `2026-12`, before any upload), "Uploading photo 2 of 3…", hints per photo, a friendly text per reject reason, "Submit again", "Check again" while in review, verified date. `Checkbox` added to the UI kit. Tapping the KYC alert in the inbox opens the KYC screen |
+| Admin console | KYC review images go through `storageUrl()`, so dev-storage links load (through the Vite proxy) |
+
+**Try it on the phone**
+1. Start the API (`uvicorn ... --host 0.0.0.0`) and the worker (`python -m gigssy.workers`): the worker delivers the decision alert.
+2. App -> Profile -> "Identity verification (KYC)": add ID front + selfie, last 4, tick the box, Submit. You see "Uploading photo 1 of 2…", then "In review".
+3. Check `backend\.local-storage\kyc-private\` on the PC: the photos are there (EXIF removed).
+4. Admin console -> KYC Queue -> open it: the images show. Reject with "blurry" -> the phone gets "Verification not accepted"; the KYC screen shows the reason and "Submit again".
+
+**Interview points:**
+- *"Why not just let the API accept uploads in production too?"* Image bytes through the API cost CPU, memory and Cloud Run request time, and a slow phone holds a connection open. Signed direct-to-bucket uploads keep the API small. The dev store copies that shape (signed, expiring, method-bound link; then `complete`) so the app code is the same in both.
+- *"How is the dev link protected?"* HMAC-SHA256 with a key derived from the JWT secret; the signature covers the method (a PUT link can't read), bucket, key and expiry (can't be stretched). Keys are checked against a strict pattern and the resolved path must stay under the storage folder (no `../`). Size is capped while streaming (413).
+- *"Why relative links?"* The API doesn't know which IP the phone uses to reach it. The client knows its own API base (which already follows the Wi-Fi IP), so it completes the link. GCS links are absolute and pass through untouched.
+- *"Why record consent before uploading?"* DPDP: purpose-bound consent must come before processing. The consent row has a version, so if the text changes, people agree again.
+- *"What may a push notification say?"* Only what is safe on a locked screen: the outcome, never the reason or document details.
+
+### 35.1 The backend refuses KYC without consent
+
+`SubmitKyc` now checks first that the person has an **active** `kyc_processing` consent (any version, not withdrawn); otherwise `422 KYC_CONSENT_REQUIRED` and nothing is stored. Trust doesn't read Identity's tables: it declares what it needs (`ConsentLookup = Callable[[user_id, purpose], bool]` in `trust/application/use_cases.py`), Identity provides `IdentityServices.has_active_consent`, and `gigssy/composition.py` plugs one into the other. The app already records the consent before uploading, and shows "Tick the box to agree to the ID check" if the server ever says no.
+
+**Interview points:**
+- *"Why enforce on the server if the app already asks?"* Any client (an old app version, a script with a stolen token) can call the API. A legal requirement (DPDP: purpose-bound consent before processing) must hold at the point of processing, not in one UI.
+- *"How do modules talk without importing each other's internals?"* The consumer owns the port (customer-supplier). Trust names the question; Identity answers; the composition root wires it. import-linter would fail the build if Trust imported Identity's infra.
+- *"Why is the dependency required, not optional with a default?"* A default of "always allowed" would silently switch off a legal check if someone forgot to wire it. Required means a missing wire fails at startup and in tests.
+
+**Still open:** ~~avatar photo~~ (done in 36).
+
+## 36. F1 part 3: the profile photo (4 Dec 2026)
+
+**What was built**
+
+| Where | What |
+|---|---|
+| Backend, Media | An `avatar` upload must be a photo (JPEG/PNG/WebP): a PDF is refused at `POST /v1/media/upload-url` (422). New `discard(media_id)` on Media's public gateway: sets `delete_after = now` so the daily purge deletes the file (same clock as the purge) |
+| Backend, Identity | `UserAccount.set_avatar()` returns the photo it replaced. `SetAvatar` use case: the file must be **your** `avatar` upload and **ready** (`complete` ran, so EXIF/GPS is gone); otherwise 404 / 422 / 409. After the commit, the old photo goes to `discard`. Identity's port `AvatarFiles` (describe, signed read link, discard) is answered by Media through `_AvatarFilesFromMedia` in `gigssy/composition.py` |
+| API | `PUT /v1/me/avatar {media_id}`, `DELETE /v1/me/avatar` (both return the account). `avatar_url` (signed, 1 hour) on `GET /v1/me` and `GET /v1/users/{id}/public`. Contract and both `schema.d.ts` regenerated |
+| App | `Avatar` in the UI kit: the photo, or initials if there's none or the link fails (no stock picture). Edit profile: "Take photo" / "Choose photo" (cropped square, front camera), "Remove"; saved at once, 512 px. Profile tab shows it next to the name. `pickPhoto(source, front, square)` and `uploadPhoto(uri, purpose, maxWidth)` got optional arguments; KYC calls are unchanged |
+
+**Try it on the phone** (after restarting the API): Profile -> "Edit profile & skills" -> "Choose photo" -> crop -> the circle shows it, and so does the Profile tab. The file is in `backend\.local-storage\avatars\`. Change it again: the old file disappears after the worker's daily purge (the row gets `delete_after` straight away).
+
+**Interview points:**
+- *"Why is the photo a separate endpoint and not a field in `PATCH /me`?"* Setting it needs a check in another module (Media: is this file yours, finished, a photo?) and a side effect (delete the old file). Keeping it apart keeps `PATCH /me` a plain field update, and the endpoint can return 404/409 with a precise reason.
+- *"Why must the upload be `ready`?"* `complete` checks the magic bytes and re-encodes the image without EXIF. A profile photo is shown to strangers; a phone photo's GPS tag would reveal where someone lives.
+- *"Why delete the old photo after the commit, not before?"* If the database update fails, the user still has their old photo. A file deleted too early can't come back; a file deleted a bit late costs nothing.
+- *"Why ask for the gateway on every call in `_AvatarFilesFromMedia`?"* Tests swap `app.state.media.store`; a gateway captured once at startup would keep the old store. It's also simply where Media's own `gateway` property points.
+- *"Why initials and not a default picture?"* No dummy data: a generic face looks like a real photo. Initials are honest and still help people tell profiles apart.
+
+## 37. F2.1 The feed (4 Dec 2026)
+
+**What was built**
+
+| Where | What |
+|---|---|
+| Backend, Jobs | `client_id` added to each `GET /v1/jobs` item (`FeedItem` + the feed SQL + `FeedItemOut`). Nothing else changed; `test_jobs.py` checks it. Contract and both `schema.d.ts` regenerated |
+| App, `src/api/queries.ts` | `useFeed(coords, category, radiusKm)` is now a React Query **infinite query**: page 1 has no cursor, the next page uses `next_cursor`, 20 per page. `FEED_RADII_KM = [2, 5, 10, 25]`, default 10. New `usePublicProfile(userId)` (`GET /v1/users/{id}/public`, fresh for 30 min because the photo link lasts 1 h) |
+| App, `JobTicketCard.tsx` | The poster's `Avatar` (32 px) next to their name; initials while it loads, when there is no photo or when the lookup fails. `feedItemToTicket()` maps an API item to the ticket. The screen-reader sentence now also says who posted it and whether they are KYC verified |
+| App, `(tabs)/feed.tsx` | Category chips + distance chips ("Within 2/5/10/25 km"); pull to refresh; "Load more" while there is a next page, then "That's every open gig within N km"; honest states: location off (Allow location / Open settings), GPS error, first-load error with retry, a failed refresh keeps the tickets and shows a red line, a failed "Load more" keeps the tickets and offers "Try again", empty feed offers "Show all categories" or "Look within 25 km" |
+| Tests | `__tests__/feed-screen.test.tsx` (15 tests); `ui.test.tsx` ticket test updated |
+
+**The decision: how the ticket gets the poster's photo.** The feed had the poster's name but not their id or photo. Two options: (a) the feed returns a signed `client_avatar_url`, or (b) the feed returns `client_id` and the app reads the public card it already has an endpoint for. We chose **(b)**: one column in Jobs' own table, no new cross-module call (signing a photo link belongs to Identity + Media; putting it in the Jobs feed would make Jobs depend on both), and React Query asks once per *poster*, not per ticket, and caches it. Cost: up to 20 extra small requests on a fresh page of 20 different posters. If the pilot shows that hurts, a batch endpoint (`GET /v1/users/public?ids=...`) replaces it without touching the screen.
+
+**Try it on the phone:** see the checklist in `docs/DEVELOPMENT_STATUS.md` (F2.1 phone check).
+
+**Interview points:**
+- *"Why cursor paging and not `?page=2`?"* OFFSET pages shift when someone posts a gig between two requests: a ticket shows up twice or is skipped. The API's cursor is the last row's sort key (rank, distance, id), so the next page starts exactly after it. The app also drops a repeated `job_id`, in case a refresh races "Load more".
+- *"Why `useInfiniteQuery` and not your own list in state?"* It keeps the pages, the next cursor, "is the next page loading" and "did it fail" for us, and a pull to refresh reloads the shown pages in order with fresh cursors. Own state would need all of that again, with the bugs.
+- *"Why is the location rounded in the query key?"* Three decimals is about 110 m. Without rounding, every GPS wobble would be a new key and throw away the loaded pages.
+- *"Why does a failed refresh keep the old tickets?"* Blanking a working list because the network blinked is worse than showing slightly old gigs with a clear "Couldn't refresh" line. A first load with nothing to show gets the full error screen instead.
+- *"Why does the empty feed offer a wider distance?"* An empty list with no next step is a dead end; the most likely fix (look further, or drop the category filter) is one tap.
+- *"Why isn't the avatar announced separately to screen readers?"* The whole ticket is one button with one sentence ("…, posted by Rohan S, KYC verified"). Separate elements inside a button would make TalkBack read fragments.
+
+## 38. F2.2 Job detail + "I'm interested" (4 Dec 2026)
+
+**What was built**
+
+| Where | What |
+|---|---|
+| Backend, Jobs domain | Apply refusals got their own codes instead of generic ones: `OWN_JOB` (422, was `DOMAIN_ERROR`), `ALREADY_APPLIED` (409, was `CONFLICT`), `JOB_NOT_OPEN` (409, was `CONFLICT`), and applying to a full job now says `SLOTS_FULL` (409). They subclass the old errors, so HTTP statuses and any `except Conflict` stay the same. The duplicate check from the database's unique index raises `ALREADY_APPLIED` too. No endpoint shape changed: the contract is identical |
+| App, `src/lib/applyGate.ts` | One shape for "why you can't apply + the one fix": `applyRefusal(code)` for the server's answer, `applyPrecheck(me, needsPolice)` from your own badges before you tap, `closedJobBlock(status, slotsLeft)` from the gig itself |
+| App, `jobs/[id].tsx` | Poster photo (`PosterAvatar`, moved out of `JobTicketCard` into its own file), "Police check needed" badge, optional note to the client (max 300), and a reason card in place of "I'm interested" when applying can't work: Verify my ID (-> KYC), ID in review (-> status), police check (-> other gigs), apply ban, suspended, blocked, slots full, closed, own gig, already applied (-> refresh). The server's refusal no longer jumps to the KYC screen by itself; it offers it. Pull to refresh asks again |
+| App, `errors.ts` | Messages for the three new codes |
+| Tests | `apply-gate.test.ts` (17), `job-detail-screen.test.tsx` (18); backend `test_jobs.py` checks `ALREADY_APPLIED`, `OWN_JOB`, `SLOTS_FULL`, `JOB_NOT_OPEN` |
+
+**Bug caught by a test while building:** the first version made a new idempotency key on *every* failed apply. After a network error the first request may have reached the server, so a retry with a new key could create a second application. Now only a definite refusal gets a new key; a network retry reuses the old one.
+
+**Interview points:**
+- *"Why check eligibility in the app when the server checks anyway?"* So the screen never offers a button that is sure to fail. The server stays the judge: the app's check uses badges that can be stale, so every server refusal maps to the same reason card.
+- *"Why a reason card with one action, not an alert?"* An alert says "no" and disappears. The card stays where the button was, says why, and offers the one thing that helps (verify ID, see other gigs, refresh). If there is nothing to do in the app (apply ban, suspension), it says so honestly instead of showing a useless button.
+- *"Why give each refusal its own error code?"* The app must not parse English `detail` text. A stable code is part of the API contract; the wording can change freely.
+- *"Why subclass `Conflict` instead of a new base class?"* Existing callers that catch `Conflict` and clients that look at the HTTP status keep working. Only the `code` gets more precise.
+- *"Why reuse the idempotency key after a network error but not after a refusal?"* A timeout doesn't tell you whether the server did the work: same key means "same attempt", so the server can return the first result. A refusal is a definite answer, so the next tap (say, after KYC) is a new attempt.
+
+## 39. F2.3 Post a gig + My posts (4 Dec 2026)
+
+What changed (app only, the API already had `POST /v1/jobs` and `GET /v1/me/jobs`):
+- `src/lib/postJob.ts`: the form as plain data, `validatePostJob`, `buildPostJobBody`, status
+  labels and the Active/Past filter. The screen only holds state and calls these.
+- `jobs/new.tsx`: a visible map pin ("Pin my exact spot" takes a fresh high-accuracy GPS fix,
+  "Check in Maps" opens it), optional pay note, publishes the pin the person saw.
+- `jobs/posted.tsx`: success screen; back gesture and header back are off.
+- `(tabs)/post.tsx`: status badges with words and tones, Active / Past / All chips, an empty
+  message per filter.
+
+Interview points:
+- **Why pull validation out of the screen?** Pure functions are tested without rendering, and
+  the limits sit in one file next to a comment naming the server model they mirror. The
+  server still validates: client checks are for fast, friendly messages, not for safety.
+- **Why publish the pin the user saw, not a GPS fix taken at submit?** The old code took a new
+  fix on submit, so the posted spot could differ from what was shown. What you confirm is
+  what you send.
+- **Why no draggable map?** `react-native-maps` on Android needs a Google Maps API key (an
+  outside account). Until then GPS + "open in Maps to check" is honest and works offline of
+  any key.
+- **Why a success screen with back disabled?** After a POST, going back to a filled form
+  invites a second publish. The idempotency key covers a retried request, but a new tap
+  after success is a new post; removing the way back avoids it.
+- **Active vs past is computed on the phone.** `GET /v1/me/jobs` returns a short list per
+  client, so a server filter isn't worth an API change yet.
+
+## 40. F2.4 Client side of applications (4 Dec 2026)
+
+What changed (app only; `GET /v1/jobs/{id}/applications`, accept, decline and cancel existed):
+- `src/lib/applicants.ts`: status words, pending-first sort, slot maths, `canAccept`, cancel reasons.
+- `ApplicantCard`: photo via `PosterAvatar(freelancer_id)`, rating or "No ratings yet", gigs
+  done, ID/police badges, note, Accept / Decline / Open chat.
+- `CancelGigCard`: "Cancel this gig" opens a reason picker; the reason code goes to the API.
+- `jobs/[id].tsx`: slots counter above the list, decline confirm, refresh on `SLOTS_FULL`.
+
+Interview points:
+- **Who guards the last slot?** The server: accept locks the job row, so two taps on two
+  phones can't both win. The app hiding Accept is only a hint; on `SLOTS_FULL` it refetches
+  so the screen shows the truth instead of guessing.
+- **Why confirm decline but not accept?** Decline is final and tells the person no. Accept
+  is what the client came to do and is reversible by cancelling; extra dialogs on the happy
+  path slow the main flow.
+- **Why reason codes, not free text?** Codes are short (server max 60), countable in the
+  admin console and free of personal data. Free text can be added later as a separate field.
+- **Why sort pending first?** The list is a to-do list for the client: people waiting for a
+  decision matter most, and oldest first is fair to whoever applied early.
+
+## 41. Two test accounts with real data (4 Dec 2026)
+
+For testing the app by hand you need two people: one who posts gigs and one who applies. `python -m gigssy.seed_test_accounts` makes them in whatever database `DATABASE_URL` points at (it shows the host and asks "yes" first):
+
+| Account | Phone (sign in with) | What it has |
+|---|---|---|
+| **Asha (test)** | `9000020001` | Profile, ID verified, both roles, **4 open gigs** near the place you give (event staff 2 slots, delivery, dog walking per hour, tuition that needs a police check) |
+| **Ravi (test)** | `9000020002` | Profile + skills (event staff, delivery, dog walking), ID verified, both roles, **1 application** with a note to Asha's college-fest gig |
+
+Both use **one password you type** (hidden, the app's rules). It is never printed or saved anywhere except as an Argon2 hash.
+
+**How it's built:** accounts are written by the same `write_account()` as `create_account` (now shared). Everything else (profile, roles, skills, KYC consent, the 4 gigs, the application) goes through the **real API in-process** (FastAPI `TestClient`), so the same validation and events apply as from the phone. Only the ID badge is set directly, because test people have no real ID documents. Each gets an audit row `kyc.verified_for_testing` with `real_review: false`, so nobody mistakes it for a real review. It refuses to run if either phone already exists, so it never changes existing data. Tests: `tests/test_seed_test_accounts.py` (3, local DB, random phones).
+
+**You run, for Supabase** (all in one window; Supabase must be at `0012` first, section 32.4):
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; $env:DATABASE_URL = (Select-String -Path .env -Pattern '^SUPABASE_DATABASE_URL=(.+)$').Matches[0].Groups[1].Value; alembic current
+```
+Must say `0012_password_login (head)` (if not: `alembic upgrade head`). Then:
+```powershell
+python -m gigssy.seed_test_accounts --lat 12.9719 --lng 77.6412 --area "Indiranagar"
+```
+Use your own spot for `--lat/--lng` (long-press in Google Maps shows it) so the gigs are inside the feed's distance. It must print `Database : aws-0-ap-northeast-1.pooler.supabase.com`.
+
+**Then the phone uses Supabase only if the API does:** start uvicorn **in that same window** (`uvicorn gigssy.main:app --reload --host 0.0.0.0 --port 8080`), and the worker in another window with the same `$env:DATABASE_URL` line. An API started in a fresh window talks to the local Docker database instead.
+
+**Interview points:**
+- *"How do you seed test data without faking the system?"* Drive it through the real API so validation, events and rules run. Only shortcut what is impossible for a test person (a real ID review), and audit that shortcut.
+- *"Why refuse instead of 'upsert' when the account exists?"* A seed tool that edits existing rows can silently damage real data. Refusing is safe and the message says why.
+- *"Why fixed numbers like 90000 2000x?"* Password login sends no SMS, so they cost nothing, and they're easy to spot in the admin console. **But they look like real Indian mobiles and might belong to someone:** never tap "Forgot password" or OTP sign-in for them once MSG91 is live (the code would go to a stranger), and delete these accounts before launch.
+
+## 41. F2.5 Freelancer applications tracker (4 Dec 2026)
+
+What changed (app only; `GET /v1/me/applications` and withdraw existed):
+- `src/lib/myApplications.ts`: `trackerView(app)` turns application status + job status into
+  label, tone, hint, Active/Past and which buttons show.
+- `(tabs)/applications.tsx`: Active / Past chips, withdraw with confirm, "Unlock contact" on
+  accepted applications, each card opens its gig, an empty message per filter.
+
+Interview points:
+- **Why derive "Expired" instead of adding a status?** The application didn't change; its gig
+  did. Reading `job_status` shows the truth with no migration and no cron job writing to every
+  application. Add a real status only if the server needs to act on it.
+- **Why one function returning a view object?** Every rule (label, colour, which buttons) is
+  in one tested place; the screen just draws it. Adding a status touches one switch.
+- **Why refetch after a failed withdraw?** The usual cause is that the client acted at the
+  same moment (accepted, cancelled). Refetching shows the new state rather than a stale card.
+- **Withdraw is offered while accepted too**: freelancers' plans change; a withdraw frees the
+  slot for someone else, which is better for the client than a no-show.
+
+## 42. F2.6 Notifications: inbox taps and settings (4 Dec 2026)
+
+What changed (app only; inbox, read and prefs endpoints existed):
+- `src/lib/notifications.ts`: `inboxTarget(item)` picks the screen from the inbox type and its
+  `data` (job_id / application_id), plus quiet-hours parsing.
+- `app/notification-settings.tsx`: job alerts on/off, radius 2/5/10/25 km, "nearby" measured
+  from a fixed spot or from where you last used the app, quiet hours (IST).
+- Inbox: cards with nowhere to go are not tappable; a "Notification settings" link on top.
+
+Not done (blocked): push permission and `POST /v1/me/devices`. Android push tokens come from
+FCM, which needs `expo-notifications`, the Firebase `google-services.json` and a dev build (Expo
+Go can't receive remote push on Android). The settings screen says so instead of pretending.
+
+Interview points:
+- **Why route by type, not by whatever id is in `data`?** The same `job_id` means different
+  things: for "accepted" the useful next screen is unlock, for "new applicant" it's the gig.
+  One mapping function, unit-tested for every type, keeps that decision in one place.
+- **Why settings are server-side, not on the phone?** The worker that creates job alerts runs
+  on the server; it must know radius, quiet hours and on/off without the phone being online.
+- **Why "both or neither" quiet hours?** The server rejects a half pair (`model_validator`);
+  checking first gives a friendly message instead of a 422.
+- **Why the inbox exists even with push?** Push is best-effort (the OS can drop it, users turn
+  it off). The inbox is the durable record; push is only a doorbell pointing at it.
+
+## 43. F2.7 Admin Jobs page (4 Dec 2026)
+
+What changed (web only; `/admin/v1/jobs`, `/jobs/{id}` and `/jobs/{id}/cancel` existed):
+- `web/src/pages/JobsPage.tsx`: status chips with counts from `status_counts`, title/area
+  search, keyset cursor "Load more"; filters live in the URL.
+- `web/src/pages/JobDetailPage.tsx`: facts, applicants, status history, staff actions,
+  cancel form (admins only) with reason + browser confirm.
+- `web/src/pages/jobs/logic.ts`: tones, `canStaffCancel`, reason check, pay line.
+- `web/src/api/client.ts` + `types.ts`: three calls typed from the generated contract.
+
+Interview points:
+- **Why filters in the URL?** Back from a job returns to the same filtered list, and a link
+  can be shared with another admin. The URL is the state; nothing to sync.
+- **Why cursor paging, not page numbers?** New jobs arrive all the time; offset pages shift
+  and repeat rows. A cursor ("after this created_at + id") is stable and uses an index.
+- **Why does the UI hide cancel for reviewers if the server already refuses?** Defence in
+  depth: the server's 403 is the rule; hiding the form is courtesy so a reviewer isn't
+  offered a button that can only fail.
+- **Why a written reason with a minimum length?** Staff cancelling a user's gig is a
+  privileged action; the reason goes to the audit log (`job.cancel`) so the action can be
+  reviewed later. Five characters stops "x" and "." without being bureaucratic.
+
+## 44. F2.8 Admin user detail: posted jobs and applications (4 Dec 2026)
+
+What changed (web only): `UserDetailPage.tsx` gets a "Posted jobs (as a client)" table from
+`GET /admin/v1/jobs?client_id=` (the F2.7 call with one more filter); applications link to the
+admin job page and use the same status colours as the Jobs pages.
+
+Interview points:
+- **Why reuse the jobs list endpoint instead of a new `/users/{id}/jobs`?** Same data, same
+  rules, same paging; one endpoint to test and secure. A filter parameter is cheaper than a
+  second route that would drift.
+- **Why only the newest 50 here?** The user page is an overview; the count comes from
+  `status_counts`, so staff see the total without loading every row.
+- **Why the module boundary still holds:** Identity serves the profile, Jobs serves jobs and
+  applications; the page composes them in the browser. No module imports another (doc 2).
+
+### 41.1 Setting a new password for existing accounts (4 Dec 2026)
+
+`python -m gigssy.set_password --phone <E.164> [--phone ...]` sets **one** new password for the accounts you name, like "Forgot password" does: the password is typed hidden (never on the command line, so it isn't saved in PowerShell history), checked with the app's rules for each account, stored only as an Argon2 hash with its own salt. Any lock is cleared, **every device is signed out**, and each change gets an audit row `password.set_by_operator`. It shows the database and the accounts and asks "yes" first. A phone without an account is refused, never created. Tests: `tests/test_set_password.py` (3).
+
+**Interview point:** *"How do operators reset a password safely?"* Never with an `UPDATE ... SET password = ...` in SQL. Use the same code path as the user's reset (hash, lock clear, session revoke) plus an audit row, so the change is safe, consistent and traceable.
+
+## 45. F2.9 F2 exit test preparation (4 Dec 2026)
+
+Before the two-phone test: backend suite with the real local DB (293 passed), all three test
+suites, then a scripted end-to-end run (E1-E8 in the status file).
+
+Found while preparing:
+- **Test isolation:** `test_create_account` used a fixed email; the local DB keeps rows between
+  runs, so the second run failed on "already belongs to another account". Fix: derive the
+  email from the random phone. Rule: tests against a persistent DB must create unique data.
+- **Copy that lied:** the F2.6 settings screen said alerts follow the phone; the server's
+  fan-out only matches saved alert spots. Reading the producer (the job-alert use case) before
+  the test caught it. Fix: say "Not set yet" and that no alerts arrive until a spot is set.
+
+Interview points:
+- **Why an exit test after unit tests pass?** Unit tests check parts against their own
+  assumptions; only the end-to-end run checks the assumptions between parts (worker running,
+  alert spot set, skills matching the category).
+- **Why the worker matters:** job alerts are made by the outbox relay, not by the request
+  that posted the job. If the worker is down, posting still works; alerts just wait.
+
+## 46. Switching between Docker and Supabase; why a login says 401 (4 Dec 2026)
+
+**Bug:** password login on the phone and admin console gave `401 INVALID_CREDENTIALS` for
+Asha (test), Ravi (test) and the admin account. The API window used `DATABASE_URL` from
+`backend/.env` (local Docker, port 5434); those accounts only exist in Supabase. Proof:
+Supabase showed `failed_attempts = 0` for all three, so no request ever reached it.
+
+**What changed:**
+- `DB_TARGET` in `gigssy/config.py` (`resolve_database_url`): `local` (default) uses
+  `DATABASE_URL`, `supabase` uses `SUPABASE_DATABASE_URL`. Set it per window:
+  `$env:DB_TARGET = "supabase"` before uvicorn, the worker, `alembic` or the seed tools.
+  The startup line `[gigssy] database: ... (Supabase)` confirms it.
+- Supabase pooler "tenant id" check (`check_supabase_pooler_url`): on
+  `*.pooler.supabase.com` the user must be `postgres.<project-ref>`, and the port 5432
+  (session mode). Wrong values stop startup with a clear message (no password, no ref shown).
+- Dev-only reason for a refused login: `InvalidCredentials.reason` (no account / no password
+  yet / wrong password / deleted). In local dev the API prints
+  `[DEV] 401 INVALID_CREDENTIALS: <reason> (database: <host>)`. The HTTP answer is unchanged.
+- `tests/conftest.py` stops pytest if the database is not local (and ignores `DB_TARGET`).
+- Tests: `test_db_target.py` (switch, tenant id, port, guard), new cases in
+  `test_passwords.py` (reason per case, same response body, only a wrong password counts
+  towards the lock, end-to-end over HTTP + Postgres).
+
+Interview points:
+- **What is the "tenant id" in a Supabase URL?** The pooler (Supavisor) is shared by many
+  projects on one host, so it routes by user name `postgres.<project-ref>`. Plain `postgres`
+  gives "Tenant or user not found". A direct `db.<ref>.supabase.co` host doesn't need it.
+- **Session (5432) vs transaction (6543) pooling:** transaction mode hands a different server
+  connection to every transaction, so `LISTEN/NOTIFY` (our live chat) and session settings
+  break. We use session mode.
+- **Why one 401 for every reason?** Different answers would let anyone test which phones
+  have accounts (account enumeration). The reason is only useful to us, so it goes to the dev
+  terminal, never to the client. A dummy Argon2 check also keeps the timing the same.
+- **Why a switch instead of pasting the URL?** The URL holds the password; pasting it into
+  terminals leaks it into history and chat. One word picks between two URLs that live only in
+  the git-ignored `.env`.
+- **Why a pytest guard?** Tests create and delete rows; one run against Supabase would fill
+  the manual-testing data with junk. A rule in a doc is easy to forget; a guard isn't.
+
+## 47. New password rules (4 Dec 2026)
+
+The owner replaced the NIST "length only" rule with explicit rules. A password must:
+
+1. be 8-64 characters; 2. have no spaces; 3. have an uppercase letter (A-Z); 4. a lowercase
+letter (a-z); 5. a digit (0-9); 6. a special character (`@ # $ % & !` or any other symbol);
+7. not be a common password (`password123`, `12345678`, `admin123`, `p@ssw0rd`, ...,
+compared lower-cased so `Password@123` is refused too); 8. not contain the phone number or
+the email's username (the part before `@`, if 3+ characters); 9. passwords are
+case-sensitive (`Moon@1234` and `moon@1234` are different).
+
+**Where it lives**
+- Server (the real check): `identity/domain/models.py` `password_problems()` +
+  `check_password_policy()`. Used by sign-up, reset, `create_account`, `seed_test_accounts`
+  and `set_password`. The error names every broken rule: `the password needs no spaces, an
+  uppercase letter (A-Z), ...`.
+- API: sign-up and reset accept `max_length=64`; **login still accepts up to 128**, so a
+  longer password someone already set keeps working.
+- App: `src/lib/identifier.ts` `passwordProblems()` / `passwordError()` give the same answer
+  before the SMS is sent (no wasted code); the hint under the field lists the rules.
+
+**Existing passwords keep working.** Rules apply only when a password is *set*. So the
+earlier shared test password still signs in; but setting a new one like `Moon1234` is now
+refused (no special character): use something like `Moon@1234`.
+
+**Interview points**
+- *Why check on both client and server?* The client check is only for speed and a clear
+  message; the server is the only one that counts (anyone can call the API directly).
+- *Why a maximum of 64?* Argon2 handles long input fine, but a cap stops someone sending
+  megabytes to burn CPU. Login keeps 128 so no old password gets locked out by a new limit.
+- *Why don't rules apply at login?* Re-checking would lock out users whose password was
+  valid when they set it. The usual way is to ask for a new password at the next reset.
+- *NIST trade-off:* NIST 800-63B says composition rules push people to `Password@1`-style
+  passwords; the common list (compared lower-cased) covers those. The owner chose explicit
+  rules because users and auditors expect them; this is a product decision, documented.
+- *Why case-sensitive "for free"?* Argon2 hashes the exact bytes; we never lower-case a
+  password (only emails are lower-cased).
+
+## 46. F3.1 Unlock screen (4 Dec 2026)
+
+What changed (app only; `POST /v1/unlocks`, `GET /v1/unlocks/{id}` existed):
+- `src/lib/unlock.ts`: price from `/v1/meta` before an order exists, one message per refusal
+  code, "already unlocked" check.
+- `unlock/[applicationId].tsx`: price + what you get, Pay -> server order -> checkout ->
+  poll; contact card (client photo, badges, exact address, chat) once unlocked.
+
+Interview points:
+- **Who decides the payment succeeded?** Never the app. The server flips `unlocked` only when
+  the gateway's *signed webhook* arrives; the app polls for that. A tampered app can't unlock.
+- **Why an idempotency key per visit?** A double tap or a retry after a timeout must not create
+  two orders; the server returns the same order for the same key.
+- **Why show the meta price first but charge the order amount?** The price can change between
+  screens (admin price change); the order is the contract, so it replaces the preview.
+- **"Already unlocked" is success, not an error**: the user's goal is met; showing an error
+  for it would be confusing.
+- **Why no phone number on the contact card?** The phone is encrypted PII and no endpoint
+  reveals it; in-app chat after unlock is the contact channel, which keeps both sides' numbers
+  private (doc 3 privacy).
+
+## 48. Phone and email rules (4 Dec 2026)
+
+**Phone (India):** required; exactly 10 digits starting 6, 7, 8 or 9; `+91` in front is
+optional (`9876543210` and `+919876543210` are the same account); no letters or special
+characters; unique (one account per phone, via the unique `phone_hash`); checked on the
+backend; ownership proved by OTP (sign-up and OTP login).
+- Server: `normalise_indian_phone()` in `identity/domain/models.py` (error `INVALID_PHONE`);
+  the API's `IndianPhone` / `Identifier` types in `identity/api/router.py` accept both forms
+  and hand the use cases E.164. Field names stay `phone_e164` so old clients keep working.
+- App and admin console: `toIndianE164()` accepts the same, and drops spaces typed for
+  readability (`98765 43210`). Dashes, brackets, letters and a leading `0` are refused.
+- CLI tools (`create_account`, `set_password`) take `--phone 9876543210` too.
+
+**Email:** required at sign-up (the app's field is no longer "optional"); valid format;
+exactly one `@`; a real-looking domain (`gmail.com`, `mail.example.in`: labels of
+letters/digits/hyphens, 2+ letter ending); no spaces; at most 254 characters; one account
+per email (`EMAIL_TAKEN`); invalid or incomplete ones refused (`INVALID_EMAIL`).
+- Compared lower-cased. The rule says "lower-case the domain"; we lower-case the **whole**
+  address, as before, because Gmail and most providers treat `Asha@` and `asha@` as one
+  inbox, so they must be one account. Changing it now would also break the stored hashes.
+- Accounts made by OTP login (and by the CLI without `--email`) still have no email; the
+  rule applies to the sign-up form.
+
+**Interview points**
+- *Why normalise at the edge?* The API accepts what people type, then turns it into one
+  canonical form (E.164) before anything else sees it. Every hash, lookup and SMS uses one
+  form, so the same phone can never become two accounts.
+- *Why not strip any non-digit on the server?* The owner's rule says no special characters;
+  being strict on the server and friendly in the app (spaces only) keeps both honest.
+- *Why one email regex in three places?* App and console check for a fast message; the
+  server is the one that counts. Tests in all three pin the same examples.
+
+## 47. F3.2 Location block and the 360° entrance photo (6 Dec 2026)
+
+What changed (app only; `PUT/GET/DELETE /v1/jobs/{id}/pano` existed):
+- `usePano`: fetches the 5-minute signed link; refetched every 4 minutes.
+- `app/pano/[jobId].tsx`: the photo at 60% screen height in a horizontal scroll (drag to look
+  around); width from the image's own ratio. `PANO_LOCKED` -> "opens after you unlock".
+- `PanoManager`: client's live gig, pick from gallery -> `uploadPhoto(uri, "job_360", 4096)` ->
+  `PUT .../pano {media_id}`; view; remove with confirm.
+- `LocationBlock`: `hasPano` + `onOpenPano` instead of a raw URL.
+- `app/package.json` jest `testTimeout: 15000` (fixes the flaky feed-screen test).
+
+Interview points:
+- **Why signed URLs that expire?** The bucket stays private; a leaked link dies in 5 minutes.
+  The server checks "client or unlocked freelancer" (BR-06) every time it signs one.
+- **Why refetch at 4 minutes?** Refresh before expiry, so an open viewer never shows a dead link.
+- **Why a scroll viewer, not a WebGL sphere?** No extra native module (works in Expo Go and the
+  store build), small, and good enough to find a gate. A sphere viewer can replace it later
+  behind the same screen.
+- **Why 4096 px for panoramas but 1600 px for other photos?** A panorama is ~4x wider than tall;
+  at 1600 px it would be too blurry to read a door number.
+- **Flaky test lesson:** a test that fails only under full-suite load is usually a timeout,
+  not a logic bug. Read the error ("Exceeded timeout of 5000 ms") before changing code.
+- **Typed routes:** expo-router writes `.expo/types/router.d.ts` when `expo start` runs. A new
+  screen fails `tsc` until it has run once.
+
+## 48. F3.3 Chat list and thread (6 Dec 2026)
+
+What changed (app only): `src/lib/chatOutbox.ts` (pending messages, merge, mask detection,
+unread badge); the thread shows Sending… / Sent / failed + retry and a masked-contact note;
+the list shows avatars, role and bold unread; the Chat tab has an unread badge.
+
+Interview points:
+- **Idempotent send:** each message gets ONE `client_msg_id` when typed; every retry reuses it
+  and the server's unique key on it makes the second insert a no-op. The old code made a new
+  id per attempt, which defeats de-duplication.
+- **Optimistic UI without lying:** the bubble appears at once as "Sending…" and turns into the
+  server's message only when the server answers; failures stay visible with Retry instead of
+  silently vanishing.
+- **Why the server masks, not the app:** masking in the app could be bypassed by a modified
+  client; the server rewrites the stored text before anyone can read it (fee-bypass control).
+- **Merge by client id:** a poll can return the message before the POST does; matching on
+  `client_msg_id` shows it once.
+
+## 49. F3.4 Live chat over WebSocket (6 Dec 2026)
+
+What changed (app only; `/v1/ws` existed): `src/realtime/chatSocket.ts` (connection, backoff,
+heartbeat, acks), `ChatSocketProvider` (lifecycle with sign-in and AppState, cache updates),
+socket-first send with REST fallback, polling only while the socket is down.
+
+Interview points:
+- **Why the token in the first frame?** Query strings are logged by proxies and servers; a
+  token in a URL leaks. The server waits 10 s for `{"type":"auth"}` and closes with 4401.
+- **Exponential backoff with jitter:** after an outage every phone reconnects; without jitter
+  they all retry at the same second (thundering herd). Reset to 1 s after a good `ready`.
+- **Heartbeat:** mobile networks drop sockets silently (NAT timeouts). Ping every 25 s; no pong
+  in 10 s means dead, so reconnect instead of waiting for TCP to notice (minutes).
+- **At-least-once + idempotency = effectively once:** the app may send a message twice (socket
+  timeout, then REST). The same `client_msg_id` makes the server return the first row.
+- **Pushes are hints, the DB is the truth:** on every `ready` the app refetches over REST, so
+  frames missed while offline or in the background are never lost.
+- **Background:** the OS kills idle sockets; closing on purpose and reconnecting on `active`
+  is predictable and saves battery. Offline push (FCM) covers the gap later.
+- **Testability:** the socket class takes a WebSocket factory and timer functions, so tests
+  drive reconnects and timeouts with a fake clock in milliseconds.
+
+## 50. F3.5 Admin orders, unlocks and webhook log (6 Dec 2026)
+
+What changed (web only; the `/admin/v1/orders|unlocks|webhooks` endpoints existed): Orders page,
+Webhook log page, "Unlocks (as a worker)" on the user page, helpers in `pages/payments/logic.ts`.
+
+Interview points:
+- **Read-only by design:** viewing money is for any staff member; moving money (refunds) is
+  admin-only, two-person and audited (F3.6). Separate pages keep that line obvious.
+- **Paid comes only from the signed webhook:** the console shows `created` (amber) until the
+  gateway's webhook arrives; the app's "payment done" screen is never trusted.
+- **Webhook log as the first debugging tool:** bad signature (possible forgery, ignored),
+  amount mismatch, unknown order. `UNIQUE (gateway, event_id)` makes replays harmless.
+- **Filters in the URL:** a support agent can send a link to "this user's failed orders".
+- **Validate before the server does:** a partial user id would be a 422; the page explains it.
+- **Typed by hand where the API is loose:** these endpoints return `dict[str, Any]`, so the
+  generated contract has no row type. The hand-written types mirror the SQL columns; a later
+  fix is Pydantic response models on the server so `gen:api` covers them.
+
+## 51. F3.6 Refunds with a second admin, and dead letters (6 Dec 2026)
+
+What changed: refund request form on paid orders, Retry on failed refunds, admin-only buttons,
+a Dead letters page with Replay; the admin orders query now returns `payment_id` and
+`refundable_paise`.
+
+Interview points:
+- **Two-person rule (maker-checker):** one admin requests, a different admin approves; the
+  server refuses self-approval (`TWO_PERSON_RULE`). Banks use it so one compromised or careless
+  account can't move money alone. The UI hides the button, but the server is the guard.
+- **No double refund:** the server locks the payment row (`FOR UPDATE`) and counts requested +
+  approved + processed refunds before accepting a new one. The console shows the same number.
+- **Money as integer paise:** "19.50" is parsed as text into 1950, never `parseFloat * 100`
+  (0.07 * 100 = 7.000000000000001 in floating point).
+- **Dead-letter queue:** after N failed tries an event is parked instead of blocking the
+  outbox. Replay only after fixing the cause; handlers are idempotent, so replay is safe.
+  409 means it failed again and stays parked.
+- **Payload not shown:** event payloads can hold personal data; staff see handler, error and
+  tries. Least privilege for an ops screen.
+- **Small backend read change, no contract change:** the endpoint returns dicts, so adding
+  columns didn't change `openapi.json` (the reason to move to Pydantic models later).
+
+## 52. F3.7 F3 exit test: split by what is really ready (6 Dec 2026)
+
+No code. Checked the real config (without printing secrets): the local server uses the fake
+gateway, and the Razorpay secret and SDK are missing. So the chat half runs now and the money
+half waits for keys, instead of faking a "passed" payment.
+
+Interview points:
+- **Exit test = end to end on real devices:** unit tests prove the parts; the exit test proves
+  the flow (socket reconnect, background, retry) where real networks misbehave.
+- **Don't fake the gate:** a payment test on the fake gateway proves nothing about signatures,
+  webhook delivery or refunds at the bank. Blocked is an honest status.
+- **What the money test really checks:** paid only after the signed webhook; refund needs two
+  admins; order goes to `refunded`; the ledger balances; nothing parked in dead letters.
+- **Test mode before live:** Razorpay test keys + a tunnel for webhooks give the full flow with
+  no real money; live keys come only after this passes.
+
+## 53. F4.1 Finish a gig and "Rate your gig" (6 Dec 2026)
+
+What changed (app only; `/complete`, `/no-show`, `/ratings`, `/ratings/pending` existed):
+confirm before done, no-show button from start + 30 min, rate card on the gig page, the
+`/rate/[jobId]` screen, inbox `rate_gig` opens it.
+
+Interview points:
+- **The server owns the rules, the app explains them:** no-show only after start + 30 min
+  (BR-14), ratings only within 72 h, once, other side only (BR-16). The app hides or explains
+  buttons, but a direct API call still gets refused.
+- **Ask the server who is left to rate** (`/ratings/pending`) instead of re-deriving the 72 h
+  window on the phone: the phone's clock can be wrong, the server's can't be skipped.
+- **Destructive actions confirm and say the consequence:** no-show counts toward a 7-day apply
+  pause; "done" can't be undone and opens ratings.
+- **Idempotent UI for refusals:** `ALREADY_RATED` (double tap, second phone) is treated as done,
+  not as an error loop.
+- **Event-driven prompt:** `GigCompleted` -> outbox -> Notifications puts "How was ...?" in both
+  inboxes (deduped per user + event), so Jobs doesn't call Notifications directly.
+- **Test hygiene:** a real QueryClient in a test leaves a 5-minute mutation clean-up timer and
+  Jest never exits; `gcTime: Infinity` in the test client fixed it.
+
+## 54. F4.2 Report and block (6 Dec 2026)
+
+What changed: blocked people (either direction) are filtered out of the feed, applicant lists
+and chat lists on the server; the app gets a Report or block screen and a Blocked people list.
+
+Interview points:
+- **Module boundaries:** Jobs and Chat don't query `safety.blocks`. Safety offers
+  `hidden_from(user)` and the composition root injects it (the same customer-supplier pattern
+  as `blocked_between`). Swapping Safety for a service later changes one function, not SQL in
+  three modules.
+- **Filter on the server, not the phone:** hiding on the client still leaks the data in the
+  API response. `NOT (client_id = ANY(:hidden))` keeps blocked people out of the payload.
+- **Both directions:** if B blocks A, A must not see B either; otherwise a harasser just sees
+  who blocked them by what is missing on one side only.
+- **Silent block, anonymous report:** the blocked person isn't told; the reporter isn't told
+  the outcome. Both reduce retaliation and gaming.
+- **Idempotent report:** one key per screen visit (and the server's 24 h de-dup) means a retry
+  after a network error doesn't file two reports.
+- **Contract discipline:** even a docstring is part of `openapi.json`; the contract test caught
+  it, fixed with `openapi_export` + `gen:api`.
+- **Alerts too:** new-gig and boost alerts (`NotifyNearbyFreelancers`) drop anyone blocked
+  either way with the client before the inbox row or push; a test proves it fails without the
+  fix (the "test the test" habit).
+
+## 55. F4.3 Police verification (6 Dec 2026)
+
+What changed (app only; `/v1/police-checks` existed): a Police verification screen with status,
+expiry and certificate upload; the apply gate sends people there instead of a dead end.
+
+Interview points:
+- **Turn a refusal into a path:** "needs police verification" used to say "coming soon"; now
+  the same card opens the screen that fixes it.
+- **Two sources of truth, different speeds:** the profile badge changes only when a reviewer
+  decides (event `PoliceCheckDecided`); the request itself is in Trust. The job page reads the
+  open request so it says "being checked" instead of asking for a second upload, and the server
+  still refuses a second open request (409).
+- **Expiry as calendar days in IST:** "valid until 30 Jun" is an Indian date, so "today" is
+  computed in IST; a UTC date would be a day off after 18:30 UTC.
+- **Warn before it bites:** 30 days before expiry the screen asks for a new certificate, so a
+  worker isn't locked out of tuition gigs on the day it lapses.
+- **Sensitive upload:** signed link straight to storage, EXIF stripped by the server, only staff
+  open it through an audited view; 2000 px keeps small print readable.
+- **Scope honesty:** PDFs need `expo-document-picker` (a new native package), so v1 takes photos.
+
+## 56. F4.4 Privacy: consents, data export, account deletion (6 Dec 2026)
+
+What changed (app only; the `/v1/me/consents`, `/data-export` and `/deletion-request` endpoints
+existed): one screen, Profile -> Privacy & your data, for the rights the DPDP Act gives a user.
+
+Interview points:
+- **Consent is a record, not a switch:** each row has a purpose, the notice version and the
+  granted/withdrawn times. The screen shows the newest record per purpose and no switch for a
+  consent that was never asked for.
+- **Required vs optional:** terms and privacy can't be withdrawn while using the service; the
+  screen points to account deletion, and the server enforces the same rule.
+- **Deletion has friction and an undo:** typing DELETE stops accidents; the 7-day window covers
+  regret or a stolen phone. Sign-in stays allowed while pending, or nobody could undo.
+- **Erasure is a saga:** after 7 days the worker publishes `AccountErasureDue`; each module erases
+  its own data and reports a step, so no module deletes another's rows and a retry is safe.
+- **Say what is kept:** payment records, safety reports and star ratings stay without the name;
+  message text stays only while a report about that person is open. The text on the screen was
+  checked against each module's `erase_user`.
+- **Trade-off:** the export uses React Native's built-in `Share` (JSON text), so no new native
+  package. A real file, needed for very large exports, would take `expo-file-system` + `expo-sharing`.
+
+## 57. F4.5 Polish: offline, honest states, accessibility (6 Dec 2026)
+
+What changed (app only): an offline banner, screens that keep their data when a refresh fails, and
+an accessibility pass over the UI kit, so every screen gets it.
+
+Interview points:
+- **Offline means "can't reach our server":** Wi-Fi can be on with no internet, and the server can
+  be down. So the app judges from real requests: any HTTP answer, even a 500, is "reachable". No
+  native package needed.
+- **Don't cry wolf:** one lost request starts a check (`/healthz`); the banner shows only if that
+  fails too. Several failures share one check, and checks stop while the app is in the background.
+- **`isError` doesn't mean "no data":** React Query sets it when a background refresh fails, with
+  the old data still there. Checking only `isError` blanked lists and half-filled forms.
+  `failedToLoad` keeps data through temporary failures, but a 403/404 replaces it (a blocked
+  person's gig must disappear).
+- **Never sell what you couldn't load:** the unlock screen used to show "Pay" when the gig failed
+  to load; now it shows the error.
+- **Contrast is arithmetic, so test it:** WCAG AA asks 4.5:1 for text and 3:1 for icons. White on
+  the old teal was 3.7:1. A unit test computes the ratios from the tokens, so a future brand change
+  can't quietly break them.
+- **48 dp must be real:** Android cuts `hitSlop` off at the parent's edge, so the size is in the
+  layout now.
+- **No button inside a button:** iOS VoiceOver treats a tappable card as one element, which hid
+  Unlock and Withdraw. Only the text part of the card is tappable now.
+- **Not by colour alone:** picked stars are filled, others are outlines; unread alerts say "New".
+- **Limits of tests:** they prove sizes, roles and ratios, not how large text looks; that needs a phone.
+
+## 58. F4.6 Admin: reports queue and police checks (6 Dec 2026)
+
+What changed: a Police checks page in the console, decided reports and a user filter in the reports
+queue, suspend/reinstate on the user page, and an inbox alert when a police check is decided.
+
+Interview points:
+- **Opening PII is a mutation, not a query:** React Query re-runs queries on window focus. Each open
+  writes a `pii.view` audit row, so a query would log views nobody made. It is a click, and the
+  link lives 60 seconds.
+- **Two suspensions, one account:** 3 reporters in 24 h hide an account with no end date (BR-20). If
+  staff then suspended it for 7 days, the open-ended hide stayed active, so the 7 days never ended.
+  Now the staff decision replaces the automatic one, in the same transaction.
+- **Dismissing a report is not reinstating a person:** other reports may still be open. So the API
+  returns `user_suspended`, and the console says "still hidden" with a link to the user.
+- **Who can do what:** reviewers read the reports and decide police checks; only admins act on
+  accounts. The server enforces it; hiding the buttons is only politeness.
+- **Events keep modules apart:** Trust publishes `PoliceCheckDecided`; Notifications subscribes in
+  `composition.py`. Trust doesn't know that an inbox exists.
+- **The audit note stays internal:** the reviewer's reason goes in the audit log, not in the alert.
+- **Eventual consistency, said out loud:** the account badge changes after the worker delivers the
+  event, so the console says so instead of pretending it is instant.
+- **Look at the screen too:** all tests were green while the user page said "3920 posted jobs" for
+  someone with none. The list was filtered by client, the count wasn't. Fixed, with a test.
+- **Tests on a shared database:** the queue returns the oldest 200, and old runs had left 206 open
+  reports. The test now filters by its own user instead of hoping to be in the first page.
+
+## 59. F4.7 Admin: no-show disputes, deletion tracker, KPI page (9 Dec 2026)
+
+What changed: admins can void a disputed no-show, staff can follow every DPDP deletion, the KPI
+page shows all the queues, and the server now says plainly when the database is behind the code.
+
+Interview points:
+- **Void, don't delete:** the strike row stays with who/when/why. History survives, and the
+  `UNIQUE(application_id)` guard still stops a redelivered event from adding it back.
+- **Penalty vs record:** the job still says "no-show" (what the client reported); only the BR-15
+  penalty is withdrawn. If fewer than 2 counted no-shows remain in 30 days, the apply ban ends in
+  the same transaction, and an event tells the worker.
+- **Module walls:** the no-show list reads only Safety's tables; the console links to the job and
+  user instead of a cross-schema join. The KPI query is the one allowed exception (read-only ops).
+- **A dashboard should point at work:** each number opens its queue and is coloured against a
+  target (KYC < 2 h, zero dead letters, zero stuck deletions). "0 min" for an empty queue reads
+  like an alarm, so it says "none waiting".
+- **Schema drift is a deploy bug:** code that needs migration N on a database at N-1 fails deep in
+  a query. `/readyz` now returns 503 with "run alembic upgrade head", so Cloud Run never routes
+  traffic to it. Only "behind" blocks: a database *ahead* is normal in a rolling deploy (migrate
+  first, old instances keep serving).
+- **Fail fast in tests:** pytest checks the revision once and stops with the fix, instead of three
+  unrelated-looking failures.
+- **Test pyramid in the console:** pure logic (unit), real pages with only `fetch` faked (UI
+  tests check what staff see AND the exact request), backend API tests on a real Postgres
+  (integration).
+- **Environment variables beat `.env`:** `setdefault` loads `.env` only for keys the window
+  hasn't set. A leftover `$env:DATABASE_URL` sent "local" migrations to Supabase; the startup
+  line and `/readyz` now make that visible.
+
+## 60. F4.8 Store prep: permissions, privacy labels, listing (9 Dec 2026)
+
+What changed: `app.json` asks only for what the app uses, declares its privacy facts, and
+`app/store/STORE_LISTING.md` holds every store answer. The EAS build waits for the Expo account.
+
+Interview points:
+- **Libraries add permissions you never asked for:** `expo-image-picker` added `RECORD_AUDIO`,
+  `expo-location` added "always" location and motion texts. Unused permissions cost trust and
+  can fail review. `npx expo config --type introspect` shows the final list; each plugin's
+  `false` switch removes them, and `blockedPermissions` strips the Android one.
+- **Purpose strings must be specific:** Apple rejects "Allow $(PRODUCT_NAME) to access your camera".
+  Ours name every use (KYC, profile photo, police certificate, 360° photo).
+- **Privacy labels come from the code, not memory:** each Play/Apple answer points at a table or
+  module. "Shared" in Play's sense excludes service providers acting for us (Razorpay, MSG91, GCS).
+- **Privacy manifest:** iOS needs declared reasons for "required reason" APIs that React Native
+  uses (UserDefaults, file timestamps, boot time, disk space), and `NSPrivacyTracking: false`.
+- **Export compliance:** only standard HTTPS, so `ITSAppUsesNonExemptEncryption: false` skips the
+  question on every upload.
+- **Icons by the numbers:** App Store icons can't have transparency; Android adaptive icons get
+  masked to a circle/squircle, so the logo must sit inside the 66% safe zone (ours: 50%).
+- **Config is code, so test it:** `store-config.test.ts` reads PNG headers and `app.json`, so a
+  later change that re-adds the microphone or an alpha icon fails CI, not review.
+- **Honest blockers:** a privacy policy and an account-deletion web page are legal/product
+  decisions; the code can't invent them.
+
+## 61. F5.1 Boost / URGENT in the app (9 Dec 2026)
+
+What changed: the job owner can see and buy the two boosts (URGENT, wider reach) from their
+gig page. A new read endpoint tells the app what is possible; buying reuses the unlock money path.
+
+Interview points:
+- **The server owns the rules, the app only words them:** BR-18 (URGENT only within 24 h), the
+  30-minute minimum runway and "already running" live in `boost_window` on the server. The app
+  reads `boost-options` and shows a reason code's text, so a rule change needs no app release
+  and the app never offers a button the server would refuse.
+- **Reason codes, not messages, cross the API:** `starts_too_late`, `no_price`... are stable
+  contract values; the wording (and later Kannada/Hindi) stays in the app (`src/lib/boost.ts`).
+- **Idempotency per intent:** one key per tier per screen visit. A double tap or retry after a
+  network error returns the same order (the backend also returns the live unpaid order), so
+  a client can't be charged twice. A test presses twice and checks both keys match.
+- **Payment truth comes only from the webhook:** the app polls `GET /v1/boosts/{id}` for up to
+  30 s; then "payment pending" (the boost turns on by itself later), never "failed".
+- **Resume after a restart:** `pending_order_id` lets the app show "Finish paying" for an order
+  started before the app was closed.
+- **Same 404 for "not yours":** the options endpoint can't be used to probe other people's jobs.
+- **Honest until keys exist:** checkout throws `CheckoutUnavailable`; the screen says nothing was
+  charged. No fake success.
+
+## 62. F5.2 Admin prices page (9 Dec 2026)
+
+What changed: `/admin/prices` in the console shows and changes unlock and boost prices, now or
+scheduled, per category or all at once. The backend (B5) already did the work; the page is the UI.
+
+Interview points:
+- **Prices are a timeline, never edited in place:** a change ends the current row and adds a new
+  one (`valid_from`/`valid_to`, a DB EXCLUDE stops overlaps). Every past order still points at the
+  price it was charged, so the ledger and GST stay explainable for any date.
+- **One scheduled change at a time:** simpler to reason about than a queue. The page disables
+  "Change…" on that row and points to "Cancel…" instead of letting the server say 409.
+- **Show the sentence before the button:** "Contact unlock for Tuition becomes ₹39, starting
+  now." Money changes are where a confirm-by-reading summary prevents expensive mistakes.
+- **Client validation mirrors, the server decides:** ₹1-₹1,000, not in the past, ≤90 days,
+  reason 5-300 chars are checked in the form for fast feedback, and again on the server.
+- **List every category, priced or not:** categories come from `/v1/meta`; a missing price shows
+  "Not priced" instead of the row silently disappearing.
+- **Typed contract:** `GET /admin/v1/prices` returned an untyped `list[dict]`; adding a
+  `response_model` puts the shape in `openapi.json`, so the generated TS types and the server
+  can't drift.
+- **Roles in the UI and the API:** support staff see the page read-only; the API refuses
+  non-admins anyway (the UI hides, the server enforces).
+
+## 63. F5.3 Daily ops view + cohort export (9 Dec 2026)
+
+What changed: the KPI page shows the money queues; a new Weekly metrics page shows the seed-round
+numbers per week and signup cohorts, with CSV downloads for investor updates.
+
+Interview points:
+- **Metric definitions are product decisions, written down:** "no-show rate" could be per
+  hire, per gig or per worker. We chose counted no-shows ÷ (completed + no-show) by the week
+  the gig ended, and show the definitions on the page so investors and staff read it the same.
+- **Time zones in SQL:** weeks are built with `date_trunc('week', now() AT TIME ZONE
+  'Asia/Kolkata')` and converted back, so "this week" is Monday 00:00 India time, not UTC.
+- **Cohort retention:** group people by signup week, then ask "were they active in week k?".
+  A week that hasn't ended returns null, not 0: an unfinished week would look like churn.
+- **Median, not mean, for response time:** one client answering after 3 days would drag a
+  mean; `percentile_cont(0.5)` gives the typical experience.
+- **Read-only reporting across schemas** is the one allowed exception to module boundaries:
+  it never writes and no rule depends on it. At scale it would move to a read replica or a
+  warehouse; the endpoint shape wouldn't change.
+- **CSV safety:** values starting with `=`, `+`, `-`, `@` get a leading `'` (CSV formula
+  injection); RFC 4180 quoting; a UTF-8 BOM so Excel shows ₹ correctly.
+- **Aggregates only, admins only:** the export holds no names or phones (DPDP-friendly), but
+  business numbers are confidential, so reviewers can't fetch it (403 at the API).
+- **Testing on a shared DB:** plant rows in a past week and assert the *delta* before vs after,
+  so other tests' data can't break it.
+
+## 64. F5.4 Kannada and Hindi, part 1 (10 Dec 2026)
+
+What changed: the app has a language setting (English, Kannada, Hindi) on the Profile tab. The
+setup is done and the most-seen screens are translated; the rest follow in part 2.
+
+Interview points:
+- **No i18n library:** three typed dictionaries and a 10-line lookup. `Strings =
+  Record<StringKey, string>` makes the compiler refuse a Kannada or Hindi file that misses a
+  key, which catches more than a runtime library's "missing key" warning. Plurals/gender rules
+  (where a library like i18next helps) aren't needed by our sentences yet.
+- **Keys, not English sentences, as ids:** `feed.emptyTitle` stays stable when the English
+  wording is edited, and translators see where a string is used.
+- **Placeholders, not string concatenation:** `"{km} ಕಿ.ಮೀ ಒಳಗೆ"`. Word order differs between
+  languages (the number comes first in Kannada and Hindi), so gluing pieces breaks.
+  A test checks every translation has exactly the same `{placeholders}`.
+- **Hooks for screens, a plain function for the rest:** `useT()` re-renders on change;
+  `translate()` reads the last language set, for `friendlyMessage()` and screen-reader
+  announcements that run outside React.
+- **Scripts need room:** Kannada and Devanagari have vowel signs above and below the line;
+  `Text` raises line height (1.3x / 1.25x) or they get clipped. Inter has no Indic glyphs, so
+  the phone falls back to its system font (Noto) for them.
+- **Show each language in its own script** ("ಕನ್ನಡ", not "Kannada"), so someone who can't read
+  English can still find it, and give screen readers both names.
+- **User content stays as written:** gig titles, chats and names aren't translated; only
+  Gigssy's own words change.
+- **Machine-quality text is a draft:** a native speaker must review before release. The
+  status file says so instead of calling it finished.
+
+## 65. F5.4 part 2: every screen, plus Telugu (10 Dec 2026)
+
+What changed: every remaining screen, component and wording helper reads from `app/src/i18n`,
+and Telugu (తెలుగు) is a fourth language. The F5.3 metrics query was also made faster.
+
+Interview points:
+- **Adding a language is one file:** `te.ts` is typed `Strings`, so `tsc` lists every missing
+  key; register it in `LANGUAGES`/`DICTS` and give it a line height. Nothing else changes.
+- **Helpers return keys, screens translate:** `jobStatusInfo()`, `applyGate`, `REPORT_REASONS`
+  etc. hold `StringKey`s, not English. Code outside React calls `translate()` when the message is
+  built, never at import time, or a constant would freeze the language the app started in.
+- **Don't branch on displayed text:** the privacy screen used `message.startsWith("Deletion
+  cancelled")` to pick a colour; that breaks the moment the text is translated. Compare against
+  the translated key, or better, keep a state flag.
+- **Plurals the cheap way:** two keys (`police.expiresIn1` / `police.expiresIn`) instead of a
+  plural library; a test caught "1 days" style mistakes.
+- **Legal text has a reference language:** the KYC consent is shown translated, but the recorded
+  consent version refers to the English text, which is what lawyers reviewed.
+- **Header titles need the provider:** `Stack.Screen` titles live in the root layout, which sits
+  *outside* `LanguageProvider`; moving the `<Stack>` into a child `AppStack` lets it call `useT()`.
+- **SQL: aggregate once, then join:** joining every metric table to every week multiplies rows
+  (weeks x events). Grouping each table by week in its own CTE and LEFT JOINing the small results
+  took the 52-week query from ~4.7 s (timeout) to under 1 s.
+
+## 66. Audit fixes and a phone layout for the admin console (9-10 Dec 2026)
+
+**Admin console on phones and narrow windows (9 Dec).** The staff shell was a fixed
+`230px 1fr` grid, so on a 375 px phone the page got about 80 px. Now `Layout.tsx` uses CSS
+classes from `global.css`: under 900 px the sidebar turns into a top bar with a **Menu** button
+(`aria-expanded`, closes when you pick a page); wide tables scroll inside their `.card`; the
+grid column has `min-width: 0` so a wide table can't stretch it past the window. Test:
+`web/src/components/Layout.test.tsx`.
+
+**Audit (10 Dec).** Ran every check, then read auth, SQL, secrets, uploads and the frontends.
+Three fixes:
+
+1. **Cohort query timed out because of JIT, not the SQL.** `EXPLAIN (ANALYZE)` showed 4.5 s of
+   6.1 s in "JIT: Inlining / Optimization / Emission". Postgres can't size a
+   `generate_series` with parameters (it assumes 1000 rows), so the joins were estimated at
+   ~1.4 M rows for 13 k real ones. That cost crosses `jit_above_cost`, and Postgres compiles
+   machine code for a query that needs 0.2 s. Fix: `SET LOCAL jit = off` at the start of the
+   two report reads (`admin/infra/metrics.py`); `LOCAL` means it ends with the transaction, so
+   no other query is affected.
+2. **API docs only in local/test.** `FastAPI(docs_url=..., redoc_url=..., openapi_url=...)` come
+   from `docs_urls(cfg)` in `main.py`. The contract export calls `app.openapi()` directly, so
+   it is unaffected. Test: `tests/test_docs_exposure.py`.
+3. `ruff format` on `composition.py`.
+
+Left open (listed in DEVELOPMENT_STATUS): react-router v7 upgrade, a `CORS_ORIGINS=*` guard,
+`%`/`_` escaping in admin search, `encodeURIComponent` on a few console route ids.
+
+**How the routes were checked:** not by reading every router. `create_app().openapi()` lists
+each operation's `security`; every `/admin/...` operation needs the bearer token, and the open
+ones are only health checks, `/v1/meta`, the sign-in routes, the webhook and public profiles.
+(Walking `app.routes` doesn't work: this FastAPI version nests routers as `_IncludedRouter`.)
+
+**Interview points**
+- *Why was a fast query slow?* Bad row estimates make the planner think a query is huge; JIT
+  then costs more than the work. Read `EXPLAIN (ANALYZE)` to the end: the JIT timing line is
+  at the bottom. Fix the estimate or turn JIT off for that query; many OLTP setups set
+  `jit = off` globally.
+- *Why `SET LOCAL` and not `SET`?* With a connection pool, a plain `SET` stays on the
+  connection and leaks into the next request that borrows it. `SET LOCAL` ends at commit or
+  rollback.
+- *Why hide OpenAPI in production?* It isn't the security boundary (auth is), but it hands an
+  attacker a full map, admin routes included. Defence in depth: publish the contract file to
+  the team, not to the internet.
+- *Why not `npm audit fix --force`?* It may "fix" by downgrading a major (here Expo 58 -> 52).
+  Read each advisory: is the vulnerable code reachable in how we use the package?
+- *Responsive admin with no CSS framework:* one breakpoint, `minmax(0, 1fr)` columns and
+  `overflow-x: auto` containers handle most of it; test the toggle state, not pixels (jsdom has
+  no layout).
+
+## 67. F5.5 Referral codes: a free unlock for both sides (10 Dec 2026)
+
+**What the owner chose:** reward = one free contact unlock each; trigger = the new person's
+first finished gig (in either role).
+
+**Backend** (payments module owns it, because the reward is spent at unlock):
+- Migration `0014_referral_credits`: `payments.referral_codes` (one per user, 8 characters from
+  `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`: no 0/O/1/I to misread), `payments.referrals` (one row per
+  referee, `referee <> referrer`, `qualified_at`), `payments.unlock_credits` (`UNIQUE(user_id,
+  referee_id)`, `order_id` set when spent, CHECK `(order_id IS NULL) = (used_at IS NULL)`).
+- `application/referrals.py`: `Referrals.summary / enter_code / on_gig_completed` and
+  `UnlockWithCredit`. Code rules: own code, unknown code, already set, older than 7 days, or a
+  finished gig already -> clear 404/409 codes.
+- `GigCompleted` -> `payments.referral_reward` subscriber: `qualify` is `UPDATE ... WHERE
+  qualified_at IS NULL RETURNING`, then two `INSERT ... ON CONFLICT DO NOTHING`: a redelivered
+  event grants nothing (outbox is at-least-once).
+- `POST /v1/unlocks/credit`: same checks as a paid unlock, same idempotency key handling, a
+  pending gateway order -> `409 PAYMENT_PENDING`, no credit -> `409 NO_UNLOCK_CREDIT`. Takes the
+  oldest unused credit `FOR UPDATE SKIP LOCKED`.
+- BR-12 cancel saga: `RefundCancelledJob` also calls `give_back_credit` (order -> `refunded`,
+  credit unused again). Weekly revenue excludes `gateway='credit'`.
+- Cross-module data through ports set in `composition.py`: `identity.joined_at`,
+  `jobs.finished_gigs_any_role`.
+
+**App:** Profile -> **Invite friends** (`app/invite.tsx`): your code + Share, free-unlock count,
+enter a friend's code (only while allowed). Unlock screen: "Use a free unlock (n)" before paying.
+24 new strings in en/kn/hi/te; six new error codes have friendly texts.
+
+**Tests:** `tests/test_referrals.py` (code format, entry rules, reward once, credit unlock has no
+payment/ledger rows, cancel returns the credit, pending order blocks), `invite.test.tsx` (5),
+3 new unlock-screen tests.
+
+### 67.1 Demo database for client screenshots
+
+`python -m gigssy.seed_demo` fills a **separate** local DB `gigssy_demo` through the real API
+in-process (TestClient), so every rule runs: KYC gate refused an unverified applicant, a full
+slot refused a second accept (both found while writing the seed). Direct SQL only for ID badges
+(audited `kyc.verified_for_testing`) and to move finished gigs into past weeks.
+Safety: it exits unless the database name is `gigssy_demo` on localhost and the DB is empty;
+the password is generated, written to `backend/.env.demo` (git-ignored), never printed.
+
+Commands (PowerShell, from `backend/`):
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; Remove-Item Env:DB_TARGET -ErrorAction SilentlyContinue; $env:DATABASE_URL = ((Select-String -Path .env -Pattern '^DATABASE_URL=').Line -replace '^DATABASE_URL=','') -replace '/[^/?]+$','/gigssy_demo'
+```
+then `python -m alembic upgrade head`, `python -m gigssy.seed_demo`, and start the API in the same
+window. To start again: drop and recreate the database (`docker compose exec db psql -U <user>
+-c "DROP DATABASE gigssy_demo WITH (FORCE)"` then `CREATE DATABASE gigssy_demo`).
+
+**Interview points**
+- *Why a credit as an order, not a flag on the unlock?* One path to "unlocked": the same
+  `ContactUnlocked` event, idempotency key, cancel saga and admin Orders page work unchanged;
+  the ledger stays honest because no money moved (no ledger lines, excluded from revenue).
+- *Why reward on the first finished gig, not on sign-up?* Sign-up rewards invite fake accounts;
+  a finished gig needs KYC on both sides and a real counterpart.
+- *Exactly-once over at-least-once delivery:* make the handler idempotent with a conditional
+  update + unique constraint, instead of trying to deliver once.
+- *Why a separate demo DB?* Test data (13 k users) is noise; the demo tool can't reach Supabase
+  or the pytest DB because it checks the database name, not just a flag.
+
+### 67.2 Audit after F5.5 (10 Dec 2026)
+
+Checked: a credit order can't be refunded (manual refunds need a captured `payments.payments`
+row; the console's Refund button needs `payment_id`); two parallel credit unlocks can't both
+win (`orders_one_live_unlock` unique index, the loser rolls back with its credit untouched);
+the credit unlock emits the same `ContactUnlocked` payload as a paid one; the "paid, not
+unlocked" KPI and the ledger balance check are unaffected (credit orders have an unlock row and
+no ledger lines).
+
+Fixed:
+- Console Orders page "paid in this list" added free credit unlocks to real money:
+  `paidTotalPaise` now skips `gateway === "credit"` (test added).
+- `test_db_integration.test_schema_matches_doc_4` failed with `45 == 42` after `0014`: it now
+  compares table NAMES (`DOC_4_TABLES` + `ADDED_BY_MIGRATIONS`), so a failure prints "missing:
+  [...] / not listed here: [...]". A migration that adds a table adds one line there.
+- `test_schema_version.test_the_real_head_is_the_newest_migration` pinned `"0013..."`: it now
+  reads the migrations folder (head = highest-numbered file; every file in one chain), so new
+  migrations need no edit, and a wrong `down_revision` still fails.
+
+**Interview point:** a guard test should fail with the *reason* ("table X not listed"), not a
+magic number; and derive what can be derived (the newest file) while pinning what is a real
+decision (which tables exist).
+
+## 68. F5.6 Release: staged rollout, App Store release, OTA fixes (10 Dec 2026)
+
+Everything that can live in code and config is done; the release itself needs the Expo,
+Google Play and Apple accounts. The step-by-step commands are in `app/store/RELEASE_RUNBOOK.md`.
+
+**Two ways a change reaches phones**
+- *Store build* (native code, permissions, app config, icon, version): `eas build` with the
+  `production` profile, then `eas submit`. Submit profiles in `app/eas.json`:
+  `beta` = Play internal track (released at once to testers) + TestFlight;
+  `production` = Play production track, `releaseStatus: inProgress`, `rollout: 0.1` (10%).
+- *OTA update* (JS and images only): `expo-updates` downloads a new JS bundle from Expo's
+  server. Each build listens on one channel (`development`, `preview`, `production`, set per
+  build profile) and only takes bundles with the same `runtimeVersion` (policy `fingerprint`:
+  a hash of everything native). `app.config.ts` sets `checkAutomatically: ON_LOAD` and
+  `fallbackToCacheTimeout: 0`: the app never waits for the network on start; a new bundle runs
+  on the next cold start.
+
+**The bug found while preparing this:** the `env` block of an `eas.json` build profile is only
+used by `eas build`. `eas update` bundles on the PC or in CI, so `EXPO_PUBLIC_API_URL` came from
+`app/.env` (`http://localhost:8080`) or, in CI, from the code default (production API even on
+the preview channel). A release app refuses a non-https URL on launch (`src/config/env.ts`), so
+one bare `eas update` to production would have crashed the app for everyone. Second trap:
+`APP_ENV` changes the app name and package id, which are part of the fingerprint (checked:
+production `def43253...`, preview `b8783898...`), so an update published without the right
+`APP_ENV` matches no build and silently reaches nobody.
+
+Fix: `app/scripts/ota-update.js` (`npm run update:preview` / `npm run update:production`). It
+copies the matching build profile's `env` into the process before calling `eas update` (Expo
+never overwrites a variable that is already set, so `.env` can't win; checked in `@expo/env`),
+refuses http, ws or `supabase.co` URLs, needs a `--message`, and starts production at 10%
+(`--rollout-percentage n` or `--full` to change; `--dry-run` to only print). Plain CommonJS so
+it runs with just `node` in CI. CI (`mobile.yml`): push to `master` -> OTA to `preview` through
+the script; tag `app-v*` -> `eas build --profile production --auto-submit-with-profile beta`,
+so a tag only reaches testers. Real users get a version when the owner promotes it in Play
+Console (10% -> 25% -> 50% -> 100% while crash/ANR rates stay normal) and releases it in App
+Store Connect with Phased Release (Apple's 7-day 1%...100%).
+
+No secrets in the repo: the Play service-account key is uploaded once with `eas credentials`
+(stored on EAS, used by CI and the PC); the App Store Connect API key the same way. The only
+iOS value left for `eas.json` is the public `ascAppId` once the app exists.
+
+**Tests:** `app/__tests__/release-config.test.ts` (15): submit profiles and the 10% rollout,
+no store secret in `eas.json`, channel per profile, fingerprint policy, updates off until a
+project id exists and on with the right settings after, `otaPlan()` pins staging/production
+URLs over a localhost shell, the 10% default, `--full`, refusals (development channel, no
+message, bad percentage, unknown flag, http or Supabase URL), Windows quoting.
+
+**Interview points**
+- *Staged rollout vs. OTA rollout:* a store rollout limits who can *install* a new binary and
+  can only be halted, never rolled back; an OTA rollout can be raised, lowered, republished
+  (`eas update:republish`) or rolled back to the embedded bundle in minutes. So risky JS goes
+  OTA at 10%, and the binary changes as rarely as possible.
+- *Why `fingerprint` and not `appVersion` as runtime policy?* With `appVersion` you must
+  remember to bump the version after every native change; forget once and an OTA with JS that
+  calls a missing native module crashes old builds. The fingerprint changes on its own.
+- *Why a tag only goes to testers:* CI can't judge a release; a human promotes the exact
+  bundle that was tested (a Play version code can't be uploaded twice anyway).
+- *Config that differs per environment must be fixed at build time and at OTA time.* Anything
+  inlined into the JS bundle (`EXPO_PUBLIC_*`) belongs to whoever runs the bundler, so the
+  publish path needs the same guard as the build path.
+- *Backward compatibility:* old app versions stay on phones for weeks, so the backend ships
+  first and keeps old fields; the app is the last to change.
+
+### 68.1 Audit leftover: admin user and job search escape `%` and `_` (10 Dec 2026)
+
+**Bug:** the console's user search by name built `display_name ILIKE '%' || :q || '%'`.
+The value was a bound parameter (no SQL injection), but `%` and `_` inside it still act as
+LIKE wildcards: a search for `__` listed every user with a name of 2+ characters, and `a_b`
+also found `axb`. Staff saw the wrong people, and a search like `%` became a full table scan.
+
+**Fix:** `gigssy/shared/db.py` `like_contains(term)` escapes `\` first, then `%` and `_`, and
+wraps the result in `%...%`; the query is now `ILIKE :pattern ESCAPE '\'`
+(`identity/infra/account_extras.py`). The escape character is written out even though `\` is
+Postgres's default, so the SQL says what it relies on.
+
+**Tests** (`tests/test_leftovers.py`): `test_like_contains_escapes_wildcards` (no DB) and
+`test_staff_user_search_treats_percent_and_underscore_literally` (`Wild_<tag>` finds only
+itself, not `WildX<tag>`; `Wild%<tag>` finds nothing; every `__` hit really contains `__`).
+
+**A test failure that wasn't the code:** the first run of these tests failed with
+`QueryCanceled: canceling statement due to statement timeout` (3 s). `EXPLAIN ANALYZE` on the
+14,022-user local DB: old and new query both ~40 ms, same plan. No lock was held afterwards and
+the same tests passed when run alone. Most likely cause: a second pytest run (the owner ran
+the same command around then) on the same database; not proven. Run one pytest at a time.
+
+**Same fix in the admin jobs search** (`jobs/infra/postgres.py`, title and area):
+`ILIKE :q ESCAPE '\'` with `q = like_contains(...)`, so `CAST(:q AS text) IS NULL` still means
+"no search". Test `test_admin_jobs.test_search_treats_percent_and_underscore_literally`
+(`Crates_<tag>` vs `CratesX<tag>`, `Crates%<tag>` finds nothing). These were the only two
+`LIKE`/`ILIKE` queries in the backend (checked with a search).
+
+**Interview points**
+- *Parameter binding stops injection, not wildcards.* LIKE has its own little language
+  inside the value; escape it in the value and name the escape character in the SQL.
+- *Escape order matters:* the escape character itself first, otherwise the backslashes you
+  add for `%` get doubled.
+- *A timeout in a test isn't proof of a slow query:* compare the plan and time it on the same
+  data before "optimising"; look for a second client on the same database.
+
+### 68.2 Audit leftover: production refuses `CORS_ORIGINS=*` and http origins (10 Dec 2026)
+
+**Risk:** `main.py` adds `CORSMiddleware(allow_origins=cfg.cors_origins, allow_credentials=True)`.
+With `*` plus credentials, Starlette answers every request with that request's own origin, so any
+web page a signed-in staff member opens could call `/admin/v1` with their credentials. Nothing
+stopped someone setting `CORS_ORIGINS=*` on Cloud Run to "make the console work".
+
+**Fix:** `Settings.assert_safe_for_environment()` (`config.py`) now lists
+`CORS_ORIGINS (<bad ones>: https origins only)` among the refused dev values outside local/test:
+`*` and any origin that isn't `https://` (e.g. the `http://localhost:5173` default) stop the
+server at start. Empty stays allowed (Terraform's default): no browser origin at all is safe;
+the native app doesn't use CORS. Local and test still accept anything.
+
+**Tests** (`tests/test_b5_adapters.py`): `test_production_refuses_wildcard_or_http_cors_origins`
+(https passes, empty passes, `*` and a mixed list with an http origin fail and name the origin,
+local still accepts `*`); the existing console/storage guard test now sets an https origin.
+
+**Interview points**
+- *CORS isn't authentication:* it only tells browsers which other sites may read responses.
+  `*` with credentials is the dangerous mix; the spec forbids it literally, and frameworks
+  work around that by echoing the origin, which is the same thing.
+- *Fail at start, not at request time:* a misconfigured production server that refuses to boot
+  is noticed in the deploy; a permissive one is noticed after an incident.
+
+### 68.3 Audit leftover: the console encodes every id it puts in a URL (10 Dec 2026)
+
+**Risk:** `web/src/api/client.ts` built paths like `/admin/v1/refunds/${refundId}/approve`.
+Ids come from the API (UUIDs today), but an id containing `/`, `?`, `#` or `..` would change
+which endpoint is called, e.g. turn "approve this refund" into a call on another route. Ten
+calls used the raw value (KYC open/decide, police check open/decide, refund approve/reject and
+retry, report resolve, suspend, unsuspend, public profile) plus the refunds `status` filter.
+
+**Fix:** `encodeURIComponent()` on every one of them, and on the in-console links that carry a
+user id (`NoShowsPage`, `ReportsModerationPage`, `UserDetailPage`). The rest already did it.
+Dead-letter ids are numbers, so they stay as they are.
+
+**Test:** `client.test.ts` "ids are encoded in request paths": an id `x/../../refunds?all=1#` sent
+through all ten calls never produces `/../` or `#` in the URL, and `status=a&b` becomes `a%26b`.
+
+**Interview point:** *encode at the boundary where text becomes a URL.* Server-side checks
+(UUID path parameters, staff auth) still hold, but the client shouldn't rely on every id being
+a UUID forever; one helper call per interpolation makes the URL mean exactly what the code says.
+
+### 68.4 Audit leftover: Jest no longer hangs on React Query timers (10 Dec 2026)
+
+**Symptom:** a full `npx jest` ended with "A worker process has failed to exit gracefully";
+`--detectOpenHandles` (which runs in-band) found nothing. Running each file alone with a time
+limit found three that never exit: `invite`, `job-detail-screen`, `pano` (`invite` passed in
+11 s and then hung until killed at 200 s, "Jest did not exit one second after the test run").
+
+**Cause:** the same one guide 53 fixed once: those tests build a real `QueryClient` without
+`gcTime: Infinity`, so every finished query or mutation schedules React Query's 5-minute
+garbage-collection timer and keeps the process alive.
+
+**Fix:** `gcTime: Infinity` for queries and mutations in those three test clients and in
+`polish.test.tsx`. New guard `__tests__/test-hygiene.test.ts` reads every test file and fails
+if a `new QueryClient(...)` lacks it, so the next new test can't bring it back.
+Result: each file exits on its own (21-24 s), full run 350 passed with no worker warning.
+
+**Interview points**
+- *Find a leak by bisecting, not by reading code:* run each file alone with a time limit;
+  the one that hangs names the leak. `--detectOpenHandles` misses timers that the library
+  creates inside its own scheduler.
+- *Fix a repeated mistake with a check, not a reminder:* the first fix was a sentence in the
+  guide; the second is a test that reads the test files.
+
+### 68.5 Audit leftover: map links use https (10 Dec 2026)
+
+**Found:** "Open in Maps" on iPhone used `http://maps.apple.com/?ll=lat,lng`, in two places
+(`LocationBlock.tsx` on an unlocked gig, `jobs/new.tsx` for the poster's pin). Android already
+used `https://maps.google.com`.
+
+**Fix:** one helper `src/lib/maps.ts` `mapsUrl(lat, lng, os)` returns the https link for both
+platforms; both screens call it. Tests `__tests__/maps.test.ts`: the two exact links, plus a
+guard that walks `src/` and `app/` and fails on any `http://` link to an outside host
+(localhost / emulator / LAN addresses allowed for dev). Checked that the guard fails when the
+helper is put back to http. App jest **353 passed** (39 suites), tsc + lint clean, Android
+export OK. No backend, contract or web change.
+
+**Interview points**
+- *Why does http matter for a link the phone opens itself?* The exact location is private
+  (BR-06: only after a paid, verified unlock). Over http the coordinates travel in clear text
+  until the redirect, readable on shared Wi-Fi. Apple documents only the https form.
+- *Why a helper for two lines?* The same rule lived in two screens, and one had already drifted
+  from the docs. One function means one place to fix and one place to test.
+
+**Maps API key (owner asked, 10 Dec 2026):** none is needed today. "Open in Maps" is a plain
+link handed to the phone's maps app, the app draws no map itself (`react-native-maps` isn't
+installed), and area names come from `Location.reverseGeocodeAsync`, which uses the phone's
+own geocoder. A Google Maps key only becomes necessary if an in-app map is added on Android.
+
+### 68.6 Audit leftover: admin console on React Router 7 (10 Dec 2026)
+
+**Found:** `react-router-dom` 6.30.6 had a high npm advisory (open redirect through a backslash
+or tab in a link, ReDoS in path matching). The audit judged it not exploitable in how the
+console navigates, but the only fix was v7, a major upgrade.
+
+**What changed:** `npm uninstall react-router-dom` and `npm install react-router@^7.18.7`.
+In v7 everything (`BrowserRouter`, `Routes`, `Link`, `useSearchParams`, `MemoryRouter`, ...)
+comes from the one `react-router` package, so 22 files under `web/src` changed only their import
+path. The console uses declarative routing (`<BrowserRouter>` + `<Routes>`), React 18.3 and
+Node 22, which v7 supports as is: no route, hook or test needed a change.
+
+**Checks:** vitest **117 passed**, `tsc -b` + lint clean, `npm run build` OK, npm audit no longer
+lists react-router. Browser (dev server, signed out): public links, `/admin` and a deep link
+`/admin/users?q=asha` redirect to `/admin/login`, an unknown path goes to `/`; no console
+warnings. Staff pages after sign-in are covered by the tests only.
+
+**Still in npm audit (web):** vite / vitest / esbuild / tinypool. All are dev-server and test
+tools that never ship in `dist/`; the fix is vite 8 + vitest 5, a separate major upgrade.
+
+**Interview points**
+- *How do you do a major-version upgrade safely?* Read what the new version requires (React
+  18+, Node 20+), change one thing (the package), let the type checker list every break, then
+  run tests, build, and click through the routes that matter (guards, deep links, catch-all).
+- *Why upgrade if the advisory wasn't exploitable here?* "Not exploitable" was a judgement about
+  today's code; the next link built from user input could change it. And a high advisory left
+  open hides the next real one in audit noise.
+- *Why does "critical" in npm audit not always mean urgent?* Severity is about the package, not
+  your use of it. A test runner's bug that needs a hostile worker option never reaches users;
+  a router bug ships in the bundle. Triage by where the code runs.
+
+### 68.7 The public area label can't carry an address (10 Dec 2026)
+
+**Found (while asking what a missing maps key would mean in production):** a gig's
+`area_label` is free text that every nearby worker sees before any unlock, and the server only
+checked its length. A poster could type "12, 5th Cross, Indiranagar" or a phone number there and
+defeat BR-06 (exact address only after a paid, verified unlock), and the unlock fee with it.
+
+**Fix:**
+- Backend: `jobs.domain.models.area_label_too_exact(label)` and error `AreaTooExact`
+  (`AREA_TOO_EXACT`, 422). `PostJob` checks it after the urgency rule, before building the
+  `Job`. It is not in `Job.__post_init__`, because that also runs when loading old rows and must
+  never fail on data already saved.
+- Rejected: 6+ digits in a row after removing spaces/dots/dashes (PIN code, phone number),
+  "5th Cross" / "8th Main", flat / door / plot / apt / apartment / floor, "House no" / "H.No",
+  "#42" / "No. 7", a leading door number ("12, ...", "12A/..."), "12/3". Allowed on purpose:
+  Bengaluru area names with numbers ("Koramangala 5th Block", "JP Nagar 7th Phase",
+  "HSR Layout Sector 7", "100 Feet Road") and road-named areas ("Old Airport Road").
+- App: the same rules in `src/lib/postJob.ts` `areaLabelTooExact`, so the message shows on the
+  area field before sending (`v.areaExact`); the server answer has `err.AREA_TOO_EXACT`. Both in
+  en / kn / hi / te (kn/hi/te still need the native review before release).
+- One list of cases, `contracts/area_label_cases.json` (13 allowed, 13 rejected), read by
+  `backend/tests/test_area_label.py` and `app/__tests__/post-job.test.ts`, so the two rule sets
+  can't drift apart. API test `test_jobs.test_area_label_that_looks_like_an_address_is_rejected`.
+- No migration, no contract change (the error code is in the problem+json body, not the schema).
+  Gigs already posted are left as they are.
+
+**Limits:** a pattern check catches the usual ways, not every way ("twelve fifth cross" gets
+through). The report flow and admin moderation stay the backstop; a fixed list of Bengaluru areas
+would close it fully and is the option if abuse shows up in the pilot.
+
+**Interview points**
+- *Why validate on the server when the app already checks?* The app check is for a good
+  message; the server is the gate. Anyone can call the API without the app.
+- *Why not put the rule in the aggregate's constructor?* The constructor also rebuilds rows
+  from the database. A new rule there would make old gigs fail to load; a create-time rule in the
+  use case applies only to new data.
+- *How do you keep the same rule in Python and TypeScript in step?* One shared file of example
+  inputs that both test suites run. The code is duplicated; the behaviour is pinned once.
+- *Why allow numbers at all?* Real Bengaluru area names have them (blocks, phases, sectors). A
+  rule that blocks "Koramangala 5th Block" would push posters to type something vaguer or give up.
+
+## 69. F2.6 finished: push on Android phones (10 Dec 2026)
+
+Guide 42 left push blocked. Everything that can live in code is now done; real delivery
+still needs a Firebase project and an EAS build (the owner's accounts).
+
+**Backend**
+- `DELETE /v1/me/devices` (body `{push_token}`, 204): the app calls it just before sign-out.
+  `SqlDevices.unregister` deletes only `WHERE push_token = :t AND user_id = :u`, so nobody can
+  remove someone else's phone, and the answer is 204 either way (nothing to learn).
+  Before this, a signed-out phone kept getting the old account's alerts until someone else
+  signed in on it. Test `test_leftovers.test_sign_out_removes_only_your_own_device_token`.
+- Contract re-exported; `schema.d.ts` regenerated in `app/` and `web/`.
+
+**App**
+- `expo-notifications` ~58.1.11 (`npx expo install`), plugin in `app.json` with the brand
+  colour and `defaultChannel: "default"`.
+- `src/lib/push.ts`: `createPush(deps)` holds the rules, with expo-notifications and the API
+  injected (unit-tested with fakes); `push` is the real instance.
+  - Android only: the server sends with FCM HTTP v1 and the raw device token. An iPhone's
+    token is an APNs token, which FCM's `token` field refuses, so iOS shows "coming soon"
+    until the server gets an APNs sender (or the Firebase iOS SDK).
+  - Not in Expo Go (it can't receive remote push on Android since SDK 53): it says so.
+  - Asks for permission only when the person taps "Turn on phone notifications"
+    (Notification settings), never on first launch. Refused for good -> "Open phone settings".
+  - Every signed-in start registers quietly if already allowed (tokens rotate); a token
+    listener re-sends a rotated token; sign-out unregisters first (best effort: offline
+    sign-out still works).
+  - A build without Firebase fails the token call with a "FirebaseApp" error -> the screen
+    says "no Firebase setup yet" instead of a stack trace.
+- `usePushRegistration` in `app/_layout.tsx`: also shows the banner while the app is open
+  (Android only shows it with sound allowed) and opens the **inbox** on a tap. The server's
+  push has only a title and text; the inbox item knows where to go (`inboxTarget`).
+- `app.config.ts`: `android.googleServicesFile` only when `app/google-services.json` exists
+  or EAS sets `GOOGLE_SERVICES_JSON` (a file variable). The file holds an API key, so it is
+  in `.gitignore` (with `GoogleService-Info.plist`).
+- Notification settings: the old "not switched on yet" text is now a live card. 11 new
+  strings in en/kn/hi/te (the kn/hi/te text is a draft for the native-speaker review).
+
+**Tests:** `__tests__/push.test.ts` (15: where push can work, no prompt at start, ask once,
+blocked, no Firebase, network failure, token rotation, sign-out once and never failing, texts),
+settings screen (3 new), `release-config.test.ts` (3: plugin, file not in git, EAS variable).
+
+**Owner steps (blocked: Firebase + EAS):**
+1. Firebase console: create a project, add an Android app with package `com.gigssy.app` (and
+   `com.gigssy.app.staging` / `.dev` for the test builds), download `google-services.json`.
+2. Upload it to EAS (from `app/`): `eas env:create --name GOOGLE_SERVICES_JSON --type file
+   --value ./google-services.json --environment production --environment preview
+   --environment development --visibility secret`, then delete the local copy or keep it in
+   `app/` (git ignores it).
+3. Backend: a service account with "Firebase Cloud Messaging API Admin" for Cloud Run,
+   `PUSH_PROVIDER=fcm`, `FCM_PROJECT_ID=<project id>` (adapter written in B5).
+4. Build a dev or preview build (`eas build --profile development --platform android`), open
+   Profile -> Notification settings -> Turn on, then post a gig nearby from another account.
+
+**Not done:** a white notification icon (Android tints the app icon; a proper monochrome
+`notification-icon.png` is a design task), iPhone push (server APNs sender).
+
+**Interview points**
+- *Why ask in context, not at launch?* Android 13+ and iOS show the system prompt once or
+  twice; a "no" at first launch is nearly permanent. Asking after the person chose to get
+  alerts gets far more yeses, and "blocked" sends them to the one place that can fix it.
+- *Why unregister before signing out (and only your own token)?* Shared phones are common;
+  the old account's job alerts must stop at sign-out, but one user must never be able to
+  remove another's device, so the delete is scoped to the caller and always answers 204.
+- *Why inject the platform API?* The rules (when to ask, what to send, what to say) are the
+  risky part and run in plain Jest; the native calls are thin and checked on a real phone.
+- *Push is a doorbell:* the payload carries no personal data and the tap opens the inbox,
+  the durable record that also works when push is off or dropped.
 
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |
 |---|---|---|
+| `column "voided_at" does not exist` / pytest stops with "Local test database is behind" | The DB is at an older migration than the code (9 Dec: `0012` vs `0013`) | In a **fresh** window (no `$env:DATABASE_URL`): `alembic upgrade head`; `/readyz` and the API's startup line show the schema state |
+| `IndeterminateDatatype: could not determine data type of parameter $N` | A bare `:param` used where Postgres can't infer a type (inside `CASE WHEN`, `jsonb_build_object`) | Add `CAST(:param AS boolean/text/...)` |
+| `value too long for type character varying(32)` on `alembic upgrade` | Revision id longer than 32 chars | Shorten the `revision` string (and the file name) |
 | `port is already allocated` / port 5432 busy | Another project's Postgres (`ecommerces-postgres-1`) uses 5432 | `GIGSSY_DB_PORT=5434` in the root `.env`; `DATABASE_URL` uses `localhost:5434` |
 | `KeyError: 'qualname'` from Alembic | `alembic.ini` logger sections were missing `qualname` | Fixed in `alembic.ini` |
 | `cannot insert multiple commands into a prepared statement` | asyncpg sends SQL as prepared statements, which allow one command each | The migration now runs the schema file through asyncpg's simple-query path |
@@ -390,3 +2890,20 @@ flowchart LR
 | `rejected ... (fetch first)` on `git push` | GitHub has commits you don't (for example a README created on the website) | `git pull origin main --allow-unrelated-histories`, fix the conflict, then commit and push |
 | `refusing to delete the current branch` | You can't delete GitHub's **default** branch | Switch the default in GitHub Settings first |
 | `/readyz` returns 503 | The DB isn't running or `DATABASE_URL` is wrong | `docker compose ps`; check `DATABASE_URL` in `backend/.env` |
+| Many tests "skipped" | Docker Desktop stopped, so the DB tests skip themselves | Start Docker Desktop, then `docker compose up -d db` |
+| `npm install` fails with `ETARGET ... @types/react-dom@^18.3.12` | `package.json` asked for a version that never existed | Fixed to `^18.3.7`; `package-lock.json` now pins every version |
+| `Property 'env' does not exist on type 'ImportMeta'` | Vite's type declarations were missing | Added `web/src/vite-env.d.ts` |
+| `/admin/kyc` shows `{"detail":"Not Found"}` in dev | `vite.config.ts` proxied **all** `/admin` paths (including the console's own pages) to the API | Proxy only `/admin/v1` |
+| Admin console says "Not authorised" | Your account has no `reviewer` / `admin` role | Grant it in SQL (section 9.2), then **sign out and in** |
+| Badge stays `in_review` after approval | The worker isn't running, so events wait in `ops.outbox` | Run `python -m gigssy.workers` in a second terminal |
+| `403 FORBIDDEN` on `/admin/v1/...` | Your token has no `reviewer` role | Grant the role in SQL, then **log in again** (roles are read at login) |
+| `422 KYC_MEDIA_INVALID` | A `media_id` isn't yours, doesn't exist, or is in the wrong slot | Upload with the right `purpose` (`kyc_id_front`, `kyc_selfie`, …) |
+| Worker log is empty | Python buffers `print` when stdout isn't a terminal | Fixed with `flush=True`; in Docker, `PYTHONUNBUFFERED=1` |
+| `create_account` prints `Database : localhost` when you meant Supabase | `$env:SUPABASE_DATABASE_URL` is empty in a new window (it's only a line in `.env`), so `DATABASE_URL` fell back to local | Use the `Select-String` line from section 32.4 step 1 in that window; check `Database :` shows the Supabase host |
+| `Not accepted: the password needs ...` / `this is one of the most common passwords` | The password broke one of the rules printed above the prompt (section 47) | Use the shape `Monsoon@Kite42`: 8-64 chars, no spaces, A-Z, a-z, 0-9 and a symbol |
+| `KeyboardInterrupt` traceback from `getpass` | Ctrl+C at the hidden password prompt | Harmless, nothing was written. The tool now just prints "Cancelled" |
+| `tsc`: `Type '"/onboarding"' is not assignable to type ...` | `app/.expo/types/router.d.ts` (generated, git-ignored) is from before the new screen | Run `npx expo start` once (it rewrites the file), or delete that file; CI never has it |
+| `test_dpdp` fails now and then with `files: 1 != 0` | Two clocks: Postgres `now()` wrote `delete_after`, the app clock read it | Fixed 4 Dec 2026 (section 34) |
+| Phone: "Couldn't upload the photo" on KYC | API started before 4 Dec 2026 (fake upload links) or `APP_ENV` is not `local` | Restart the API with `APP_ENV=local`; links then start with `/v1/dev-storage/` |
+| Admin KYC review: "Image not available" | The 60-second link expired, or the upload was made before the local file storage existed | Close and reopen the submission; old test submissions have no files |
+| Every sign-in gives `401 Unauthorized`, even with the right password | The API runs in a window without the Supabase `DATABASE_URL`, so it reads the **local** database, where the account doesn't exist (401 is the same for "no account" and "wrong password") | Look at the API's first lines: `[gigssy] database: ... (LOCAL Docker)` or `(Supabase)` (added 4 Dec 2026, also in the worker's start line). Start uvicorn in the window where you ran the `Select-String` line |

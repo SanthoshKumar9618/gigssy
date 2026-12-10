@@ -1,0 +1,198 @@
+"""Composition root for Payments (doc 5, DIP).
+
+The gateway factory holds ONE instance per gateway for the process (the fake gateway keeps
+its "captured" register in memory; a real client keeps its HTTP pool).
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from gigssy.modules.payments.application.boosts import (
+    BoostOptions,
+    CreateBoost,
+    GetBoost,
+    JobFactsLookup,
+)
+from gigssy.modules.payments.application.pricing import ManagePrices
+from gigssy.modules.payments.application.referrals import (
+    FinishedGigsLookup,
+    JoinedAtLookup,
+    Referrals,
+    UnlockWithCredit,
+)
+from gigssy.modules.payments.application.refunds import (
+    ManualRefunds,
+    ProcessRefunds,
+    RefundCancelledJob,
+)
+from gigssy.modules.payments.application.unlocks import (
+    ApplicationFactsLookup,
+    CreateUnlock,
+    GetUnlock,
+    HandleWebhook,
+    Reconcile,
+)
+from gigssy.modules.payments.domain.models import GatewayFactory, PaymentGateway, RazorpayGateway
+from gigssy.modules.payments.infra.adapters import FakePaymentGateway
+from gigssy.modules.payments.infra.admin_read import SqlPaymentsAdminRead
+from gigssy.modules.payments.infra.postgres import SqlPaymentsUoW, SqlPriceBook
+from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
+from gigssy.shared.observability import get_logger
+
+if TYPE_CHECKING:
+    from sqlalchemy.orm import Session, sessionmaker
+
+    from gigssy.config import Settings
+
+
+logger = get_logger(__name__)
+
+
+def _razorpay(settings: Settings) -> PaymentGateway:
+    try:
+        import razorpay  # type: ignore[import-not-found]
+    except ImportError as exc:  # SDK not installed until you have Razorpay test keys
+        raise RuntimeError("PAYMENT_GATEWAY=razorpay needs `pip install razorpay`") from exc
+    client = razorpay.Client(auth=(settings.razorpay_key_id, settings.razorpay_key_secret))
+    return RazorpayGateway(client, settings.razorpay_webhook_secret.encode())
+
+
+def build_gateway_factory(settings: Settings) -> GatewayFactory:
+    builders: dict[str, Callable[[], PaymentGateway]] = {}
+    if settings.is_dev:  # never reachable (not even /webhooks/fake) in staging/production
+        fake = FakePaymentGateway(webhook_secret=settings.razorpay_webhook_secret.encode())
+        builders["fake"] = lambda: fake
+    if settings.payment_gateway == "razorpay":
+        real = _razorpay(settings)
+        builders["razorpay"] = lambda: real
+    return GatewayFactory(builders, default=settings.payment_gateway)
+
+
+@dataclass
+class PaymentsServices:
+    session_factory: sessionmaker[Session]
+    gateways: GatewayFactory
+    facts: ApplicationFactsLookup
+    clock: Clock = field(default_factory=SystemClock)
+    jobs: JobFactsLookup | None = None  # Jobs' answers for boosts (composition root)
+    # F5.5 referral rules need Identity (joined when?) and Jobs (finished gigs?): composition root.
+    joined_at: JoinedAtLookup | None = None
+    finished_gigs: FinishedGigsLookup | None = None
+
+    def __post_init__(self) -> None:
+        self.prices = SqlPriceBook(self.session_factory)
+        self.admin_read = SqlPaymentsAdminRead(self.session_factory)
+
+    def _uow(self) -> SqlPaymentsUoW:
+        return SqlPaymentsUoW(self.session_factory)
+
+    def create_unlock(self) -> CreateUnlock:
+        return CreateUnlock(self._uow, self.prices, self.gateways, self.facts, self.clock)
+
+    def get_unlock(self) -> GetUnlock:
+        return GetUnlock(self._uow)
+
+    def handle_webhook(self) -> HandleWebhook:
+        return HandleWebhook(self._uow, self.gateways, self.facts, self.clock, self.jobs)
+
+    def reconcile(self) -> Reconcile:
+        return Reconcile(self._uow, self.gateways, self.facts, self.clock, jobs=self.jobs)
+
+    # -- prices (B5): set by admins, never by code
+    def manage_prices(self) -> ManagePrices:
+        return ManagePrices(self._uow, self.clock)
+
+    # -- boosts (B5, BR-18)
+    def create_boost(self) -> CreateBoost:
+        assert self.jobs is not None, "build_payments(..., jobs=...) wires boosts"
+        return CreateBoost(self._uow, self.prices, self.gateways, self.jobs, self.clock)
+
+    def get_boost(self) -> GetBoost:
+        return GetBoost(self._uow, self.clock)
+
+    def boost_options(self) -> BoostOptions:
+        assert self.jobs is not None, "build_payments(..., jobs=...) wires boosts"
+        return BoostOptions(self._uow, self.prices, self.jobs, self.clock)
+
+    # -- referral codes and free unlocks (F5.5)
+    def referrals(self) -> Referrals:
+        assert self.joined_at is not None and self.finished_gigs is not None, "wire F5.5 ports"
+        return Referrals(self._uow, self.joined_at, self.finished_gigs, self.clock)
+
+    def unlock_with_credit(self) -> UnlockWithCredit:
+        return UnlockWithCredit(self._uow, self.prices, self.facts, self.clock)
+
+    def on_gig_completed(self, event: DomainEvent) -> None:
+        """GigCompleted -> a referred person's first finished gig rewards both sides."""
+        self.referrals().on_gig_completed(event)
+
+    # -- refunds (Phase 3b)
+    def manual_refunds(self) -> ManualRefunds:
+        return ManualRefunds(self._uow)
+
+    def process_refunds(self) -> ProcessRefunds:
+        """Worker, every minute: send approved refunds to the gateway."""
+        return ProcessRefunds(self._uow, self.gateways, self.clock)
+
+    def on_job_cancelled(self, event: DomainEvent) -> None:
+        """BR-12: client (or staff) cancelled after unlock -> refund the fee in full."""
+        RefundCancelledJob(self._uow)(event)
+
+    def is_unlocked(self, application_id: uuid.UUID) -> bool:
+        """Public answer for other modules (Chat unmasks contacts after this is True)."""
+        with self._uow() as uow:
+            return uow.payments.is_unlocked(application_id)
+
+    def check_ledger(self) -> int:
+        """Nightly: count transactions whose debits != credits. Must always be 0."""
+        bad = self.admin_read.unbalanced()
+        if bad:
+            logger.error("ledger_unbalanced", extra={"txns": len(bad)})
+        return len(bad)
+
+    # -- DPDP (Phase 4d): export only. Orders, payments and the ledger are financial records
+    # the law requires us to keep; after erasure they point at an anonymous user id.
+    def export_for(self, user_id: uuid.UUID) -> dict[str, object]:
+        from sqlalchemy import text
+
+        with self.session_factory() as s:
+
+            def q(sql: str) -> list[dict[str, object]]:
+                return [dict(r) for r in s.execute(text(sql), {"u": user_id}).mappings()]
+
+            return {
+                "orders": q(
+                    "SELECT id, kind, amount_paise, status, created_at, paid_at "
+                    "FROM payments.orders WHERE user_id = :u ORDER BY created_at"
+                ),
+                "referral": q(
+                    "SELECT c.code, r.code AS referred_by_code, r.created_at AS referred_at, "
+                    "r.qualified_at FROM payments.referral_codes c "
+                    "FULL JOIN payments.referrals r ON r.referee_id = c.user_id "
+                    "WHERE c.user_id = :u OR r.referee_id = :u"
+                ),
+                "unlock_credits": q(
+                    "SELECT granted_at, used_at FROM payments.unlock_credits "
+                    "WHERE user_id = :u ORDER BY granted_at"
+                ),
+                "refunds": q(
+                    "SELECT r.amount_paise, r.reason, r.status, r.created_at, r.processed_at "
+                    "FROM payments.refunds r JOIN payments.payments p ON p.id = r.payment_id "
+                    "JOIN payments.orders o ON o.id = p.order_id WHERE o.user_id = :u"
+                ),
+            }
+
+
+def build_payments(
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    facts: ApplicationFactsLookup,
+    jobs: JobFactsLookup | None = None,
+) -> PaymentsServices:
+    """``facts`` (applications) and ``jobs`` (job state for boosts) come from Jobs, via the
+    composition root."""
+    return PaymentsServices(session_factory, build_gateway_factory(settings), facts, jobs=jobs)

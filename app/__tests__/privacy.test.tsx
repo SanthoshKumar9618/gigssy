@@ -1,0 +1,120 @@
+import React from "react";
+import { Alert, Share } from "react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import PrivacyScreen from "../app/privacy";
+import { ApiError } from "../src/api/errors";
+import { consentRows, deleteConfirmed, deletionErrorMessage, exportSummary } from "../src/lib/privacy";
+
+const mockGet = jest.fn();
+const mockPost = jest.fn();
+const mockDelete = jest.fn();
+const mockInvalidate = jest.fn();
+let mockMe: Record<string, unknown>;
+let mockConsents: unknown[];
+
+jest.mock("react-native-safe-area-context", () => {
+  const { View } = jest.requireActual("react-native");
+  return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
+});
+jest.mock("@tanstack/react-query", () => {
+  const actual = jest.requireActual("@tanstack/react-query");
+  return { ...actual, useQueryClient: () => ({ invalidateQueries: mockInvalidate }) };
+});
+jest.mock("../src/api/instance", () => ({
+  api: {
+    get: (...a: unknown[]) => mockGet(...a),
+    post: (...a: unknown[]) => mockPost(...a),
+    delete: (...a: unknown[]) => mockDelete(...a),
+  },
+}));
+jest.mock("../src/api/queries", () => ({
+  queryKeys: { consents: ["me", "consents"], me: ["me"] },
+  useMe: () => ({ isPending: false, isError: false, data: mockMe }),
+  useConsents: () => ({ isPending: false, isError: false, data: mockConsents }),
+}));
+
+function withClient(ui: React.ReactElement) {
+  const { QueryClient, QueryClientProvider } = jest.requireActual("@tanstack/react-query");
+  const client = new QueryClient({ defaultOptions: { mutations: { retry: false, gcTime: Infinity } } });
+  return <QueryClientProvider client={client}>{ui}</QueryClientProvider>;
+}
+
+const c = (purpose: string, granted_at: string, withdrawn_at: string | null = null) => ({
+  purpose,
+  version: "v1",
+  granted_at,
+  withdrawn_at,
+});
+
+beforeEach(() => {
+  [mockGet, mockPost, mockDelete, mockInvalidate].forEach((m) => m.mockReset());
+  mockMe = { status: "active" };
+  mockConsents = [c("location", "2026-11-01T05:00:00Z"), c("terms", "2026-11-01T04:00:00Z")];
+});
+
+describe("privacy rules", () => {
+  it("keeps the newest record per purpose, required first, and terms can't be withdrawn", () => {
+    const rows = consentRows([
+      c("marketing", "2026-11-01T00:00:00Z"),
+      c("marketing", "2026-11-02T00:00:00Z", "2026-11-03T00:00:00Z"),
+      c("terms", "2026-11-01T00:00:00Z"),
+    ]);
+    expect(rows.map((r) => r.purpose)).toEqual(["terms", "marketing"]);
+    expect(rows[0].canWithdraw).toBe(false);
+    expect(rows[1]).toMatchObject({ active: false, canWithdraw: false, since: "2026-11-03T00:00:00Z" });
+  });
+
+  it("needs DELETE typed, summarises the export, and explains a 409 on undo", () => {
+    expect(deleteConfirmed(" delete ")).toBe(true);
+    expect(deleteConfirmed("del")).toBe(false);
+    expect(exportSummary({ identity: {}, jobs: [] }).sections).toEqual(["identity", "jobs"]);
+    expect(deletionErrorMessage(new ApiError(409, "CONFLICT", "x"), () => "other")).toMatch(/no deletion/);
+    expect(deletionErrorMessage(new Error("x"), () => "other")).toBe("other");
+  });
+});
+
+describe("privacy screen", () => {
+  it("withdraws an optional consent after confirming, but not the terms", async () => {
+    jest.spyOn(Alert, "alert").mockImplementation((_t, _m, buttons) => buttons?.[1]?.onPress?.());
+    mockDelete.mockResolvedValue(undefined);
+    await render(withClient(<PrivacyScreen />));
+    expect(screen.getAllByText("Withdraw")).toHaveLength(1); // location only
+    expect(screen.getByText(/delete your account below/)).toBeTruthy();
+    await fireEvent.press(screen.getByText("Withdraw"));
+    await waitFor(() =>
+      expect(mockDelete).toHaveBeenCalledWith("/v1/me/consents/{purpose}", { path: { purpose: "location" } }),
+    );
+    expect(mockInvalidate).toHaveBeenCalledWith({ queryKey: ["me", "consents"] });
+  });
+
+  it("downloads my data into the share sheet", async () => {
+    const share = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction", activityType: undefined });
+    mockGet.mockResolvedValue({ identity: { name: "A" }, jobs: [] });
+    await render(withClient(<PrivacyScreen />));
+    await fireEvent.press(screen.getByRole("button", { name: "Download my data" }));
+    await waitFor(() => expect(share).toHaveBeenCalled());
+    expect(mockGet).toHaveBeenCalledWith("/v1/me/data-export");
+    expect(screen.getByText(/2 sections/)).toBeTruthy();
+  });
+
+  it("deletes only after DELETE is typed, then offers Undo", async () => {
+    mockPost.mockResolvedValueOnce({ erase_after: "2026-12-13T05:00:00Z" }).mockResolvedValueOnce(undefined);
+    await render(withClient(<PrivacyScreen />));
+    await fireEvent.press(screen.getByRole("button", { name: "Delete my account" }));
+    expect(mockPost).not.toHaveBeenCalled();
+    await fireEvent.changeText(screen.getByLabelText(/Type DELETE/), "delete");
+    await fireEvent.press(screen.getByRole("button", { name: "Delete my account" }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/v1/me/deletion-request"));
+    expect(await screen.findByText(/will be erased after/)).toBeTruthy();
+    await fireEvent.press(screen.getByText("Undo: keep my account"));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/v1/me/deletion-request/cancel"));
+    expect(await screen.findByText(/Deletion cancelled/)).toBeTruthy();
+  });
+
+  it("shows the pending state when the account is already waiting to be erased", async () => {
+    mockMe = { status: "deletion_pending" };
+    await render(withClient(<PrivacyScreen />));
+    expect(screen.getByText("Undo: keep my account")).toBeTruthy();
+    expect(screen.queryByText("Delete my account")).toBeNull();
+  });
+});

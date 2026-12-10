@@ -1,34 +1,108 @@
-import React from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import React, { useEffect } from "react";
+// Import each weight by its own path: the package root would bundle every weight and
+// italic of the family (several MB) when the app uses five files.
+import { IBMPlexMono_500Medium } from "@expo-google-fonts/ibm-plex-mono/500Medium";
+import { Inter_400Regular } from "@expo-google-fonts/inter/400Regular";
+import { Inter_600SemiBold } from "@expo-google-fonts/inter/600SemiBold";
+import { Inter_700Bold } from "@expo-google-fonts/inter/700Bold";
+import { SpaceGrotesk_700Bold } from "@expo-google-fonts/space-grotesk/700Bold";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { connectOnline } from "../src/api/online";
+import { connectAppFocus, makeQueryClient } from "../src/api/queryClient";
+import { SessionProvider, useSession } from "../src/auth/SessionContext";
+import { usePushRegistration } from "../src/lib/push";
+import { ChatSocketProvider } from "../src/realtime/ChatSocketProvider";
 import { RoleProvider } from "../src/state/RoleContext";
-import { colors } from "../src/theme/tokens";
+import { LanguageProvider, useT } from "../src/i18n";
+import { colors, fonts } from "../src/theme/tokens";
 
-const queryClient = new QueryClient();
+// Keep the splash up until the brand fonts are ready, so text never flashes in the
+// system font and then jumps.
+void SplashScreen.preventAutoHideAsync();
+
+const queryClient = makeQueryClient();
 
 export default function RootLayout() {
+  const [fontsLoaded, fontError] = useFonts({
+    SpaceGrotesk_700Bold,
+    Inter_400Regular,
+    Inter_600SemiBold,
+    Inter_700Bold,
+    IBMPlexMono_500Medium,
+  });
+  // A font that fails to load is not fatal: the app falls back to the system font.
+  const ready = fontsLoaded || fontError != null;
+
+  useEffect(() => {
+    if (ready) void SplashScreen.hideAsync();
+  }, [ready]);
+
+  useEffect(connectAppFocus, []);
+  useEffect(() => connectOnline(queryClient), []);
+
+  if (!ready) return null;
+
   return (
-    <QueryClientProvider client={queryClient}>
-      <RoleProvider>
-        <StatusBar style="dark" />
-        <Stack
-          screenOptions={{
-            headerStyle: { backgroundColor: colors.paper },
-            headerTintColor: colors.ink,
-            contentStyle: { backgroundColor: colors.paper },
-          }}
-        >
-          <Stack.Screen name="index" options={{ headerShown: false }} />
-          <Stack.Screen name="(auth)/login" options={{ title: "Sign in" }} />
-          <Stack.Screen name="(auth)/kyc" options={{ title: "KYC Verification" }} />
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen name="jobs/[id]" options={{ title: "Job Details" }} />
-          <Stack.Screen name="unlock/[applicationId]" options={{ title: "Unlock Contact" }} />
-          <Stack.Screen name="chat/[conversationId]" options={{ title: "Gig Chat" }} />
-          <Stack.Screen name="inbox" options={{ title: "Notifications Inbox" }} />
-        </Stack>
-      </RoleProvider>
-    </QueryClientProvider>
+    <SafeAreaProvider>
+      <LanguageProvider>
+      <QueryClientProvider client={queryClient}>
+        <SessionProvider>
+        <ChatSocketProvider>
+        <RoleProvider>
+          <StatusBar style="dark" />
+          <AppStack />
+        </RoleProvider>
+        </ChatSocketProvider>
+        </SessionProvider>
+      </QueryClientProvider>
+      </LanguageProvider>
+    </SafeAreaProvider>
+  );
+}
+
+/** The screens. A child of LanguageProvider, so header titles follow the chosen language. */
+function AppStack() {
+  const { t } = useT();
+  usePushRegistration(useSession().status === "signedIn");
+  return (
+    <Stack
+      screenOptions={{
+        headerStyle: { backgroundColor: colors.paper },
+        headerTintColor: colors.ink,
+        headerTitleStyle: { fontFamily: fonts.sansSemi },
+        headerShadowVisible: false,
+        contentStyle: { backgroundColor: colors.paper },
+      }}
+    >
+      <Stack.Screen name="index" options={{ headerShown: false }} />
+      <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
+      <Stack.Screen name="(auth)/otp-login" options={{ title: t("hdr.otp") }} />
+      <Stack.Screen name="(auth)/signup" options={{ title: t("hdr.signup") }} />
+      <Stack.Screen name="(auth)/forgot-password" options={{ title: t("hdr.forgot") }} />
+      <Stack.Screen name="(auth)/kyc" options={{ title: t("hdr.kyc") }} />
+      <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
+      <Stack.Screen name="edit-profile" options={{ title: t("hdr.editProfile") }} />
+      <Stack.Screen name="notification-settings" options={{ title: t("hdr.notifications") }} />
+      <Stack.Screen name="pano/[jobId]" options={{ title: t("hdr.pano") }} />
+      <Stack.Screen name="rate/[jobId]" options={{ title: t("hdr.rate") }} />
+      <Stack.Screen name="report/[userId]" options={{ title: t("hdr.report") }} />
+      <Stack.Screen name="invite" options={{ title: t("hdr.invite") }} />
+      <Stack.Screen name="blocked" options={{ title: t("hdr.blocked") }} />
+      <Stack.Screen name="police-check" options={{ title: t("hdr.police") }} />
+      <Stack.Screen name="privacy" options={{ title: t("hdr.privacy") }} />
+      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="jobs/new" options={{ title: t("hdr.newJob") }} />
+      <Stack.Screen name="jobs/posted" options={{ title: t("hdr.posted"), headerBackVisible: false, gestureEnabled: false }} />
+      <Stack.Screen name="jobs/[id]" options={{ title: t("hdr.job") }} />
+      <Stack.Screen name="unlock/[applicationId]" options={{ title: t("hdr.unlock") }} />
+      <Stack.Screen name="boost/[jobId]" options={{ title: t("hdr.boost") }} />
+      <Stack.Screen name="chat/[conversationId]" options={{ title: t("hdr.chat") }} />
+      <Stack.Screen name="inbox" options={{ title: t("hdr.inbox") }} />
+    </Stack>
   );
 }

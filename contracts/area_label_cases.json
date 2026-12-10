@@ -1,0 +1,33 @@
+{
+  "_about": "BR-06: a gig's public area label. Backend (jobs.domain.models.area_label_too_exact) and app (src/lib/postJob.ts areaLabelTooExact) both test against this list, so the two rule sets cannot drift apart.",
+  "allowed": [
+    "Indiranagar",
+    "HSR Layout Sector 7",
+    "Koramangala 5th Block",
+    "JP Nagar 7th Phase",
+    "BTM 2nd Stage",
+    "Rajajinagar 1st Block",
+    "Old Airport Road",
+    "100 Feet Road Indiranagar",
+    "Bannerghatta Road",
+    "Electronic City Phase 1",
+    "MG Road",
+    "Whitefield",
+    "Near Forum Mall, Koramangala"
+  ],
+  "rejected": [
+    "12, 5th Cross, Indiranagar",
+    "8th Main Indiranagar",
+    "#42 Indiranagar",
+    "No. 7 HSR Layout",
+    "Flat 302 Prestige Shantiniketan",
+    "2nd floor, BTM",
+    "House no 14 Jayanagar",
+    "12/3 Jayanagar",
+    "12A, Domlur",
+    "Indiranagar 560038",
+    "Indiranagar 560 038",
+    "Call 9845012345",
+    "Whitefield 98450 12345"
+  ]
+}

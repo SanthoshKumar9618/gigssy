@@ -1,100 +1,209 @@
 import React, { useState } from "react";
-import { useRouter } from "expo-router";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
-import { apiFetch } from "../../src/api/client";
+import { Redirect, useRouter } from "expo-router";
+import { StatusBar } from "expo-status-bar";
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { friendlyMessage } from "../../src/api/client";
+import { useSession } from "../../src/auth/SessionContext";
+import { toLoginIdentifier } from "../../src/lib/identifier";
 import { colors, radii, spacing } from "../../src/theme/tokens";
+import { Button, Logo, OfflineBanner, PasswordField, Text, TextField, TextLink } from "../../src/ui";
+import { ShieldCheck, Smartphone } from "../../src/ui/icons";
+import { useT } from "../../src/i18n";
 
+const NOTCHES = 14; // ticket perforation along the bottom of the brand header
+
+/** Sign in with mobile number or email + password. OTP sign-in is one tap away. */
 export default function LoginScreen() {
   const router = useRouter();
-  const [phone, setPhone] = useState("+91");
-  const [otp, setOtp] = useState("");
-  const [step, setStep] = useState<"phone" | "otp">("phone");
-  const [status, setStatus] = useState("");
+  const insets = useSafeAreaInsets();
+  const { t } = useT();
+  const { status, signInWithPassword } = useSession();
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [idError, setIdError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  async function requestOtp() {
-    setStatus("Sending OTP...");
-    try {
-      await apiFetch("/v1/auth/otp/request", {
-        method: "POST",
-        body: JSON.stringify({ phone_e164: phone }),
-      });
-      setStep("otp");
-      setStatus("OTP sent (valid 5 min).");
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : "Failed to send OTP");
+  if (status === "signedIn") return <Redirect href="/(tabs)/feed" />;
+
+  async function signIn() {
+    const id = toLoginIdentifier(identifier);
+    setIdError(id ? null : t("auth.idError"));
+    setError(null);
+    if (!id || !password) {
+      if (id) setError(t("auth.passwordMissing"));
+      return;
     }
-  }
-
-  async function verifyOtp() {
+    setBusy(true);
     try {
-      await apiFetch("/v1/auth/otp/verify", {
-        method: "POST",
-        body: JSON.stringify({ phone_e164: phone, code: otp }),
-      });
+      await signInWithPassword(id, password);
       router.replace("/(tabs)/feed");
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : "Verification failed");
+      setError(friendlyMessage(err));
+      setPassword("");
+    } finally {
+      setBusy(false);
     }
   }
 
+  const typed = toLoginIdentifier(identifier) ?? "";
+
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Welcome to Gigssy</Text>
-      <Text style={styles.subtitle}>
-        One account for Find Work &amp; Need Help. Verify your mobile number with OTP.
-      </Text>
+    <KeyboardAvoidingView
+      style={styles.fill}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
+      <StatusBar style="light" />
+      <ScrollView
+        style={styles.fill}
+        contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + spacing.xl }]}
+        keyboardShouldPersistTaps="handled"
+      >
+        {/* Brand header: navy like the app icon and splash, so opening the app feels continuous. */}
+        <View style={[styles.hero, { paddingTop: insets.top + spacing.xl }]}>
+          <Logo size={52} onDark />
+          <Text variant="display" color="onDark" style={styles.heroTitle} role="heading">
+            {t("auth.welcomeBack")}
+          </Text>
+          <Text variant="body" color="cream" style={styles.heroSub}>
+            {t("auth.heroSub")}
+          </Text>
+          <View style={styles.notches} importantForAccessibility="no-hide-descendants">
+            {Array.from({ length: NOTCHES }, (_, i) => (
+              <View key={i} style={styles.notch} />
+            ))}
+          </View>
+        </View>
 
-      <TextInput
-        style={styles.input}
-        value={phone}
-        onChangeText={setPhone}
-        keyboardType="phone-pad"
-        placeholder="+919876543210"
-      />
-
-      {step === "otp" ? (
-        <>
-          <TextInput
-            style={styles.input}
-            value={otp}
-            onChangeText={setOtp}
-            keyboardType="number-pad"
-            placeholder="6-digit OTP"
-            maxLength={6}
+        <View style={styles.card}>
+          <OfflineBanner />
+          <TextField
+            label={t("auth.idLabel")}
+            value={identifier}
+            onChangeText={setIdentifier}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="username"
+            textContentType="username"
+            keyboardType="email-address"
+            returnKeyType="next"
+            placeholder={t("auth.idPlaceholder")}
+            editable={!busy}
+            error={idError}
           />
-          <Pressable style={styles.btn} onPress={() => void verifyOtp()}>
-            <Text style={styles.btnText}>Verify &amp; Continue</Text>
-          </Pressable>
-        </>
-      ) : (
-        <Pressable style={styles.btn} onPress={() => void requestOtp()}>
-          <Text style={styles.btnText}>Send OTP</Text>
-        </Pressable>
-      )}
+          <PasswordField
+            label={t("auth.password")}
+            value={password}
+            onChangeText={setPassword}
+            autoComplete="current-password"
+            textContentType="password"
+            returnKeyType="go"
+            placeholder={t("auth.passwordPlaceholder")}
+            editable={!busy}
+            error={error}
+            onSubmitEditing={() => void signIn()}
+          />
+          <View style={styles.forgot}>
+            <TextLink
+              title={t("auth.forgot")}
+              disabled={busy}
+              onPress={() =>
+                router.push({ pathname: "/(auth)/forgot-password", params: { identifier: typed } })
+              }
+            />
+          </View>
+          <Button title={t("profile.signIn")} block loading={busy} onPress={() => void signIn()} />
 
-      {status ? <Text style={styles.status}>{status}</Text> : null}
-    </View>
+          <View style={styles.or} importantForAccessibility="no-hide-descendants">
+            <View style={styles.rule} />
+            <Text variant="caption" color="inkMuted">
+              {t("auth.or")}
+            </Text>
+            <View style={styles.rule} />
+          </View>
+
+          <Button
+            title={t("auth.withOtp")}
+            variant="secondary"
+            block
+            disabled={busy}
+            icon={<Smartphone size={18} color={colors.ink} />}
+            onPress={() => router.push("/(auth)/otp-login")}
+          />
+        </View>
+
+        <View style={styles.footer}>
+          <View style={styles.signup}>
+            <Text variant="body" color="inkMuted">
+              {t("auth.newHere")}
+            </Text>
+            <TextLink
+              title={t("auth.createAccountLink")}
+              disabled={busy}
+              onPress={() => router.push("/(auth)/signup")}
+            />
+          </View>
+          <View style={styles.trust}>
+            <ShieldCheck size={16} color={colors.tealInk} />
+            <Text variant="caption" color="inkMuted" style={styles.trustText}>
+              {t("auth.trust")}
+            </Text>
+          </View>
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
+const NOTCH = 14;
+
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: spacing.lg, gap: spacing.md, backgroundColor: colors.paper },
-  title: { fontSize: 24, fontWeight: "700", color: colors.ink },
-  subtitle: { fontSize: 14, color: colors.inkMuted },
-  input: {
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radii.sm,
-    padding: spacing.md,
-    fontSize: 16,
-  },
-  btn: {
+  fill: { flex: 1, backgroundColor: colors.paper },
+  scroll: { flexGrow: 1 },
+  hero: {
     backgroundColor: colors.ink,
-    padding: spacing.md,
-    borderRadius: radii.sm,
-    alignItems: "center",
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.xxl + spacing.lg, // room for the card to overlap
+    gap: spacing.sm,
   },
-  btnText: { color: colors.paper, fontWeight: "700", fontSize: 15 },
-  status: { fontSize: 13, color: colors.teal },
+  heroTitle: { marginTop: spacing.lg },
+  heroSub: { opacity: 0.85 },
+  notches: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: -NOTCH / 2,
+    flexDirection: "row",
+    justifyContent: "space-around",
+  },
+  notch: { width: NOTCH, height: NOTCH, borderRadius: NOTCH / 2, backgroundColor: colors.paper },
+  card: {
+    marginTop: -spacing.xxl,
+    marginHorizontal: spacing.md,
+    padding: spacing.lg,
+    gap: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    shadowColor: colors.ink,
+    shadowOpacity: 0.1,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 4,
+  },
+  forgot: { alignItems: "flex-end", marginTop: -spacing.xs },
+  or: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  rule: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: colors.borderStrong },
+  footer: { paddingHorizontal: spacing.lg, paddingTop: spacing.xl, gap: spacing.lg },
+  signup: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    flexWrap: "wrap",
+    gap: spacing.xs,
+  },
+  trust: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start" },
+  trustText: { flex: 1 },
 });

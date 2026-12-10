@@ -1,10 +1,17 @@
-"""In-memory adapters for Trust module."""
+"""In-memory adapters for the Trust module (fast unit tests)."""
 
 from __future__ import annotations
 
 import uuid
+from datetime import date, datetime
 
-from gigssy.modules.trust.domain.models import KycStatus, KycSubmission, PoliceCheck
+from gigssy.modules.trust.domain.models import (
+    KycStatus,
+    KycSubmission,
+    PoliceCheck,
+    PoliceCheckStatus,
+)
+from gigssy.shared.audit import InMemoryAuditLog
 from gigssy.shared.kernel import NotFound
 from gigssy.shared.outbox import InMemoryOutbox
 
@@ -23,6 +30,14 @@ class InMemoryKycRepository:
             if row.user_id == user_id and row.status is KycStatus.IN_REVIEW:
                 return row
         return None
+
+    def latest_for_user(self, user_id: uuid.UUID) -> KycSubmission | None:
+        mine = [r for r in self.rows.values() if r.user_id == user_id]
+        return mine[-1] if mine else None
+
+    def review_queue(self, limit: int) -> list[KycSubmission]:
+        open_ = [r for r in self.rows.values() if r.status is KycStatus.IN_REVIEW]
+        return sorted(open_, key=lambda r: r.submitted_at or datetime.min)[:limit]
 
     def save(self, sub: KycSubmission) -> None:
         self.rows[sub.id] = sub
@@ -44,12 +59,33 @@ class InMemoryPoliceRepository:
     def save(self, check: PoliceCheck) -> None:
         self.rows[check.id] = check
 
+    def review_queue(self, limit: int) -> list[PoliceCheck]:
+        return [r for r in self.rows.values() if r.is_open][:limit]
+
+    def due_for_expiry(self, today: date, limit: int) -> list[PoliceCheck]:
+        return [
+            r
+            for r in self.rows.values()
+            if r.status is PoliceCheckStatus.CLEARED and r.valid_until and r.valid_until < today
+        ][:limit]
+
+    def has_other_valid(self, user_id: uuid.UUID, exclude: uuid.UUID, today: date) -> bool:
+        return any(
+            r.user_id == user_id
+            and r.id != exclude
+            and r.status is PoliceCheckStatus.CLEARED
+            and r.valid_until is not None
+            and r.valid_until >= today
+            for r in self.rows.values()
+        )
+
 
 class InMemoryTrustUoW:
     def __init__(self) -> None:
         self.kyc = InMemoryKycRepository()
         self.police = InMemoryPoliceRepository()
         self.outbox = InMemoryOutbox()
+        self.audit = InMemoryAuditLog()
         self.committed = False
 
     def __enter__(self) -> InMemoryTrustUoW:

@@ -1,6 +1,47 @@
-import type { OpsKpiSnapshot, ProblemDetail } from "./types";
+import { tokenStore as defaultTokenStore, type TokenStore } from "../auth/session";
+import type {
+  AdminApplication,
+  AdminJobDetail,
+  AdminJobList,
+  AdminUser,
+  AdminUserDetail,
+  KycDecision,
+  KycQueueResponse,
+  KycStatus,
+  KycSubmissionDetail,
+  Me,
+  NoShowItem,
+  PriceItem,
+  PriceKind,
+  WeeklyMetrics,
+  DeletionRequestItem,
+  OpsKpiSnapshot,
+  PoliceCheckDetail,
+  PoliceCheckResult,
+  PoliceQueueItem,
+  ProblemDetail,
+  PublicProfile,
+  RefundQueueItem,
+  AdminOrder,
+  AdminUnlock,
+  DeadLetter,
+  WebhookEvent,
+  RefundStatus,
+  ReportAction,
+  SafetyReportItem,
+  SuspensionRecord,
+  TokenResponse,
+} from "./types";
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8080";
+
+/**
+ * Storage links: absolute signed GCS URLs in production, relative "/v1/dev-storage/..."
+ * links on our own API in local development. Only relative ones get the API base.
+ */
+export function storageUrl(url: string, base: string = BASE_URL): string {
+  return url.startsWith("/") ? `${base.replace(/\/$/, "")}${url}` : url;
+}
 
 export class ApiError extends Error {
   readonly code: string;
@@ -17,59 +58,347 @@ export function formatPaise(paise: number): string {
   return `₹${(paise / 100).toFixed(paise % 100 === 0 ? 0 : 2)}`;
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  headers.set("Content-Type", "application/json");
-  if (init.method === "POST" && !headers.has("Idempotency-Key")) {
-    headers.set("Idempotency-Key", crypto.randomUUID());
-  }
+type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 
-  const res = await fetch(`${BASE_URL}${path}`, { ...init, headers });
-  if (!res.ok) {
-    const body = (await res.json().catch(() => null)) as ProblemDetail | null;
-    if (body?.code) {
-      throw new ApiError(body);
-    }
-    throw new Error(`HTTP ${res.status}`);
-  }
-  if (res.status === 204) {
-    return undefined as T;
-  }
-  return (await res.json()) as T;
+interface RequestOptions extends RequestInit {
+  /** Send the bearer token (default true). Login endpoints set this to false. */
+  auth?: boolean;
 }
 
-export const gigssyWebApi = {
-  getMeta: () =>
-    request<{
-      min_app_version: string;
-      cities: Array<{ code: string; name: string; is_live: boolean }>;
-      categories: Array<{
-        code: string;
-        name: string;
-        requires_police_check: boolean;
-        unlock_paise: number;
-      }>;
-    }>("/v1/meta"),
+/**
+ * Builds the API client. Exposed as a factory so tests can inject a fake fetch and store.
+ *
+ * Token refresh: on 401, refresh once and retry the request. Concurrent 401s share ONE
+ * refresh: two parallel refreshes would present the same refresh token twice, and the
+ * backend treats reuse as theft and revokes the whole session family (doc 3).
+ */
+export function createApiClient(
+  fetchImpl: FetchFn = (input, init) => fetch(input, init),
+  store: TokenStore = defaultTokenStore,
+  baseUrl: string = BASE_URL,
+  onSessionExpired: () => void = () => undefined
+) {
+  let refreshing: Promise<boolean> | null = null;
 
-  getAdminKpis: () => request<OpsKpiSnapshot>("/admin/v1/kpis"),
+  async function parse<T>(res: Response): Promise<T> {
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as ProblemDetail | null;
+      if (body?.code) throw new ApiError(body);
+      throw new ApiError({
+        type: "about:blank",
+        title: "HTTP error",
+        status: res.status,
+        code: `HTTP_${res.status}`,
+        detail: `Request failed with HTTP ${res.status}`,
+      });
+    }
+    if (res.status === 204) return undefined as T;
+    return (await res.json()) as T;
+  }
 
-  decideKyc: (
-    submissionId: string,
-    payload: { approve: boolean; reject_reason?: string; note?: string }
-  ) =>
-    request<{ submission_id: string; status: string }>(
-      `/admin/v1/kyc/${submissionId}/decision`,
-      { method: "POST", body: JSON.stringify(payload) }
-    ),
+  function send(path: string, init: RequestOptions): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set("Content-Type", "application/json");
+    if (init.method === "POST" && !headers.has("Idempotency-Key")) {
+      headers.set("Idempotency-Key", crypto.randomUUID());
+    }
+    const access = store.getAccess();
+    if (init.auth !== false && access) headers.set("Authorization", `Bearer ${access}`);
+    return fetchImpl(`${baseUrl}${path}`, { ...init, headers });
+  }
 
-  suspendUser: (userId: string, payload: { reason: string; duration_days?: number }) =>
-    request<{ user_id: string; status: string }>(`/admin/v1/users/${userId}/suspend`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+  async function refreshOnce(): Promise<boolean> {
+    if (!refreshing) {
+      refreshing = (async () => {
+        const refresh = store.getRefresh();
+        if (!refresh) return false;
+        try {
+          const res = await send("/v1/auth/refresh", {
+            method: "POST",
+            auth: false,
+            body: JSON.stringify({ refresh_token: refresh }),
+          });
+          if (!res.ok) return false;
+          const tokens = (await res.json()) as TokenResponse;
+          store.set(tokens.access_token, tokens.refresh_token);
+          return true;
+        } catch {
+          return false;
+        }
+      })().finally(() => {
+        refreshing = null;
+      });
+    }
+    return refreshing;
+  }
 
-  replayDeadLetter: (id: number) =>
-    request<{ id: number; status: string }>(`/admin/v1/dead-letters/${id}/replay`, {
-      method: "POST",
-    }),
-};
+  async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
+    let res = await send(path, init);
+    if (res.status === 401 && init.auth !== false) {
+      if (await refreshOnce()) {
+        res = await send(path, init);
+      } else {
+        store.clear();
+        onSessionExpired();
+      }
+    }
+    return parse<T>(res);
+  }
+
+  return {
+    /** Restore a session after a page reload (access token is memory-only). */
+    restoreSession: refreshOnce,
+
+    // ---------------------------------------------------------------- auth
+    requestOtp: (phone_e164: string) =>
+      request<{ status: string; phone_last4: string }>("/v1/auth/otp/request", {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({ phone_e164 }),
+      }),
+
+    async verifyOtp(phone_e164: string, code: string): Promise<TokenResponse> {
+      const tokens = await request<TokenResponse>("/v1/auth/otp/verify", {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({ phone_e164, code }),
+      });
+      store.set(tokens.access_token, tokens.refresh_token);
+      return tokens;
+    },
+
+    /** Mobile number (E.164) or email + password. 401 INVALID_CREDENTIALS, 429 LOGIN_LOCKED. */
+    async passwordLogin(identifier: string, password: string): Promise<TokenResponse> {
+      const tokens = await request<TokenResponse>("/v1/auth/password/login", {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({ identifier, password }),
+      });
+      store.set(tokens.access_token, tokens.refresh_token);
+      return tokens;
+    },
+
+    async logout(): Promise<void> {
+      const refresh = store.getRefresh();
+      store.clear();
+      if (refresh) {
+        await request<void>("/v1/auth/logout", {
+          method: "POST",
+          auth: false,
+          body: JSON.stringify({ refresh_token: refresh }),
+        }).catch(() => undefined); // already logged out locally; server revoke is best effort
+      }
+    },
+
+    getMe: () => request<Me>("/v1/me"),
+    getPublicProfile: (userId: string) => request<PublicProfile>(`/v1/users/${encodeURIComponent(userId)}/public`),
+
+    // ---------------------------------------------------------------- meta / ops
+    getMeta: () =>
+      request<{
+        min_app_version: string;
+        cities: Array<{ code: string; name: string; is_live: boolean }>;
+        categories: Array<{
+          code: string;
+          name: string;
+          requires_police_check: boolean;
+          unlock_paise: number;
+        }>;
+      }>("/v1/meta", { auth: false }),
+
+    getAdminKpis: () => request<OpsKpiSnapshot>("/admin/v1/kpis"),
+
+    /** Admins only (F5.3). Counts, rates and money per IST week, plus signup cohorts. */
+    getWeeklyMetrics: (weeks = 12) => request<WeeklyMetrics>(`/admin/v1/metrics/weekly?weeks=${weeks}`),
+
+    // ---------------------------------------------------------------- KYC review (Trust)
+    getKycQueue: (limit = 50) => request<KycQueueResponse>(`/admin/v1/kyc/queue?limit=${limit}`),
+
+    /** Opens the ID images. The server writes a `pii.view` audit row on EVERY call. */
+    openKycSubmission: (submissionId: string) =>
+      request<KycSubmissionDetail>(`/admin/v1/kyc/${encodeURIComponent(submissionId)}`),
+
+    decideKyc: (submissionId: string, decision: KycDecision) =>
+      request<KycStatus>(`/admin/v1/kyc/${encodeURIComponent(submissionId)}/decision`, {
+        method: "POST",
+        body: JSON.stringify(decision),
+      }),
+
+    // ---------------------------------------------------------------- police checks (Trust)
+    getPoliceQueue: (limit = 100) =>
+      request<PoliceQueueItem[]>(`/admin/v1/police-checks/queue?limit=${limit}`),
+
+    /** Opens the certificate. The server writes a `pii.view` audit row on EVERY call. */
+    openPoliceCheck: (checkId: string) => request<PoliceCheckDetail>(`/admin/v1/police-checks/${encodeURIComponent(checkId)}`),
+
+    decidePoliceCheck: (checkId: string, body: { clear: boolean; valid_until?: string; note?: string }) =>
+      request<PoliceCheckResult>(`/admin/v1/police-checks/${encodeURIComponent(checkId)}/decision`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+
+    // ---------------------------------------------------------------- refunds (Payments)
+    /** status=requested: waiting for a SECOND admin; status=failed: the gateway refused. */
+    listRefunds: (status?: RefundStatus, limit = 100) =>
+      request<RefundQueueItem[]>(
+        `/admin/v1/refunds?limit=${limit}${status ? `&status=${encodeURIComponent(status)}` : ""}`
+      ),
+
+    /** The server refuses (409) if you are the admin who requested it (two-person rule). */
+    decideRefund: (refundId: string, approve: boolean) =>
+      request<{ refund_id: string; status: string }>(
+        `/admin/v1/refunds/${encodeURIComponent(refundId)}/${approve ? "approve" : "reject"}`,
+        { method: "POST" }
+      ),
+
+    /** Step 1 of 2 (admin only): a DIFFERENT admin must approve before money moves. */
+    requestRefund: (body: { payment_id: string; amount_paise: number; reason: string; note: string }) =>
+      request<{ refund_id: string; status: string }>(`/admin/v1/refunds`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+
+    /** A refund the gateway refused 5 times goes back to the worker. */
+    retryRefund: (refundId: string) =>
+      request<{ refund_id: string; status: string }>(`/admin/v1/refunds/${encodeURIComponent(refundId)}/retry`, {
+        method: "POST",
+      }),
+
+    // ---------------------------------------------------------------- dead letters (F3.6)
+    listDeadLetters: (onlyOpen: boolean, limit = 200) =>
+      request<DeadLetter[]>(`/admin/v1/dead-letters?only_open=${onlyOpen}&limit=${limit}`),
+
+    /** Admin only. 409 = the handler failed again (message says why); it stays parked. */
+    replayDeadLetter: (id: number) =>
+      request<{ id: number; status: string }>(`/admin/v1/dead-letters/${id}/replay`, {
+        method: "POST",
+      }),
+
+    // ---------------------------------------------------------------- orders & webhooks (F3.5)
+    listOrders: (f: { status?: string; userId?: string; limit?: number } = {}) => {
+      const q = new URLSearchParams({ limit: String(f.limit ?? 200) });
+      if (f.status) q.set("status", f.status);
+      if (f.userId) q.set("user_id", f.userId);
+      return request<AdminOrder[]>(`/admin/v1/orders?${q}`);
+    },
+
+    listUserUnlocks: (userId: string, limit = 50) =>
+      request<AdminUnlock[]>(`/admin/v1/unlocks?user_id=${encodeURIComponent(userId)}&limit=${limit}`),
+
+    /** only_problems: bad signature or an error while handling it. */
+    listWebhooks: (onlyProblems: boolean, limit = 200) =>
+      request<WebhookEvent[]>(`/admin/v1/webhooks?only_problems=${onlyProblems}&limit=${limit}`),
+
+    // ---------------------------------------------------------------- reports (Safety)
+    getReports: (f: { status?: SafetyReportItem["status"]; userId?: string; limit?: number } = {}) => {
+      const q = new URLSearchParams({ status: f.status ?? "open", limit: String(f.limit ?? 100) });
+      if (f.userId) q.set("user_id", f.userId);
+      return request<SafetyReportItem[]>(`/admin/v1/reports?${q}`);
+    },
+
+    resolveReport: (
+      reportId: string,
+      payload: { action: ReportAction; note: string; duration_days?: number | null }
+    ) =>
+      request<{ report_id: string; status: string; user_suspended: boolean }>(`/admin/v1/reports/${encodeURIComponent(reportId)}/resolve`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    // ---------------------------------------------------------------- users (staff lookup)
+    /** A full mobile number is matched exactly (via its hash); anything else matches names. */
+    searchUsers: (q: string, limit = 50) =>
+      request<AdminUser[]>(`/admin/v1/users?q=${encodeURIComponent(q)}&limit=${limit}`),
+
+    getUserDetail: (userId: string) =>
+      request<AdminUserDetail>(`/admin/v1/users/${encodeURIComponent(userId)}`),
+
+    getUserSuspensions: (userId: string) =>
+      request<SuspensionRecord[]>(`/admin/v1/users/${encodeURIComponent(userId)}/suspensions`),
+
+    getUserApplications: (userId: string, limit = 100) =>
+      request<AdminApplication[]>(
+        `/admin/v1/applications?freelancer_id=${encodeURIComponent(userId)}&limit=${limit}`
+      ),
+
+    // ---------------------------------------------------------------- jobs (staff)
+    listAdminJobs: (filter: { status?: string; q?: string; clientId?: string; cursor?: string; limit?: number } = {}) => {
+      const p = new URLSearchParams();
+      if (filter.status) p.set("status", filter.status);
+      if (filter.q) p.set("q", filter.q);
+      if (filter.clientId) p.set("client_id", filter.clientId);
+      if (filter.cursor) p.set("cursor", filter.cursor);
+      p.set("limit", String(filter.limit ?? 50));
+      return request<AdminJobList>(`/admin/v1/jobs?${p.toString()}`);
+    },
+
+    getAdminJob: (jobId: string) => request<AdminJobDetail>(`/admin/v1/jobs/${encodeURIComponent(jobId)}`),
+
+    /** Admins only (403 for reviewers). Audited as `job.cancel`; returns the updated detail. */
+    staffCancelJob: (jobId: string, reason: string) =>
+      request<AdminJobDetail>(`/admin/v1/jobs/${encodeURIComponent(jobId)}/cancel`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      }),
+
+    // ---------------------------------------------------------------- account actions (admins)
+    suspendUser: (userId: string, payload: { reason: string; duration_days?: number }) =>
+      request<{ user_id: string; status: string }>(`/admin/v1/users/${encodeURIComponent(userId)}/suspend`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    // ---------------------------------------------------------------- no-shows + deletions (F4.7)
+    getNoShows: (f: { status?: "counted" | "voided"; userId?: string; limit?: number } = {}) => {
+      const q = new URLSearchParams({ status: f.status ?? "counted", limit: String(f.limit ?? 100) });
+      if (f.userId) q.set("user_id", f.userId);
+      return request<NoShowItem[]>(`/admin/v1/no-shows?${q}`);
+    },
+
+    /** Admins only, audited. 409 = already voided. */
+    voidNoShow: (strikeId: string, note: string) =>
+      request<{ strike_id: string; user_id: string; strikes_30d: number; ban_lifted: boolean }>(
+        `/admin/v1/no-shows/${encodeURIComponent(strikeId)}/void`,
+        { method: "POST", body: JSON.stringify({ note }) }
+      ),
+
+    getPrices: () => request<PriceItem[]>("/admin/v1/prices"),
+
+    /** Admins only, audited (`price.change`). No category = every category. No startsAt = now. */
+    changePrice: (b: { kind: PriceKind; amount_paise: number; category_code?: string; starts_at?: string; reason: string }) =>
+      request<{ kind: PriceKind; categories: string[]; amount_paise: number; starts_at: string }>("/admin/v1/prices", {
+        method: "POST",
+        body: JSON.stringify(b),
+      }),
+
+    /** Admins only: drop a change that hasn't started; the current price runs on. */
+    cancelScheduledPrice: (b: { kind: PriceKind; category_code: string; reason: string }) =>
+      request<void>("/admin/v1/prices/cancel-scheduled", { method: "POST", body: JSON.stringify(b) }),
+
+    getDeletionRequests: (status?: DeletionRequestItem["status"], limit = 200) => {
+      const q = new URLSearchParams({ limit: String(limit) });
+      if (status) q.set("status", status);
+      return request<DeletionRequestItem[]>(`/admin/v1/deletion-requests?${q}`);
+    },
+
+    /** Lifts every active suspension, the automatic BR-20 hide included. 409 = none active. */
+    unsuspendUser: (userId: string, note: string) =>
+      request<{ user_id: string; lifted: number; status: string }>(`/admin/v1/users/${encodeURIComponent(userId)}/unsuspend`, {
+        method: "POST",
+        body: JSON.stringify({ note }),
+      }),
+  };
+}
+
+export type GigssyApi = ReturnType<typeof createApiClient>;
+
+/** Session-expired listeners (the auth context logs the reviewer out). */
+const sessionExpiredListeners = new Set<() => void>();
+export function onSessionExpired(listener: () => void): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => sessionExpiredListeners.delete(listener);
+}
+
+export const gigssyWebApi = createApiClient(undefined, undefined, undefined, () =>
+  sessionExpiredListeners.forEach((listener) => listener())
+);

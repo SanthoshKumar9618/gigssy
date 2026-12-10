@@ -1,0 +1,105 @@
+# Gigssy: architecture
+
+Full specs are the PDFs in `docs/architecture/` (01-10). This page is the short version of
+what the **code** does today. Diagrams and the reasons behind each choice are in
+`DEVELOPER_GUIDE.md` (section 1, then one section per build step).
+
+## Shape
+
+```mermaid
+flowchart LR
+    A["Mobile app (Expo)"] -->|HTTPS /v1, WebSocket /v1/ws| B["FastAPI API"]
+    W["Admin console (React)"] -->|HTTPS /admin/v1| B
+    B -->|psycopg 3, one transaction per use case| D[("Postgres + PostGIS")]
+    B -->|events into ops.outbox, same transaction| D
+    D -->|relay| K["Worker: python -m gigssy.workers"]
+    K --> N["FCM push / MSG91 SMS / refunds"]
+    R["Razorpay"] -->|signed webhook| B
+```
+
+- **Modular monolith:** one deployable, 10 modules in `backend/gigssy/modules/`:
+  `identity`, `trust`, `jobs`, `payments`, `chat`, `reviews`, `safety`, `notifications`,
+  `media`, `admin`.
+- **Layers in each module:** `domain/` (pure rules, no FastAPI or SQL), `application/`
+  (use cases and ports, i.e. Protocols), `infra/` (Postgres repositories, vendor adapters,
+  `wiring.py`), `api/` (FastAPI routers). `import-linter` contracts in `pyproject.toml`
+  enforce this: domains stay pure, and modules only import each other's public `__init__`.
+- **Composition root:** `gigssy/composition.py` builds every module once; `main.py` is the
+  app factory.
+- **Shared kernel:** `gigssy/shared/` (errors -> RFC 9457 problem+json, auth, audit log,
+  outbox, crypto, resilience/circuit breaker, DB engine).
+
+## Data
+
+- One Postgres database, **one schema per module** (`identity`, `jobs`, `payments`, ...,
+  plus `ops` for outbox, audit log, dead letters, idempotency keys). Modules don't join
+  across schemas; the only exceptions are read-only ops reports (admin KPIs, dead letters).
+- Schema changes **only through Alembic** (`backend/migrations/versions/`, currently
+  `0001`-`0012`). Local Docker, Supabase and CI all get the same migrations.
+- PII: phone and email are stored as an HMAC (for lookups) and an AES-GCM copy, never in
+  plain text. Passwords are Argon2id hashes.
+
+## Cross-module communication
+
+- **Transactional outbox:** a use case writes its rows and its domain events
+  (`ops.outbox`) in one transaction; the worker relays them to handlers in other modules.
+  Handlers are idempotent; failures go to `ops.dead_letters` (admin can replay).
+- **Sagas** for multi-step flows: refunds on cancellation (BR-12), DPDP erasure (7 module
+  steps, each with a completion flag).
+- **Chat:** REST + one WebSocket per device; live delivery across API instances via
+  Postgres `LISTEN/NOTIFY`.
+
+## Auth
+
+- Phone OTP (rate-limited) **or** phone/email + password. Access JWT (15 min) in memory;
+  refresh token rotates on every use, and reuse revokes the whole session family.
+  The mobile app keeps the refresh token in SecureStore.
+- Roles: normal user, `reviewer`, `admin`. Staff routes check the role on every request.
+  The first admin is created with `python -m gigssy.create_account` (never via the API).
+
+## Frontends
+
+- `contracts/openapi.json` is exported from FastAPI; `npm run gen:api` generates typed
+  clients for `app/` and `web/`. CI fails if any of them is stale.
+- App: Expo Router, React Query, a UI kit in `app/src/ui/`, design tokens in
+  `app/src/theme/tokens.ts`. Three build profiles (development / preview / production) in
+  `app/app.config.ts` + `app/eas.json`.
+- Console: React Router; staff login with password or OTP.
+
+## Environments
+
+| Env | Database | Notes |
+|---|---|---|
+| Local | Docker Postgres on port 5434 | All automated tests run here |
+| Manual testing | Supabase | Never run pytest against it |
+| CI | Fresh PostGIS container per run | `.github/workflows/` |
+| Staging / prod | Google Cloud Run; Postgres URL comes from Secret Manager (`database-url`), the database host is not chosen yet | `infra/terraform/`, not validated or applied yet |
+
+## Key decisions (dated)
+
+- 30 Nov 2026: build all backend phases first, then the frontends.
+- 30 Nov 2026: keep tables in module schemas, not `public` (Supabase Table Editor shows them via the schema picker).
+- 1 Dec 2026: admins set unlock and boost prices; seeded prices are only starting values.
+- 3 Dec 2026: password login added **next to** OTP (OTP kept); reset by SMS code to the account's phone; email reset waits for an email provider.
+- 3 Dec 2026: no dummy data in the app or console; the app is native only (no react-native-web).
+- 4 Dec 2026: "needs onboarding" is derived (`profile_complete` = real name + city), not a stored flag; the placeholder name can't be saved. Profile edits use `PATCH /v1/me` (only sent fields change).
+- 4 Dec 2026: one clock per comparison: a value written with the app clock is compared with the app clock (found via the `test_dpdp` flake).
+- 4 Dec 2026: local dev stores uploads on disk behind signed, expiring, *relative* links on the API (`/v1/dev-storage/...`), so a phone can upload; same flow as GCS (signed PUT, then `complete`). Tests keep the in-memory store. Clients add their API base to relative links.
+- 4 Dec 2026: pushes say only what is safe on a locked screen (KYC: the outcome, never the reason).
+- 4 Dec 2026: legal checks live on the server: KYC needs an active `kyc_processing` consent (Trust asks through a port, Identity answers; the port is required, never defaulted to "allowed").
+- 4 Dec 2026: the profile photo is set through its own endpoint (`PUT/DELETE /v1/me/avatar`) that asks Media (port `AvatarFiles`) whether the upload is the caller's, an `avatar` and `ready` (EXIF stripped); a replaced photo is discarded after the commit. Read links are signed, valid 1 hour.
+- 4 Dec 2026: the database is picked with `DB_TARGET=local|supabase` (two URLs, both only in the git-ignored `.env`); a Supabase pooler URL must carry the tenant id (`postgres.<project-ref>`) and use session mode (5432) or startup stops; pytest refuses any non-local database. A refused password login has one public answer; the reason is printed only in the local-dev terminal.
+- 4 Dec 2026: password rules (owner): 8-64 chars, no spaces, A-Z + a-z + 0-9 + special, not common, not the phone or email name, case-sensitive. Checked when a password is set (server is authoritative; the app repeats it for a fast message); login accepts up to 128 so older passwords still work.
+- 4 Dec 2026: phone and email rules (owner): phone = 10 digits starting 6-9, `+91` optional, normalised to E.164 at the API edge; email required at sign-up, strict format, unique, compared lower-cased (whole address).
+- 6 Dec 2026: the app is "offline" when our server gives no answer (real requests + a `/healthz` check), not when the phone says so; screens keep loaded data through temporary failures, but a 403/404 replaces it (`failedToLoad`).
+- 6 Dec 2026: a staff suspension replaces the automatic BR-20 hide (same transaction), so its end date counts; dismissing a report never reinstates by itself, an admin does that on the user page.
+- 9 Dec 2026: a disputed no-show is voided, never deleted (row keeps who/when/why); the job keeps its `no_show` record, only the BR-15 penalty goes.
+- 9 Dec 2026: `/readyz` is not ready while the DB schema is behind the code's newest migration (ahead is allowed, for rolling deploys); pytest stops early for the same reason.
+- 9 Dec 2026: the app asks the server what can be boosted (`GET /v1/jobs/{id}/boost-options`) instead of copying BR-18 rules; a pending unpaid order is resumed, never duplicated.
+- 9 Dec 2026: admin JSON endpoints get a `response_model` when a console page uses them, so the shape is in the contract (first: `GET /admin/v1/prices`).
+- 9 Dec 2026: weekly pilot metrics and cohorts are computed live in SQL (`admin/infra/metrics.py`), IST weeks, admin-only, counts only; no stored snapshot table until the data outgrows a live query.
+- 10 Dec 2026: app languages are typed dictionaries in `app/src/i18n` (no library); English by default, chosen on the Profile tab and saved on the phone; server content is never translated.
+- 10 Dec 2026: Telugu added as a fourth language. Wording helpers in `app/src/lib` return keys or call `translate()` at call time (never at import time); recorded consent versions keep pointing to the English legal text.
+- 10 Dec 2026: weekly metrics SQL does one grouped pass per table and joins the totals to the week list (not one join per metric per week), to stay under the 3 s `statement_timeout`.
+- 10 Dec 2026: referral rewards are free-unlock credits. A credit unlock is a `payments.orders` row with `gateway='credit'`, `paid` at once, no payment or ledger rows, and the same `ContactUnlocked` event; BR-12 cancel gives the credit back. The reward is granted on the referee's first `GigCompleted`, idempotent via `UNIQUE(user_id, referee_id)`. Revenue metrics exclude `credit`.
+- 10 Dec 2026: demo data lives only in a separate local database `gigssy_demo`, filled through the real API by `gigssy.seed_demo` (refuses any other database); the app and console never contain hard-coded data.

@@ -1,30 +1,176 @@
-"""Identity FastAPI endpoints (doc 3 API surface)."""
+"""Identity FastAPI endpoints (doc 3 API surface).
+
+Routers stay thin (doc 2): validate the request shape, call exactly one use case, map the
+result to a response model. Business rules live in the domain and application layers.
+"""
 
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Request
+from pydantic import AfterValidator, BaseModel, Field
 
-from gigssy.modules.identity.domain.models import UserRole
+from gigssy.modules.identity.application.passwords import SignUpCmd
+from gigssy.modules.identity.application.use_cases import (
+    RequestOtpCmd,
+    TokenPairDTO,
+    UpdateProfileCmd,
+    VerifyOtpCmd,
+)
+from gigssy.modules.identity.domain.models import PLACEHOLDER_NAME, UserAccount, UserRole
+from gigssy.modules.identity.infra.wiring import IdentityServices
+from gigssy.shared.auth import CurrentUser, client_ip
 
 router = APIRouter(tags=["identity"])
 
 
+# ---------------------------------------------------------------- dependencies
+def get_identity(request: Request) -> IdentityServices:
+    services: IdentityServices = request.app.state.identity
+    return services
+
+
+Identity = Annotated[IdentityServices, Depends(get_identity)]
+
+
+# ---------------------------------------------------------------- schemas
+# Indian mobile: 10 digits starting 6-9, "+91" optional ("9876543210" or "+919876543210").
+# Always handed to the use cases as E.164 (+91XXXXXXXXXX).
+PHONE_PATTERN = r"^(\+91)?[6-9]\d{9}$"
+
+
+def _to_e164(value: str) -> str:
+    return value if value.startswith("+91") else "+91" + value
+
+
+IndianPhone = Annotated[
+    str,
+    Field(pattern=PHONE_PATTERN, examples=["9876543210"]),
+    AfterValidator(_to_e164),
+]
+
+
 class OtpRequestBody(BaseModel):
-    phone_e164: str = Field(..., pattern=r"^\+91[6-9]\d{9}$")
+    phone_e164: IndianPhone
+
+
+class OtpRequestResponse(BaseModel):
+    status: str = "sent"
+    phone_last4: str
+    expires_in_seconds: int = 300
 
 
 class OtpVerifyBody(BaseModel):
-    phone_e164: str = Field(..., pattern=r"^\+91[6-9]\d{9}$")
-    code: str = Field(..., min_length=6, max_length=6)
-    display_name: str = Field(default="Gigssy User", min_length=2, max_length=80)
+    phone_e164: IndianPhone
+    code: str = Field(..., pattern=r"^\d{6}$")
+    display_name: str = Field(default=PLACEHOLDER_NAME, min_length=2, max_length=80)
     city_code: str = Field(default="BLR", pattern=r"^[A-Z]{3}$")
 
 
+class TokenResponse(BaseModel):
+    user_id: uuid.UUID
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in: int
+
+
+# Email or Indian mobile ("+91" optional). The app strips spaces: "98765 43210" -> "9876543210".
+IDENTIFIER_PATTERN = r"^((\+91)?[6-9]\d{9}|[^@\s]{1,64}@[^@\s]{1,189})$"
+
+
+def _identifier(value: str) -> str:
+    return value if "@" in value else _to_e164(value)
+
+
+Identifier = Annotated[
+    str,
+    Field(pattern=IDENTIFIER_PATTERN, examples=["9876543210"]),
+    AfterValidator(_identifier),
+]
+PASSWORD_FIELD = Field(
+    ...,
+    min_length=8,
+    max_length=64,
+    examples=["Monsoon@Kite42"],
+    description="8-64 chars, no spaces, A-Z, a-z, 0-9 and a special character",
+)
+
+
+class SignUpBody(BaseModel):
+    phone_e164: IndianPhone
+    code: str = Field(..., pattern=r"^\d{6}$", description="From POST /v1/auth/otp/request")
+    password: str = PASSWORD_FIELD
+    display_name: str = Field(..., min_length=2, max_length=80)
+    city_code: str = Field(default="BLR", pattern=r"^[A-Z]{3}$")
+    email: str = Field(..., min_length=3, max_length=254, examples=["asha@example.com"])
+
+
+class PasswordLoginBody(BaseModel):
+    identifier: Identifier
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class ForgotPasswordBody(BaseModel):
+    identifier: Identifier
+
+
+class ForgotPasswordResponse(BaseModel):
+    status: str = "accepted"
+    expires_in_seconds: int = 300
+
+
+class ResetPasswordBody(BaseModel):
+    identifier: Identifier
+    code: str = Field(..., pattern=r"^\d{6}$")
+    new_password: str = PASSWORD_FIELD
+
+
+class RefreshBody(BaseModel):
+    refresh_token: str = Field(..., min_length=20)
+
+
+class MeResponse(BaseModel):
+    """Your own account. The phone is shown masked; it is never returned in full."""
+
+    user_id: uuid.UUID
+    display_name: str
+    phone_last4: str
+    home_city_code: str | None
+    status: str
+    roles: list[str]
+    kyc_status: str
+    police_status: str
+    rating_avg: float | None
+    rating_count: int
+    jobs_done: int
+    skills: list[str] = []
+    bio: str | None = None
+    profile_complete: bool = Field(
+        True, description="False until the account has a real name and a home city"
+    )
+    avatar_url: str | None = Field(
+        None, description="Signed link to the profile photo (valid 1 hour), or null"
+    )
+
+
+class ProfileUpdateBody(BaseModel):
+    """Send only what changes. An empty ``bio`` clears it."""
+
+    display_name: str | None = Field(None, min_length=2, max_length=80, examples=["Asha Rao"])
+    home_city_code: str | None = Field(None, pattern=r"^[A-Z]{3}$", examples=["BLR"])
+    bio: str | None = Field(None, max_length=500)
+
+
+class AvatarBody(BaseModel):
+    media_id: uuid.UUID = Field(..., description="A completed upload with purpose avatar")
+
+
 class RolesUpdateBody(BaseModel):
-    roles: list[UserRole]
+    roles: list[UserRole] = Field(..., min_length=1)
 
 
 class DeviceRegisterBody(BaseModel):
@@ -33,51 +179,256 @@ class DeviceRegisterBody(BaseModel):
     app_version: str | None = None
 
 
-@router.post("/auth/otp/request", status_code=202)
-def request_otp(body: OtpRequestBody) -> dict[str, str]:
-    return {"status": "sent", "phone_last4": body.phone_e164[-4:]}
+class DeviceUnregisterBody(BaseModel):
+    push_token: str = Field(..., min_length=8)
 
 
-@router.post("/auth/otp/verify")
-def verify_otp(body: OtpVerifyBody) -> dict[str, str]:
-    return {"token_type": "bearer", "expires_in": "900", "city_code": body.city_code}
+class PublicProfileResponse(BaseModel):
+    user_id: uuid.UUID
+    display_name: str
+    home_city_code: str | None
+    id_verified: bool
+    police_cleared: bool
+    rating_avg: float | None
+    rating_count: int
+    jobs_done: int
+    avatar_url: str | None = None
 
 
-@router.post("/auth/refresh")
-def refresh_session() -> dict[str, str]:
-    return {"token_type": "bearer", "expires_in": "900"}
+def _me(user: UserAccount, identity: IdentityServices) -> MeResponse:
+    phone = identity.cipher.decrypt(user.phone_enc) if user.phone_enc else ""
+    return MeResponse(
+        user_id=user.id,
+        display_name=user.display_name,
+        phone_last4=phone[-4:],
+        home_city_code=user.home_city_code,
+        status=user.status.value,
+        roles=sorted(r.value for r in user.roles),
+        kyc_status=user.kyc_status.value,
+        police_status=user.police_status.value,
+        rating_avg=user.rating_avg,
+        rating_count=user.rating_count,
+        jobs_done=user.jobs_done,
+        skills=sorted(user.skills),
+        bio=user.bio,
+        profile_complete=user.profile_complete,
+        avatar_url=identity.avatar_url(user.avatar_media_id),
+    )
+
+
+class SkillsBody(BaseModel):
+    category_codes: list[str] = Field(
+        ..., max_length=10, examples=[["event_staff", "delivery"]], description="[] = all"
+    )
+
+
+class ConsentBody(BaseModel):
+    purpose: str = Field(..., examples=["kyc_processing"])
+    version: str = Field(..., min_length=1, max_length=20, examples=["2026-11"])
+
+
+class ConsentOut(BaseModel):
+    purpose: str
+    version: str
+    granted_at: datetime
+    withdrawn_at: datetime | None
+
+
+# ---------------------------------------------------------------- auth
+@router.post("/auth/otp/request", status_code=202, response_model=OtpRequestResponse)
+def request_otp(body: OtpRequestBody, request: Request, identity: Identity) -> OtpRequestResponse:
+    """Send a 6-digit OTP. Limits: 3 per phone per 10 min, 10 per IP per hour (429)."""
+    identity.request_otp()(RequestOtpCmd(body.phone_e164, request_ip=client_ip(request)))
+    return OtpRequestResponse(phone_last4=body.phone_e164[-4:])
+
+
+@router.post("/auth/otp/verify", response_model=TokenResponse)
+def verify_otp(body: OtpVerifyBody, identity: Identity) -> TokenResponse:
+    """Check the OTP; creates the account on first login. Returns access + refresh tokens."""
+    pair = identity.verify_otp()(
+        VerifyOtpCmd(body.phone_e164, body.code, body.display_name, body.city_code)
+    )
+    return TokenResponse(
+        user_id=pair.user_id,
+        access_token=pair.access_token,
+        refresh_token=pair.refresh_token,
+        expires_in=pair.expires_in,
+    )
+
+
+def _tokens(pair: TokenPairDTO) -> TokenResponse:
+    return TokenResponse(
+        user_id=pair.user_id,
+        access_token=pair.access_token,
+        refresh_token=pair.refresh_token,
+        expires_in=pair.expires_in,
+    )
+
+
+@router.post("/auth/signup", response_model=TokenResponse, status_code=201)
+def sign_up(body: SignUpBody, identity: Identity) -> TokenResponse:
+    """Create an account: phone proved with the OTP from /auth/otp/request, a password,
+    and optionally an email. 409 ACCOUNT_EXISTS if that phone already has a password,
+    409 EMAIL_TAKEN, 422 WEAK_PASSWORD / INVALID_EMAIL."""
+    cmd = SignUpCmd(
+        body.phone_e164, body.code, body.password, body.display_name, body.city_code, body.email
+    )
+    return _tokens(identity.sign_up()(cmd))
+
+
+@router.post("/auth/password/login", response_model=TokenResponse)
+def password_login(body: PasswordLoginBody, identity: Identity) -> TokenResponse:
+    """Sign in with phone or email + password. 401 INVALID_CREDENTIALS (same for every
+    reason), 429 LOGIN_LOCKED after 5 wrong passwords (15 min; OTP login still works)."""
+    return _tokens(identity.password_login()(body.identifier, body.password))
+
+
+@router.post("/auth/password/forgot", status_code=202, response_model=ForgotPasswordResponse)
+def forgot_password(
+    body: ForgotPasswordBody, request: Request, identity: Identity
+) -> ForgotPasswordResponse:
+    """Text a reset code to the account's phone. Always 202, so it can't reveal whether an
+    account exists. Same limits as OTP (429)."""
+    identity.forgot_password()(body.identifier, client_ip(request))
+    return ForgotPasswordResponse()
+
+
+@router.post("/auth/password/reset", response_model=TokenResponse)
+def reset_password(body: ResetPasswordBody, identity: Identity) -> TokenResponse:
+    """Code + new password: sets it, signs out every other device, signs this one in."""
+    return _tokens(identity.reset_password()(body.identifier, body.code, body.new_password))
+
+
+@router.post("/auth/refresh", response_model=TokenResponse)
+def refresh_session(body: RefreshBody, identity: Identity) -> TokenResponse:
+    """Rotate the refresh token. Reusing an old one revokes the session family (403)."""
+    pair = identity.rotate_refresh()(body.refresh_token)
+    return TokenResponse(
+        user_id=pair.user_id,
+        access_token=pair.access_token,
+        refresh_token=pair.refresh_token,
+        expires_in=pair.expires_in,
+    )
 
 
 @router.post("/auth/logout", status_code=204)
-def logout() -> None:
-    return None
+def logout(body: RefreshBody, identity: Identity) -> None:
+    identity.logout()(body.refresh_token)
 
 
-@router.get("/me")
-def get_me() -> dict[str, object]:
-    return {"status": "active", "roles": ["freelancer", "client"]}
+# ---------------------------------------------------------------- me
+@router.get("/me", response_model=MeResponse)
+def get_me(user_id: CurrentUser, identity: Identity) -> MeResponse:
+    return _me(identity.get_me()(user_id), identity)
 
 
-@router.put("/me/roles")
-def update_roles(body: RolesUpdateBody) -> dict[str, list[str]]:
-    return {"roles": [r.value for r in body.roles]}
+@router.patch("/me", response_model=MeResponse)
+def update_me(body: ProfileUpdateBody, user_id: CurrentUser, identity: Identity) -> MeResponse:
+    """Name, home city and bio (F1 onboarding and the edit-profile screen)."""
+    cmd = UpdateProfileCmd(body.display_name, body.home_city_code, body.bio)
+    return _me(identity.update_profile()(user_id, cmd), identity)
 
 
-@router.post("/me/devices", status_code=204)
-def register_device(body: DeviceRegisterBody) -> None:
-    return None
+@router.put("/me/avatar", response_model=MeResponse)
+def set_avatar(body: AvatarBody, user_id: CurrentUser, identity: Identity) -> MeResponse:
+    """Profile photo: upload it first (``purpose: avatar``, then ``complete``), then send its
+    id here. The old photo, if any, is deleted. 404 if the upload isn't yours, 409 if it
+    isn't completed yet."""
+    return _me(identity.set_avatar()(user_id, body.media_id), identity)
+
+
+@router.delete("/me/avatar", response_model=MeResponse)
+def remove_avatar(user_id: CurrentUser, identity: Identity) -> MeResponse:
+    """Remove the profile photo (the file is deleted)."""
+    return _me(identity.set_avatar()(user_id, None), identity)
+
+
+@router.put("/me/roles", response_model=MeResponse)
+def update_roles(body: RolesUpdateBody, user_id: CurrentUser, identity: Identity) -> MeResponse:
+    """Toggle "Find work" (freelancer) / "Need help" (client). One account holds both."""
+    return _me(identity.toggle_roles()(user_id, set(body.roles)), identity)
 
 
 @router.post("/me/deletion-request", status_code=202)
-def request_deletion() -> dict[str, str]:
-    return {"status": "deletion_pending", "undo_window_days": "7"}
+def request_deletion(user_id: CurrentUser, identity: Identity) -> dict[str, str]:
+    """DPDP right to erasure: account goes to deletion_pending and is erased after a 7-day
+    undo window. Asking again returns the same request."""
+    v = identity.deletion().request(user_id)
+    return {
+        "request_id": str(v.request_id),
+        "status": "deletion_pending",
+        "erase_after": v.erase_after.isoformat(),
+        "undo_window_days": "7",
+    }
+
+
+@router.post("/me/deletion-request/cancel", status_code=204)
+def cancel_deletion(user_id: CurrentUser, identity: Identity) -> None:
+    """Undo, any time before ``erase_after``. The account is active again."""
+    identity.deletion().cancel(user_id)
+
+
+@router.post("/me/devices", status_code=204)
+def register_device(body: DeviceRegisterBody, user_id: CurrentUser, identity: Identity) -> None:
+    """Save this phone's push token (FCM). Re-registering the same token is harmless; a token
+    seen under a new account moves to that account."""
+    identity.devices.register(user_id, body.platform, body.push_token, body.app_version)
+
+
+@router.delete("/me/devices", status_code=204)
+def unregister_device(body: DeviceUnregisterBody, user_id: CurrentUser, identity: Identity) -> None:
+    """Called by the app just before sign-out, so this phone stops getting your alerts.
+    Only removes your own token; always 204 (nothing to reveal about other accounts)."""
+    identity.devices.unregister(user_id, body.push_token)
+
+
+@router.put("/me/skills", response_model=MeResponse)
+def set_skills(body: SkillsBody, user_id: CurrentUser, identity: Identity) -> MeResponse:
+    """Categories you work in (max 10). Job alerts use them; an empty list means all."""
+    return _me(identity.set_skills()(user_id, set(body.category_codes)), identity)
+
+
+@router.get("/me/consents", response_model=list[ConsentOut])
+def list_consents(user_id: CurrentUser, identity: Identity) -> list[ConsentOut]:
+    return [ConsentOut(**c.__dict__) for c in identity.consents().list(user_id)]
+
+
+@router.post("/me/consents", response_model=ConsentOut, status_code=201)
+def grant_consent(body: ConsentBody, user_id: CurrentUser, identity: Identity) -> ConsentOut:
+    """DPDP: record consent for one purpose and the notice version the user saw."""
+    return ConsentOut(**identity.consents().grant(user_id, body.purpose, body.version).__dict__)
+
+
+@router.delete("/me/consents/{purpose}", status_code=204)
+def withdraw_consent(purpose: str, user_id: CurrentUser, identity: Identity) -> None:
+    """Withdraw as easily as granted (DPDP). Terms/privacy can't be withdrawn (delete instead)."""
+    identity.consents().withdraw(user_id, purpose)
 
 
 @router.get("/me/data-export")
-def export_my_data() -> dict[str, object]:
-    return {"format": "json", "status": "ready"}
+def export_my_data(user_id: CurrentUser, request: Request) -> dict[str, object]:
+    """DPDP right of access: everything Gigssy holds about you, as JSON, one section per
+    module. Audited (``data.export``). Assembled by the app's composition root, because no
+    single module may read the others' data."""
+    exporter = request.app.state.container.data_export
+    result: dict[str, object] = exporter(user_id)
+    return result
 
 
-@router.get("/users/{user_id}/public")
-def get_public_profile(user_id: uuid.UUID) -> dict[str, object]:
-    raise HTTPException(status_code=404, detail=f"user {user_id} not found in stub")
+# ---------------------------------------------------------------- public
+@router.get("/users/{user_id}/public", response_model=PublicProfileResponse)
+def get_public_profile(user_id: uuid.UUID, identity: Identity) -> PublicProfileResponse:
+    """Public card for job tickets: name, badges, rating. Never the phone (BR-06)."""
+    with identity.session_factory() as session:
+        p = identity.gateway(session).public_profile(user_id)
+    return PublicProfileResponse(
+        user_id=p.user_id,
+        display_name=p.display_name,
+        home_city_code=p.home_city_code,
+        id_verified=p.id_verified,
+        police_cleared=p.police_cleared,
+        rating_avg=p.rating_avg,
+        rating_count=p.rating_count,
+        jobs_done=p.jobs_done,
+        avatar_url=identity.avatar_url(p.avatar_media_id),
+    )

@@ -1,33 +1,219 @@
-"""In-memory and console adapters for Identity (local dev & unit tests)."""
+"""Identity adapters: console OTP, AES-GCM phone cipher, JWT issuer, in-memory stores.
+
+The in-memory stores back fast unit tests; ``infra/postgres.py`` holds the production ones.
+"""
 
 from __future__ import annotations
 
+import sys
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from argon2 import PasswordHasher as _Argon2
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 from gigssy.modules.identity.domain.models import (
+    Credentials,
     OtpChallenge,
     RefreshTokenReused,
+    SessionInvalid,
     UserAccount,
 )
-from gigssy.shared.kernel import NotFound, new_id
+from gigssy.shared.crypto import AesGcmCipher
+from gigssy.shared.kernel import Clock, DomainError, NotFound, SystemClock, Unauthorized, new_id
 from gigssy.shared.observability import get_logger
 from gigssy.shared.outbox import InMemoryOutbox
 
 logger = get_logger(__name__)
 
+ACCESS_TOKEN_TTL = timedelta(minutes=15)  # doc 3
+REFRESH_TOKEN_TTL = timedelta(days=30)  # doc 3
+APP_AUDIENCE = "gigssy-app"
 
+
+# ---------------------------------------------------------------- OTP delivery
 class ConsoleOtpSender:
-    """Dev adapter: prints OTP request without exposing PII in structured logs."""
+    """Dev-only adapter (SMS_PROVIDER=console): prints the code so you can log in locally.
 
-    def __init__(self) -> None:
+    Refused outside local/test by ``Settings.assert_safe_for_environment``. It writes to stderr
+    instead of the structured log, so OTPs never reach log storage, and it shows only the last 4
+    digits of the phone.
+    """
+
+    def __init__(self, echo: bool = True) -> None:
         self.sent: list[tuple[str, str]] = []
+        self._echo = echo
 
     def send(self, phone_e164: str, code: str) -> None:
         self.sent.append((phone_e164, code))
-        logger.info("otp_dispatched_console_mode", last4=phone_e164[-4:])
+        if self._echo:
+            print(f"[DEV OTP] phone ...{phone_e164[-4:]} -> code {code}", file=sys.stderr)
 
 
+class SmsUnavailable(DomainError):
+    """The SMS vendor did not take the OTP. The challenge exists; the user taps "resend"."""
+
+    code = "SMS_UNAVAILABLE"
+    http_status = 503
+
+
+MSG91_FLOW_URL = "https://control.msg91.com/api/v5/flow"
+
+
+@dataclass
+class Msg91OtpSender:
+    """MSG91 (SMS_PROVIDER=msg91): India needs a DLT-registered template, so we send the
+    template id plus the code as its ``otp`` variable, never free text.
+
+    ``http`` is an ``httpx.Client`` (tests pass one with a mock transport). Short timeouts
+    and ONE quick retry on 5xx/timeouts: the user is staring at the screen, and a slow OTP
+    is better answered by a "resend" than by a 30-second spinner. The phone number and the
+    code are never logged.
+    """
+
+    auth_key: str
+    template_id: str
+    http: object | None = None
+    url: str = MSG91_FLOW_URL
+
+    def __post_init__(self) -> None:
+        if not self.auth_key or not self.template_id:
+            raise ValueError("SMS_PROVIDER=msg91 needs MSG91_AUTH_KEY and MSG91_TEMPLATE_ID")
+        if self.http is None:
+            import httpx
+
+            self.http = httpx.Client(timeout=httpx.Timeout(5.0, connect=3.0))
+
+    def send(self, phone_e164: str, code: str) -> None:
+        import httpx
+
+        from gigssy.shared.resilience import TransientError, retry
+
+        client = self.http
+        assert isinstance(client, httpx.Client)
+        payload = {
+            "template_id": self.template_id,
+            "short_url": "0",
+            "recipients": [{"mobiles": phone_e164.lstrip("+"), "otp": code}],
+        }
+
+        def once() -> None:
+            try:
+                resp = client.post(
+                    self.url,
+                    json=payload,
+                    headers={"authkey": self.auth_key, "accept": "application/json"},
+                )
+            except httpx.TransportError as exc:
+                raise TransientError("msg91 network error") from exc
+            if resp.status_code == 429 or resp.status_code >= 500:
+                raise TransientError(f"msg91 {resp.status_code}")
+            body = resp.json() if resp.content else {}
+            if resp.status_code >= 400 or body.get("type") == "error":
+                # 4xx = our bug or account problem (bad key, template not approved): don't retry
+                logger.error(
+                    "sms_rejected", extra={"status": resp.status_code, "last4": phone_e164[-4:]}
+                )
+                raise SmsUnavailable("could not send the code; try again shortly")
+
+        try:
+            retry(once, attempts=2, base=0.3)
+        except TransientError as exc:
+            logger.warning("sms_unavailable", extra={"last4": phone_e164[-4:]})
+            raise SmsUnavailable("could not send the code; try again shortly") from exc
+
+
+# ---------------------------------------------------------------- PII encryption
+class AesGcmPhoneCipher(AesGcmCipher):
+    """AES-256-GCM for ``users.phone_enc`` (doc 4), bound to the purpose ``phone``."""
+
+    def __init__(self, key_b64: str) -> None:
+        super().__init__(key_b64, purpose="phone")
+
+
+class AesGcmEmailCipher(AesGcmCipher):
+    """AES-256-GCM for ``credentials.email_enc``, bound to the purpose ``email`` (a phone
+    ciphertext can't be passed off as an email, and the other way round)."""
+
+    def __init__(self, key_b64: str) -> None:
+        super().__init__(key_b64, purpose="email")
+
+
+# ---------------------------------------------------------------- passwords
+class Argon2Passwords:
+    """Argon2id (the OWASP first choice). Library defaults = RFC 9106's low-memory profile:
+    64 MiB, 3 passes, 4 lanes, about 50 ms per hash. The salt and settings live inside the
+    stored string, so they can be raised later; ``needs_rehash`` upgrades old hashes at the
+    next successful login. Tests pass cheaper settings."""
+
+    def __init__(self, time_cost: int = 3, memory_kib: int = 65536, parallelism: int = 4):
+        self._h = _Argon2(time_cost=time_cost, memory_cost=memory_kib, parallelism=parallelism)
+
+    def hash(self, password: str) -> str:
+        return self._h.hash(password)
+
+    def verify(self, password_hash: str, password: str) -> bool:
+        try:
+            return self._h.verify(password_hash, password)
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            return False
+
+    def needs_rehash(self, password_hash: str) -> bool:
+        return self._h.check_needs_rehash(password_hash)
+
+
+# ---------------------------------------------------------------- access tokens
+@dataclass
+class JwtAccessTokens:
+    """HS256 JWT access tokens: 15 min, audience ``gigssy-app`` (doc 3)."""
+
+    secret: str
+    clock: Clock = field(default_factory=SystemClock)
+    audience: str = APP_AUDIENCE
+    ttl: timedelta = ACCESS_TOKEN_TTL
+
+    def __post_init__(self) -> None:
+        # RFC 7518 §3.2: an HS256 key must be at least 256 bits.
+        if len(self.secret.encode("utf-8")) < 32:
+            raise ValueError("JWT_SECRET must be at least 32 bytes for HS256")
+
+    @property
+    def ttl_seconds(self) -> int:
+        return int(self.ttl.total_seconds())
+
+    def issue(self, user_id: uuid.UUID, roles: frozenset[str]) -> str:
+        import jwt
+
+        now = self.clock.now()
+        claims = {
+            "sub": str(user_id),
+            "aud": self.audience,
+            "roles": sorted(roles),
+            "iat": int(now.timestamp()),
+            "exp": int((now + self.ttl).timestamp()),
+            "jti": str(new_id()),
+        }
+        return jwt.encode(claims, self.secret, algorithm="HS256")
+
+    def verify(self, token: str) -> tuple[uuid.UUID, frozenset[str]]:
+        """Return (user_id, roles) or raise Unauthorized."""
+        import jwt
+
+        try:
+            claims = jwt.decode(
+                token,
+                self.secret,
+                algorithms=["HS256"],  # pin the algorithm: never trust the token's header
+                audience=self.audience,
+                options={"require": ["sub", "exp", "aud"]},
+            )
+            return uuid.UUID(claims["sub"]), frozenset(claims.get("roles", []))
+        except (jwt.PyJWTError, ValueError, KeyError) as exc:
+            raise Unauthorized("invalid or expired access token") from exc
+
+
+# ---------------------------------------------------------------- in-memory stores
 class InMemoryUsers:
     def __init__(self) -> None:
         self.rows: dict[uuid.UUID, UserAccount] = {}
@@ -50,15 +236,31 @@ class InMemoryUsers:
 
 class InMemoryOtpChallenges:
     def __init__(self) -> None:
-        self.by_phone: dict[bytes, OtpChallenge] = {}
+        self.history: list[OtpChallenge] = []
 
     def latest_for_phone(self, phone_hash: bytes) -> OtpChallenge:
-        if phone_hash not in self.by_phone:
-            raise NotFound("otp_challenge")
-        return self.by_phone[phone_hash]
+        for challenge in reversed(self.history):
+            if challenge.phone_hash == phone_hash:
+                return challenge
+        raise NotFound("otp_challenge")
 
     def save(self, challenge: OtpChallenge) -> None:
-        self.by_phone[challenge.phone_hash] = challenge
+        if all(c is not challenge for c in self.history):
+            self.history.append(challenge)
+
+    def count_for_phone_since(self, phone_hash: bytes, since: datetime) -> int:
+        return sum(
+            1
+            for c in self.history
+            if c.phone_hash == phone_hash and c.requested_at and c.requested_at >= since
+        )
+
+    def count_for_ip_since(self, request_ip: str, since: datetime) -> int:
+        return sum(
+            1
+            for c in self.history
+            if c.request_ip == request_ip and c.requested_at and c.requested_at >= since
+        )
 
 
 @dataclass
@@ -79,7 +281,7 @@ class InMemorySessionStore:
             self.revoke_family(family_id)
             raise RefreshTokenReused("refresh token reuse detected")
         if old_hash not in self.active:
-            raise NotFound("session")
+            raise SessionInvalid("unknown refresh token")
         user_id, family_id = self.active.pop(old_hash)
         if family_id in self.revoked_families:
             raise RefreshTokenReused("session family revoked")
@@ -92,11 +294,37 @@ class InMemorySessionStore:
         for token_h in [k for k, (_, fam) in self.active.items() if fam == family_id]:
             self.active.pop(token_h, None)
 
+    def revoke_by_token(self, token_hash: bytes) -> None:
+        if token_hash in self.active:
+            self.revoke_family(self.active[token_hash][1])
+
+    def revoke_all_for_user(self, user_id: uuid.UUID) -> None:
+        for family in {fam for uid, fam in self.active.values() if uid == user_id}:
+            self.revoke_family(family)
+
+
+class InMemoryCredentials:
+    def __init__(self) -> None:
+        self.rows: dict[uuid.UUID, Credentials] = {}
+
+    def get(self, user_id: uuid.UUID) -> Credentials | None:
+        return self.rows.get(user_id)
+
+    def user_for_email(self, email_hash: bytes) -> uuid.UUID | None:
+        for creds in self.rows.values():
+            if creds.email_hash == email_hash:
+                return creds.user_id
+        return None
+
+    def save(self, creds: Credentials) -> None:
+        self.rows[creds.user_id] = creds
+
 
 class InMemoryIdentityUoW:
     def __init__(self) -> None:
         self.users = InMemoryUsers()
         self.challenges = InMemoryOtpChallenges()
+        self.credentials = InMemoryCredentials()
         self.outbox = InMemoryOutbox()
         self.committed = False
 

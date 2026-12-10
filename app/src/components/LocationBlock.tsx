@@ -1,6 +1,10 @@
 import React from "react";
-import { Linking, Platform, Pressable, StyleSheet, Text, View } from "react-native";
-import { colors, radii, spacing } from "../theme/tokens";
+import { Linking, Platform, StyleSheet, View } from "react-native";
+import { Lock, MapPin } from "../ui/icons";
+import { useT } from "../i18n";
+import { mapsUrl } from "../lib/maps";
+import { colors, spacing } from "../theme/tokens";
+import { Button, Card, Text } from "../ui";
 
 interface LocationBlockProps {
   unlocked: boolean;
@@ -8,7 +12,9 @@ interface LocationBlockProps {
   exactAddress?: string;
   lat?: number;
   lng?: number;
-  panoUrl?: string | null;
+  /** The job has a 360° entrance photo; the button opens the in-app viewer. */
+  hasPano?: boolean;
+  onOpenPano?: () => void;
 }
 
 export function LocationBlock({
@@ -17,71 +23,50 @@ export function LocationBlock({
   exactAddress,
   lat,
   lng,
-  panoUrl,
+  hasPano,
+  onOpenPano,
 }: LocationBlockProps) {
+  const { t } = useT();
   function openMaps() {
     if (lat == null || lng == null) return;
-    const url =
-      Platform.OS === "ios"
-        ? `http://maps.apple.com/?ll=${lat},${lng}`
-        : `https://maps.google.com/?q=${lat},${lng}`;
-    void Linking.openURL(url);
+    void Linking.openURL(mapsUrl(lat, lng, Platform.OS));
   }
 
   return (
-    <View style={styles.box}>
-      <Text style={styles.heading}>Location</Text>
-      <Text style={styles.area}>{areaLabel}</Text>
+    <Card>
+      <Text variant="label" color="inkMuted">
+        {t("loc.title")}
+      </Text>
+      <View style={styles.area}>
+        <MapPin color={colors.inkMuted} size={18} />
+        <Text variant="bodyStrong">{areaLabel}</Text>
+      </View>
       {unlocked && exactAddress ? (
         <>
-          <Text style={styles.address}>{exactAddress}</Text>
+          <Text variant="body">{exactAddress}</Text>
           <View style={styles.actions}>
-            <Pressable style={styles.btn} onPress={openMaps}>
-              <Text style={styles.btnText}>Open in Maps</Text>
-            </Pressable>
-            {panoUrl ? (
-              <Pressable style={styles.btnOutline} onPress={() => void Linking.openURL(panoUrl)}>
-                <Text style={styles.btnOutlineText}>360° Entrance View</Text>
-              </Pressable>
+            <Button title={t("loc.openMaps")} variant="accent" onPress={openMaps} />
+            {hasPano && onOpenPano ? (
+              <Button title={t("loc.pano")} variant="secondary" onPress={onOpenPano} />
             ) : null}
           </View>
         </>
       ) : (
-        <Text style={styles.locked}>
-          Exact address, phone &amp; 360° entrance photo reveal after payment unlock.
-        </Text>
+        <View style={styles.area}>
+          <Lock color={colors.inkFaint} size={16} />
+          <Text variant="caption" color="inkMuted" style={styles.flex}>
+            {hasPano
+              ? t("loc.lockedPano")
+              : t("loc.locked")}
+          </Text>
+        </View>
       )}
-    </View>
+    </Card>
   );
 }
 
 const styles = StyleSheet.create({
-  box: {
-    backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radii.md,
-    padding: spacing.md,
-    gap: spacing.xs,
-  },
-  heading: { fontSize: 12, color: colors.inkMuted, textTransform: "uppercase" },
-  area: { fontSize: 15, fontWeight: "700", color: colors.ink },
-  address: { fontSize: 14, color: colors.ink },
-  locked: { fontSize: 13, color: colors.inkMuted },
-  actions: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },
-  btn: {
-    backgroundColor: colors.teal,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.sm,
-  },
-  btnText: { color: "#FFFFFF", fontWeight: "600", fontSize: 13 },
-  btnOutline: {
-    borderColor: colors.border,
-    borderWidth: 1,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    borderRadius: radii.sm,
-  },
-  btnOutlineText: { color: colors.ink, fontWeight: "600", fontSize: 13 },
+  area: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.xs },
+  flex: { flex: 1 },
 });

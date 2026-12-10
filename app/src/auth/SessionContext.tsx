@@ -1,0 +1,188 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import type { Schemas } from "../api/types";
+import { api, onSessionEnded } from "../api/instance";
+import { push } from "../lib/push";
+
+export type SessionStatus = "loading" | "signedOut" | "signedIn";
+
+interface SessionValue {
+  status: SessionStatus;
+  /** Step 1 of login. Returns the masked phone the SMS went to. */
+  requestOtp: (phoneE164: string) => Promise<Schemas["OtpRequestResponse"]>;
+  /** Step 2: checks the code, creates the account on first login, stores the tokens. */
+  verifyOtp: (phoneE164: string, code: string) => Promise<void>;
+  /** Phone (E.164) or email + password. */
+  signInWithPassword: (identifier: string, password: string) => Promise<void>;
+  /** New account: the code from requestOtp proves the phone. */
+  signUp: (input: SignUpInput) => Promise<void>;
+  /** Texts a reset code to the account's phone. Resolves even if no account exists. */
+  forgotPassword: (identifier: string) => Promise<void>;
+  /** Code + new password; signs out other devices and signs this one in. */
+  resetPassword: (
+    identifier: string,
+    code: string,
+    newPassword: string,
+  ) => Promise<void>;
+  signOut: () => Promise<void>;
+}
+
+export interface SignUpInput {
+  phoneE164: string;
+  code: string;
+  password: string;
+  displayName: string;
+  email: string; // required (owner, 4 Dec 2026)
+}
+
+type TokenPair = Schemas["TokenResponse"];
+
+const SessionContext = createContext<SessionValue | null>(null);
+
+export function SessionProvider({ children }: { children: React.ReactNode }) {
+  const queryClient = useQueryClient();
+  const [status, setStatus] = useState<SessionStatus>("loading");
+
+  // Launch: a stored refresh token means "signed in"; the first API call refreshes it.
+  useEffect(() => {
+    let alive = true;
+    api
+      .hasSession()
+      .then((has) => alive && setStatus(has ? "signedIn" : "signedOut"))
+      .catch(() => alive && setStatus("signedOut"));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Refresh token rejected anywhere in the app -> drop cached data, back to login.
+  useEffect(
+    () =>
+      onSessionEnded(() => {
+        queryClient.clear();
+        setStatus("signedOut");
+      }),
+    [queryClient],
+  );
+
+  const requestOtp = useCallback(
+    (phoneE164: string) =>
+      api.post("/v1/auth/otp/request", {
+        anonymous: true,
+        body: { phone_e164: phoneE164 },
+      }),
+    [],
+  );
+
+  const finish = useCallback(
+    async (pair: TokenPair) => {
+      await api.startSession(pair);
+      queryClient.clear(); // nothing from a previous user may leak into this one
+      setStatus("signedIn");
+    },
+    [queryClient],
+  );
+
+  const verifyOtp = useCallback(
+    async (phoneE164: string, code: string) =>
+      finish(
+        await api.post("/v1/auth/otp/verify", {
+          anonymous: true,
+          body: { phone_e164: phoneE164, code },
+        }),
+      ),
+    [finish],
+  );
+
+  const signInWithPassword = useCallback(
+    async (identifier: string, password: string) =>
+      finish(
+        await api.post("/v1/auth/password/login", {
+          anonymous: true,
+          body: { identifier, password },
+        }),
+      ),
+    [finish],
+  );
+
+  const signUp = useCallback(
+    async (input: SignUpInput) =>
+      finish(
+        await api.post("/v1/auth/signup", {
+          anonymous: true,
+          body: {
+            phone_e164: input.phoneE164,
+            code: input.code,
+            password: input.password,
+            display_name: input.displayName,
+            email: input.email,
+          },
+        }),
+      ),
+    [finish],
+  );
+
+  const forgotPassword = useCallback(async (identifier: string) => {
+    await api.post("/v1/auth/password/forgot", {
+      anonymous: true,
+      body: { identifier },
+    });
+  }, []);
+
+  const resetPassword = useCallback(
+    async (identifier: string, code: string, newPassword: string) =>
+      finish(
+        await api.post("/v1/auth/password/reset", {
+          anonymous: true,
+          body: { identifier, code, new_password: newPassword },
+        }),
+      ),
+    [finish],
+  );
+
+  const signOut = useCallback(async () => {
+    await push.forgetOnSignOut(); // while still signed in: this phone stops getting alerts
+    await api.signOut();
+    queryClient.clear();
+    setStatus("signedOut");
+  }, [queryClient]);
+
+  const value = useMemo(
+    () => ({
+      status,
+      requestOtp,
+      verifyOtp,
+      signInWithPassword,
+      signUp,
+      forgotPassword,
+      resetPassword,
+      signOut,
+    }),
+    [
+      status,
+      requestOtp,
+      verifyOtp,
+      signInWithPassword,
+      signUp,
+      forgotPassword,
+      resetPassword,
+      signOut,
+    ],
+  );
+  return (
+    <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
+  );
+}
+
+export function useSession(): SessionValue {
+  const ctx = useContext(SessionContext);
+  if (!ctx) throw new Error("useSession must be used inside SessionProvider");
+  return ctx;
+}

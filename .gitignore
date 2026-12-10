@@ -21,9 +21,18 @@ web-build/
 !.env.example
 *.pem
 *.key
+# Firebase app config (holds an API key): local file or EAS file variable, never git
+google-services.json
+GoogleService-Info.plist
 
-# Docs & PDFs
-docs/
+# Dev file storage (KYC photos uploaded from a phone in APP_ENV=local): personal data
+.local-storage/
+
+# Docs & PDFs: docs/ holds confidential client PDFs. Only the session-continuity docs are tracked.
+docs/*
+!docs/PROJECT_OVERVIEW.md
+!docs/ARCHITECTURE.md
+!docs/DEVELOPMENT_STATUS.md
 *.pdf
 *.doc
 *.docx
@@ -31,3 +40,8 @@ docs/
 # Build / tool artifacts
 *.egg-info/
 .import_linter_cache/
+*.tsbuildinfo
+
+# Expo regenerates this on every start
+expo-env.d.ts
+Claude outputs/

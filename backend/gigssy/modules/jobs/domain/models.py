@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
-from gigssy.shared.kernel import Conflict, DomainError, DomainEvent, Money
+from gigssy.shared.kernel import Conflict, DomainError, DomainEvent, GeoPoint, Money
 
 
 # ---------------------------------------------------------------- errors
@@ -26,11 +27,59 @@ class NotJobOwner(DomainError):
     http_status = 403
 
 
+class OwnJob(DomainError):
+    """Someone tried to apply to a gig they posted themselves."""
+
+    code = "OWN_JOB"
+    http_status = 422
+
+
+class AlreadyApplied(Conflict):
+    """BR-04: one application per person per job."""
+
+    code = "ALREADY_APPLIED"
+
+
+class JobNotOpen(Conflict):
+    """The gig was cancelled, completed or expired, so it takes no applications."""
+
+    code = "JOB_NOT_OPEN"
+
+
 class BoostRequired(DomainError):
     """BR-18: the URGENT tag is only set by a paid boost, never on create."""
 
     code = "BOOST_REQUIRED"
     http_status = 422
+
+
+class AreaTooExact(DomainError):
+    """BR-06: the public area label must not carry the address or a phone number."""
+
+    code = "AREA_TOO_EXACT"
+    http_status = 422
+
+
+# ---------------------------------------------------------------- area label (BR-06)
+# Every nearby worker sees `area_label` before any unlock, so it may name a neighbourhood
+# ("Koramangala 5th Block", "Old Airport Road") but not a door. The app runs the same rules
+# (app/src/lib/postJob.ts); both test against contracts/area_label_cases.json.
+_ADDRESS_PATTERNS = [
+    re.compile(r"\b\d+\s*(st|nd|rd|th)?\s*(cross|main)\b"),  # "5th Cross", "8th Main"
+    re.compile(r"\b(flats?|door|plot|apt|apartments?|floor)\b"),  # flat / floor words
+    re.compile(r"\b(house|h)\s*\.?\s*no\b"),  # "House no", "H.No"
+    re.compile(r"#\s*\d|\bno\s*\.?\s*\d"),  # "#42", "No. 7"
+    re.compile(r"^\s*\d+[a-z]?\s*[,/]"),  # starts with a door number: "12, ...", "12A/..."
+    re.compile(r"\d+\s*/\s*\d+"),  # "12/3"
+]
+
+
+def area_label_too_exact(label: str) -> bool:
+    """True when the label looks like an address or contains a PIN code / phone number."""
+    text = label.lower()
+    if re.search(r"\d{6,}", re.sub(r"[\s.\-]", "", text)):  # PIN code or phone number
+        return True
+    return any(p.search(text) for p in _ADDRESS_PATTERNS)
 
 
 # ---------------------------------------------------------------- State pattern
@@ -125,6 +174,8 @@ class Application:
     status: ApplicationStatus = ApplicationStatus.PENDING
     decided_at: datetime | None = None
     unlocked_at: datetime | None = None
+    note: str | None = None
+    created_at: datetime | None = None
 
     def _move(self, target: ApplicationStatus) -> None:
         if not self.status.can_go_to(target):
@@ -151,13 +202,27 @@ class Job:
     area_label: str = "Indiranagar"
     urgency: Urgency = Urgency.NORMAL
     pay_unit: PayUnit = PayUnit.FIXED
+    description: str = "Details shared after you're accepted."
+    location: GeoPoint | None = None  # exact pin; the feed only shows distance + area_label
+    address_enc: bytes = b""  # encrypted; revealed only to the client and unlocked freelancers
+    pay_note: str | None = None
+    pano_media_id: uuid.UUID | None = None
+    cancelled_at: datetime | None = None
+    completed_at: datetime | None = None
     _events: list[DomainEvent] = field(default_factory=list, repr=False)
+    # Every status step taken since load, in order. The DB trigger allows only single-step
+    # moves (open -> in_progress -> completed), so the repository replays each step.
+    _status_path: list[JobStatus] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
         if not 1 <= self.slots <= 20:
             raise DomainError("slots must be 1..20")
         if self.ends_at <= self.starts_at:
             raise DomainError("job must end after it starts")
+
+    def pull_status_path(self) -> list[JobStatus]:
+        path, self._status_path = self._status_path, []
+        return path
 
     # -- queries
     @property
@@ -169,14 +234,18 @@ class Job:
         return events
 
     # -- commands
-    def add_application(self, app_id: uuid.UUID, freelancer_id: uuid.UUID) -> Application:
-        if self.status is not JobStatus.OPEN:
-            raise Conflict("job is not open")
+    def add_application(
+        self, app_id: uuid.UUID, freelancer_id: uuid.UUID, note: str | None = None
+    ) -> Application:
         if freelancer_id == self.client_id:
-            raise DomainError("cannot apply to your own job")
+            raise OwnJob("cannot apply to your own job")
         if any(a.freelancer_id == freelancer_id for a in self.applications.values()):
-            raise Conflict("already applied")
-        app = Application(app_id, self.id, freelancer_id)
+            raise AlreadyApplied("already applied")
+        if self.status is JobStatus.FILLED:
+            raise SlotsFull("every slot is taken")
+        if self.status is not JobStatus.OPEN:
+            raise JobNotOpen("job is not open")
+        app = Application(app_id, self.id, freelancer_id, note=note)
         self.applications[app_id] = app
         self._record(
             "ApplicationSubmitted",
@@ -241,7 +310,18 @@ class Job:
     def cancel(self, by_user: uuid.UUID, reason: str = "client_cancelled") -> None:
         if by_user != self.client_id:
             raise NotJobOwner()
-        self._move(JobStatus.CANCELLED)
+        self._cancel(reason)
+
+    def cancel_by_staff(self, reason: str) -> None:
+        """Doc 10 admin: manual cancel with a reason (fake post, safety, duplicate...).
+        Same effects as a client cancel; the reason and the staff id go to the audit log."""
+        if not reason.strip():
+            raise DomainError("a reason is required")
+        self._cancel(f"staff: {reason.strip()}")
+
+    def _cancel(self, reason: str) -> None:
+        self._move(JobStatus.CANCELLED)  # 409 ILLEGAL_TRANSITION if already closed
+        self.cancelled_at = datetime.now(UTC)
         affected: list[str] = []
         for app in self.applications.values():
             if app.status.can_go_to(ApplicationStatus.CANCELLED):
@@ -251,6 +331,24 @@ class Job:
         self._record(
             "JobCancelled", {"reason": reason, "affected_application_ids": ",".join(affected)}
         )
+
+    def is_due_to_expire(self, now: datetime) -> bool:
+        """BR-17: an open job expires at its start time if no slot was filled."""
+        return self.status is JobStatus.OPEN and self.filled_slots == 0 and now >= self.starts_at
+
+    def expire(self, now: datetime) -> bool:
+        """Run by the expiry sweep. Returns False (and changes nothing) when the job is no longer
+        due, e.g. a client accepted someone between the sweep's SELECT and this row lock."""
+        if not self.is_due_to_expire(now):
+            return False
+        self._move(JobStatus.EXPIRED)
+        affected: list[str] = []
+        for app in self.applications.values():
+            if app.status is ApplicationStatus.PENDING:  # nobody was hired; close the tracker
+                app._move(ApplicationStatus.CANCELLED)
+                affected.append(str(app.id))
+        self._record("JobExpired", {"cancelled_application_ids": ",".join(affected)})
+        return True
 
     def record_no_show(self, application_id: uuid.UUID, by_user: uuid.UUID, now: datetime) -> None:
         """BR-14: Client may mark a no-show only after start time + 30 min."""
@@ -264,6 +362,11 @@ class Job:
             "NoShowRecorded",
             {"application_id": str(app.id), "freelancer_id": str(app.freelancer_id)},
         )
+        # The no-show no longer holds a slot. A full job reopens so the client can hire a
+        # replacement the same day (same as a withdrawal, BR-13). Without this the row broke
+        # the DB rule "filled => every slot taken", caught by the Phase 4b test.
+        if self.status is JobStatus.FILLED and self.filled_slots < self.slots:
+            self._move(JobStatus.OPEN)
 
     def complete(self, by_user: uuid.UUID) -> None:
         if by_user != self.client_id:
@@ -271,12 +374,18 @@ class Job:
         if self.status in {JobStatus.OPEN, JobStatus.FILLED}:
             self._move(JobStatus.IN_PROGRESS)
         self._move(JobStatus.COMPLETED)
+        self.completed_at = datetime.now(UTC)
         completed_apps: list[str] = []
+        freelancers: list[str] = []
         for app in self.applications.values():
             if app.status is ApplicationStatus.UNLOCKED:
                 app._move(ApplicationStatus.COMPLETED)
                 completed_apps.append(str(app.id))
-        self._record("GigCompleted", {"application_ids": ",".join(completed_apps)})
+                freelancers.append(str(app.freelancer_id))
+        self._record(
+            "GigCompleted",
+            {"application_ids": ",".join(completed_apps), "freelancer_ids": ",".join(freelancers)},
+        )
 
     # -- internals
     def _app(self, application_id: uuid.UUID) -> Application:
@@ -289,6 +398,10 @@ class Job:
         if not self.status.can_go_to(target):
             raise IllegalTransition(f"job {self.status.value} -> {target.value}")
         self.status = target
+        self._status_path.append(target)
 
     def _record(self, type_: str, payload: dict[str, str]) -> None:
-        self._events.append(DomainEvent(type_, self.id, {"job_id": str(self.id), **payload}))
+        # client_id + title (additive, still v1) let consumers such as Notifications address
+        # and phrase an alert without calling back into Jobs.
+        base = {"job_id": str(self.id), "client_id": str(self.client_id), "title": self.title}
+        self._events.append(DomainEvent(type_, self.id, {**base, **payload}))

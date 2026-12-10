@@ -118,3 +118,10 @@ class Conflict(DomainError):
 class Forbidden(DomainError):
     code = "FORBIDDEN"
     http_status = 403
+
+
+class Unauthorized(DomainError):
+    """Missing, expired or invalid credentials (the app should re-authenticate)."""
+
+    code = "UNAUTHORIZED"
+    http_status = 401

@@ -1,0 +1,119 @@
+/// <reference types="node" />
+import fs from "fs";
+import path from "path";
+import {
+  areaLabelTooExact,
+  buildPostJobBody,
+  filterMyPosts,
+  jobStatusInfo,
+  validatePostJob,
+  type PostJobForm,
+} from "../src/lib/postJob";
+
+// 4 Dec 2026, 10:00 IST
+const NOW = new Date("2026-12-04T04:30:00Z");
+const PIN = { lat: 12.9784, lng: 77.6408 };
+
+function form(over: Partial<PostJobForm> = {}): PostJobForm {
+  return {
+    category: "event_staff",
+    title: "Registration desk staff",
+    description: "Hand out badges at the front desk",
+    pay: "800",
+    payUnit: "fixed",
+    payNote: "",
+    slots: "2",
+    dayOffset: 0,
+    startTime: "14:00",
+    hours: "4",
+    areaLabel: "Indiranagar",
+    address: "12, 100 Feet Road, Indiranagar",
+    ...over,
+  };
+}
+
+describe("validatePostJob", () => {
+  it("accepts a complete form", () => {
+    expect(validatePostJob(form(), PIN, NOW)).toEqual({});
+  });
+
+  it("names every missing or bad field", () => {
+    const e = validatePostJob(
+      form({ category: null, title: "x", description: "short", pay: "", slots: "0", startTime: "2pm", hours: "", areaLabel: "", address: "" }),
+      null,
+      NOW,
+    );
+    expect(Object.keys(e).sort()).toEqual(
+      ["address", "areaLabel", "category", "description", "hours", "pay", "pin", "slots", "startTime", "title"].sort(),
+    );
+  });
+
+  it("matches the server pay and slot limits", () => {
+    expect(validatePostJob(form({ pay: "49" }), PIN, NOW).pay).toBe("At least ₹50.");
+    expect(validatePostJob(form({ pay: "100001" }), PIN, NOW).pay).toMatch(/At most/);
+    expect(validatePostJob(form({ slots: "21" }), PIN, NOW).slots).toBe("1 to 20.");
+    expect(validatePostJob(form({ slots: "1.5" }), PIN, NOW).slots).toBe("1 to 20.");
+  });
+
+  it("refuses a start time that already passed today, not tomorrow", () => {
+    expect(validatePostJob(form({ startTime: "09:00" }), PIN, NOW).startTime).toBe("That time has already passed.");
+    expect(validatePostJob(form({ startTime: "09:00", dayOffset: 1 }), PIN, NOW).startTime).toBeUndefined();
+  });
+
+  it("limits the pay note to 80 characters", () => {
+    expect(validatePostJob(form({ payNote: "x".repeat(81) }), PIN, NOW).payNote).toBeDefined();
+  });
+});
+
+describe("buildPostJobBody", () => {
+  it("sends paise, IST times, the pin and today's urgency", () => {
+    const body = buildPostJobBody(form({ payNote: "  + lunch " }), PIN, NOW);
+    expect(body).toMatchObject({
+      pay_amount_paise: 80_000,
+      pay_note: "+ lunch",
+      slots: 2,
+      urgency: "today",
+      starts_at: "2026-12-04T14:00:00+05:30",
+      ends_at: "2026-12-04T12:30:00.000Z",
+      lat: PIN.lat,
+      lng: PIN.lng,
+    });
+  });
+
+  it("sends no pay note when it is blank, and normal urgency for a later day", () => {
+    const body = buildPostJobBody(form({ dayOffset: 1 }), PIN, NOW);
+    expect(body.pay_note).toBeNull();
+    expect(body.urgency).toBe("normal");
+  });
+});
+
+describe("My posts helpers", () => {
+  const jobs = ["open", "filled", "in_progress", "completed", "cancelled", "expired"].map((status) => ({ status }));
+
+  it("splits active from past", () => {
+    expect(filterMyPosts(jobs, "active").map((j) => j.status)).toEqual(["open", "filled", "in_progress"]);
+    expect(filterMyPosts(jobs, "past").map((j) => j.status)).toEqual(["completed", "cancelled", "expired"]);
+    expect(filterMyPosts(jobs, "all")).toHaveLength(6);
+  });
+
+  it("labels statuses, and survives one it doesn't know", () => {
+    expect(jobStatusInfo("in_progress")).toEqual({ label: "In progress", tone: "amber" });
+    expect(jobStatusInfo("on_hold").label).toBe("on hold");
+  });
+});
+
+// BR-06: the same cases the backend tests (contracts/area_label_cases.json).
+describe("area label stays an area, not an address", () => {
+  const cases = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "..", "contracts", "area_label_cases.json"), "utf8"),
+  ) as { allowed: string[]; rejected: string[] };
+
+  it.each(cases.allowed)("allows %s", (label) => expect(areaLabelTooExact(label)).toBe(false));
+  it.each(cases.rejected)("rejects %s", (label) => expect(areaLabelTooExact(label)).toBe(true));
+
+  it("shows the message on the area field", () => {
+    const e = validatePostJob(form({ areaLabel: "12, 5th Cross, Indiranagar" }), PIN, NOW);
+    expect(Object.keys(e)).toEqual(["areaLabel"]);
+    expect(e.areaLabel).toMatch(/Only the area name/);
+  });
+});

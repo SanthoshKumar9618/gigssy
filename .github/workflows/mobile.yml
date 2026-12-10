@@ -2,10 +2,10 @@ name: mobile
 
 on:
   pull_request:
-    paths: ["app/**"]
+    paths: ["app/**", "contracts/**"]
   push:
-    branches: [main]
-    paths: ["app/**"]
+    branches: [master]
+    paths: ["app/**", "contracts/**"]
     tags: ["app-v*"]
 
 jobs:
@@ -15,25 +15,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
-      - run: npm install
+        with: { node-version-file: app/.nvmrc, cache: npm, cache-dependency-path: app/package-lock.json }
+      - run: npm ci
+      - name: Generated API types match contracts/openapi.json
+        run: npm run check:api
       - run: npx tsc --noEmit && npx eslint . && npx jest --ci
 
   ship:
     needs: check
-    if: github.event_name == 'push'
+    # Skipped (not failed) until Expo is set up: after `eas init`, add the secret EXPO_TOKEN and
+    # the repository variable EXPO_READY=true (Settings -> Secrets and variables -> Actions).
+    if: github.event_name == 'push' && vars.EXPO_READY == 'true'
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: app } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 20 }
+        with: { node-version-file: app/.nvmrc, cache: npm, cache-dependency-path: app/package-lock.json }
+      # Needs the repo secret EXPO_TOKEN, and the project id from `eas init` pasted into
+      # app.config.ts (EAS build machines read that file); until then nothing ships.
       - uses: expo/expo-github-action@v8
         with: { eas-version: latest, token: "${{ secrets.EXPO_TOKEN }}" }
-      - run: npm install
-      - name: JS-only change on main -> OTA update to preview channel
-        if: github.ref == 'refs/heads/main'
-        run: eas update --channel preview --message "${{ github.sha }}" --non-interactive
-      - name: Tagged release -> store builds + submit
+      - run: npm ci
+      # The script copies eas.json's preview env (staging API URLs) into the bundle; a bare
+      # `eas update` would bake in the default production URL instead (store/RELEASE_RUNBOOK.md).
+      - name: JS-only change on master -> OTA update to preview channel
+        if: github.ref == 'refs/heads/master'
+        run: node scripts/ota-update.js preview --message "${{ github.sha }}"
+      # A tag only reaches testers (Play internal track + TestFlight, submit profile "beta").
+      # Real users get it when the owner promotes it by hand (store/RELEASE_RUNBOOK.md, part 3).
+      # Needs once: the Play service-account key uploaded with `eas credentials`, and the
+      # App Store Connect app id ("ascAppId") in eas.json submit.beta.ios.
+      - name: Tagged release -> store builds + submit to testers
         if: startsWith(github.ref, 'refs/tags/app-v')
-        run: eas build --platform all --profile production --auto-submit --non-interactive
+        run: eas build --platform all --profile production --auto-submit-with-profile beta --non-interactive

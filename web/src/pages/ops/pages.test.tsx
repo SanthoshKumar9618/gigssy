@@ -1,0 +1,248 @@
+// @vitest-environment jsdom
+/**
+ * UI tests for the F4.7 pages: each page is rendered with the real API client, and only the
+ * network (fetch) is faked. So they check what staff see AND the exact requests sent.
+ */
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { MemoryRouter } from "react-router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DeletionRequestItem, NoShowItem, OpsKpiSnapshot } from "../../api/types";
+import { AdminDashboardPage } from "../AdminDashboardPage";
+import { DeletionsPage } from "../DeletionsPage";
+import { NoShowsPage } from "../NoShowsPage";
+
+const auth = vi.hoisted(() => ({ roles: ["admin"] as string[] }));
+vi.mock("../../auth/AuthContext", () => ({
+  useAuth: () => ({ state: { status: "authenticated", me: { roles: auth.roles, display_name: "Test Staff" } } }),
+}));
+
+type Route = (url: string, init?: RequestInit) => unknown;
+let calls: Array<{ url: string; method: string; body: unknown }> = [];
+
+function serve(route: Route) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
+      const out = route(url, init);
+      if (out instanceof Response) return out;
+      return new Response(JSON.stringify(out), { status: 200, headers: { "Content-Type": "application/json" } });
+    })
+  );
+}
+
+function problem(status: number, code: string, detail: string) {
+  return new Response(JSON.stringify({ type: "about:blank", title: code, status, code, detail }), { status });
+}
+
+function show(ui: ReactNode, path = "/") {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>
+    </QueryClientProvider>
+  );
+}
+
+beforeEach(() => {
+  calls = [];
+  auth.roles = ["admin"];
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+// ---------------------------------------------------------------- KPI page
+const KPIS: OpsKpiSnapshot = {
+  open_jobs: 12,
+  applications_today: 30,
+  unlocks_today: 4,
+  unlock_to_hire_pct: 25,
+  kyc_queue_depth: 3,
+  oldest_kyc_minutes: 150,
+  dead_letters_count: 0,
+  open_reports: 2,
+  oldest_report_minutes: 45,
+  police_checks_waiting: 1,
+  oldest_police_minutes: 3000,
+  no_shows_7d: 5,
+  apply_bans_active: 1,
+  deletions_pending: 2,
+  deletions_stuck: 1,
+  refunds_waiting: 0,
+  oldest_refund_minutes: 0,
+  refunds_failed: 1,
+  stuck_unlocks: 0,
+};
+
+describe("KPI page", () => {
+  it("shows every queue, links to it and flags what misses its target", async () => {
+    serve(() => KPIS);
+    show(<AdminDashboardPage />);
+    const stuck = await screen.findByRole("link", { name: "Deletions stuck (target 0): 1" });
+    expect(stuck.getAttribute("href")).toBe("/admin/deletions?show=stuck");
+    expect(stuck.style.borderColor).toBe("var(--color-coral)");
+    const kyc = screen.getByRole("link", { name: "Oldest KYC wait (target < 2 h): 2 h" });
+    expect(kyc.style.borderColor).toBe("var(--color-coral)"); // 150 min > 2 h
+    expect(screen.getByRole("link", { name: "Dead letters (target 0): 0" }).style.borderColor).toBe(
+      "var(--color-border)"
+    );
+    expect(screen.getByRole("link", { name: "Oldest police check: 2 days" })).toBeTruthy();
+  });
+
+  it("F5.3: the money queues link to refunds and orders; a failed refund is red", async () => {
+    serve(() => KPIS);
+    show(<AdminDashboardPage />);
+    const failed = await screen.findByRole("link", { name: "Refunds failed (target 0): 1" });
+    expect(failed.getAttribute("href")).toBe("/admin/payments");
+    expect(failed.style.borderColor).toBe("var(--color-coral)");
+    expect(screen.getByRole("link", { name: "Oldest refund waiting: none waiting" })).toBeTruthy();
+    const stuck = screen.getByRole("link", { name: "Paid, not unlocked > 10 min (target 0): 0" });
+    expect(stuck.getAttribute("href")).toBe("/admin/orders");
+  });
+
+  it("says 'none waiting' instead of an age for an empty queue", async () => {
+    serve(() => ({ ...KPIS, police_checks_waiting: 0, oldest_police_minutes: 0 }));
+    show(<AdminDashboardPage />);
+    expect(await screen.findByRole("link", { name: "Oldest police check: none waiting" })).toBeTruthy();
+    expect(screen.getByText("Live from database")).toBeTruthy();
+    expect(calls.map((c) => c.url)).toEqual([expect.stringMatching(/\/admin\/v1\/kpis$/)]);
+  });
+
+  it("shows dashes, not zeros, when the numbers can't load", async () => {
+    serve(() => problem(500, "INTERNAL", "boom"));
+    show(<AdminDashboardPage />);
+    expect(await screen.findByText("Can't load KPIs")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open reports: —" })).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------- no-shows
+const STRIKE: NoShowItem = {
+  strike_id: "s-1",
+  user_id: "00000000-0000-0000-0000-0000000000a1",
+  job_id: "j-1",
+  application_id: "a-1",
+  created_at: "2026-12-08T10:00:00Z",
+  voided_at: null,
+  voided_by: null,
+  void_note: null,
+  strikes_30d: 2,
+  ban_until: "2026-12-15T10:00:00Z",
+};
+
+describe("No-shows page", () => {
+  it("lets an admin void one with a note and says the ban ended", async () => {
+    let voided = false;
+    serve((_url, init) => {
+      if (init?.method === "POST") {
+        voided = true;
+        return { strike_id: "s-1", user_id: STRIKE.user_id, strikes_30d: 1, ban_lifted: true };
+      }
+      return voided ? [] : [STRIKE];
+    });
+    show(<NoShowsPage />, "/admin/no-shows");
+
+    expect(await screen.findByText("2 in 30 days · can't apply")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open the gig" }).getAttribute("href")).toBe("/admin/jobs/j-1");
+    fireEvent.click(screen.getByRole("button", { name: "Void…" }));
+
+    const form = screen.getByRole("form", { name: "Void no-show" });
+    const submit = within(form).getByRole("button", { name: "Void no-show" }) as HTMLButtonElement;
+    expect(submit.disabled).toBe(true); // a reason is required
+    fireEvent.change(within(form).getByRole("textbox"), { target: { value: "client admitted a mix-up" } });
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+
+    expect(await screen.findByText(/apply ban ended/)).toBeTruthy();
+    const post = calls.find((c) => c.method === "POST")!;
+    expect(post.url).toMatch(/\/admin\/v1\/no-shows\/s-1\/void$/);
+    expect(post.body).toEqual({ note: "client admitted a mix-up" });
+    expect(await screen.findByText("No counted no-shows.")).toBeTruthy(); // list refreshed
+  });
+
+  it("reviewers can read but not void", async () => {
+    auth.roles = ["reviewer"];
+    serve(() => [STRIKE]);
+    show(<NoShowsPage />, "/admin/no-shows");
+    expect(await screen.findByText("2 in 30 days · can't apply")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Void…" })).toBeNull();
+    expect(screen.getByText(/Only admins can void/)).toBeTruthy();
+  });
+
+  it("asks the API for one person's voided no-shows from the address bar", async () => {
+    serve(() => [{ ...STRIKE, voided_at: "2026-12-09T08:00:00Z", voided_by: "x", void_note: "mix-up" }]);
+    show(<NoShowsPage />, `/admin/no-shows?status=voided&user=${STRIKE.user_id}`);
+    expect(await screen.findByText("mix-up")).toBeTruthy();
+    expect(calls[0].url).toContain("status=voided");
+    expect(calls[0].url).toContain(`user_id=${STRIKE.user_id}`);
+    expect(screen.getByRole("button", { name: "Voided after a dispute" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("explains a conflict instead of failing silently", async () => {
+    serve((_url, init) => (init?.method === "POST" ? problem(409, "CONFLICT", "this no-show was already voided") : [STRIKE]));
+    show(<NoShowsPage />, "/admin/no-shows");
+    fireEvent.click(await screen.findByRole("button", { name: "Void…" }));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "checked the chat" } });
+    fireEvent.click(screen.getByRole("button", { name: "Void no-show" }));
+    expect(await screen.findByText(/already voided\. The list was refreshed/)).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "Void no-show" })).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------- deletions
+const req = (over: Partial<DeletionRequestItem>): DeletionRequestItem => ({
+  request_id: "r",
+  user_id: "00000000-0000-0000-0000-0000000000b1",
+  status: "requested",
+  requested_at: "2026-12-01T00:00:00Z",
+  erase_after: "2099-12-08T00:00:00Z",
+  started_at: null,
+  completed_at: null,
+  steps: {},
+  stuck: false,
+  ...over,
+});
+
+describe("Deletions page", () => {
+  const rows = [
+    req({ request_id: "r1" }),
+    req({
+      request_id: "r2",
+      status: "in_progress",
+      stuck: true,
+      started_at: "2026-12-08T00:00:00Z",
+      steps: { identity: "t", jobs: "t", chat: "t", notifications: "t", safety: "t", media: "t" },
+    }),
+    req({ request_id: "r3", status: "completed" }),
+  ];
+
+  it("warns about stuck requests and says what to do", async () => {
+    serve(() => rows);
+    show(<DeletionsPage />, "/admin/deletions");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toMatch(/1 stuck/);
+    expect(within(alert).getByRole("link", { name: "Dead letters" }).getAttribute("href")).toBe("/admin/dead-letters");
+    // "In progress" = waiting + running, not the completed one
+    expect(screen.getAllByRole("row")).toHaveLength(3);
+    expect(screen.getByText("reviews")).toBeTruthy(); // the module that didn't finish
+  });
+
+  it("the Stuck tab shows only stuck requests", async () => {
+    serve(() => rows);
+    show(<DeletionsPage />, "/admin/deletions?show=stuck");
+    expect(await screen.findByText("stuck")).toBeTruthy();
+    expect(screen.getAllByRole("row")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Stuck (1)" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("asks the API only for completed ones on that tab", async () => {
+    serve(() => []);
+    show(<DeletionsPage />, "/admin/deletions?show=completed");
+    expect(await screen.findByText("No account has been erased yet.")).toBeTruthy();
+    await waitFor(() => expect(calls[0].url).toContain("status=completed"));
+  });
+});

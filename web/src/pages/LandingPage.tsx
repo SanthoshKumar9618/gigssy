@@ -1,37 +1,22 @@
 import { ArrowRight, CheckCircle2, Lock, MapPin, ShieldCheck } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { StatusBadge } from "../components/StatusBadge";
 
-const SAMPLE_TICKETS = [
+const STEPS = [
   {
-    id: "0194b1a0-1001",
-    title: "Event usher — Koramangala tech meetup",
-    category: "event_staff",
-    area: "Koramangala 4th Block",
-    pay: "₹800 fixed",
-    slots: "2 slots",
-    urgency: "urgent" as const,
-    unlockFee: "₹29 unlock",
+    icon: ShieldCheck,
+    title: "1. Everyone is verified",
+    text: "Clients and freelancers pass ID + live selfie KYC before they can post or apply.",
   },
   {
-    id: "0194b1a0-1002",
-    title: "Class 10 Maths home revision (2 hrs)",
-    category: "tuition",
-    area: "Indiranagar",
-    pay: "₹700 fixed",
-    slots: "1 slot",
-    urgency: "today" as const,
-    unlockFee: "₹49 unlock • Police check",
+    icon: MapPin,
+    title: "2. Post or find nearby gigs",
+    text: "Clients post a job ticket; freelancers nearby see the area and pay, never the address.",
   },
   {
-    id: "0194b1a0-1003",
-    title: "Evening dog walk near Cubbon Park",
-    category: "dog_walking",
-    area: "Ashok Nagar",
-    pay: "₹350 fixed",
-    slots: "1 slot",
-    urgency: "normal" as const,
-    unlockFee: "₹29 unlock",
+    icon: Lock,
+    title: "3. Unlock after acceptance",
+    text: "Only when the client accepts does the freelancer pay a small unlock fee to see the phone, exact address and entrance photo.",
   },
 ];
 
@@ -48,7 +33,7 @@ export function LandingPage() {
         </h1>
         <p style={{ color: "var(--color-ink-muted)", maxWidth: "62ch", fontSize: "1.02rem" }}>
           Clients post a job ticket in seconds. Nearby verified freelancers apply. Only when a
-          client accepts does the freelancer pay a ₹29–₹49 unlock fee to reveal phone, exact
+          client accepts does the freelancer pay a small unlock fee to reveal phone, exact
           address, and the 360° entrance view.
         </p>
         <div style={{ display: "flex", gap: "0.75rem", marginTop: "1.25rem", flexWrap: "wrap" }}>
@@ -62,54 +47,20 @@ export function LandingPage() {
       </section>
 
       <section>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-          <h2>Nearby Job Tickets (Preview)</h2>
-          <span className="mono" style={{ fontSize: "0.78rem", color: "var(--color-ink-muted)" }}>
-            Exact address &amp; phone masked until unlock
-          </span>
-        </div>
+        <h2>How Gigssy works</h2>
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))",
+            gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
             gap: "1rem",
             marginTop: "0.75rem",
           }}
         >
-          {SAMPLE_TICKETS.map((job) => (
-            <article key={job.id} className="card" style={{ display: "grid", gap: "0.65rem" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <StatusBadge
-                  label={job.urgency}
-                  tone={job.urgency === "urgent" ? "coral" : job.urgency === "today" ? "amber" : "ink"}
-                />
-                <span className="mono" style={{ fontSize: "0.78rem", color: "var(--color-ink-muted)" }}>
-                  {job.slots}
-                </span>
-              </div>
-              <h3 style={{ fontSize: "1.08rem", margin: 0 }}>{job.title}</h3>
-              <div style={{ display: "flex", gap: "0.9rem", fontSize: "0.86rem", color: "var(--color-ink-muted)" }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
-                  <MapPin size={14} /> {job.area}
-                </span>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
-                  <Lock size={14} /> {job.unlockFee}
-                </span>
-              </div>
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  paddingTop: "0.5rem",
-                  borderTop: "1px solid var(--color-border)",
-                }}
-              >
-                <strong className="mono">{job.pay}</strong>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.25rem", fontSize: "0.8rem", color: "var(--color-teal)" }}>
-                  <ShieldCheck size={15} /> Verified client
-                </span>
-              </div>
+          {STEPS.map(({ icon: Icon, title, text }) => (
+            <article key={title} className="card" style={{ display: "grid", gap: "0.5rem" }}>
+              <Icon size={22} color="#0d9488" />
+              <h3 style={{ fontSize: "1.05rem", margin: 0 }}>{title}</h3>
+              <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>{text}</p>
             </article>
           ))}
         </div>
