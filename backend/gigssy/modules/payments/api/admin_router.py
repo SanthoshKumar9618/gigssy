@@ -143,7 +143,20 @@ class PriceCancelBody(BaseModel):
     reason: str = Field(..., min_length=5, max_length=300)
 
 
-@admin_router.get("/prices")
+class PriceEntryOut(BaseModel):
+    amount_paise: int
+    valid_from: datetime
+    valid_to: datetime | None = Field(description="Set when a scheduled change ends this price")
+
+
+class PriceItemOut(BaseModel):
+    kind: str = Field(description="unlock | boost_urgent | boost_wide")
+    category: str
+    current: PriceEntryOut | None = Field(description="In force now; None = not priced yet")
+    scheduled: PriceEntryOut | None = Field(description="The next change, not started yet")
+
+
+@admin_router.get("/prices", response_model=list[PriceItemOut])
 def list_prices(payments: Payments) -> list[dict[str, Any]]:
     """Per kind and category: the price in force now and the next scheduled change."""
     return payments.manage_prices().list()

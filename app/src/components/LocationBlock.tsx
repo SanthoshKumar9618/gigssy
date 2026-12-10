@@ -1,6 +1,8 @@
 import React from "react";
 import { Linking, Platform, StyleSheet, View } from "react-native";
 import { Lock, MapPin } from "../ui/icons";
+import { useT } from "../i18n";
+import { mapsUrl } from "../lib/maps";
 import { colors, spacing } from "../theme/tokens";
 import { Button, Card, Text } from "../ui";
 
@@ -24,19 +26,16 @@ export function LocationBlock({
   hasPano,
   onOpenPano,
 }: LocationBlockProps) {
+  const { t } = useT();
   function openMaps() {
     if (lat == null || lng == null) return;
-    const url =
-      Platform.OS === "ios"
-        ? `http://maps.apple.com/?ll=${lat},${lng}`
-        : `https://maps.google.com/?q=${lat},${lng}`;
-    void Linking.openURL(url);
+    void Linking.openURL(mapsUrl(lat, lng, Platform.OS));
   }
 
   return (
     <Card>
       <Text variant="label" color="inkMuted">
-        Location
+        {t("loc.title")}
       </Text>
       <View style={styles.area}>
         <MapPin color={colors.inkMuted} size={18} />
@@ -46,9 +45,9 @@ export function LocationBlock({
         <>
           <Text variant="body">{exactAddress}</Text>
           <View style={styles.actions}>
-            <Button title="Open in Maps" variant="accent" onPress={openMaps} />
+            <Button title={t("loc.openMaps")} variant="accent" onPress={openMaps} />
             {hasPano && onOpenPano ? (
-              <Button title="360° entrance view" variant="secondary" onPress={onOpenPano} />
+              <Button title={t("loc.pano")} variant="secondary" onPress={onOpenPano} />
             ) : null}
           </View>
         </>
@@ -57,8 +56,8 @@ export function LocationBlock({
           <Lock color={colors.inkFaint} size={16} />
           <Text variant="caption" color="inkMuted" style={styles.flex}>
             {hasPano
-              ? "Exact address, map pin and the 360° entrance photo appear after you unlock."
-              : "Exact address and map pin appear after you unlock."}
+              ? t("loc.lockedPano")
+              : t("loc.locked")}
           </Text>
         </View>
       )}

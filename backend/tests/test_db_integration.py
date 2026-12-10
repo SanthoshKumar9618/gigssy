@@ -31,6 +31,37 @@ GIGSSY_SCHEMAS = [
 ]
 
 
+# The 37 tables of doc 4 (0001_initial_schema).
+DOC_4_TABLES = {
+    "kernel.categories", "kernel.cities",
+    "identity.consents", "identity.deletion_requests", "identity.devices",
+    "identity.otp_challenges", "identity.sessions", "identity.user_roles",
+    "identity.user_skills", "identity.users",
+    "trust.kyc_submissions", "trust.police_checks",
+    "media.files",
+    "jobs.applications", "jobs.jobs",
+    "payments.boosts", "payments.ledger_entries", "payments.orders", "payments.payments",
+    "payments.price_book", "payments.refunds", "payments.unlocks", "payments.webhook_events",
+    "chat.conversations", "chat.messages", "chat.participants",
+    "reviews.ratings",
+    "safety.blocks", "safety.reports", "safety.suspensions",
+    "notify.inbox", "notify.preferences",
+    "ops.audit_log", "ops.dead_letters", "ops.idempotency_keys", "ops.outbox",
+    "ops.processed_events",
+}  # fmt: skip
+# Every table a later migration added. A new migration with a new table adds a line here,
+# so a failing test names the table instead of only saying "45 != 42".
+ADDED_BY_MIGRATIONS = {
+    "0004_jobs_status_history": {"jobs.status_history"},
+    "0007_chat_presence_and_dedupe": {"chat.presence"},
+    "0009_strikes_and_apply_bans": {"safety.strikes", "safety.apply_bans"},
+    "0012_password_login": {"identity.credentials"},
+    "0014_referral_credits": {
+        "payments.referral_codes", "payments.referrals", "payments.unlock_credits"
+    },
+}  # fmt: skip
+
+
 def _dsn() -> str:
     return get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://")
 
@@ -60,7 +91,7 @@ def test_readyz_is_ready_against_real_database() -> None:
     with TestClient(create_app()) as client:
         resp = client.get("/readyz")
     assert resp.status_code == 200
-    assert resp.json() == {"status": "ready", "checks": {"database": "ok"}}
+    assert resp.json() == {"status": "ready", "checks": {"database": "ok", "schema": "ok"}}
 
 
 def test_schema_matches_doc_4() -> None:
@@ -68,8 +99,9 @@ def test_schema_matches_doc_4() -> None:
     # because the worker adds partitions every month (gigssy.workers.maintenance).
     tables = asyncio.run(
         _fetch(
-            "select count(*) filter (where not c.relispartition) as n, "
-            "count(*) filter (where c.relispartition) as partitions "
+            "select count(*) filter (where c.relispartition) as partitions, "
+            "array_agg(n.nspname || '.' || c.relname) filter (where not c.relispartition) "
+            "as names "
             "from pg_class c join pg_namespace n on n.oid = c.relnamespace "
             "where c.relkind in ('r', 'p') and n.nspname = any($1::text[])",
             GIGSSY_SCHEMAS,
@@ -82,9 +114,12 @@ def test_schema_matches_doc_4() -> None:
             GIGSSY_SCHEMAS,
         )
     )
-    # doc 4: 37 tables + jobs.status_history (0004) + chat.presence (0007)
-    # + safety.strikes and safety.apply_bans (0009) + identity.credentials (0012) = 42
-    assert tables[0]["n"] == 42
+    expected = DOC_4_TABLES.union(*ADDED_BY_MIGRATIONS.values())
+    actual = set(tables[0]["names"])
+    # On failure pytest prints the set difference: the exact table missing or not listed.
+    assert actual == expected, (
+        f"missing: {sorted(expected - actual)}; not listed here: {sorted(actual - expected)}"
+    )
     # doc 4 ships 6 partitions (2 months + DEFAULT, for 2 tables); the worker adds more
     assert tables[0]["partitions"] >= 6
     assert schemas[0]["n"] == 11

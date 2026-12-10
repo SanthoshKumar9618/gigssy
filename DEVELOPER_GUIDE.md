@@ -2235,10 +2235,651 @@ Interview points:
 - **Tests on a shared database:** the queue returns the oldest 200, and old runs had left 206 open
   reports. The test now filters by its own user instead of hoping to be in the first page.
 
+## 59. F4.7 Admin: no-show disputes, deletion tracker, KPI page (9 Dec 2026)
+
+What changed: admins can void a disputed no-show, staff can follow every DPDP deletion, the KPI
+page shows all the queues, and the server now says plainly when the database is behind the code.
+
+Interview points:
+- **Void, don't delete:** the strike row stays with who/when/why. History survives, and the
+  `UNIQUE(application_id)` guard still stops a redelivered event from adding it back.
+- **Penalty vs record:** the job still says "no-show" (what the client reported); only the BR-15
+  penalty is withdrawn. If fewer than 2 counted no-shows remain in 30 days, the apply ban ends in
+  the same transaction, and an event tells the worker.
+- **Module walls:** the no-show list reads only Safety's tables; the console links to the job and
+  user instead of a cross-schema join. The KPI query is the one allowed exception (read-only ops).
+- **A dashboard should point at work:** each number opens its queue and is coloured against a
+  target (KYC < 2 h, zero dead letters, zero stuck deletions). "0 min" for an empty queue reads
+  like an alarm, so it says "none waiting".
+- **Schema drift is a deploy bug:** code that needs migration N on a database at N-1 fails deep in
+  a query. `/readyz` now returns 503 with "run alembic upgrade head", so Cloud Run never routes
+  traffic to it. Only "behind" blocks: a database *ahead* is normal in a rolling deploy (migrate
+  first, old instances keep serving).
+- **Fail fast in tests:** pytest checks the revision once and stops with the fix, instead of three
+  unrelated-looking failures.
+- **Test pyramid in the console:** pure logic (unit), real pages with only `fetch` faked (UI
+  tests check what staff see AND the exact request), backend API tests on a real Postgres
+  (integration).
+- **Environment variables beat `.env`:** `setdefault` loads `.env` only for keys the window
+  hasn't set. A leftover `$env:DATABASE_URL` sent "local" migrations to Supabase; the startup
+  line and `/readyz` now make that visible.
+
+## 60. F4.8 Store prep: permissions, privacy labels, listing (9 Dec 2026)
+
+What changed: `app.json` asks only for what the app uses, declares its privacy facts, and
+`app/store/STORE_LISTING.md` holds every store answer. The EAS build waits for the Expo account.
+
+Interview points:
+- **Libraries add permissions you never asked for:** `expo-image-picker` added `RECORD_AUDIO`,
+  `expo-location` added "always" location and motion texts. Unused permissions cost trust and
+  can fail review. `npx expo config --type introspect` shows the final list; each plugin's
+  `false` switch removes them, and `blockedPermissions` strips the Android one.
+- **Purpose strings must be specific:** Apple rejects "Allow $(PRODUCT_NAME) to access your camera".
+  Ours name every use (KYC, profile photo, police certificate, 360° photo).
+- **Privacy labels come from the code, not memory:** each Play/Apple answer points at a table or
+  module. "Shared" in Play's sense excludes service providers acting for us (Razorpay, MSG91, GCS).
+- **Privacy manifest:** iOS needs declared reasons for "required reason" APIs that React Native
+  uses (UserDefaults, file timestamps, boot time, disk space), and `NSPrivacyTracking: false`.
+- **Export compliance:** only standard HTTPS, so `ITSAppUsesNonExemptEncryption: false` skips the
+  question on every upload.
+- **Icons by the numbers:** App Store icons can't have transparency; Android adaptive icons get
+  masked to a circle/squircle, so the logo must sit inside the 66% safe zone (ours: 50%).
+- **Config is code, so test it:** `store-config.test.ts` reads PNG headers and `app.json`, so a
+  later change that re-adds the microphone or an alpha icon fails CI, not review.
+- **Honest blockers:** a privacy policy and an account-deletion web page are legal/product
+  decisions; the code can't invent them.
+
+## 61. F5.1 Boost / URGENT in the app (9 Dec 2026)
+
+What changed: the job owner can see and buy the two boosts (URGENT, wider reach) from their
+gig page. A new read endpoint tells the app what is possible; buying reuses the unlock money path.
+
+Interview points:
+- **The server owns the rules, the app only words them:** BR-18 (URGENT only within 24 h), the
+  30-minute minimum runway and "already running" live in `boost_window` on the server. The app
+  reads `boost-options` and shows a reason code's text, so a rule change needs no app release
+  and the app never offers a button the server would refuse.
+- **Reason codes, not messages, cross the API:** `starts_too_late`, `no_price`... are stable
+  contract values; the wording (and later Kannada/Hindi) stays in the app (`src/lib/boost.ts`).
+- **Idempotency per intent:** one key per tier per screen visit. A double tap or retry after a
+  network error returns the same order (the backend also returns the live unpaid order), so
+  a client can't be charged twice. A test presses twice and checks both keys match.
+- **Payment truth comes only from the webhook:** the app polls `GET /v1/boosts/{id}` for up to
+  30 s; then "payment pending" (the boost turns on by itself later), never "failed".
+- **Resume after a restart:** `pending_order_id` lets the app show "Finish paying" for an order
+  started before the app was closed.
+- **Same 404 for "not yours":** the options endpoint can't be used to probe other people's jobs.
+- **Honest until keys exist:** checkout throws `CheckoutUnavailable`; the screen says nothing was
+  charged. No fake success.
+
+## 62. F5.2 Admin prices page (9 Dec 2026)
+
+What changed: `/admin/prices` in the console shows and changes unlock and boost prices, now or
+scheduled, per category or all at once. The backend (B5) already did the work; the page is the UI.
+
+Interview points:
+- **Prices are a timeline, never edited in place:** a change ends the current row and adds a new
+  one (`valid_from`/`valid_to`, a DB EXCLUDE stops overlaps). Every past order still points at the
+  price it was charged, so the ledger and GST stay explainable for any date.
+- **One scheduled change at a time:** simpler to reason about than a queue. The page disables
+  "Change…" on that row and points to "Cancel…" instead of letting the server say 409.
+- **Show the sentence before the button:** "Contact unlock for Tuition becomes ₹39, starting
+  now." Money changes are where a confirm-by-reading summary prevents expensive mistakes.
+- **Client validation mirrors, the server decides:** ₹1-₹1,000, not in the past, ≤90 days,
+  reason 5-300 chars are checked in the form for fast feedback, and again on the server.
+- **List every category, priced or not:** categories come from `/v1/meta`; a missing price shows
+  "Not priced" instead of the row silently disappearing.
+- **Typed contract:** `GET /admin/v1/prices` returned an untyped `list[dict]`; adding a
+  `response_model` puts the shape in `openapi.json`, so the generated TS types and the server
+  can't drift.
+- **Roles in the UI and the API:** support staff see the page read-only; the API refuses
+  non-admins anyway (the UI hides, the server enforces).
+
+## 63. F5.3 Daily ops view + cohort export (9 Dec 2026)
+
+What changed: the KPI page shows the money queues; a new Weekly metrics page shows the seed-round
+numbers per week and signup cohorts, with CSV downloads for investor updates.
+
+Interview points:
+- **Metric definitions are product decisions, written down:** "no-show rate" could be per
+  hire, per gig or per worker. We chose counted no-shows ÷ (completed + no-show) by the week
+  the gig ended, and show the definitions on the page so investors and staff read it the same.
+- **Time zones in SQL:** weeks are built with `date_trunc('week', now() AT TIME ZONE
+  'Asia/Kolkata')` and converted back, so "this week" is Monday 00:00 India time, not UTC.
+- **Cohort retention:** group people by signup week, then ask "were they active in week k?".
+  A week that hasn't ended returns null, not 0: an unfinished week would look like churn.
+- **Median, not mean, for response time:** one client answering after 3 days would drag a
+  mean; `percentile_cont(0.5)` gives the typical experience.
+- **Read-only reporting across schemas** is the one allowed exception to module boundaries:
+  it never writes and no rule depends on it. At scale it would move to a read replica or a
+  warehouse; the endpoint shape wouldn't change.
+- **CSV safety:** values starting with `=`, `+`, `-`, `@` get a leading `'` (CSV formula
+  injection); RFC 4180 quoting; a UTF-8 BOM so Excel shows ₹ correctly.
+- **Aggregates only, admins only:** the export holds no names or phones (DPDP-friendly), but
+  business numbers are confidential, so reviewers can't fetch it (403 at the API).
+- **Testing on a shared DB:** plant rows in a past week and assert the *delta* before vs after,
+  so other tests' data can't break it.
+
+## 64. F5.4 Kannada and Hindi, part 1 (10 Dec 2026)
+
+What changed: the app has a language setting (English, Kannada, Hindi) on the Profile tab. The
+setup is done and the most-seen screens are translated; the rest follow in part 2.
+
+Interview points:
+- **No i18n library:** three typed dictionaries and a 10-line lookup. `Strings =
+  Record<StringKey, string>` makes the compiler refuse a Kannada or Hindi file that misses a
+  key, which catches more than a runtime library's "missing key" warning. Plurals/gender rules
+  (where a library like i18next helps) aren't needed by our sentences yet.
+- **Keys, not English sentences, as ids:** `feed.emptyTitle` stays stable when the English
+  wording is edited, and translators see where a string is used.
+- **Placeholders, not string concatenation:** `"{km} ಕಿ.ಮೀ ಒಳಗೆ"`. Word order differs between
+  languages (the number comes first in Kannada and Hindi), so gluing pieces breaks.
+  A test checks every translation has exactly the same `{placeholders}`.
+- **Hooks for screens, a plain function for the rest:** `useT()` re-renders on change;
+  `translate()` reads the last language set, for `friendlyMessage()` and screen-reader
+  announcements that run outside React.
+- **Scripts need room:** Kannada and Devanagari have vowel signs above and below the line;
+  `Text` raises line height (1.3x / 1.25x) or they get clipped. Inter has no Indic glyphs, so
+  the phone falls back to its system font (Noto) for them.
+- **Show each language in its own script** ("ಕನ್ನಡ", not "Kannada"), so someone who can't read
+  English can still find it, and give screen readers both names.
+- **User content stays as written:** gig titles, chats and names aren't translated; only
+  Gigssy's own words change.
+- **Machine-quality text is a draft:** a native speaker must review before release. The
+  status file says so instead of calling it finished.
+
+## 65. F5.4 part 2: every screen, plus Telugu (10 Dec 2026)
+
+What changed: every remaining screen, component and wording helper reads from `app/src/i18n`,
+and Telugu (తెలుగు) is a fourth language. The F5.3 metrics query was also made faster.
+
+Interview points:
+- **Adding a language is one file:** `te.ts` is typed `Strings`, so `tsc` lists every missing
+  key; register it in `LANGUAGES`/`DICTS` and give it a line height. Nothing else changes.
+- **Helpers return keys, screens translate:** `jobStatusInfo()`, `applyGate`, `REPORT_REASONS`
+  etc. hold `StringKey`s, not English. Code outside React calls `translate()` when the message is
+  built, never at import time, or a constant would freeze the language the app started in.
+- **Don't branch on displayed text:** the privacy screen used `message.startsWith("Deletion
+  cancelled")` to pick a colour; that breaks the moment the text is translated. Compare against
+  the translated key, or better, keep a state flag.
+- **Plurals the cheap way:** two keys (`police.expiresIn1` / `police.expiresIn`) instead of a
+  plural library; a test caught "1 days" style mistakes.
+- **Legal text has a reference language:** the KYC consent is shown translated, but the recorded
+  consent version refers to the English text, which is what lawyers reviewed.
+- **Header titles need the provider:** `Stack.Screen` titles live in the root layout, which sits
+  *outside* `LanguageProvider`; moving the `<Stack>` into a child `AppStack` lets it call `useT()`.
+- **SQL: aggregate once, then join:** joining every metric table to every week multiplies rows
+  (weeks x events). Grouping each table by week in its own CTE and LEFT JOINing the small results
+  took the 52-week query from ~4.7 s (timeout) to under 1 s.
+
+## 66. Audit fixes and a phone layout for the admin console (9-10 Dec 2026)
+
+**Admin console on phones and narrow windows (9 Dec).** The staff shell was a fixed
+`230px 1fr` grid, so on a 375 px phone the page got about 80 px. Now `Layout.tsx` uses CSS
+classes from `global.css`: under 900 px the sidebar turns into a top bar with a **Menu** button
+(`aria-expanded`, closes when you pick a page); wide tables scroll inside their `.card`; the
+grid column has `min-width: 0` so a wide table can't stretch it past the window. Test:
+`web/src/components/Layout.test.tsx`.
+
+**Audit (10 Dec).** Ran every check, then read auth, SQL, secrets, uploads and the frontends.
+Three fixes:
+
+1. **Cohort query timed out because of JIT, not the SQL.** `EXPLAIN (ANALYZE)` showed 4.5 s of
+   6.1 s in "JIT: Inlining / Optimization / Emission". Postgres can't size a
+   `generate_series` with parameters (it assumes 1000 rows), so the joins were estimated at
+   ~1.4 M rows for 13 k real ones. That cost crosses `jit_above_cost`, and Postgres compiles
+   machine code for a query that needs 0.2 s. Fix: `SET LOCAL jit = off` at the start of the
+   two report reads (`admin/infra/metrics.py`); `LOCAL` means it ends with the transaction, so
+   no other query is affected.
+2. **API docs only in local/test.** `FastAPI(docs_url=..., redoc_url=..., openapi_url=...)` come
+   from `docs_urls(cfg)` in `main.py`. The contract export calls `app.openapi()` directly, so
+   it is unaffected. Test: `tests/test_docs_exposure.py`.
+3. `ruff format` on `composition.py`.
+
+Left open (listed in DEVELOPMENT_STATUS): react-router v7 upgrade, a `CORS_ORIGINS=*` guard,
+`%`/`_` escaping in admin search, `encodeURIComponent` on a few console route ids.
+
+**How the routes were checked:** not by reading every router. `create_app().openapi()` lists
+each operation's `security`; every `/admin/...` operation needs the bearer token, and the open
+ones are only health checks, `/v1/meta`, the sign-in routes, the webhook and public profiles.
+(Walking `app.routes` doesn't work: this FastAPI version nests routers as `_IncludedRouter`.)
+
+**Interview points**
+- *Why was a fast query slow?* Bad row estimates make the planner think a query is huge; JIT
+  then costs more than the work. Read `EXPLAIN (ANALYZE)` to the end: the JIT timing line is
+  at the bottom. Fix the estimate or turn JIT off for that query; many OLTP setups set
+  `jit = off` globally.
+- *Why `SET LOCAL` and not `SET`?* With a connection pool, a plain `SET` stays on the
+  connection and leaks into the next request that borrows it. `SET LOCAL` ends at commit or
+  rollback.
+- *Why hide OpenAPI in production?* It isn't the security boundary (auth is), but it hands an
+  attacker a full map, admin routes included. Defence in depth: publish the contract file to
+  the team, not to the internet.
+- *Why not `npm audit fix --force`?* It may "fix" by downgrading a major (here Expo 58 -> 52).
+  Read each advisory: is the vulnerable code reachable in how we use the package?
+- *Responsive admin with no CSS framework:* one breakpoint, `minmax(0, 1fr)` columns and
+  `overflow-x: auto` containers handle most of it; test the toggle state, not pixels (jsdom has
+  no layout).
+
+## 67. F5.5 Referral codes: a free unlock for both sides (10 Dec 2026)
+
+**What the owner chose:** reward = one free contact unlock each; trigger = the new person's
+first finished gig (in either role).
+
+**Backend** (payments module owns it, because the reward is spent at unlock):
+- Migration `0014_referral_credits`: `payments.referral_codes` (one per user, 8 characters from
+  `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`: no 0/O/1/I to misread), `payments.referrals` (one row per
+  referee, `referee <> referrer`, `qualified_at`), `payments.unlock_credits` (`UNIQUE(user_id,
+  referee_id)`, `order_id` set when spent, CHECK `(order_id IS NULL) = (used_at IS NULL)`).
+- `application/referrals.py`: `Referrals.summary / enter_code / on_gig_completed` and
+  `UnlockWithCredit`. Code rules: own code, unknown code, already set, older than 7 days, or a
+  finished gig already -> clear 404/409 codes.
+- `GigCompleted` -> `payments.referral_reward` subscriber: `qualify` is `UPDATE ... WHERE
+  qualified_at IS NULL RETURNING`, then two `INSERT ... ON CONFLICT DO NOTHING`: a redelivered
+  event grants nothing (outbox is at-least-once).
+- `POST /v1/unlocks/credit`: same checks as a paid unlock, same idempotency key handling, a
+  pending gateway order -> `409 PAYMENT_PENDING`, no credit -> `409 NO_UNLOCK_CREDIT`. Takes the
+  oldest unused credit `FOR UPDATE SKIP LOCKED`.
+- BR-12 cancel saga: `RefundCancelledJob` also calls `give_back_credit` (order -> `refunded`,
+  credit unused again). Weekly revenue excludes `gateway='credit'`.
+- Cross-module data through ports set in `composition.py`: `identity.joined_at`,
+  `jobs.finished_gigs_any_role`.
+
+**App:** Profile -> **Invite friends** (`app/invite.tsx`): your code + Share, free-unlock count,
+enter a friend's code (only while allowed). Unlock screen: "Use a free unlock (n)" before paying.
+24 new strings in en/kn/hi/te; six new error codes have friendly texts.
+
+**Tests:** `tests/test_referrals.py` (code format, entry rules, reward once, credit unlock has no
+payment/ledger rows, cancel returns the credit, pending order blocks), `invite.test.tsx` (5),
+3 new unlock-screen tests.
+
+### 67.1 Demo database for client screenshots
+
+`python -m gigssy.seed_demo` fills a **separate** local DB `gigssy_demo` through the real API
+in-process (TestClient), so every rule runs: KYC gate refused an unverified applicant, a full
+slot refused a second accept (both found while writing the seed). Direct SQL only for ID badges
+(audited `kyc.verified_for_testing`) and to move finished gigs into past weeks.
+Safety: it exits unless the database name is `gigssy_demo` on localhost and the DB is empty;
+the password is generated, written to `backend/.env.demo` (git-ignored), never printed.
+
+Commands (PowerShell, from `backend/`):
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; Remove-Item Env:DB_TARGET -ErrorAction SilentlyContinue; $env:DATABASE_URL = ((Select-String -Path .env -Pattern '^DATABASE_URL=').Line -replace '^DATABASE_URL=','') -replace '/[^/?]+$','/gigssy_demo'
+```
+then `python -m alembic upgrade head`, `python -m gigssy.seed_demo`, and start the API in the same
+window. To start again: drop and recreate the database (`docker compose exec db psql -U <user>
+-c "DROP DATABASE gigssy_demo WITH (FORCE)"` then `CREATE DATABASE gigssy_demo`).
+
+**Interview points**
+- *Why a credit as an order, not a flag on the unlock?* One path to "unlocked": the same
+  `ContactUnlocked` event, idempotency key, cancel saga and admin Orders page work unchanged;
+  the ledger stays honest because no money moved (no ledger lines, excluded from revenue).
+- *Why reward on the first finished gig, not on sign-up?* Sign-up rewards invite fake accounts;
+  a finished gig needs KYC on both sides and a real counterpart.
+- *Exactly-once over at-least-once delivery:* make the handler idempotent with a conditional
+  update + unique constraint, instead of trying to deliver once.
+- *Why a separate demo DB?* Test data (13 k users) is noise; the demo tool can't reach Supabase
+  or the pytest DB because it checks the database name, not just a flag.
+
+### 67.2 Audit after F5.5 (10 Dec 2026)
+
+Checked: a credit order can't be refunded (manual refunds need a captured `payments.payments`
+row; the console's Refund button needs `payment_id`); two parallel credit unlocks can't both
+win (`orders_one_live_unlock` unique index, the loser rolls back with its credit untouched);
+the credit unlock emits the same `ContactUnlocked` payload as a paid one; the "paid, not
+unlocked" KPI and the ledger balance check are unaffected (credit orders have an unlock row and
+no ledger lines).
+
+Fixed:
+- Console Orders page "paid in this list" added free credit unlocks to real money:
+  `paidTotalPaise` now skips `gateway === "credit"` (test added).
+- `test_db_integration.test_schema_matches_doc_4` failed with `45 == 42` after `0014`: it now
+  compares table NAMES (`DOC_4_TABLES` + `ADDED_BY_MIGRATIONS`), so a failure prints "missing:
+  [...] / not listed here: [...]". A migration that adds a table adds one line there.
+- `test_schema_version.test_the_real_head_is_the_newest_migration` pinned `"0013..."`: it now
+  reads the migrations folder (head = highest-numbered file; every file in one chain), so new
+  migrations need no edit, and a wrong `down_revision` still fails.
+
+**Interview point:** a guard test should fail with the *reason* ("table X not listed"), not a
+magic number; and derive what can be derived (the newest file) while pinning what is a real
+decision (which tables exist).
+
+## 68. F5.6 Release: staged rollout, App Store release, OTA fixes (10 Dec 2026)
+
+Everything that can live in code and config is done; the release itself needs the Expo,
+Google Play and Apple accounts. The step-by-step commands are in `app/store/RELEASE_RUNBOOK.md`.
+
+**Two ways a change reaches phones**
+- *Store build* (native code, permissions, app config, icon, version): `eas build` with the
+  `production` profile, then `eas submit`. Submit profiles in `app/eas.json`:
+  `beta` = Play internal track (released at once to testers) + TestFlight;
+  `production` = Play production track, `releaseStatus: inProgress`, `rollout: 0.1` (10%).
+- *OTA update* (JS and images only): `expo-updates` downloads a new JS bundle from Expo's
+  server. Each build listens on one channel (`development`, `preview`, `production`, set per
+  build profile) and only takes bundles with the same `runtimeVersion` (policy `fingerprint`:
+  a hash of everything native). `app.config.ts` sets `checkAutomatically: ON_LOAD` and
+  `fallbackToCacheTimeout: 0`: the app never waits for the network on start; a new bundle runs
+  on the next cold start.
+
+**The bug found while preparing this:** the `env` block of an `eas.json` build profile is only
+used by `eas build`. `eas update` bundles on the PC or in CI, so `EXPO_PUBLIC_API_URL` came from
+`app/.env` (`http://localhost:8080`) or, in CI, from the code default (production API even on
+the preview channel). A release app refuses a non-https URL on launch (`src/config/env.ts`), so
+one bare `eas update` to production would have crashed the app for everyone. Second trap:
+`APP_ENV` changes the app name and package id, which are part of the fingerprint (checked:
+production `def43253...`, preview `b8783898...`), so an update published without the right
+`APP_ENV` matches no build and silently reaches nobody.
+
+Fix: `app/scripts/ota-update.js` (`npm run update:preview` / `npm run update:production`). It
+copies the matching build profile's `env` into the process before calling `eas update` (Expo
+never overwrites a variable that is already set, so `.env` can't win; checked in `@expo/env`),
+refuses http, ws or `supabase.co` URLs, needs a `--message`, and starts production at 10%
+(`--rollout-percentage n` or `--full` to change; `--dry-run` to only print). Plain CommonJS so
+it runs with just `node` in CI. CI (`mobile.yml`): push to `master` -> OTA to `preview` through
+the script; tag `app-v*` -> `eas build --profile production --auto-submit-with-profile beta`,
+so a tag only reaches testers. Real users get a version when the owner promotes it in Play
+Console (10% -> 25% -> 50% -> 100% while crash/ANR rates stay normal) and releases it in App
+Store Connect with Phased Release (Apple's 7-day 1%...100%).
+
+No secrets in the repo: the Play service-account key is uploaded once with `eas credentials`
+(stored on EAS, used by CI and the PC); the App Store Connect API key the same way. The only
+iOS value left for `eas.json` is the public `ascAppId` once the app exists.
+
+**Tests:** `app/__tests__/release-config.test.ts` (15): submit profiles and the 10% rollout,
+no store secret in `eas.json`, channel per profile, fingerprint policy, updates off until a
+project id exists and on with the right settings after, `otaPlan()` pins staging/production
+URLs over a localhost shell, the 10% default, `--full`, refusals (development channel, no
+message, bad percentage, unknown flag, http or Supabase URL), Windows quoting.
+
+**Interview points**
+- *Staged rollout vs. OTA rollout:* a store rollout limits who can *install* a new binary and
+  can only be halted, never rolled back; an OTA rollout can be raised, lowered, republished
+  (`eas update:republish`) or rolled back to the embedded bundle in minutes. So risky JS goes
+  OTA at 10%, and the binary changes as rarely as possible.
+- *Why `fingerprint` and not `appVersion` as runtime policy?* With `appVersion` you must
+  remember to bump the version after every native change; forget once and an OTA with JS that
+  calls a missing native module crashes old builds. The fingerprint changes on its own.
+- *Why a tag only goes to testers:* CI can't judge a release; a human promotes the exact
+  bundle that was tested (a Play version code can't be uploaded twice anyway).
+- *Config that differs per environment must be fixed at build time and at OTA time.* Anything
+  inlined into the JS bundle (`EXPO_PUBLIC_*`) belongs to whoever runs the bundler, so the
+  publish path needs the same guard as the build path.
+- *Backward compatibility:* old app versions stay on phones for weeks, so the backend ships
+  first and keeps old fields; the app is the last to change.
+
+### 68.1 Audit leftover: admin user and job search escape `%` and `_` (10 Dec 2026)
+
+**Bug:** the console's user search by name built `display_name ILIKE '%' || :q || '%'`.
+The value was a bound parameter (no SQL injection), but `%` and `_` inside it still act as
+LIKE wildcards: a search for `__` listed every user with a name of 2+ characters, and `a_b`
+also found `axb`. Staff saw the wrong people, and a search like `%` became a full table scan.
+
+**Fix:** `gigssy/shared/db.py` `like_contains(term)` escapes `\` first, then `%` and `_`, and
+wraps the result in `%...%`; the query is now `ILIKE :pattern ESCAPE '\'`
+(`identity/infra/account_extras.py`). The escape character is written out even though `\` is
+Postgres's default, so the SQL says what it relies on.
+
+**Tests** (`tests/test_leftovers.py`): `test_like_contains_escapes_wildcards` (no DB) and
+`test_staff_user_search_treats_percent_and_underscore_literally` (`Wild_<tag>` finds only
+itself, not `WildX<tag>`; `Wild%<tag>` finds nothing; every `__` hit really contains `__`).
+
+**A test failure that wasn't the code:** the first run of these tests failed with
+`QueryCanceled: canceling statement due to statement timeout` (3 s). `EXPLAIN ANALYZE` on the
+14,022-user local DB: old and new query both ~40 ms, same plan. No lock was held afterwards and
+the same tests passed when run alone. Most likely cause: a second pytest run (the owner ran
+the same command around then) on the same database; not proven. Run one pytest at a time.
+
+**Same fix in the admin jobs search** (`jobs/infra/postgres.py`, title and area):
+`ILIKE :q ESCAPE '\'` with `q = like_contains(...)`, so `CAST(:q AS text) IS NULL` still means
+"no search". Test `test_admin_jobs.test_search_treats_percent_and_underscore_literally`
+(`Crates_<tag>` vs `CratesX<tag>`, `Crates%<tag>` finds nothing). These were the only two
+`LIKE`/`ILIKE` queries in the backend (checked with a search).
+
+**Interview points**
+- *Parameter binding stops injection, not wildcards.* LIKE has its own little language
+  inside the value; escape it in the value and name the escape character in the SQL.
+- *Escape order matters:* the escape character itself first, otherwise the backslashes you
+  add for `%` get doubled.
+- *A timeout in a test isn't proof of a slow query:* compare the plan and time it on the same
+  data before "optimising"; look for a second client on the same database.
+
+### 68.2 Audit leftover: production refuses `CORS_ORIGINS=*` and http origins (10 Dec 2026)
+
+**Risk:** `main.py` adds `CORSMiddleware(allow_origins=cfg.cors_origins, allow_credentials=True)`.
+With `*` plus credentials, Starlette answers every request with that request's own origin, so any
+web page a signed-in staff member opens could call `/admin/v1` with their credentials. Nothing
+stopped someone setting `CORS_ORIGINS=*` on Cloud Run to "make the console work".
+
+**Fix:** `Settings.assert_safe_for_environment()` (`config.py`) now lists
+`CORS_ORIGINS (<bad ones>: https origins only)` among the refused dev values outside local/test:
+`*` and any origin that isn't `https://` (e.g. the `http://localhost:5173` default) stop the
+server at start. Empty stays allowed (Terraform's default): no browser origin at all is safe;
+the native app doesn't use CORS. Local and test still accept anything.
+
+**Tests** (`tests/test_b5_adapters.py`): `test_production_refuses_wildcard_or_http_cors_origins`
+(https passes, empty passes, `*` and a mixed list with an http origin fail and name the origin,
+local still accepts `*`); the existing console/storage guard test now sets an https origin.
+
+**Interview points**
+- *CORS isn't authentication:* it only tells browsers which other sites may read responses.
+  `*` with credentials is the dangerous mix; the spec forbids it literally, and frameworks
+  work around that by echoing the origin, which is the same thing.
+- *Fail at start, not at request time:* a misconfigured production server that refuses to boot
+  is noticed in the deploy; a permissive one is noticed after an incident.
+
+### 68.3 Audit leftover: the console encodes every id it puts in a URL (10 Dec 2026)
+
+**Risk:** `web/src/api/client.ts` built paths like `/admin/v1/refunds/${refundId}/approve`.
+Ids come from the API (UUIDs today), but an id containing `/`, `?`, `#` or `..` would change
+which endpoint is called, e.g. turn "approve this refund" into a call on another route. Ten
+calls used the raw value (KYC open/decide, police check open/decide, refund approve/reject and
+retry, report resolve, suspend, unsuspend, public profile) plus the refunds `status` filter.
+
+**Fix:** `encodeURIComponent()` on every one of them, and on the in-console links that carry a
+user id (`NoShowsPage`, `ReportsModerationPage`, `UserDetailPage`). The rest already did it.
+Dead-letter ids are numbers, so they stay as they are.
+
+**Test:** `client.test.ts` "ids are encoded in request paths": an id `x/../../refunds?all=1#` sent
+through all ten calls never produces `/../` or `#` in the URL, and `status=a&b` becomes `a%26b`.
+
+**Interview point:** *encode at the boundary where text becomes a URL.* Server-side checks
+(UUID path parameters, staff auth) still hold, but the client shouldn't rely on every id being
+a UUID forever; one helper call per interpolation makes the URL mean exactly what the code says.
+
+### 68.4 Audit leftover: Jest no longer hangs on React Query timers (10 Dec 2026)
+
+**Symptom:** a full `npx jest` ended with "A worker process has failed to exit gracefully";
+`--detectOpenHandles` (which runs in-band) found nothing. Running each file alone with a time
+limit found three that never exit: `invite`, `job-detail-screen`, `pano` (`invite` passed in
+11 s and then hung until killed at 200 s, "Jest did not exit one second after the test run").
+
+**Cause:** the same one guide 53 fixed once: those tests build a real `QueryClient` without
+`gcTime: Infinity`, so every finished query or mutation schedules React Query's 5-minute
+garbage-collection timer and keeps the process alive.
+
+**Fix:** `gcTime: Infinity` for queries and mutations in those three test clients and in
+`polish.test.tsx`. New guard `__tests__/test-hygiene.test.ts` reads every test file and fails
+if a `new QueryClient(...)` lacks it, so the next new test can't bring it back.
+Result: each file exits on its own (21-24 s), full run 350 passed with no worker warning.
+
+**Interview points**
+- *Find a leak by bisecting, not by reading code:* run each file alone with a time limit;
+  the one that hangs names the leak. `--detectOpenHandles` misses timers that the library
+  creates inside its own scheduler.
+- *Fix a repeated mistake with a check, not a reminder:* the first fix was a sentence in the
+  guide; the second is a test that reads the test files.
+
+### 68.5 Audit leftover: map links use https (10 Dec 2026)
+
+**Found:** "Open in Maps" on iPhone used `http://maps.apple.com/?ll=lat,lng`, in two places
+(`LocationBlock.tsx` on an unlocked gig, `jobs/new.tsx` for the poster's pin). Android already
+used `https://maps.google.com`.
+
+**Fix:** one helper `src/lib/maps.ts` `mapsUrl(lat, lng, os)` returns the https link for both
+platforms; both screens call it. Tests `__tests__/maps.test.ts`: the two exact links, plus a
+guard that walks `src/` and `app/` and fails on any `http://` link to an outside host
+(localhost / emulator / LAN addresses allowed for dev). Checked that the guard fails when the
+helper is put back to http. App jest **353 passed** (39 suites), tsc + lint clean, Android
+export OK. No backend, contract or web change.
+
+**Interview points**
+- *Why does http matter for a link the phone opens itself?* The exact location is private
+  (BR-06: only after a paid, verified unlock). Over http the coordinates travel in clear text
+  until the redirect, readable on shared Wi-Fi. Apple documents only the https form.
+- *Why a helper for two lines?* The same rule lived in two screens, and one had already drifted
+  from the docs. One function means one place to fix and one place to test.
+
+**Maps API key (owner asked, 10 Dec 2026):** none is needed today. "Open in Maps" is a plain
+link handed to the phone's maps app, the app draws no map itself (`react-native-maps` isn't
+installed), and area names come from `Location.reverseGeocodeAsync`, which uses the phone's
+own geocoder. A Google Maps key only becomes necessary if an in-app map is added on Android.
+
+### 68.6 Audit leftover: admin console on React Router 7 (10 Dec 2026)
+
+**Found:** `react-router-dom` 6.30.6 had a high npm advisory (open redirect through a backslash
+or tab in a link, ReDoS in path matching). The audit judged it not exploitable in how the
+console navigates, but the only fix was v7, a major upgrade.
+
+**What changed:** `npm uninstall react-router-dom` and `npm install react-router@^7.18.7`.
+In v7 everything (`BrowserRouter`, `Routes`, `Link`, `useSearchParams`, `MemoryRouter`, ...)
+comes from the one `react-router` package, so 22 files under `web/src` changed only their import
+path. The console uses declarative routing (`<BrowserRouter>` + `<Routes>`), React 18.3 and
+Node 22, which v7 supports as is: no route, hook or test needed a change.
+
+**Checks:** vitest **117 passed**, `tsc -b` + lint clean, `npm run build` OK, npm audit no longer
+lists react-router. Browser (dev server, signed out): public links, `/admin` and a deep link
+`/admin/users?q=asha` redirect to `/admin/login`, an unknown path goes to `/`; no console
+warnings. Staff pages after sign-in are covered by the tests only.
+
+**Still in npm audit (web):** vite / vitest / esbuild / tinypool. All are dev-server and test
+tools that never ship in `dist/`; the fix is vite 8 + vitest 5, a separate major upgrade.
+
+**Interview points**
+- *How do you do a major-version upgrade safely?* Read what the new version requires (React
+  18+, Node 20+), change one thing (the package), let the type checker list every break, then
+  run tests, build, and click through the routes that matter (guards, deep links, catch-all).
+- *Why upgrade if the advisory wasn't exploitable here?* "Not exploitable" was a judgement about
+  today's code; the next link built from user input could change it. And a high advisory left
+  open hides the next real one in audit noise.
+- *Why does "critical" in npm audit not always mean urgent?* Severity is about the package, not
+  your use of it. A test runner's bug that needs a hostile worker option never reaches users;
+  a router bug ships in the bundle. Triage by where the code runs.
+
+### 68.7 The public area label can't carry an address (10 Dec 2026)
+
+**Found (while asking what a missing maps key would mean in production):** a gig's
+`area_label` is free text that every nearby worker sees before any unlock, and the server only
+checked its length. A poster could type "12, 5th Cross, Indiranagar" or a phone number there and
+defeat BR-06 (exact address only after a paid, verified unlock), and the unlock fee with it.
+
+**Fix:**
+- Backend: `jobs.domain.models.area_label_too_exact(label)` and error `AreaTooExact`
+  (`AREA_TOO_EXACT`, 422). `PostJob` checks it after the urgency rule, before building the
+  `Job`. It is not in `Job.__post_init__`, because that also runs when loading old rows and must
+  never fail on data already saved.
+- Rejected: 6+ digits in a row after removing spaces/dots/dashes (PIN code, phone number),
+  "5th Cross" / "8th Main", flat / door / plot / apt / apartment / floor, "House no" / "H.No",
+  "#42" / "No. 7", a leading door number ("12, ...", "12A/..."), "12/3". Allowed on purpose:
+  Bengaluru area names with numbers ("Koramangala 5th Block", "JP Nagar 7th Phase",
+  "HSR Layout Sector 7", "100 Feet Road") and road-named areas ("Old Airport Road").
+- App: the same rules in `src/lib/postJob.ts` `areaLabelTooExact`, so the message shows on the
+  area field before sending (`v.areaExact`); the server answer has `err.AREA_TOO_EXACT`. Both in
+  en / kn / hi / te (kn/hi/te still need the native review before release).
+- One list of cases, `contracts/area_label_cases.json` (13 allowed, 13 rejected), read by
+  `backend/tests/test_area_label.py` and `app/__tests__/post-job.test.ts`, so the two rule sets
+  can't drift apart. API test `test_jobs.test_area_label_that_looks_like_an_address_is_rejected`.
+- No migration, no contract change (the error code is in the problem+json body, not the schema).
+  Gigs already posted are left as they are.
+
+**Limits:** a pattern check catches the usual ways, not every way ("twelve fifth cross" gets
+through). The report flow and admin moderation stay the backstop; a fixed list of Bengaluru areas
+would close it fully and is the option if abuse shows up in the pilot.
+
+**Interview points**
+- *Why validate on the server when the app already checks?* The app check is for a good
+  message; the server is the gate. Anyone can call the API without the app.
+- *Why not put the rule in the aggregate's constructor?* The constructor also rebuilds rows
+  from the database. A new rule there would make old gigs fail to load; a create-time rule in the
+  use case applies only to new data.
+- *How do you keep the same rule in Python and TypeScript in step?* One shared file of example
+  inputs that both test suites run. The code is duplicated; the behaviour is pinned once.
+- *Why allow numbers at all?* Real Bengaluru area names have them (blocks, phases, sectors). A
+  rule that blocks "Koramangala 5th Block" would push posters to type something vaguer or give up.
+
+## 69. F2.6 finished: push on Android phones (10 Dec 2026)
+
+Guide 42 left push blocked. Everything that can live in code is now done; real delivery
+still needs a Firebase project and an EAS build (the owner's accounts).
+
+**Backend**
+- `DELETE /v1/me/devices` (body `{push_token}`, 204): the app calls it just before sign-out.
+  `SqlDevices.unregister` deletes only `WHERE push_token = :t AND user_id = :u`, so nobody can
+  remove someone else's phone, and the answer is 204 either way (nothing to learn).
+  Before this, a signed-out phone kept getting the old account's alerts until someone else
+  signed in on it. Test `test_leftovers.test_sign_out_removes_only_your_own_device_token`.
+- Contract re-exported; `schema.d.ts` regenerated in `app/` and `web/`.
+
+**App**
+- `expo-notifications` ~58.1.11 (`npx expo install`), plugin in `app.json` with the brand
+  colour and `defaultChannel: "default"`.
+- `src/lib/push.ts`: `createPush(deps)` holds the rules, with expo-notifications and the API
+  injected (unit-tested with fakes); `push` is the real instance.
+  - Android only: the server sends with FCM HTTP v1 and the raw device token. An iPhone's
+    token is an APNs token, which FCM's `token` field refuses, so iOS shows "coming soon"
+    until the server gets an APNs sender (or the Firebase iOS SDK).
+  - Not in Expo Go (it can't receive remote push on Android since SDK 53): it says so.
+  - Asks for permission only when the person taps "Turn on phone notifications"
+    (Notification settings), never on first launch. Refused for good -> "Open phone settings".
+  - Every signed-in start registers quietly if already allowed (tokens rotate); a token
+    listener re-sends a rotated token; sign-out unregisters first (best effort: offline
+    sign-out still works).
+  - A build without Firebase fails the token call with a "FirebaseApp" error -> the screen
+    says "no Firebase setup yet" instead of a stack trace.
+- `usePushRegistration` in `app/_layout.tsx`: also shows the banner while the app is open
+  (Android only shows it with sound allowed) and opens the **inbox** on a tap. The server's
+  push has only a title and text; the inbox item knows where to go (`inboxTarget`).
+- `app.config.ts`: `android.googleServicesFile` only when `app/google-services.json` exists
+  or EAS sets `GOOGLE_SERVICES_JSON` (a file variable). The file holds an API key, so it is
+  in `.gitignore` (with `GoogleService-Info.plist`).
+- Notification settings: the old "not switched on yet" text is now a live card. 11 new
+  strings in en/kn/hi/te (the kn/hi/te text is a draft for the native-speaker review).
+
+**Tests:** `__tests__/push.test.ts` (15: where push can work, no prompt at start, ask once,
+blocked, no Firebase, network failure, token rotation, sign-out once and never failing, texts),
+settings screen (3 new), `release-config.test.ts` (3: plugin, file not in git, EAS variable).
+
+**Owner steps (blocked: Firebase + EAS):**
+1. Firebase console: create a project, add an Android app with package `com.gigssy.app` (and
+   `com.gigssy.app.staging` / `.dev` for the test builds), download `google-services.json`.
+2. Upload it to EAS (from `app/`): `eas env:create --name GOOGLE_SERVICES_JSON --type file
+   --value ./google-services.json --environment production --environment preview
+   --environment development --visibility secret`, then delete the local copy or keep it in
+   `app/` (git ignores it).
+3. Backend: a service account with "Firebase Cloud Messaging API Admin" for Cloud Run,
+   `PUSH_PROVIDER=fcm`, `FCM_PROJECT_ID=<project id>` (adapter written in B5).
+4. Build a dev or preview build (`eas build --profile development --platform android`), open
+   Profile -> Notification settings -> Turn on, then post a gig nearby from another account.
+
+**Not done:** a white notification icon (Android tints the app icon; a proper monochrome
+`notification-icon.png` is a design task), iPhone push (server APNs sender).
+
+**Interview points**
+- *Why ask in context, not at launch?* Android 13+ and iOS show the system prompt once or
+  twice; a "no" at first launch is nearly permanent. Asking after the person chose to get
+  alerts gets far more yeses, and "blocked" sends them to the one place that can fix it.
+- *Why unregister before signing out (and only your own token)?* Shared phones are common;
+  the old account's job alerts must stop at sign-out, but one user must never be able to
+  remove another's device, so the delete is scoped to the caller and always answers 204.
+- *Why inject the platform API?* The rules (when to ask, what to send, what to say) are the
+  risky part and run in plain Jest; the native calls are thin and checked on a real phone.
+- *Push is a doorbell:* the payload carries no personal data and the tap opens the inbox,
+  the durable record that also works when push is off or dropped.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |
 |---|---|---|
+| `column "voided_at" does not exist` / pytest stops with "Local test database is behind" | The DB is at an older migration than the code (9 Dec: `0012` vs `0013`) | In a **fresh** window (no `$env:DATABASE_URL`): `alembic upgrade head`; `/readyz` and the API's startup line show the schema state |
 | `IndeterminateDatatype: could not determine data type of parameter $N` | A bare `:param` used where Postgres can't infer a type (inside `CASE WHEN`, `jsonb_build_object`) | Add `CAST(:param AS boolean/text/...)` |
 | `value too long for type character varying(32)` on `alembic upgrade` | Revision id longer than 32 chars | Shorten the `revision` string (and the file name) |
 | `port is already allocated` / port 5432 busy | Another project's Postgres (`ecommerces-postgres-1`) uses 5432 | `GIGSSY_DB_PORT=5434` in the root `.env`; `DATABASE_URL` uses `localhost:5434` |

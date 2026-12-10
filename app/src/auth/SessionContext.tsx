@@ -9,6 +9,7 @@ import React, {
 import { useQueryClient } from "@tanstack/react-query";
 import type { Schemas } from "../api/types";
 import { api, onSessionEnded } from "../api/instance";
+import { push } from "../lib/push";
 
 export type SessionStatus = "loading" | "signedOut" | "signedIn";
 
@@ -147,6 +148,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
+    await push.forgetOnSignOut(); // while still signed in: this phone stops getting alerts
     await api.signOut();
     queryClient.clear();
     setStatus("signedOut");

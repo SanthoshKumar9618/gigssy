@@ -10,17 +10,19 @@ import { BIO_MAX, editableName, nameProblem, tidyName } from "../src/lib/profile
 import { pickPhoto, UploadFailed } from "../src/media/upload";
 import { colors, radii, spacing } from "../src/theme/tokens";
 import { Avatar, Button, ErrorState, LoadingState, Screen, Text, TextField } from "../src/ui";
+import { translate as tr, useT } from "../src/i18n";
 
 function photoMessage(err: unknown): string {
   if (err instanceof UploadFailed) {
-    if (err.status === 413) return "That photo is too large. Pick another one.";
-    return "Couldn't upload the photo. Check your internet and try again.";
+    if (err.status === 413) return tr("edit.tooLarge");
+    return tr("edit.uploadFailed");
   }
   return friendlyMessage(err);
 }
 
 /** Profile photo: take or choose one (cropped square), or remove it. Saved immediately. */
 function PhotoEditor({ name, url }: { name: string; url: string | null | undefined }) {
+  const { t } = useT();
   const setAvatar = useSetAvatar();
   const removeAvatar = useRemoveAvatar();
   const [error, setError] = useState<string | null>(null);
@@ -44,16 +46,16 @@ function PhotoEditor({ name, url }: { name: string; url: string | null | undefin
       <View style={styles.photoRow}>
         <Avatar name={name} url={url} size={88} />
         <View style={styles.photoText}>
-          <Text variant="heading">Profile photo</Text>
+          <Text variant="heading">{t("edit.photo")}</Text>
           <Text variant="caption" color="inkMuted">
-            {busy ? "Saving your photo…" : "People see it on your gigs. Saved straight away."}
+            {busy ? t("edit.savingPhoto") : t("edit.photoHint")}
           </Text>
         </View>
       </View>
       <View style={styles.photoButtons}>
-        <Button title="Take photo" variant="secondary" disabled={busy} onPress={() => void choose("camera")} />
-        <Button title="Choose photo" variant="secondary" disabled={busy} onPress={() => void choose("library")} />
-        {url ? <Button title="Remove" variant="ghost" disabled={busy} onPress={remove} /> : null}
+        <Button title={t("edit.takePhoto")} variant="secondary" disabled={busy} onPress={() => void choose("camera")} />
+        <Button title={t("edit.choosePhoto")} variant="secondary" disabled={busy} onPress={() => void choose("library")} />
+        {url ? <Button title={t("pano.remove")} variant="ghost" disabled={busy} onPress={remove} /> : null}
       </View>
       {error ? (
         <Text variant="caption" color="coralInk" accessibilityRole="alert">
@@ -67,6 +69,7 @@ function PhotoEditor({ name, url }: { name: string; url: string | null | undefin
 /** Edit photo, name, home city, bio and skills. The photo saves at once; the rest on "Save". */
 export default function EditProfileScreen() {
   const router = useRouter();
+  const { t } = useT();
   const me = useMe();
   const meta = useMeta();
   const save = useSaveProfile();
@@ -78,7 +81,7 @@ export default function EditProfileScreen() {
   const [nameError, setNameError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  if (me.isPending || meta.isPending) return <LoadingState label="Loading your profile…" />;
+  if (me.isPending || meta.isPending) return <LoadingState label={t("edit.loading")} />;
   if (failedToLoad(me) || failedToLoad(meta)) {
     return (
       <ErrorState
@@ -104,7 +107,7 @@ export default function EditProfileScreen() {
     setNameError(problem);
     if (problem) return;
     if (!cityValue) {
-      setError("Pick your home city.");
+      setError(t("edit.pickCity"));
       return;
     }
     save.mutate(
@@ -125,7 +128,7 @@ export default function EditProfileScreen() {
     <Screen scroll>
       <PhotoEditor name={u.display_name} url={u.avatar_url} />
       <TextField
-        label="Your name"
+        label={t("edit.name")}
         value={nameValue}
         onChangeText={(v) => {
           setName(v);
@@ -138,8 +141,8 @@ export default function EditProfileScreen() {
       />
       <CityPicker cities={meta.data.cities} value={cityValue} onChange={setCity} />
       <TextField
-        label="About you"
-        hint={`Optional. ${bioValue.length}/${BIO_MAX}`}
+        label={t("edit.about")}
+        hint={t("edit.aboutHint", { n: bioValue.length, max: BIO_MAX })}
         value={bioValue}
         onChangeText={setBio}
         multiline
@@ -151,7 +154,7 @@ export default function EditProfileScreen() {
           {error}
         </Text>
       ) : null}
-      <Button title="Save" variant="accent" block loading={save.isPending} onPress={submit} />
+      <Button title={t("edit.save")} variant="accent" block loading={save.isPending} onPress={submit} />
     </Screen>
   );
 }

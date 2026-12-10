@@ -35,10 +35,15 @@ jobs:
       - uses: expo/expo-github-action@v8
         with: { eas-version: latest, token: "${{ secrets.EXPO_TOKEN }}" }
       - run: npm ci
+      # The script copies eas.json's preview env (staging API URLs) into the bundle; a bare
+      # `eas update` would bake in the default production URL instead (store/RELEASE_RUNBOOK.md).
       - name: JS-only change on master -> OTA update to preview channel
         if: github.ref == 'refs/heads/master'
-        env: { APP_ENV: preview }
-        run: eas update --channel preview --message "${{ github.sha }}" --non-interactive
-      - name: Tagged release -> store builds + submit
+        run: node scripts/ota-update.js preview --message "${{ github.sha }}"
+      # A tag only reaches testers (Play internal track + TestFlight, submit profile "beta").
+      # Real users get it when the owner promotes it by hand (store/RELEASE_RUNBOOK.md, part 3).
+      # Needs once: the Play service-account key uploaded with `eas credentials`, and the
+      # App Store Connect app id ("ascAppId") in eas.json submit.beta.ios.
+      - name: Tagged release -> store builds + submit to testers
         if: startsWith(github.ref, 'refs/tags/app-v')
-        run: eas build --platform all --profile production --auto-submit --non-interactive
+        run: eas build --platform all --profile production --auto-submit-with-profile beta --non-interactive

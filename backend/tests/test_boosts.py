@@ -238,3 +238,43 @@ def test_urgent_stamp_ends_when_the_boost_window_ends() -> None:
             uuid.UUID(job_id),
         )
         assert _feed_item(client, viewer, lat, lng, job_id)["urgency"] == "today"
+
+
+@needs_0011
+def test_boost_options_tell_the_client_what_can_be_bought_now() -> None:
+    """F5.1: the app's boost screen reads this, so it never offers what the server refuses."""
+    lat, lng = _spot()
+    with _client() as client:
+        owner, stranger = _user(client, "Owner Opal"), _user(client, "Stranger Sid")
+        soon = _job(client, owner, lat, lng, timedelta(hours=5))
+        later = _job(client, owner, lat, lng, timedelta(days=3))
+
+        def opts(job_id: str) -> dict[str, Any]:
+            r = client.get(f"/v1/jobs/{job_id}/boost-options", headers=owner["auth"])
+            assert r.status_code == 200, r.text
+            return {o["tier"]: o for o in r.json()["options"]}
+
+        assert (
+            client.get(f"/v1/jobs/{soon}/boost-options", headers=stranger["auth"]).status_code
+            == 404
+        )
+
+        fresh = opts(soon)
+        assert fresh["urgent"]["available"] and fresh["urgent"]["price_paise"] == 4900
+        assert fresh["wide"]["available"] and fresh["wide"]["price_paise"] == 2900
+        assert fresh["urgent"]["reason"] is None and fresh["urgent"]["active_until"] is None
+
+        far = opts(later)  # BR-18: URGENT only within 24 h; wide is fine
+        assert not far["urgent"]["available"] and far["urgent"]["reason"] == "starts_too_late"
+        assert far["wide"]["available"]
+
+        order = _buy(client, owner, soon, "urgent").json()
+        pending = opts(soon)["urgent"]
+        assert pending["reason"] == "pending" and pending["pending_order_id"] == order["order_id"]
+        assert pending["available"]  # resuming returns the same order
+
+        assert _pay(client, order).status_code == 200
+        _relay(client)
+        active = opts(soon)["urgent"]
+        assert active["reason"] == "active" and not active["available"]
+        assert active["active_until"] is not None

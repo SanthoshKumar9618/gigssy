@@ -3,9 +3,11 @@ import { Pressable, StyleSheet } from "react-native";
 import { colors, touch } from "../theme/tokens";
 import { Eye, EyeOff } from "./icons";
 import { TextField, type TextFieldProps } from "./TextField";
+import { useT } from "../i18n";
 
 /** Password box with a show/hide eye. Hidden by default; the eye is a real, labelled button. */
 export function PasswordField(props: Omit<TextFieldProps, "secureTextEntry" | "right">) {
+  const { t } = useT();
   const [visible, setVisible] = useState(false);
   const Icon = visible ? EyeOff : Eye;
   return (
@@ -17,7 +19,7 @@ export function PasswordField(props: Omit<TextFieldProps, "secureTextEntry" | "r
       right={
         <Pressable
           role="button"
-          accessibilityLabel={visible ? "Hide password" : "Show password"}
+          accessibilityLabel={visible ? t("pw.hide") : t("pw.show")}
           style={styles.eye}
           onPress={() => setVisible((v) => !v)}
         >

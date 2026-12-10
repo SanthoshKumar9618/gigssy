@@ -11,11 +11,12 @@ import { editableName, nameProblem, rolesFor, startModeFor, tidyName, type Inten
 import { useRoleMode } from "../src/state/RoleContext";
 import { spacing } from "../src/theme/tokens";
 import { Button, Chip, ErrorState, LoadingState, Screen, Text, TextField } from "../src/ui";
+import { type StringKey, useT } from "../src/i18n";
 
-const INTENTS: { code: Intent; label: string }[] = [
-  { code: "freelancer", label: "Find work" },
-  { code: "client", label: "Need help" },
-  { code: "both", label: "Both" },
+const INTENTS: { code: Intent; label: StringKey }[] = [
+  { code: "freelancer", label: "onb.findWork" },
+  { code: "client", label: "onb.needHelp" },
+  { code: "both", label: "onb.both" },
 ];
 
 /**
@@ -24,6 +25,7 @@ const INTENTS: { code: Intent; label: string }[] = [
  */
 export default function OnboardingScreen() {
   const router = useRouter();
+  const { t } = useT();
   const { status, signOut } = useSession();
   const { setMode } = useRoleMode();
   const me = useMe();
@@ -38,7 +40,7 @@ export default function OnboardingScreen() {
   const [error, setError] = useState<string | null>(null);
 
   if (status === "signedOut") return <Redirect href="/(auth)/login" />;
-  if (me.isPending || meta.isPending) return <LoadingState label="Getting things ready…" />;
+  if (me.isPending || meta.isPending) return <LoadingState label={t("onb.loading")} />;
   if (failedToLoad(me) || failedToLoad(meta)) {
     const err = me.error ?? meta.error;
     return (
@@ -63,7 +65,7 @@ export default function OnboardingScreen() {
     setNameError(problem);
     if (problem) return;
     if (!cityValue) {
-      setError("Pick your home city.");
+      setError(t("onb.cityMissing"));
       return;
     }
     save.mutate(
@@ -85,13 +87,13 @@ export default function OnboardingScreen() {
 
   return (
     <Screen scroll edges={["top", "bottom"]}>
-      <Text variant="display">Welcome to Gigssy</Text>
+      <Text variant="display">{t("onb.title")}</Text>
       <Text variant="body" color="inkMuted">
-        Tell us a little about you. You can change all of this later in your profile.
+        {t("onb.intro")}
       </Text>
 
       <TextField
-        label="Your name"
+        label={t("auth.yourName")}
         value={nameValue}
         onChangeText={(v) => {
           setName(v);
@@ -107,11 +109,11 @@ export default function OnboardingScreen() {
 
       <View style={styles.group}>
         <Text variant="label" color="inkMuted">
-          What do you want to do?
+          {t("onb.question")}
         </Text>
         <View style={styles.chips}>
           {INTENTS.map((i) => (
-            <Chip key={i.code} label={i.label} selected={intent === i.code} onPress={() => setIntent(i.code)} />
+            <Chip key={i.code} label={t(i.label)} selected={intent === i.code} onPress={() => setIntent(i.code)} />
           ))}
         </View>
       </View>
@@ -123,8 +125,8 @@ export default function OnboardingScreen() {
           {error}
         </Text>
       ) : null}
-      <Button title="Continue" variant="accent" block loading={save.isPending} onPress={submit} />
-      <Button title="Sign out" variant="ghost" block onPress={() => void signOut()} />
+      <Button title={t("onb.continue")} variant="accent" block loading={save.isPending} onPress={submit} />
+      <Button title={t("profile.signOut")} variant="ghost" block onPress={() => void signOut()} />
     </Screen>
   );
 }

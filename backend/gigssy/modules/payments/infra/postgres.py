@@ -253,6 +253,17 @@ class SqlPayments:
             ).scalar_one()
         )
 
+    def active_boost_until(self, job_id: uuid.UUID, tier: str, at: datetime) -> datetime | None:
+        until: datetime | None = self._s.execute(
+            text(
+                "SELECT max(b.ends_at) FROM payments.boosts b "
+                "JOIN payments.orders o ON o.id = b.order_id "
+                "WHERE b.job_id = :j AND b.tier = :t AND b.ends_at > :at AND o.status = 'paid'"
+            ),
+            {"j": job_id, "t": tier, "at": at},
+        ).scalar_one()
+        return until
+
     def insert_boost_order(
         self,
         order_id: uuid.UUID,
@@ -449,6 +460,156 @@ class SqlPayments:
                 for line in lines
             ],
         )
+
+
+@dataclass(frozen=True)
+class ReferralRow:
+    referee_id: uuid.UUID
+    referrer_id: uuid.UUID
+    code: str
+    qualified_at: datetime | None
+
+
+class SqlReferrals:
+    """F5.5 referral codes and free-unlock credits, on the unit of work's session."""
+
+    def __init__(self, session: Session) -> None:
+        self._s = session
+
+    def _one(self, sql: str, params: dict[str, Any]) -> Any:
+        return self._s.execute(text(sql), params).mappings().first()
+
+    def code_of(self, user_id: uuid.UUID) -> str | None:
+        r = self._one("SELECT code FROM payments.referral_codes WHERE user_id = :u", {"u": user_id})
+        return str(r["code"]) if r else None
+
+    def insert_code(self, user_id: uuid.UUID, code: str) -> bool:
+        r = self._one(
+            "INSERT INTO payments.referral_codes (user_id, code) VALUES (:u, :c) "
+            "ON CONFLICT DO NOTHING RETURNING user_id",
+            {"u": user_id, "c": code},
+        )
+        return r is not None
+
+    def owner_of(self, code: str) -> uuid.UUID | None:
+        r = self._one("SELECT user_id FROM payments.referral_codes WHERE code = :c", {"c": code})
+        return r["user_id"] if r else None
+
+    def referral_of(self, referee_id: uuid.UUID) -> ReferralRow | None:
+        r = self._one(
+            "SELECT referee_id, referrer_id, code, qualified_at FROM payments.referrals "
+            "WHERE referee_id = :r",
+            {"r": referee_id},
+        )
+        if r is None:
+            return None
+        return ReferralRow(r["referee_id"], r["referrer_id"], r["code"], r["qualified_at"])
+
+    def insert_referral(self, referee_id: uuid.UUID, referrer_id: uuid.UUID, code: str) -> bool:
+        r = self._one(
+            "INSERT INTO payments.referrals (referee_id, referrer_id, code) VALUES (:e, :r, :c) "
+            "ON CONFLICT DO NOTHING RETURNING referee_id",
+            {"e": referee_id, "r": referrer_id, "c": code},
+        )
+        return r is not None
+
+    def qualify(self, referee_id: uuid.UUID, at: datetime) -> uuid.UUID | None:
+        """First finished gig: mark the referral counted. Returns the referrer, or None if
+        there is no referral or it was already counted (so a redelivered event does nothing)."""
+        r = self._one(
+            "UPDATE payments.referrals SET qualified_at = :t "
+            "WHERE referee_id = :e AND qualified_at IS NULL RETURNING referrer_id",
+            {"e": referee_id, "t": at},
+        )
+        return r["referrer_id"] if r else None
+
+    def grant_credit(self, user_id: uuid.UUID, referee_id: uuid.UUID, at: datetime) -> bool:
+        r = self._one(
+            "INSERT INTO payments.unlock_credits (id, user_id, referee_id, granted_at) "
+            "VALUES (gen_random_uuid(), :u, :e, :t) ON CONFLICT DO NOTHING RETURNING id",
+            {"u": user_id, "e": referee_id, "t": at},
+        )
+        return r is not None
+
+    def counts(self, user_id: uuid.UUID) -> dict[str, int]:
+        r = self._one(
+            """
+            SELECT
+              (SELECT count(*) FROM payments.referrals WHERE referrer_id = :u) AS invited,
+              (SELECT count(*) FROM payments.referrals
+                WHERE referrer_id = :u AND qualified_at IS NOT NULL) AS qualified,
+              (SELECT count(*) FROM payments.unlock_credits
+                WHERE user_id = :u AND order_id IS NULL) AS available,
+              (SELECT count(*) FROM payments.unlock_credits
+                WHERE user_id = :u AND order_id IS NOT NULL) AS used
+            """,
+            {"u": user_id},
+        )
+        return {k: int(r[k]) for k in ("invited", "qualified", "available", "used")}
+
+    def unused_credit_for_update(self, user_id: uuid.UUID) -> uuid.UUID | None:
+        r = self._one(
+            "SELECT id FROM payments.unlock_credits WHERE user_id = :u AND order_id IS NULL "
+            "ORDER BY granted_at, id LIMIT 1 FOR UPDATE SKIP LOCKED",
+            {"u": user_id},
+        )
+        return r["id"] if r else None
+
+    def use_credit(self, credit_id: uuid.UUID, order_id: uuid.UUID, at: datetime) -> None:
+        self._s.execute(
+            text("UPDATE payments.unlock_credits SET order_id = :o, used_at = :t WHERE id = :id"),
+            {"id": credit_id, "o": order_id, "t": at},
+        )
+
+    def insert_credit_order(
+        self,
+        order_id: uuid.UUID,
+        user_id: uuid.UUID,
+        application_id: uuid.UUID,
+        amount_paise: int,
+        credit_id: uuid.UUID,
+        idempotency_key: str,
+        at: datetime,
+    ) -> bool:
+        r = self._one(
+            """
+            INSERT INTO payments.orders
+                (id, user_id, kind, application_id, amount_paise, gateway, gateway_order_id,
+                 status, idempotency_key, paid_at)
+            VALUES (:id, :u, 'unlock', :a, :amt, 'credit', :go, 'paid', :k, :t)
+            ON CONFLICT DO NOTHING
+            RETURNING id
+            """,
+            {
+                "id": order_id,
+                "u": user_id,
+                "a": application_id,
+                "amt": amount_paise,
+                "go": f"credit:{credit_id}",
+                "k": idempotency_key,
+                "t": at,
+            },
+        )
+        return r is not None
+
+    def give_back_credit(self, application_id: uuid.UUID) -> bool:
+        """BR-12 for a free unlock: the gig was cancelled after the unlock, so the credit is
+        returned (there is no money to refund). The order turns 'refunded'; idempotent."""
+        r = self._one(
+            "UPDATE payments.orders SET status = 'refunded' WHERE application_id = :a "
+            "AND kind = 'unlock' AND gateway = 'credit' AND status = 'paid' RETURNING id",
+            {"a": application_id},
+        )
+        if r is None:
+            return False
+        self._s.execute(
+            text(
+                "UPDATE payments.unlock_credits SET order_id = NULL, used_at = NULL "
+                "WHERE order_id = :o"
+            ),
+            {"o": r["id"]},
+        )
+        return True
 
 
 @dataclass(frozen=True)
@@ -655,6 +816,7 @@ class SqlPaymentsUoW:
 
     payments: SqlPayments
     refunds: SqlRefunds
+    referrals: SqlReferrals
     outbox: SqlOutbox
     audit: SqlAuditLog
 
@@ -670,6 +832,7 @@ class SqlPaymentsUoW:
         self.payments = SqlPayments(self._session)
         self.outbox = SqlOutbox(self._session, aggregate_type="Order")
         self.refunds = SqlRefunds(self._session)
+        self.referrals = SqlReferrals(self._session)
         self.audit = SqlAuditLog(self._session)
         self.prices = SqlPriceAdmin(self._session)
         return self

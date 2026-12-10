@@ -285,3 +285,68 @@ def test_no_show_on_a_full_job_reopens_it() -> None:
     assert job.status is JobStatus.FILLED
     job.record_no_show(app.id, job.client_id, start + timedelta(minutes=31))
     assert (job.status, job.filled_slots) == (JobStatus.OPEN, 0)
+
+
+def _no_shows_ready() -> bool:
+    return bool(
+        _sql(
+            "select count(*) as n from information_schema.columns "
+            "where table_schema = 'safety' and table_name = 'strikes' and column_name = 'voided_at'"
+        )[0]["n"]
+    )
+
+
+@pytest.mark.skipif(not _db_ready() or not _no_shows_ready(), reason="needs migration 0013")
+def test_voiding_a_disputed_no_show_ends_the_ban_and_is_audited() -> None:
+    from tests.test_safety import _user as _staff_user
+
+    with _client() as client:
+        worker = _user(client, "Disputed Dev")
+        admin = _staff_user(client, "Admin Aru", "admin")
+        reviewer = _staff_user(client, "Rev Rina", "reviewer")
+        _no_show(client, worker)
+        _no_show(client, worker)  # two in 30 days -> banned
+        uid = uuid.UUID(worker["user_id"])
+
+        listed = client.get(
+            "/admin/v1/no-shows", params={"user_id": worker["user_id"]}, headers=reviewer["auth"]
+        ).json()
+        assert len(listed) == 2 and {r["strikes_30d"] for r in listed} == {2}
+        assert all(r["ban_until"] for r in listed)
+        strike = listed[0]["strike_id"]
+
+        # Reviewers can look but not act; a note is required.
+        url = f"/admin/v1/no-shows/{strike}/void"
+        assert (
+            client.post(url, json={"note": "client admitted"}, headers=reviewer["auth"]).status_code
+            == 403
+        )
+        assert client.post(url, json={"note": ""}, headers=admin["auth"]).status_code == 422
+
+        r = client.post(url, json={"note": "client admitted a mix-up"}, headers=admin["auth"])
+        assert r.status_code == 200, r.text
+        assert r.json()["strikes_30d"] == 1 and r.json()["ban_lifted"] is True
+        assert client.post(url, json={"note": "again"}, headers=admin["auth"]).status_code == 409
+
+        # The worker can apply again and is told why.
+        _relay(client)
+        job_id = _job(client, _user(client, "Client After"))
+        assert (
+            client.post(
+                f"/v1/jobs/{job_id}/applications", json={}, headers=worker["auth"]
+            ).status_code
+            == 201
+        )
+        inbox = client.get("/v1/inbox", headers=worker["auth"]).json()["items"]
+        voided = [i for i in inbox if i["type"] == "no_show_voided"]
+        assert voided and "apply for gigs again" in voided[0]["body"]
+
+        # Lists split counted / voided; the audit row keeps the note.
+        params = {"user_id": worker["user_id"], "status": "voided"}
+        gone = client.get("/admin/v1/no-shows", params=params, headers=reviewer["auth"]).json()
+        assert [g["strike_id"] for g in gone] == [strike] and gone[0]["void_note"]
+        audit = _sql(
+            "select data from ops.audit_log where action = 'no_show.void' and entity_id = $1",
+            uid,
+        )
+        assert len(audit) == 1 and "mix-up" in str(audit[0]["data"])

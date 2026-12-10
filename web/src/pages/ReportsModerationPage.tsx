@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
 import type { ReportAction, SafetyReportItem } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -93,7 +93,7 @@ export function ReportsModerationPage() {
         {userId && (
           <span>
             Only about{" "}
-            <Link to={`/admin/users/${userId}`} className="mono">
+            <Link to={`/admin/users/${encodeURIComponent(userId)}`} className="mono">
               {userId.slice(0, 8)}…
             </Link>{" "}
             <button type="button" className="btn btn-outline" onClick={() => show(status)}>

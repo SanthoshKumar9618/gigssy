@@ -138,6 +138,10 @@ class RefundCancelledJob:
         with self.uow_factory() as uow:
             for app_id in _ids(event.payload.get("affected_application_ids")):
                 created += schedule_system_refund(uow, app_id, reason)
+                # F5.5: a contact unlocked with a free credit gets the credit back instead.
+                credits = getattr(uow, "referrals", None)
+                if credits is not None:
+                    created += credits.give_back_credit(app_id)
             uow.commit()
         return created
 

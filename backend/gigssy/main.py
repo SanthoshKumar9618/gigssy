@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import TypedDict
 
 import structlog
 from fastapi import FastAPI, Request
@@ -38,6 +39,7 @@ from gigssy.shared.db import (
 from gigssy.shared.errors import problem_from_error
 from gigssy.shared.kernel import DomainError
 from gigssy.shared.resilience import CircuitOpen
+from gigssy.shared.schema_version import code_revisions, database_revision, is_ahead, schema_problem
 
 PAYMENT_RETRY_AFTER_SECONDS = 60
 
@@ -52,6 +54,21 @@ def _parse_semver(version: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
+class DocsUrls(TypedDict):
+    docs_url: str | None
+    redoc_url: str | None
+    openapi_url: str | None
+
+
+def docs_urls(cfg: Settings) -> DocsUrls:
+    """Swagger UI, ReDoc and the OpenAPI JSON only in local/test. In staging and production
+    they would publish a map of every route, the admin API included, to anyone (10 Dec 2026
+    audit). The contract export still works: it calls ``app.openapi()`` directly."""
+    if cfg.is_dev:
+        return {"docs_url": "/docs", "redoc_url": "/redoc", "openapi_url": "/openapi.json"}
+    return {"docs_url": None, "redoc_url": None, "openapi_url": None}
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build and wire the Gigssy FastAPI application."""
     cfg = settings or get_settings()
@@ -61,11 +78,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     session_factory = create_session_factory(engine)
     container = build_container(cfg)
 
+    async def _say_schema_state() -> None:
+        """One line at startup: is this database migrated for this code? (Not fatal: the
+        API still starts so /healthz answers; /readyz stays 503 while it is behind.)"""
+        try:
+            rev = await database_revision(session_factory)
+        except Exception:
+            return  # database down: /readyz reports that
+        problem = schema_problem(rev, code_revisions())
+        if problem:
+            print(f"[gigssy] WARNING schema: {problem}", flush=True)
+        elif is_ahead(rev, code_revisions()):
+            print(f"[gigssy] schema: {rev} is newer than this code (rolling deploy?)", flush=True)
+        else:
+            print(f"[gigssy] schema: up to date ({rev})", flush=True)
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         # Say which database this API uses (host only, never the password): a window without
         # the Supabase DATABASE_URL silently uses the local one, and logins then fail with 401.
         print(f"[gigssy] database: {database_label(cfg.database_url)}", flush=True)
+        await _say_schema_state()
         # Live chat: LISTEN for committed messages and forward them to this instance's sockets.
         bridge = PgNotifyBridge(cfg.database_url, container.chat.hub)
         await bridge.start()
@@ -79,6 +112,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         description="Hyperlocal same-day gig marketplace modular monolith",
         lifespan=lifespan,
+        **docs_urls(cfg),
     )
     app.state.db_engine = engine
     app.state.db_session_factory = session_factory
@@ -159,16 +193,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/readyz", tags=["ops"])
     async def readyz() -> JSONResponse:
-        """Doc 9: Cloud Run startup probe. Ready only when Postgres answers SELECT 1."""
+        """Doc 9: Cloud Run startup probe. Ready only when Postgres answers SELECT 1 AND its
+        schema is not behind this code (else every request touching a new column fails)."""
         try:
             await check_db_ready(session_factory)
+            rev = await database_revision(session_factory)
         except Exception as exc:  # any driver/network error means "not ready"
             log.warning("readyz.database_unreachable", error=type(exc).__name__)
             return JSONResponse(
                 status_code=503,
                 content={"status": "not_ready", "checks": {"database": "unreachable"}},
             )
-        return JSONResponse(content={"status": "ready", "checks": {"database": "ok"}})
+        problem = schema_problem(rev, code_revisions())
+        if problem:
+            log.warning("readyz.schema_behind", database_revision=rev)
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "not_ready",
+                    "checks": {"database": "ok", "schema": "behind"},
+                    "detail": problem,
+                },
+            )
+        return JSONResponse(
+            content={"status": "ready", "checks": {"database": "ok", "schema": "ok"}}
+        )
 
     @app.get("/v1/meta", tags=["kernel"])
     def meta() -> dict[str, object]:

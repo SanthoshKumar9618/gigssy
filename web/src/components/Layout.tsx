@@ -1,24 +1,21 @@
-import type { ReactNode } from "react";
-import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
-import { ShieldCheck } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router";
+import { Menu, ShieldCheck, X } from "lucide-react";
 import { isStaff, useAuth } from "../auth/AuthContext";
 
 export function PublicLayout() {
   return (
     <div>
       <header style={{ borderBottom: "1px solid var(--color-border)", background: "var(--color-surface)" }}>
-        <div
-          className="container"
-          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", height: 64 }}
-        >
+        <div className="container public-header">
           <Link to="/" style={{ display: "flex", alignItems: "center", gap: "0.55rem", fontWeight: 700 }}>
             <ShieldCheck size={22} color="#0d9488" />
             <span style={{ fontFamily: "var(--font-display)", fontSize: "1.15rem" }}>GIGSSY</span>
-            <span className="mono" style={{ fontSize: "0.72rem", color: "var(--color-ink-muted)" }}>
+            <span className="mono public-tag" style={{ fontSize: "0.72rem", color: "var(--color-ink-muted)" }}>
               BLR PILOT
             </span>
           </Link>
-          <nav style={{ display: "flex", gap: "1.2rem", alignItems: "center", fontSize: "0.9rem" }}>
+          <nav className="public-nav">
             <NavLink to="/">Marketplace</NavLink>
             <NavLink to="/safety">Safety &amp; DPDP</NavLink>
             <NavLink to="/admin" className="btn btn-outline">
@@ -78,56 +75,57 @@ export function AdminLayout() {
 function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; onLogout: () => Promise<void> }) {
   const navItems = [
     { to: "/admin", label: "KPIs & Ops", end: true },
+    { to: "/admin/metrics", label: "Weekly metrics" },
     { to: "/admin/kyc", label: "KYC Queue" },
     { to: "/admin/police-checks", label: "Police checks" },
     { to: "/admin/users", label: "Users" },
     { to: "/admin/jobs", label: "Jobs" },
     { to: "/admin/reports", label: "Reports & Safety" },
+    { to: "/admin/no-shows", label: "No-shows" },
+    { to: "/admin/deletions", label: "Deletions" },
     { to: "/admin/orders", label: "Orders" },
     { to: "/admin/payments", label: "Refunds" },
+    { to: "/admin/prices", label: "Prices" },
     { to: "/admin/webhooks", label: "Webhook log" },
     { to: "/admin/dead-letters", label: "Dead letters" },
   ];
 
+  // Phones, tablets and narrow windows (CSS, under 900 px): the sidebar becomes a top bar and
+  // this flag opens the menu. On wider screens the menu is always shown and the flag is unused.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const close = () => setMenuOpen(false);
+
   return (
-    <div style={{ minHeight: "100vh", display: "grid", gridTemplateColumns: "230px 1fr" }}>
-      <aside
-        style={{
-          background: "var(--color-ink)",
-          color: "var(--color-paper)",
-          padding: "1.25rem",
-          display: "flex",
-          flexDirection: "column",
-          gap: "1.25rem",
-        }}
-      >
-        <div>
-          <div style={{ fontFamily: "var(--font-display)", fontWeight: 700, fontSize: "1.1rem" }}>
-            GIGSSY ADMIN
+    <div className="admin-shell">
+      <aside className="admin-side" data-open={menuOpen ? "true" : "false"}>
+        <div className="admin-side-top">
+          <div>
+            <div style={{ fontFamily: "var(--font-display)", fontWeight: 700, fontSize: "1.1rem" }}>
+              GIGSSY ADMIN
+            </div>
+            <div className="mono" style={{ fontSize: "0.72rem", color: "#a8a499" }}>
+              STAFF DECISIONS AUDITED
+            </div>
           </div>
-          <div className="mono" style={{ fontSize: "0.72rem", color: "#a8a499" }}>
-            STAFF DECISIONS AUDITED
-          </div>
+          <button
+            type="button"
+            className="admin-menu-btn"
+            aria-expanded={menuOpen}
+            aria-controls="admin-menu"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            {menuOpen ? <X size={18} aria-hidden /> : <Menu size={18} aria-hidden />}
+            {menuOpen ? "Close" : "Menu"}
+          </button>
         </div>
-        <nav style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+        <nav id="admin-menu" className="admin-nav" aria-label="Staff console">
           {navItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              style={({ isActive }) => ({
-                padding: "0.55rem 0.7rem",
-                borderRadius: "var(--radius-sm)",
-                fontSize: "0.875rem",
-                background: isActive ? "rgba(255,255,255,0.12)" : "transparent",
-                color: isActive ? "#ffffff" : "#d6d1c4",
-              })}
-            >
+            <NavLink key={item.to} to={item.to} end={item.end} onClick={close}>
               {item.label}
             </NavLink>
           ))}
         </nav>
-        <div style={{ marginTop: "auto", display: "grid", gap: "0.5rem", fontSize: "0.78rem", color: "#a8a499" }}>
+        <div className="admin-account">
           <div>
             <div style={{ color: "#ffffff", fontWeight: 600 }}>{name}</div>
             <div className="mono">{roles.filter((r) => r === "reviewer" || r === "admin").join(" · ")}</div>
@@ -142,7 +140,7 @@ function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; 
           <Link to="/">← Public Web</Link>
         </div>
       </aside>
-      <main style={{ padding: "2rem" }}>
+      <main className="admin-main">
         <Outlet />
       </main>
     </div>

@@ -4,7 +4,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { Alert, StyleSheet, View } from "react-native";
 import { friendlyMessage, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
-import { queryKeys, useJob, useMeta } from "../../src/api/queries";
+import { queryKeys, useJob, useMeta, useReferral } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { LocationBlock } from "../../src/components/LocationBlock";
 import { PosterAvatar } from "../../src/components/PosterAvatar";
@@ -13,25 +13,23 @@ import { alreadyUnlocked, unlockErrorMessage, unlockPriceFor } from "../../src/l
 import { openCheckout, type UnlockOrder } from "../../src/payments/checkout";
 import { spacing } from "../../src/theme/tokens";
 import { Badge, Button, Card, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
+import { type StringKey, useT } from "../../src/i18n";
 
 type Phase = "idle" | "creating" | "checkout" | "confirming" | "unlocked" | "pending" | "error";
 
 const POLL_MS = 2_000;
 const POLL_FOR_MS = 30_000;
 
-const WHAT_YOU_GET = [
-  "Exact address and map pin",
-  "Chat with the client",
-  "Entrance photo, if the client added one",
-  "Money back automatically if the client cancels",
-];
+const WHAT_YOU_GET: StringKey[] = ["unlock.address", "unlock.chat", "unlock.photo", "unlock.refund"];
 
 export default function UnlockScreen() {
   const { applicationId, jobId } = useLocalSearchParams<{ applicationId: string; jobId?: string }>();
   const router = useRouter();
+  const { t } = useT();
   const queryClient = useQueryClient();
   const job = useJob(jobId);
   const meta = useMeta();
+  const referral = useReferral(); // F5.5: free unlocks earned by inviting friends
   const orderKey = useRef(makeIdempotencyKey()); // one order per visit, even if "Pay" is retried
   const [order, setOrder] = useState<UnlockOrder | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -97,6 +95,29 @@ export default function UnlockScreen() {
     }
   }
 
+  /** F5.5: spend a free unlock instead of paying; unlocked straight away, no checkout. */
+  async function spendCredit() {
+    setMessage(null);
+    try {
+      setPhase("creating");
+      await api.post("/v1/unlocks/credit", {
+        body: { application_id: applicationId! },
+        idempotencyKey: orderKey.current,
+      });
+      markUnlocked();
+    } catch (err) {
+      const known = unlockErrorMessage(err);
+      if (known === null) {
+        markUnlocked();
+        return;
+      }
+      setPhase("error");
+      setMessage(known || friendlyMessage(err));
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.referral });
+    }
+  }
+
   async function openChat() {
     try {
       const res = await api.get("/v1/applications/{application_id}/conversation", {
@@ -104,11 +125,11 @@ export default function UnlockScreen() {
       });
       router.push(`/chat/${res.conversation_id}`);
     } catch (err) {
-      Alert.alert("Chat", friendlyMessage(err));
+      Alert.alert(t("job.chat"), friendlyMessage(err));
     }
   }
 
-  if (jobId && job.isPending) return <LoadingState label="Loading the gig…" />;
+  if (jobId && job.isPending) return <LoadingState label={t("unlock.loading")} />;
 
   // Never offer "Pay" for a gig we couldn't load: it may be unlocked already, or gone. A payment
   // in progress stays on screen whatever happens to the gig.
@@ -119,18 +140,19 @@ export default function UnlockScreen() {
   const j = job.data;
   const unlocked = phase === "unlocked" || alreadyUnlocked(j);
   const price = order?.amount_paise ?? unlockPriceFor(meta.data?.categories, j?.category);
+  const credits = referral.data?.credits_available ?? 0;
 
   if (unlocked) {
     return (
       <Screen scroll>
         <Card>
-          <Badge label="Unlocked" tone="teal" />
+          <Badge label={t("track.unlocked")} tone="teal" />
           <View style={styles.contact}>
-            <PosterAvatar userId={j?.client_id ?? null} name={j?.client_name ?? "Client"} size={48} />
+            <PosterAvatar userId={j?.client_id ?? null} name={j?.client_name ?? t("chats.client")} size={48} />
             <View style={styles.flex}>
-              <Text variant="heading">{j?.client_name ?? "Your client"}</Text>
+              <Text variant="heading">{j?.client_name ?? t("unlock.yourClient")}</Text>
               <View style={styles.badges}>
-                {j?.client_verified ? <Badge label="ID verified" tone="teal" /> : null}
+                {j?.client_verified ? <Badge label={t("job.idVerified")} tone="teal" /> : null}
                 {j?.client_rating != null ? <Badge label={`★ ${j.client_rating.toFixed(1)}`} /> : null}
               </View>
             </View>
@@ -154,19 +176,19 @@ export default function UnlockScreen() {
         ) : j ? (
           <Card>
             <Text variant="caption" color="inkMuted">
-              The address is loading. Pull down on the gig page if it doesn't show.
+              {t("unlock.addressLoading")}
             </Text>
           </Card>
         ) : null}
-        <Button title="Chat with the client" variant="accent" block onPress={() => void openChat()} />
-        {jobId ? <Button title="Open the gig" variant="secondary" block onPress={() => router.replace(`/jobs/${jobId}`)} /> : null}
+        <Button title={t("unlock.chat")} variant="accent" block onPress={() => void openChat()} />
+        {jobId ? <Button title={t("unlock.openGig")} variant="secondary" block onPress={() => router.replace(`/jobs/${jobId}`)} /> : null}
       </Screen>
     );
   }
 
   return (
     <Screen scroll>
-      <Text variant="title">Unlock client contact</Text>
+      <Text variant="title">{t("unlock.title")}</Text>
       {j ? (
         <Text variant="body" color="inkMuted">
           {j.title} · {j.area_label}
@@ -175,12 +197,12 @@ export default function UnlockScreen() {
 
       <Card>
         <Text variant="label" color="inkMuted">
-          One-time fee
+          {t("unlock.fee")}
         </Text>
-        <Text variant="money">{price != null ? formatRupeesFromPaise(price) : "Shown at checkout"}</Text>
+        <Text variant="money">{price != null ? formatRupeesFromPaise(price) : t("unlock.atCheckout")}</Text>
         {WHAT_YOU_GET.map((line) => (
           <Text key={line} variant="caption" color="inkMuted">
-            • {line}
+            • {t(line)}
           </Text>
         ))}
       </Card>
@@ -188,19 +210,18 @@ export default function UnlockScreen() {
       {phase === "pending" ? (
         <Card>
           <Text variant="body">
-            We haven't had the bank's confirmation yet. If money left your account, the contact
-            unlocks by itself within a few minutes, or it is refunded.
+            {t("unlock.pending")}
           </Text>
-          {order ? <Button title="Check again" variant="secondary" block onPress={() => void confirm(order.order_id)} /> : null}
+          {order ? <Button title={t("unlock.checkAgain")} variant="secondary" block onPress={() => void confirm(order.order_id)} /> : null}
         </Card>
       ) : (
         <Button
           title={
             phase === "confirming"
-              ? "Confirming payment…"
+              ? t("unlock.confirming")
               : price != null
-                ? `Pay ${formatRupeesFromPaise(price)} to unlock`
-                : "Pay to unlock"
+                ? t("unlock.payPrice", { price: formatRupeesFromPaise(price) })
+                : t("unlock.pay")
           }
           variant="accent"
           block
@@ -208,9 +229,18 @@ export default function UnlockScreen() {
           onPress={() => void pay()}
         />
       )}
+      {credits > 0 && !order && phase !== "pending" && phase !== "confirming" ? (
+        <Button
+          title={t("unlock.useFree", { n: credits })}
+          variant="secondary"
+          block
+          disabled={phase === "creating" || phase === "checkout"}
+          onPress={() => void spendCredit()}
+        />
+      ) : null}
       {phase === "confirming" ? (
         <Text variant="caption" color="inkMuted">
-          Waiting for the bank. Keep this screen open; it updates by itself.
+          {t("unlock.waitingBank")}
         </Text>
       ) : null}
 

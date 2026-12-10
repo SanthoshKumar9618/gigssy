@@ -269,9 +269,11 @@ def build_event_bus(
     bus.subscribe("RatingSubmitted", "identity.rating_summary", stats.on_rating_submitted)
     bus.subscribe("GigCompleted", "identity.jobs_done", stats.on_gig_completed)
     bus.subscribe("GigCompleted", "notifications.rate_gig", notifications.on_gig_completed)
+    bus.subscribe("GigCompleted", "payments.referral_reward", payments.on_gig_completed)
     bus.subscribe("NoShowRecorded", "safety.no_show_policy", safety.on_no_show_recorded)
     bus.subscribe("NoShowRecorded", "notifications.no_show", notifications.on_no_show_recorded)
     bus.subscribe("ApplyBanned", "notifications.apply_banned", notifications.on_apply_banned)
+    bus.subscribe("NoShowVoided", "notifications.no_show_voided", notifications.on_no_show_voided)
     # B5: paid boosts (BR-18): Payments -> Jobs (URGENT stamp) -> Notifications (re-alert)
     bus.subscribe("JobBoosted", "jobs.apply_boost", jobs.on_job_boosted)
     bus.subscribe("JobPromoted", "notifications.boost_alert", notifications.on_job_promoted)
@@ -336,6 +338,8 @@ def build_container(settings: Settings) -> Container:
     payments = build_payments(
         settings, session_factory, _facts_from_jobs(jobs), jobs=_job_facts_from_jobs(jobs)
     )
+    payments.joined_at = identity.joined_at  # F5.5 referral rules
+    payments.finished_gigs = jobs.finished_gigs_any_role
     chat = build_chat(session_factory, payments.is_unlocked, safety.blocked_between)
     # F4.2: blocked people (either way) disappear from the feed, applicants and chat list.
     jobs.hidden_from = safety.hidden_from

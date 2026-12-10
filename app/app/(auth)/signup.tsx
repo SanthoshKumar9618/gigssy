@@ -2,13 +2,10 @@ import React, { useState } from "react";
 import { Redirect, useRouter } from "expo-router";
 import { friendlyMessage, isApiError } from "../../src/api/client";
 import { useSession } from "../../src/auth/SessionContext";
-import {
-  PASSWORD_HINT,
-  passwordError,
-  toEmail,
-} from "../../src/lib/identifier";
+import { passwordError, toEmail } from "../../src/lib/identifier";
 import { toIndianE164 } from "../../src/lib/phone";
 import { Button, PasswordField, Screen, Text, TextField } from "../../src/ui";
+import { useT } from "../../src/i18n";
 
 type Errors = Partial<
   Record<"name" | "phone" | "email" | "password" | "code" | "form", string>
@@ -17,6 +14,7 @@ type Errors = Partial<
 /** New account: name, mobile, email, password -> SMS code proves the number. */
 export default function SignUpScreen() {
   const router = useRouter();
+  const { t } = useT();
   const { status, requestOtp, signUp } = useSession();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -37,12 +35,11 @@ export default function SignUpScreen() {
   function check(): boolean {
     const next: Errors = {};
     if (name.trim().length < 2)
-      next.name = "Enter your name (at least 2 letters).";
-    if (!e164) next.phone = "Enter a 10-digit Indian mobile number.";
-    if (!email.trim()) next.email = "Enter your email address.";
+      next.name = t("auth.nameShort");
+    if (!e164) next.phone = t("auth.phoneError");
+    if (!email.trim()) next.email = t("auth.emailMissing");
     else if (!cleanEmail)
-      next.email =
-        "That email address doesn't look right (like name@gmail.com).";
+      next.email = t("auth.emailBad");
     const pwError = passwordError(password, e164, cleanEmail);
     if (pwError) next.password = pwError;
     setErrors(next);
@@ -104,7 +101,7 @@ export default function SignUpScreen() {
   if (step === "code") {
     return (
       <Screen scroll>
-        <Text variant="title">Confirm your number</Text>
+        <Text variant="title">{t("auth.confirmNumber")}</Text>
         <TextField
           label="OTP"
           value={code}
@@ -112,21 +109,21 @@ export default function SignUpScreen() {
           keyboardType="number-pad"
           autoComplete="sms-otp"
           textContentType="oneTimeCode"
-          placeholder="6-digit code"
+          placeholder={t("auth.codePlaceholder")}
           maxLength={6}
           autoFocus
-          hint={`Sent to the number ending ${sentTo}. Valid for 5 minutes.`}
+          hint={t("auth.sentTo", { last4: sentTo })}
           error={errors.code ?? errors.form}
         />
         {exists ? (
           <Button
-            title="Go to sign in"
+            title={t("auth.goToSignIn")}
             block
             onPress={() => router.replace("/(auth)/login")}
           />
         ) : (
           <Button
-            title="Create account"
+            title={t("auth.createAccount")}
             block
             loading={busy}
             disabled={code.length !== 6}
@@ -134,7 +131,7 @@ export default function SignUpScreen() {
           />
         )}
         <Button
-          title="Change details"
+          title={t("auth.changeDetails")}
           variant="ghost"
           block
           disabled={busy}
@@ -151,12 +148,12 @@ export default function SignUpScreen() {
 
   return (
     <Screen scroll>
-      <Text variant="title">Create your account</Text>
+      <Text variant="title">{t("auth.signupTitle")}</Text>
       <Text variant="body" color="inkMuted">
-        We'll text a code to confirm your mobile number.
+        {t("auth.signupIntro")}
       </Text>
       <TextField
-        label="Your name"
+        label={t("auth.yourName")}
         value={name}
         onChangeText={setName}
         autoComplete="name"
@@ -166,7 +163,7 @@ export default function SignUpScreen() {
         error={errors.name}
       />
       <TextField
-        label="Mobile number"
+        label={t("auth.mobile")}
         value={phone}
         onChangeText={setPhone}
         keyboardType="phone-pad"
@@ -178,7 +175,7 @@ export default function SignUpScreen() {
         hint="10 digits. +91 is optional."
       />
       <TextField
-        label="Email"
+        label={t("auth.email")}
         value={email}
         onChangeText={setEmail}
         keyboardType="email-address"
@@ -189,27 +186,27 @@ export default function SignUpScreen() {
         placeholder="you@example.com"
         editable={!busy}
         error={errors.email}
-        hint="Lets you sign in with your email too."
+        hint={t("auth.emailHint")}
       />
       <PasswordField
-        label="Password"
+        label={t("auth.password")}
         value={password}
         onChangeText={setPassword}
         autoComplete="new-password"
         textContentType="newPassword"
         editable={!busy}
         error={errors.password}
-        hint={`${PASSWORD_HINT}. Capitals count.`}
+        hint={t("auth.passwordHint")}
         onSubmitEditing={() => void sendCode()}
       />
       <Button
-        title="Send code"
+        title={t("auth.sendCode")}
         block
         loading={busy}
         onPress={() => void sendCode()}
       />
       <Button
-        title="I already have an account"
+        title={t("auth.haveAccount")}
         variant="ghost"
         block
         disabled={busy}

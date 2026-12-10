@@ -5,6 +5,7 @@ import { hhmm, inboxTarget, parseQuietHours } from "../src/lib/notifications";
 
 const mockMutate = jest.fn();
 let mockPrefs: Record<string, unknown>;
+const mockEnable = jest.fn();
 
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
@@ -17,6 +18,12 @@ jest.mock("@tanstack/react-query", () => ({
 jest.mock("../src/api/instance", () => ({ api: { put: jest.fn() } }));
 jest.mock("../src/api/client", () => ({ friendlyMessage: (e: Error) => e.message }));
 jest.mock("../src/lib/location", () => ({ preciseFix: jest.fn() }));
+jest.mock("expo-notifications", () => ({}));
+jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
+jest.mock("../src/lib/push", () => ({
+  ...jest.requireActual("../src/lib/push"),
+  push: { enable: (...args: unknown[]) => mockEnable(...args) },
+}));
 jest.mock("../src/api/queries", () => ({
   queryKeys: { notificationPrefs: ["me", "notification-prefs"] },
   useNotificationPrefs: () => mockPrefs,
@@ -33,6 +40,9 @@ describe("inboxTarget", () => {
     expect(inboxTarget({ type: "police_decided", data: {} })).toBe("/police-check");
     expect(inboxTarget({ type: "account_warning", data: {} })).toBe("/(tabs)/profile");
     expect(inboxTarget({ type: "apply_banned", data: {} })).toBe("/(tabs)/applications");
+    // F4.7: a voided no-show opens the gig it was about, else the Applications tab.
+    expect(inboxTarget({ type: "no_show_voided", data: { job_id: "j1" } })).toBe("/jobs/j1");
+    expect(inboxTarget({ type: "no_show_voided", data: {} })).toBe("/(tabs)/applications");
     expect(inboxTarget({ type: "anything", data: { conversation_id: "c1" } })).toBe("/chat/c1");
   });
 
@@ -65,7 +75,11 @@ describe("Notification settings screen", () => {
     alert_lng: null,
   };
 
-  beforeEach(() => mockMutate.mockReset());
+  beforeEach(() => {
+    mockMutate.mockReset();
+    mockEnable.mockReset();
+    mockEnable.mockResolvedValue({ kind: "off" });
+  });
 
   it("saves the chosen radius and quiet hours", async () => {
     mockPrefs = { isPending: false, isError: false, data: prefs };
@@ -91,10 +105,33 @@ describe("Notification settings screen", () => {
     expect(screen.getByText(/leave both empty/)).toBeTruthy();
   });
 
-  it("says plainly that phone push isn't on yet", async () => {
+  it("phone push: checks quietly, asks only when 'Turn on' is tapped", async () => {
+    mockPrefs = { isPending: false, isError: false, data: prefs };
+    mockEnable.mockResolvedValueOnce({ kind: "off" }).mockResolvedValueOnce({ kind: "on" });
+    await render(<NotificationSettingsScreen />);
+    expect(await screen.findByText(/Off on this phone/)).toBeTruthy();
+    expect(mockEnable).toHaveBeenCalledWith({ ask: false });
+    await fireEvent.press(screen.getByText("Turn on phone notifications"));
+    expect(mockEnable).toHaveBeenLastCalledWith({ ask: true });
+    expect(await screen.findByText(/new alerts reach this phone/)).toBeTruthy();
+    expect(screen.queryByText("Turn on phone notifications")).toBeNull();
+  });
+
+  it("phone push: blocked points to phone settings; no Firebase says so", async () => {
+    mockPrefs = { isPending: false, isError: false, data: prefs };
+    mockEnable.mockResolvedValueOnce({ kind: "blocked" });
+    await render(<NotificationSettingsScreen />);
+    expect(await screen.findByText("Open phone settings")).toBeTruthy();
+    expect(screen.queryByText("Turn on phone notifications")).toBeNull();
+
+    mockEnable.mockResolvedValueOnce({ kind: "no_firebase" });
+    await render(<NotificationSettingsScreen />);
+    expect(await screen.findByText(/no Firebase setup yet/)).toBeTruthy();
+  });
+
+  it("alert spot: says there are no job alerts until one is set", async () => {
     mockPrefs = { isPending: false, isError: false, data: { ...prefs, alert_lat: 12.97, alert_lng: 77.64 } };
     await render(<NotificationSettingsScreen />);
-    expect(screen.getByText(/push needs the Firebase setup/)).toBeTruthy();
     expect(screen.getByText(/Your alert spot/)).toBeTruthy();
     expect(screen.queryByText(/no new-gig alerts/)).toBeNull();
     await fireEvent.press(screen.getByText("Remove spot"));

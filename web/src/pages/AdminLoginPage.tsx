@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router";
 import { Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { ApiError } from "../api/client";
 import { isStaff, useAuth } from "../auth/AuthContext";

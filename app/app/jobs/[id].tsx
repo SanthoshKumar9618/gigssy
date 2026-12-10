@@ -7,6 +7,7 @@ import { api } from "../../src/api/instance";
 import {
   queryKeys,
   useApplicants,
+  useBoostOptions,
   useJob,
   useMe,
   useMeta,
@@ -23,12 +24,16 @@ import { PanoManager } from "../../src/components/PanoManager";
 import { PosterAvatar } from "../../src/components/PosterAvatar";
 import { type CancelReason, canAccept, slotsSummary, sortApplicants } from "../../src/lib/applicants";
 import { type ApplyBlock, applyPrecheck, applyRefusal, closedJobBlock } from "../../src/lib/applyGate";
+import { TIER_COPY, activeBoosts, formatUntil } from "../../src/lib/boost";
 import { canMarkDone, noShowState } from "../../src/lib/finishGig";
 import { effectivePoliceStatus } from "../../src/lib/policeCheck";
 import { reportHref } from "../../src/lib/safety";
 import { formatRupeesFromPaise, payUnitLabel, formatUtcToIst } from "../../src/lib/format";
 import { colors, spacing } from "../../src/theme/tokens";
 import { Badge, Button, Card, ErrorState, LoadingState, OfflineBanner, Text, TextField, TextLink } from "../../src/ui";
+import { translate, useT } from "../../src/i18n";
+import { applicationStatusInfo } from "../../src/lib/applicants";
+import { jobStatusInfo } from "../../src/lib/postJob";
 
 /** Opens the chat that the server created when the application was accepted. */
 async function openChat(router: ReturnType<typeof useRouter>, applicationId: string) {
@@ -38,14 +43,36 @@ async function openChat(router: ReturnType<typeof useRouter>, applicationId: str
     });
     router.push(`/chat/${res.conversation_id}`);
   } catch (err) {
-    Alert.alert("Chat", friendlyMessage(err));
+    Alert.alert(translate("job.chat"), friendlyMessage(err));
   }
 }
 
 type JobSlots = { job_id: string; status: string; slots: number; filled_slots: number; starts_at: string };
 
+/** F5.1: the owner's way to a boost, with the running ones shown as badges. */
+function BoostEntry({ jobId, onOpen }: { jobId: string; onOpen: () => void }) {
+  const { t } = useT();
+  const options = useBoostOptions(jobId);
+  const running = activeBoosts(options.data?.options);
+  return (
+    <Card>
+      <View style={styles.boostRow}>
+        <Text variant="bodyStrong">{t("job.boostTitle")}</Text>
+        {running.map((b) => (
+          <Badge key={b.tier} label={t("job.boostUntil", { badge: TIER_COPY[b.tier].badge, until: formatUntil(b.until) })} tone="teal" />
+        ))}
+      </View>
+      <Text variant="caption" color="inkMuted">
+        {t("job.boostBody")}
+      </Text>
+      <Button title={running.length ? t("job.seeBoosts") : t("job.boostThis")} variant="secondary" block onPress={onOpen} />
+    </Card>
+  );
+}
+
 function Applicants({ job }: { job: JobSlots }) {
   const router = useRouter();
+  const { t } = useT();
   const queryClient = useQueryClient();
   const jobId = job.job_id;
   const applicants = useApplicants(jobId, true);
@@ -67,7 +94,7 @@ function Applicants({ job }: { job: JobSlots }) {
     onError: (err) => {
       // Someone else took the last slot, or the gig changed: show the real state.
       if (isApiError(err, "SLOTS_FULL") || isApiError(err, "JOB_NOT_OPEN")) refresh();
-      Alert.alert("Couldn't update", friendlyMessage(err));
+      Alert.alert(t("job.updateFailed"), friendlyMessage(err));
     },
   });
 
@@ -77,29 +104,29 @@ function Applicants({ job }: { job: JobSlots }) {
     onSuccess: refresh,
     onError: (err) => {
       refresh();
-      Alert.alert("Couldn't mark no-show", friendlyMessage(err));
+      Alert.alert(t("job.noShowFailed"), friendlyMessage(err));
     },
   });
 
   function confirmNoShow(applicationId: string, name: string) {
     Alert.alert(
-      `${name} didn't show up?`,
-      "They are told, and it counts against them (two in 30 days pause their applying for 7 days). Only do this if they really didn't come.",
+      t("job.noShowTitle", { name }),
+      t("job.noShowBody"),
       [
-        { text: "Keep", style: "cancel" },
-        { text: "Mark no-show", style: "destructive", onPress: () => noShow.mutate(applicationId) },
+        { text: t("job.keep"), style: "cancel" },
+        { text: t("job.markNoShow"), style: "destructive", onPress: () => noShow.mutate(applicationId) },
       ],
     );
   }
 
   function confirmDecline(applicationId: string, name: string) {
-    Alert.alert(`Decline ${name}?`, "They are told you picked someone else. This can't be undone.", [
-      { text: "Keep", style: "cancel" },
-      { text: "Decline", style: "destructive", onPress: () => decide.mutate({ applicationId, accept: false }) },
+    Alert.alert(t("job.declineTitle", { name }), t("job.declineBody"), [
+      { text: t("job.keep"), style: "cancel" },
+      { text: t("job.decline"), style: "destructive", onPress: () => decide.mutate({ applicationId, accept: false }) },
     ]);
   }
 
-  if (applicants.isPending) return <LoadingState label="Loading applicants…" />;
+  if (applicants.isPending) return <LoadingState label={t("job.loadingApplicants")} />;
   if (failedToLoad(applicants)) {
     return <ErrorState message={friendlyMessage(applicants.error)} onRetry={() => void applicants.refetch()} />;
   }
@@ -112,7 +139,7 @@ function Applicants({ job }: { job: JobSlots }) {
       {applicants.data.length === 0 ? (
         <Card>
           <Text variant="caption" color="inkMuted">
-            No applicants yet. You'll get a notification when someone applies.
+            {t("job.noApplicants")}
           </Text>
         </Card>
       ) : null}
@@ -130,11 +157,11 @@ function Applicants({ job }: { job: JobSlots }) {
           }
           disabled={decide.isPending}
           onAccept={() => decide.mutate({ applicationId: a.application_id, accept: true })}
-          onDecline={() => confirmDecline(a.application_id, a.display_name ?? "this applicant")}
+          onDecline={() => confirmDecline(a.application_id, a.display_name ?? t("job.thisApplicant"))}
           onChat={() => void openChat(router, a.application_id)}
           noShow={noShowState(a.status, job.status, job.starts_at, new Date())}
           noShowBusy={noShow.isPending && noShow.variables === a.application_id}
-          onNoShow={() => confirmNoShow(a.application_id, a.display_name ?? "This worker")}
+          onNoShow={() => confirmNoShow(a.application_id, a.display_name ?? t("job.thisWorker"))}
           onReport={() => router.push(reportHref(a.freelancer_id, a.display_name, jobId) as never)}
         />
       ))}
@@ -165,6 +192,7 @@ const REFRESH_AFTER = new Set(["SLOTS_FULL", "JOB_NOT_OPEN", "ALREADY_APPLIED", 
 export default function JobDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const { t } = useT();
   const queryClient = useQueryClient();
   const job = useJob(id);
   const me = useMe();
@@ -184,7 +212,7 @@ export default function JobDetailScreen() {
       }),
     onSuccess: () => {
       setRefusal(null);
-      setNote("Application sent. The client has been notified.");
+      setNote(t("job.applied"));
       void queryClient.invalidateQueries({ queryKey: queryKeys.job(id!) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.myApplications });
     },
@@ -213,7 +241,7 @@ export default function JobDetailScreen() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.job(id!) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.myApplications });
     },
-    onError: (err) => Alert.alert("Couldn't withdraw", friendlyMessage(err)),
+    onError: (err) => Alert.alert(t("apps.withdrawFailed"), friendlyMessage(err)),
   });
 
   const cancel = useMutation({
@@ -223,7 +251,7 @@ export default function JobDetailScreen() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.applicants(id!) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.myJobs });
     },
-    onError: (err) => Alert.alert("Couldn't cancel", friendlyMessage(err)),
+    onError: (err) => Alert.alert(t("job.cancelFailed"), friendlyMessage(err)),
   });
 
   const complete = useMutation({
@@ -233,7 +261,7 @@ export default function JobDetailScreen() {
       void queryClient.invalidateQueries({ queryKey: queryKeys.applicants(id!) });
       void queryClient.invalidateQueries({ queryKey: queryKeys.myJobs });
     },
-    onError: (err) => Alert.alert("Couldn't mark done", friendlyMessage(err)),
+    onError: (err) => Alert.alert(t("job.doneFailed"), friendlyMessage(err)),
   });
 
   // Flagged category and not my gig: my police request decides what the apply card says.
@@ -248,16 +276,16 @@ export default function JobDetailScreen() {
 
   function confirmDone() {
     Alert.alert(
-      "Mark the gig as done?",
-      "Do this once the work is finished. Workers who unlocked the contact are marked as completed, and you both get 72 hours to rate each other. This can't be undone.",
+      t("job.doneTitle"),
+      t("job.doneBody"),
       [
-        { text: "Not yet", style: "cancel" },
-        { text: "Mark done", onPress: () => complete.mutate() },
+        { text: t("job.notYet"), style: "cancel" },
+        { text: t("job.markDone"), onPress: () => complete.mutate() },
       ],
     );
   }
 
-  if (job.isPending) return <LoadingState label="Loading gig…" />;
+  if (job.isPending) return <LoadingState label={t("job.loading")} />;
   if (failedToLoad(job)) {
     return <ErrorState message={friendlyMessage(job.error)} onRetry={() => void job.refetch()} />;
   }
@@ -308,11 +336,11 @@ export default function JobDetailScreen() {
       >
         <RefreshNote query={job} />
         <View style={styles.badges}>
-          {j.urgency === "urgent" ? <Badge label="Urgent" tone="coral" /> : null}
-          {j.urgency === "today" ? <Badge label="Today" tone="amber" /> : null}
+          {j.urgency === "urgent" ? <Badge label={t("job.urgent")} tone="coral" /> : null}
+          {j.urgency === "today" ? <Badge label={t("job.today")} tone="amber" /> : null}
           <Badge label={categoryLabel(j.category)} />
-          {needsPolice ? <Badge label="Police check needed" tone="amber" /> : null}
-          {j.status !== "open" ? <Badge label={j.status} tone="amber" /> : null}
+          {needsPolice ? <Badge label={t("job.policeNeeded")} tone="amber" /> : null}
+          {j.status !== "open" ? <Badge label={jobStatusInfo(j.status).label} tone="amber" /> : null}
         </View>
         <Text variant="title">{j.title}</Text>
         <Text variant="money">
@@ -326,19 +354,19 @@ export default function JobDetailScreen() {
 
         <Card>
           <Text variant="label" color="inkMuted">
-            When
+            {t("job.when")}
           </Text>
           <Text variant="body">
             {formatUtcToIst(j.starts_at)} – {formatUtcToIst(j.ends_at)}
           </Text>
           <Text variant="caption" color="inkMuted">
-            {left} of {j.slots} slots left • {j.interested} interested
+            {t("job.slotsLeft", { left, slots: j.slots, interested: j.interested })}
           </Text>
         </Card>
 
         <Card>
           <Text variant="label" color="inkMuted">
-            About this gig
+            {t("job.about")}
           </Text>
           <Text variant="body">{j.description}</Text>
         </Card>
@@ -346,16 +374,16 @@ export default function JobDetailScreen() {
         {!j.is_mine ? (
           <Card>
             <Text variant="label" color="inkMuted">
-              Posted by
+              {t("job.postedBy")}
             </Text>
             <View style={styles.badges}>
-              <PosterAvatar userId={j.client_id} name={j.client_name ?? "Client"} size={40} />
-              <Text variant="bodyStrong">{j.client_name ?? "Client"}</Text>
-              {j.client_verified ? <Badge label="ID verified" tone="teal" /> : null}
+              <PosterAvatar userId={j.client_id} name={j.client_name ?? t("chats.client")} size={40} />
+              <Text variant="bodyStrong">{j.client_name ?? t("chats.client")}</Text>
+              {j.client_verified ? <Badge label={t("job.idVerified")} tone="teal" /> : null}
               {j.client_rating != null ? <Badge label={`★ ${j.client_rating.toFixed(1)}`} /> : null}
             </View>
             <TextLink
-              title="Report or block"
+              title={t("job.reportBlock")}
               onPress={() => router.push(reportHref(j.client_id, j.client_name, j.job_id) as never)}
             />
           </Card>
@@ -373,12 +401,11 @@ export default function JobDetailScreen() {
 
         {done && toRate > 0 ? (
           <Card>
-            <Text variant="bodyStrong">How did it go?</Text>
+            <Text variant="bodyStrong">{t("job.howDidItGo")}</Text>
             <Text variant="caption" color="inkMuted">
-              Rate {j.is_mine ? (toRate === 1 ? "your worker" : `your ${toRate} workers`) : "the client"} within 72 hours of
-              the gig ending. Ratings keep Gigssy safe.
+              {j.is_mine ? (toRate === 1 ? t("job.rateWorker") : t("job.rateWorkers", { count: toRate })) : t("job.rateClient")}
             </Text>
-            <Button title="Rate your gig" variant="accent" onPress={() => router.push(`/rate/${j.job_id}`)} />
+            <Button title={t("job.rateGig")} variant="accent" onPress={() => router.push(`/rate/${j.job_id}`)} />
           </Card>
         ) : null}
 
@@ -387,10 +414,11 @@ export default function JobDetailScreen() {
             {isLive || j.status === "in_progress" ? (
               <PanoManager jobId={j.job_id} hasPano={!!j.has_pano} onView={() => router.push(`/pano/${j.job_id}`)} />
             ) : null}
-            <Text variant="heading">Applicants</Text>
+            {isLive && j.status === "open" ? <BoostEntry jobId={j.job_id} onOpen={() => router.push(`/boost/${j.job_id}`)} /> : null}
+            <Text variant="heading">{t("job.applicants")}</Text>
             <Applicants job={j} />
             {canMarkDone(j) ? (
-              <Button title="Mark gig as done" variant="accent" block loading={complete.isPending} onPress={confirmDone} />
+              <Button title={t("job.markGigDone")} variant="accent" block loading={complete.isPending} onPress={confirmDone} />
             ) : null}
             {isLive ? (
               <CancelGigCard acceptedCount={j.filled_slots} loading={cancel.isPending} onConfirm={(r) => cancel.mutate(r)} />
@@ -402,15 +430,15 @@ export default function JobDetailScreen() {
           ) : (
             <Card>
               <TextField
-                label="Note to the client (optional)"
+                label={t("job.noteLabel")}
                 value={applyNote}
                 onChangeText={setApplyNote}
                 maxLength={300}
                 multiline
-                hint="For example: when you can arrive, or similar work you've done."
+                hint={t("job.noteHint")}
               />
               <Button
-                title="I'm interested"
+                title={t("job.interested")}
                 variant="accent"
                 block
                 loading={apply.isPending}
@@ -421,18 +449,18 @@ export default function JobDetailScreen() {
         ) : (
           <Card>
             <View style={styles.row}>
-              <Text variant="bodyStrong">Your application</Text>
-              <Badge label={myStatus} tone={myStatus === "pending" ? "amber" : "teal"} />
+              <Text variant="bodyStrong">{t("job.yourApplication")}</Text>
+              <Badge label={applicationStatusInfo(myStatus).label} tone={myStatus === "pending" ? "amber" : "teal"} />
             </View>
             {myStatus === "accepted" && myAppId ? (
-              <Button title="Unlock contact" variant="accent" block onPress={() => router.push(`/unlock/${myAppId}?jobId=${j.job_id}`)} />
+              <Button title={t("apps.unlockContact")} variant="accent" block onPress={() => router.push(`/unlock/${myAppId}?jobId=${j.job_id}`)} />
             ) : null}
             {(myStatus === "accepted" || myStatus === "unlocked") && myAppId ? (
-              <Button title="Open chat" variant="secondary" block onPress={() => void openChat(router, myAppId)} />
+              <Button title={t("job.openChat")} variant="secondary" block onPress={() => void openChat(router, myAppId)} />
             ) : null}
             {(myStatus === "pending" || myStatus === "accepted") && myAppId ? (
               <Button
-                title="Withdraw"
+                title={t("apps.withdraw")}
                 variant="ghost"
                 block
                 loading={withdraw.isPending}
@@ -455,6 +483,7 @@ export default function JobDetailScreen() {
 }
 
 const styles = StyleSheet.create({
+  boostRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.xs },
   screen: { flex: 1, backgroundColor: colors.paper },
   content: { padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xl * 2 },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: spacing.sm },

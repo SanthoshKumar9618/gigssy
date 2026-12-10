@@ -19,6 +19,35 @@
       ],
       "port": 5176,
       "autoPort": false
+    },
+    {
+      "name": "gigssy-api-demo",
+      "runtimeExecutable": "backend/.venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-c",
+        "import os,sys; from urllib.parse import urlsplit,urlunsplit; sys.path.insert(0,'backend'); os.environ.pop('DB_TARGET',None); from gigssy.config import get_settings; p=urlsplit(get_settings().database_url); assert p.hostname in ('localhost','127.0.0.1'); os.environ['DATABASE_URL']=urlunsplit(p._replace(path='/gigssy_demo')); get_settings.cache_clear() if hasattr(get_settings,'cache_clear') else None; os.environ['CORS_ORIGINS']='http://localhost:5177'; sys.argv=['uvicorn','gigssy.main:app','--app-dir','backend','--port','8092']; from uvicorn.main import main; main()"
+      ],
+      "port": 8092
+    },
+    {
+      "name": "gigssy-web-demo",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set VITE_API_BASE_URL=http://localhost:8092&& npm --prefix web run dev -- --port 5177 --strictPort"
+      ],
+      "port": 5177,
+      "autoPort": false
+    },
+    {
+      "name": "gigssy-expo",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set CI=1&& cd app&& npx expo start --go --port 8081 --localhost"
+      ],
+      "port": 8081,
+      "autoPort": false
     }
   ]
 }

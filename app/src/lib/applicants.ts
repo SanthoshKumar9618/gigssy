@@ -2,21 +2,25 @@
  * The client's side of applications: status words, slot maths and cancel reasons.
  * Plain functions so they're unit-tested without rendering the job screen.
  */
+import { type StringKey, translate as tr } from "../i18n";
+
 type Tone = "teal" | "amber" | "neutral" | "coral";
 
-export const APPLICATION_STATUS: Record<string, { label: string; tone: Tone }> = {
-  pending: { label: "Waiting for you", tone: "amber" },
-  accepted: { label: "Accepted", tone: "teal" },
-  unlocked: { label: "Accepted · unlocked", tone: "teal" },
-  declined: { label: "Declined", tone: "neutral" },
-  withdrawn: { label: "Withdrew", tone: "neutral" },
-  completed: { label: "Completed", tone: "teal" },
-  no_show: { label: "No-show", tone: "coral" },
-  cancelled: { label: "Cancelled", tone: "neutral" },
+export const APPLICATION_STATUS: Record<string, { key: StringKey; tone: Tone }> = {
+  pending: { key: "appStatus.pending", tone: "amber" },
+  accepted: { key: "track.accepted", tone: "teal" },
+  unlocked: { key: "appStatus.unlocked", tone: "teal" },
+  declined: { key: "track.declined", tone: "neutral" },
+  withdrawn: { key: "appStatus.withdrawn", tone: "neutral" },
+  completed: { key: "track.completed", tone: "teal" },
+  no_show: { key: "track.noShow", tone: "coral" },
+  cancelled: { key: "track.cancelled", tone: "neutral" },
 };
 
+/** Words in the app's language, read at call time. */
 export function applicationStatusInfo(status: string): { label: string; tone: Tone } {
-  return APPLICATION_STATUS[status] ?? { label: status.replace(/_/g, " "), tone: "neutral" };
+  const s = APPLICATION_STATUS[status];
+  return s ? { label: tr(s.key), tone: s.tone } : { label: status.replace(/_/g, " "), tone: "neutral" };
 }
 
 /** Pending first (they need a decision), then accepted, then the rest; oldest first in each. */
@@ -33,7 +37,8 @@ export function slotsLeft(job: { slots: number; filled_slots: number }): number 
 
 export function slotsSummary(job: { slots: number; filled_slots: number }): string {
   const left = slotsLeft(job);
-  return `${job.filled_slots} of ${job.slots} filled · ${left === 0 ? "all slots taken" : `${left} left`}`;
+  const vars = { filled: job.filled_slots, slots: job.slots, left };
+  return left === 0 ? tr("slots.summaryFull", vars) : tr("slots.summary", vars);
 }
 
 /** The client can still accept only while the gig is open and a slot is free. */

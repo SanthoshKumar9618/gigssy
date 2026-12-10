@@ -21,6 +21,8 @@ export function toEmail(input: string): string | null {
 
 /** Same rules as the server (identity/domain/models.py); the server checks again and also
  * refuses common passwords. Passwords are case-sensitive. */
+import { translate as tr } from "../i18n";
+
 export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 64;
 export const PASSWORD_HINT =
@@ -35,20 +37,20 @@ export function passwordProblems(
 ): string[] {
   const problems: string[] = [];
   if (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX)
-    problems.push(`${PASSWORD_MIN} to ${PASSWORD_MAX} characters`);
-  if (/\s/.test(password)) problems.push("no spaces");
-  if (!/[A-Z]/.test(password)) problems.push("an uppercase letter");
-  if (!/[a-z]/.test(password)) problems.push("a lowercase letter");
-  if (!/[0-9]/.test(password)) problems.push("a number");
+    problems.push(tr("pw.length", { min: PASSWORD_MIN, max: PASSWORD_MAX }));
+  if (/\s/.test(password)) problems.push(tr("pw.noSpaces"));
+  if (!/[A-Z]/.test(password)) problems.push(tr("pw.upper"));
+  if (!/[a-z]/.test(password)) problems.push(tr("pw.lower"));
+  if (!/[0-9]/.test(password)) problems.push(tr("pw.number"));
   if (!/[^A-Za-z0-9\s]/.test(password))
-    problems.push("a symbol like @ # $ % & !");
+    problems.push(tr("pw.symbol"));
   const digits = phoneE164?.replace(/^\+91/, "");
   const name = email?.split("@")[0]?.toLowerCase() ?? "";
   if (
     (digits && password.includes(digits)) ||
     (name.length >= 3 && password.toLowerCase().includes(name))
   )
-    problems.push("not your phone number or email name");
+    problems.push(tr("pw.notPersonal"));
   return problems;
 }
 
@@ -59,5 +61,5 @@ export function passwordError(
   email?: string | null,
 ): string | null {
   const problems = passwordProblems(password, phoneE164, email);
-  return problems.length ? `Password needs: ${problems.join(", ")}.` : null;
+  return problems.length ? tr("pw.needs", { list: problems.join(", ") }) : null;
 }

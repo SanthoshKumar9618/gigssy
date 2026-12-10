@@ -34,6 +34,7 @@ from gigssy.modules.jobs.domain.models import (
     Urgency,
 )
 from gigssy.shared.audit import SqlAuditLog
+from gigssy.shared.db import like_contains
 from gigssy.shared.kernel import DomainError, GeoPoint, Money, NotFound
 from gigssy.shared.sql_outbox import SqlOutbox
 
@@ -351,6 +352,22 @@ def completed_gigs(session_factory: sessionmaker[Session], freelancer_id: uuid.U
                     "WHERE freelancer_id = :f AND status = 'completed'"
                 ),
                 {"f": freelancer_id},
+            ).scalar_one()
+        )
+
+
+def finished_gigs_any_role(session_factory: sessionmaker[Session], user_id: uuid.UUID) -> int:
+    """For F5.5 referrals: gigs this person finished as a worker or as the client."""
+    with session_factory() as s:
+        return int(
+            s.execute(
+                text(
+                    "SELECT (SELECT count(*) FROM jobs.applications "
+                    "        WHERE freelancer_id = :u AND status = 'completed') "
+                    "     + (SELECT count(*) FROM jobs.jobs "
+                    "        WHERE client_id = :u AND status = 'completed')"
+                ),
+                {"u": user_id},
             ).scalar_one()
         )
 
@@ -1024,8 +1041,8 @@ class SqlJobsAdminReadModel:
             FROM jobs.jobs j
             LEFT JOIN identity.public_profiles p ON p.id = j.client_id
             WHERE (CAST(:status AS text) IS NULL OR j.status = :status)
-              AND (CAST(:q AS text) IS NULL OR j.title ILIKE '%' || :q || '%'
-                   OR j.area_label ILIKE '%' || :q || '%')
+              AND (CAST(:q AS text) IS NULL OR j.title ILIKE :q ESCAPE '\\'
+                   OR j.area_label ILIKE :q ESCAPE '\\')
               AND (CAST(:client AS uuid) IS NULL OR j.client_id = CAST(:client AS uuid))
               AND (CAST(:after_at AS timestamptz) IS NULL
                    OR (j.created_at, j.id) < (CAST(:after_at AS timestamptz),
@@ -1035,7 +1052,8 @@ class SqlJobsAdminReadModel:
             """,
             {
                 "status": status,
-                "q": q.strip() if q and q.strip() else None,
+                # Literal match: "%" or "_" typed by staff must not act as a wildcard.
+                "q": like_contains(q.strip()) if q and q.strip() else None,
                 "client": client_id,
                 "after_at": after[0] if after else None,
                 "after_id": after[1] if after else None,

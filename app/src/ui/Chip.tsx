@@ -7,14 +7,17 @@ export interface ChipProps {
   label: string;
   selected?: boolean;
   onPress: () => void;
+  /** What a screen reader says when the label alone isn't enough (e.g. "ಕನ್ನಡ, Kannada"). */
+  accessibilityLabel?: string;
 }
 
 /** A filter toggle. A real 48 dp: Android cuts hitSlop off at the parent's edge. */
-export function Chip({ label, selected = false, onPress }: ChipProps) {
+export function Chip({ label, selected = false, onPress, accessibilityLabel }: ChipProps) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected }}
+      accessibilityLabel={accessibilityLabel}
       onPress={onPress}
       style={[styles.chip, selected && styles.selected]}
     >

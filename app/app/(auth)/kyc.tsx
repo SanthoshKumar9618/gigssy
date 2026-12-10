@@ -7,7 +7,6 @@ import { queryKeys, useKycStatus } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { formatUtcToIst } from "../../src/lib/format";
 import {
-  KYC_CONSENT_TEXT,
   KYC_CONSENT_VERSION,
   missingForSubmit,
   progressLabel,
@@ -18,14 +17,16 @@ import {
 import { pickPhoto, uploadPhoto, UploadFailed } from "../../src/media/upload";
 import { radii, spacing } from "../../src/theme/tokens";
 import { Badge, Button, Card, Checkbox, Chip, ErrorState, LoadingState, Screen, Text, TextField } from "../../src/ui";
+import { type StringKey, translate, useT } from "../../src/i18n";
 
 type IdType = "pan" | "driving_licence" | "voter_id" | "aadhaar";
 
-const ID_TYPES: { code: IdType; label: string }[] = [
+// PAN is a name, not a word: the same in every language.
+const ID_TYPES: { code: IdType; label: StringKey | "PAN" }[] = [
   { code: "pan", label: "PAN" },
-  { code: "driving_licence", label: "Driving licence" },
-  { code: "voter_id", label: "Voter ID" },
-  { code: "aadhaar", label: "Aadhaar" },
+  { code: "driving_licence", label: "kyc.dl" },
+  { code: "voter_id", label: "kyc.voter" },
+  { code: "aadhaar", label: "kyc.aadhaar" },
 ];
 
 const EMPTY: Record<Slot, string | null> = { front: null, back: null, selfie: null, business: null };
@@ -43,6 +44,7 @@ function PhotoSlot({
   onPick: (uri: string) => void;
   selfie?: boolean;
 }) {
+  const { t } = useT();
   return (
     <Card>
       <Text variant="bodyStrong">{label}</Text>
@@ -51,16 +53,16 @@ function PhotoSlot({
           {hint}
         </Text>
       ) : null}
-      {uri ? <Image source={{ uri }} style={styles.preview} accessibilityLabel={`${label} photo`} /> : null}
+      {uri ? <Image source={{ uri }} style={styles.preview} accessibilityLabel={t("kyc.photoA11y", { label })} /> : null}
       <View style={styles.row}>
         <Button
-          title={uri ? "Retake" : "Take photo"}
+          title={uri ? t("kyc.retake") : t("kyc.takePhoto")}
           variant="secondary"
           onPress={() => void pickPhoto("camera", selfie).then((u) => u && onPick(u))}
         />
         {!selfie ? (
           <Button
-            title="From gallery"
+            title={t("kyc.gallery")}
             variant="ghost"
             onPress={() => void pickPhoto("library").then((u) => u && onPick(u))}
           />
@@ -72,9 +74,9 @@ function PhotoSlot({
 
 function uploadMessage(err: unknown): string {
   if (err instanceof UploadFailed) {
-    if (err.status === 413) return "That photo is too large. Retake it and try again.";
-    if (err.status === 403) return "The upload link expired. Tap Submit again.";
-    return "Couldn't upload the photo. Check your internet and try again.";
+    if (err.status === 413) return translate("kyc.tooLarge");
+    if (err.status === 403) return translate("kyc.linkExpired");
+    return translate("kyc.uploadFailed");
   }
   return friendlyMessage(err);
 }
@@ -85,6 +87,7 @@ function uploadMessage(err: unknown): string {
  * accepted with the reason and the form again.
  */
 export default function KycScreen() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const status = useKycStatus();
   const [idType, setIdType] = useState<IdType>("pan");
@@ -129,7 +132,7 @@ export default function KycScreen() {
     onSettled: () => setProgress(null),
   });
 
-  if (status.isPending) return <LoadingState label="Checking your verification…" />;
+  if (status.isPending) return <LoadingState label={t("kyc.checking")} />;
   if (failedToLoad(status)) {
     return <ErrorState message={friendlyMessage(status.error)} onRetry={() => void status.refetch()} />;
   }
@@ -139,13 +142,13 @@ export default function KycScreen() {
   if (s.status === "approved") {
     return (
       <Screen scroll>
-        <Text variant="title">Identity verification</Text>
+        <Text variant="title">{t("kyc.title")}</Text>
         <Card>
-          <Badge label="Verified" tone="teal" />
-          <Text variant="body">Your ID is verified. You can apply for gigs and post them.</Text>
+          <Badge label={t("kyc.verified")} tone="teal" />
+          <Text variant="body">{t("kyc.verifiedBody")}</Text>
           {s.decided_at ? (
             <Text variant="caption" color="inkMuted">
-              Verified {formatUtcToIst(s.decided_at)}
+              {t("kyc.verifiedAt", { when: formatUtcToIst(s.decided_at) })}
             </Text>
           ) : null}
         </Card>
@@ -156,20 +159,19 @@ export default function KycScreen() {
   if (s.status === "in_review") {
     return (
       <Screen scroll>
-        <Text variant="title">Identity verification</Text>
+        <Text variant="title">{t("kyc.title")}</Text>
         <Card>
-          <Badge label="In review" tone="amber" />
+          <Badge label={t("kyc.inReview")} tone="amber" />
           <Text variant="body">
-            Thanks! Our team is checking your documents, usually within a few hours. You'll get an
-            alert when it's done.
+            {t("kyc.inReviewBody")}
           </Text>
           {s.submitted_at ? (
             <Text variant="caption" color="inkMuted">
-              Submitted {formatUtcToIst(s.submitted_at)}
+              {t("kyc.submittedAt", { when: formatUtcToIst(s.submitted_at) })}
             </Text>
           ) : null}
           <Button
-            title="Check again"
+            title={t("unlock.checkAgain")}
             variant="secondary"
             loading={status.isFetching}
             onPress={() => void status.refetch()}
@@ -183,55 +185,59 @@ export default function KycScreen() {
 
   return (
     <Screen scroll>
-      <Text variant="title">Identity verification</Text>
+      <Text variant="title">{t("kyc.title")}</Text>
       {s.status === "rejected" ? (
         <Card>
-          <Badge label="Not accepted" tone="coral" />
+          <Badge label={t("kyc.notAccepted")} tone="coral" />
           <Text variant="body">{rejectText(s.reject_reason)}</Text>
           {s.decided_at ? (
             <Text variant="caption" color="inkMuted">
-              Checked {formatUtcToIst(s.decided_at)}
+              {t("kyc.checkedAt", { when: formatUtcToIst(s.decided_at) })}
             </Text>
           ) : null}
         </Card>
       ) : (
         <Text variant="body" color="inkMuted">
-          Verified people can apply for gigs and post them. It takes about 2 minutes.
+          {t("kyc.intro")}
         </Text>
       )}
       <Text variant="caption" color="inkMuted">
-        We never store full ID numbers, only the last 4 characters. Photos are shrunk, location
-        data is removed, and only our verification team can see them.
+        {t("kyc.privacy")}
       </Text>
 
       <Text variant="label" color="inkMuted">
-        ID type
+        {t("kyc.idType")}
       </Text>
       <View style={styles.chips}>
-        {ID_TYPES.map((t) => (
-          <Chip key={t.code} label={t.label} selected={idType === t.code} onPress={() => setIdType(t.code)} />
+        {ID_TYPES.map((it) => (
+          <Chip
+            key={it.code}
+            label={it.label === "PAN" ? "PAN" : t(it.label)}
+            selected={idType === it.code}
+            onPress={() => setIdType(it.code)}
+          />
         ))}
       </View>
 
       <TextField
-        label="Last 4 characters of the ID"
+        label={t("kyc.last4")}
         value={last4}
         onChangeText={(v) => setLast4(v.replace(/[^0-9a-z]/gi, ""))}
         maxLength={4}
         autoCapitalize="characters"
       />
 
-      <PhotoSlot label="ID front" hint="All four corners in the photo, no glare." uri={photos.front} onPick={setPhoto("front")} />
-      <PhotoSlot label="ID back (if it has one)" uri={photos.back} onPick={setPhoto("back")} />
-      <PhotoSlot label="Selfie" hint="Face the camera, no cap or sunglasses." selfie uri={photos.selfie} onPick={setPhoto("selfie")} />
+      <PhotoSlot label={t("kyc.front")} hint={t("kyc.frontHint")} uri={photos.front} onPick={setPhoto("front")} />
+      <PhotoSlot label={t("kyc.back")} uri={photos.back} onPick={setPhoto("back")} />
+      <PhotoSlot label={t("kyc.selfie")} hint={t("kyc.selfieHint")} selfie uri={photos.selfie} onPick={setPhoto("selfie")} />
       <PhotoSlot
-        label="Business proof (only if you hire for a business)"
-        hint="GST certificate, shop licence or similar."
+        label={t("kyc.business")}
+        hint={t("kyc.businessHint")}
         uri={photos.business}
         onPick={setPhoto("business")}
       />
 
-      <Checkbox label={KYC_CONSENT_TEXT} checked={consent} onChange={setConsent} />
+      <Checkbox label={t("kyc.consent")} checked={consent} onChange={setConsent} />
 
       {error ? (
         <Text variant="caption" color="coralInk" accessibilityRole="alert">
@@ -248,7 +254,7 @@ export default function KycScreen() {
         </Text>
       ) : null}
       <Button
-        title={s.status === "rejected" ? "Submit again" : "Submit for verification"}
+        title={s.status === "rejected" ? t("kyc.submitAgain") : t("kyc.submit")}
         variant="accent"
         block
         disabled={missing != null}

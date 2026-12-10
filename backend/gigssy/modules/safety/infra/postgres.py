@@ -329,7 +329,10 @@ class SqlStrikes:
     def count_since(self, user_id: uuid.UUID, since: datetime) -> int:
         return int(
             self._s.execute(
-                text("SELECT count(*) FROM safety.strikes WHERE user_id = :u AND created_at >= :s"),
+                text(
+                    "SELECT count(*) FROM safety.strikes "
+                    "WHERE user_id = :u AND created_at >= :s AND voided_at IS NULL"
+                ),
                 {"u": user_id, "s": since},
             ).scalar_one()
         )
@@ -362,6 +365,57 @@ class SqlStrikes:
             {"u": user_id, "at": at, "by": by},
         )
         return int(getattr(result, "rowcount", 0) or 0)
+
+    def get_for_update(self, strike_id: uuid.UUID) -> dict[str, Any] | None:
+        row = (
+            self._s.execute(
+                text(
+                    "SELECT id, user_id, job_id, voided_at FROM safety.strikes "
+                    "WHERE id = :id FOR UPDATE"
+                ),
+                {"id": strike_id},
+            )
+            .mappings()
+            .first()
+        )
+        return None if row is None else dict(row)
+
+    def void(self, strike_id: uuid.UUID, at: datetime, by: uuid.UUID, note: str) -> None:
+        self._s.execute(
+            text(
+                "UPDATE safety.strikes SET voided_at = :at, voided_by = :by, void_note = :n "
+                "WHERE id = :id"
+            ),
+            {"id": strike_id, "at": at, "by": by, "n": note},
+        )
+
+    def admin_list(
+        self, voided: bool, user_id: uuid.UUID | None, limit: int, now: datetime, since: datetime
+    ) -> list[dict[str, Any]]:
+        """Counted no-shows newest first (or voided ones, newest decision first), with the
+        worker's count in the last 30 days and any running apply ban. Safety's own tables
+        only: the console links to the job and the user for the rest."""
+        rows = self._s.execute(
+            text(
+                """
+                SELECT s.id AS strike_id, s.user_id, s.job_id, s.application_id, s.created_at,
+                       s.voided_at, s.voided_by, s.void_note,
+                       (SELECT count(*) FROM safety.strikes c
+                         WHERE c.user_id = s.user_id AND c.voided_at IS NULL
+                           AND c.created_at >= :since) AS strikes_30d,
+                       (SELECT max(b.until) FROM safety.apply_bans b
+                         WHERE b.user_id = s.user_id AND b.lifted_at IS NULL
+                           AND b.until > :now) AS ban_until
+                FROM safety.strikes s
+                WHERE (s.voided_at IS NOT NULL) = :voided
+                  AND (CAST(:u AS uuid) IS NULL OR s.user_id = CAST(:u AS uuid))
+                ORDER BY COALESCE(s.voided_at, s.created_at) DESC, s.id DESC
+                LIMIT :n
+                """
+            ),
+            {"voided": voided, "u": user_id, "n": limit, "now": now, "since": since},
+        ).mappings()
+        return [dict(r) | {"strikes_30d": int(r["strikes_30d"])} for r in rows]
 
 
 class SqlSafetyUoW:

@@ -2,16 +2,14 @@ import React, { useState } from "react";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { friendlyMessage, isApiError } from "../../src/api/client";
 import { useSession } from "../../src/auth/SessionContext";
-import {
-  PASSWORD_HINT,
-  passwordError,
-  toLoginIdentifier,
-} from "../../src/lib/identifier";
+import { passwordError, toLoginIdentifier } from "../../src/lib/identifier";
 import { Button, PasswordField, Screen, Text, TextField } from "../../src/ui";
+import { useT } from "../../src/i18n";
 
 /** Forgot password: a code goes to the account's mobile, then pick a new password. */
 export default function ForgotPasswordScreen() {
   const router = useRouter();
+  const { t } = useT();
   const params = useLocalSearchParams<{ identifier?: string }>();
   const { status, forgotPassword, resetPassword } = useSession();
   const [identifier, setIdentifier] = useState(params.identifier ?? "");
@@ -28,7 +26,7 @@ export default function ForgotPasswordScreen() {
 
   async function sendCode() {
     if (!id) {
-      setError("Enter your 10-digit mobile number or your email address.");
+      setError(t("auth.forgotIdError"));
       return;
     }
     setBusy(true);
@@ -74,10 +72,9 @@ export default function ForgotPasswordScreen() {
   if (step === "reset") {
     return (
       <Screen scroll>
-        <Text variant="title">Set a new password</Text>
+        <Text variant="title">{t("auth.newPasswordTitle")}</Text>
         <Text variant="body" color="inkMuted">
-          If an account matches, we've texted a 6-digit code to its mobile
-          number. Other devices will be signed out.
+          {t("auth.newPasswordIntro")}
         </Text>
         <TextField
           label="OTP"
@@ -86,31 +83,31 @@ export default function ForgotPasswordScreen() {
           keyboardType="number-pad"
           autoComplete="sms-otp"
           textContentType="oneTimeCode"
-          placeholder="6-digit code"
+          placeholder={t("auth.codePlaceholder")}
           maxLength={6}
           autoFocus
-          hint="Valid for 5 minutes."
+          hint={t("auth.valid5")}
           error={codeError}
         />
         <PasswordField
-          label="New password"
+          label={t("auth.newPassword")}
           value={password}
           onChangeText={setPassword}
           autoComplete="new-password"
           textContentType="newPassword"
           editable={!busy}
           error={error}
-          hint={`${PASSWORD_HINT}. Capitals count.`}
+          hint={t("auth.passwordHint")}
         />
         <Button
-          title="Save and sign in"
+          title={t("auth.saveSignIn")}
           block
           loading={busy}
           disabled={code.length !== 6}
           onPress={() => void reset()}
         />
         <Button
-          title="Send a new code"
+          title={t("auth.newCode")}
           variant="ghost"
           block
           disabled={busy}
@@ -122,32 +119,31 @@ export default function ForgotPasswordScreen() {
 
   return (
     <Screen scroll>
-      <Text variant="title">Forgot password</Text>
+      <Text variant="title">{t("auth.forgotTitle")}</Text>
       <Text variant="body" color="inkMuted">
-        Enter the mobile number or email of your account. We'll text a code to
-        its mobile number.
+        {t("auth.forgotIntro")}
       </Text>
       <TextField
-        label="Mobile number or email"
+        label={t("auth.idLabel")}
         value={identifier}
         onChangeText={setIdentifier}
         autoCapitalize="none"
         autoCorrect={false}
         autoComplete="username"
         keyboardType="email-address"
-        placeholder="98765 43210 or you@example.com"
+        placeholder={t("auth.idPlaceholder")}
         editable={!busy}
         error={error}
         onSubmitEditing={() => void sendCode()}
       />
       <Button
-        title="Send code"
+        title={t("auth.sendCode")}
         block
         loading={busy}
         onPress={() => void sendCode()}
       />
       <Button
-        title="Back to sign in"
+        title={t("auth.backToSignIn")}
         variant="ghost"
         block
         disabled={busy}

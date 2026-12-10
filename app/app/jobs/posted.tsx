@@ -3,30 +3,31 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { StyleSheet, View } from "react-native";
 import { spacing } from "../../src/theme/tokens";
 import { Badge, Button, Card, Screen, Text } from "../../src/ui";
+import { useT } from "../../src/i18n";
 
 /** Shown once after "Publish gig" succeeds. Back is disabled so a second tap can't re-post. */
 export default function GigPostedScreen() {
   const router = useRouter();
+  const { t } = useT();
   const { id, title } = useLocalSearchParams<{ id: string; title?: string }>();
 
   return (
     <Screen>
       <Card>
         <View style={styles.badge}>
-          <Badge label="Open" tone="teal" />
+          <Badge label={t("jobStatus.open")} tone="teal" />
         </View>
-        <Text variant="heading">Your gig is live</Text>
+        <Text variant="heading">{t("posted.live")}</Text>
         {title ? <Text variant="bodyStrong">{title}</Text> : null}
         <Text variant="body" color="inkMuted">
-          People nearby who have job alerts on are notified. You will see who is interested on
-          the gig page and in My posts.
+          {t("posted.body")}
         </Text>
       </Card>
-      <Button title="View gig" variant="accent" block onPress={() => router.replace(`/jobs/${id}`)} />
+      <Button title={t("posted.view")} variant="accent" block onPress={() => router.replace(`/jobs/${id}`)} />
       <Text variant="caption" color="inkMuted">
-        Tip: on the gig page you can add a 360° photo of the entrance so the worker finds the right gate.
+        {t("posted.tip")}
       </Text>
-      <Button title="Back to My posts" variant="secondary" block onPress={() => router.replace("/(tabs)/post")} />
+      <Button title={t("posted.back")} variant="secondary" block onPress={() => router.replace("/(tabs)/post")} />
     </Screen>
   );
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -50,6 +51,35 @@ class BoostRequired(DomainError):
 
     code = "BOOST_REQUIRED"
     http_status = 422
+
+
+class AreaTooExact(DomainError):
+    """BR-06: the public area label must not carry the address or a phone number."""
+
+    code = "AREA_TOO_EXACT"
+    http_status = 422
+
+
+# ---------------------------------------------------------------- area label (BR-06)
+# Every nearby worker sees `area_label` before any unlock, so it may name a neighbourhood
+# ("Koramangala 5th Block", "Old Airport Road") but not a door. The app runs the same rules
+# (app/src/lib/postJob.ts); both test against contracts/area_label_cases.json.
+_ADDRESS_PATTERNS = [
+    re.compile(r"\b\d+\s*(st|nd|rd|th)?\s*(cross|main)\b"),  # "5th Cross", "8th Main"
+    re.compile(r"\b(flats?|door|plot|apt|apartments?|floor)\b"),  # flat / floor words
+    re.compile(r"\b(house|h)\s*\.?\s*no\b"),  # "House no", "H.No"
+    re.compile(r"#\s*\d|\bno\s*\.?\s*\d"),  # "#42", "No. 7"
+    re.compile(r"^\s*\d+[a-z]?\s*[,/]"),  # starts with a door number: "12, ...", "12A/..."
+    re.compile(r"\d+\s*/\s*\d+"),  # "12/3"
+]
+
+
+def area_label_too_exact(label: str) -> bool:
+    """True when the label looks like an address or contains a PIN code / phone number."""
+    text = label.lower()
+    if re.search(r"\d{6,}", re.sub(r"[\s.\-]", "", text)):  # PIN code or phone number
+        return True
+    return any(p.search(text) for p in _ADDRESS_PATTERNS)
 
 
 # ---------------------------------------------------------------- State pattern

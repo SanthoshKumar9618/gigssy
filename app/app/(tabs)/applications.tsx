@@ -11,11 +11,13 @@ import { formatUtcToIst } from "../../src/lib/format";
 import { trackerView } from "../../src/lib/myApplications";
 import { colors, spacing } from "../../src/theme/tokens";
 import { Badge, Button, Card, Chip, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
+import { useT } from "../../src/i18n";
 
 type Filter = "active" | "past";
 
 export default function ApplicationsScreen() {
   const router = useRouter();
+  const { t } = useT();
   const queryClient = useQueryClient();
   const apps = useMyApplications();
   const [filter, setFilter] = useState<Filter>("active");
@@ -30,18 +32,18 @@ export default function ApplicationsScreen() {
     },
     onError: (err) => {
       void apps.refetch(); // the client may have decided meanwhile: show the real state
-      Alert.alert("Couldn't withdraw", friendlyMessage(err));
+      Alert.alert(t("apps.withdrawFailed"), friendlyMessage(err));
     },
   });
 
   function confirmWithdraw(applicationId: string, title: string) {
-    Alert.alert(`Withdraw from “${title}”?`, "The client is told you're no longer available. You can't apply again.", [
-      { text: "Stay", style: "cancel" },
-      { text: "Withdraw", style: "destructive", onPress: () => withdraw.mutate(applicationId) },
+    Alert.alert(t("apps.withdrawTitle", { title }), t("apps.withdrawBody"), [
+      { text: t("apps.stay"), style: "cancel" },
+      { text: t("apps.withdraw"), style: "destructive", onPress: () => withdraw.mutate(applicationId) },
     ]);
   }
 
-  if (apps.isPending) return <LoadingState label="Loading your applications…" />;
+  if (apps.isPending) return <LoadingState label={t("apps.loading")} />;
   if (failedToLoad(apps)) {
     return (
       <ErrorState message={friendlyMessage(apps.error)} onRetry={() => void apps.refetch()} retrying={apps.isFetching} />
@@ -54,8 +56,8 @@ export default function ApplicationsScreen() {
     <Screen edges={[]}>
       <RefreshNote query={apps} />
       <View style={styles.filters}>
-        <Chip label="Active" selected={filter === "active"} onPress={() => setFilter("active")} />
-        <Chip label="Past" selected={filter === "past"} onPress={() => setFilter("past")} />
+        <Chip label={t("apps.active")} selected={filter === "active"} onPress={() => setFilter("active")} />
+        <Chip label={t("apps.past")} selected={filter === "past"} onPress={() => setFilter("past")} />
       </View>
       <FlatList
         data={shown}
@@ -67,20 +69,20 @@ export default function ApplicationsScreen() {
         ListEmptyComponent={
           apps.data.length === 0 ? (
             <EmptyState
-              title="No applications yet"
-              message="Tap “I'm interested” on a gig and it shows up here."
-              actionTitle="Find gigs"
+              title={t("apps.emptyTitle")}
+              message={t("apps.emptyBody")}
+              actionTitle={t("apps.findGigs")}
               onAction={() => router.push("/(tabs)/feed")}
             />
           ) : filter === "active" ? (
             <EmptyState
-              title="Nothing in progress"
-              message="Your finished applications are under Past."
-              actionTitle="Find gigs"
+              title={t("apps.noneActiveTitle")}
+              message={t("apps.noneActiveBody")}
+              actionTitle={t("apps.findGigs")}
               onAction={() => router.push("/(tabs)/feed")}
             />
           ) : (
-            <EmptyState title="No past applications" message="Finished, declined and withdrawn ones show up here." />
+            <EmptyState title={t("apps.nonePastTitle")} message={t("apps.nonePastBody")} />
           )
         }
         renderItem={({ item }) => {
@@ -101,7 +103,7 @@ export default function ApplicationsScreen() {
                 </View>
                 <Text variant="heading">{item.job_title}</Text>
                 <Text variant="caption" color="inkMuted">
-                  {item.area_label} · applied {formatUtcToIst(item.applied_at)}
+                  {t("apps.areaApplied", { area: item.area_label, when: formatUtcToIst(item.applied_at) })}
                 </Text>
                 {v.hint ? (
                   <Text variant="caption" color={v.tone === "teal" ? "tealInk" : "inkMuted"}>
@@ -113,14 +115,14 @@ export default function ApplicationsScreen() {
                 <View style={styles.actions}>
                   {v.canUnlock ? (
                     <Button
-                      title="Unlock contact"
+                      title={t("apps.unlockContact")}
                       variant="accent"
                       onPress={() => router.push(`/unlock/${item.application_id}?jobId=${item.job_id}`)}
                     />
                   ) : null}
                   {v.canWithdraw ? (
                     <Button
-                      title="Withdraw"
+                      title={t("apps.withdraw")}
                       variant="ghost"
                       loading={withdraw.isPending && withdraw.variables === item.application_id}
                       disabled={withdraw.isPending}

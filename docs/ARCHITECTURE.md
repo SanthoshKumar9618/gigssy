@@ -93,3 +93,13 @@ flowchart LR
 - 4 Dec 2026: phone and email rules (owner): phone = 10 digits starting 6-9, `+91` optional, normalised to E.164 at the API edge; email required at sign-up, strict format, unique, compared lower-cased (whole address).
 - 6 Dec 2026: the app is "offline" when our server gives no answer (real requests + a `/healthz` check), not when the phone says so; screens keep loaded data through temporary failures, but a 403/404 replaces it (`failedToLoad`).
 - 6 Dec 2026: a staff suspension replaces the automatic BR-20 hide (same transaction), so its end date counts; dismissing a report never reinstates by itself, an admin does that on the user page.
+- 9 Dec 2026: a disputed no-show is voided, never deleted (row keeps who/when/why); the job keeps its `no_show` record, only the BR-15 penalty goes.
+- 9 Dec 2026: `/readyz` is not ready while the DB schema is behind the code's newest migration (ahead is allowed, for rolling deploys); pytest stops early for the same reason.
+- 9 Dec 2026: the app asks the server what can be boosted (`GET /v1/jobs/{id}/boost-options`) instead of copying BR-18 rules; a pending unpaid order is resumed, never duplicated.
+- 9 Dec 2026: admin JSON endpoints get a `response_model` when a console page uses them, so the shape is in the contract (first: `GET /admin/v1/prices`).
+- 9 Dec 2026: weekly pilot metrics and cohorts are computed live in SQL (`admin/infra/metrics.py`), IST weeks, admin-only, counts only; no stored snapshot table until the data outgrows a live query.
+- 10 Dec 2026: app languages are typed dictionaries in `app/src/i18n` (no library); English by default, chosen on the Profile tab and saved on the phone; server content is never translated.
+- 10 Dec 2026: Telugu added as a fourth language. Wording helpers in `app/src/lib` return keys or call `translate()` at call time (never at import time); recorded consent versions keep pointing to the English legal text.
+- 10 Dec 2026: weekly metrics SQL does one grouped pass per table and joins the totals to the week list (not one join per metric per week), to stay under the 3 s `statement_timeout`.
+- 10 Dec 2026: referral rewards are free-unlock credits. A credit unlock is a `payments.orders` row with `gateway='credit'`, `paid` at once, no payment or ledger rows, and the same `ContactUnlocked` event; BR-12 cancel gives the credit back. The reward is granted on the referee's first `GigCompleted`, idempotent via `UNIQUE(user_id, referee_id)`. Revenue metrics exclude `credit`.
+- 10 Dec 2026: demo data lives only in a separate local database `gigssy_demo`, filled through the real API by `gigssy.seed_demo` (refuses any other database); the app and console never contain hard-coded data.

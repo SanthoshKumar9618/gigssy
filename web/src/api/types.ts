@@ -42,6 +42,99 @@ export interface OpsKpiSnapshot {
   kyc_queue_depth: number;
   oldest_kyc_minutes: number;
   dead_letters_count: number;
+  // F4.7: safety and privacy queues
+  open_reports: number;
+  oldest_report_minutes: number;
+  police_checks_waiting: number;
+  oldest_police_minutes: number;
+  no_shows_7d: number;
+  apply_bans_active: number;
+  deletions_pending: number;
+  deletions_stuck: number;
+  // F5.3: money queues
+  refunds_waiting: number;
+  oldest_refund_minutes: number;
+  refunds_failed: number;
+  stuck_unlocks: number;
+}
+
+/** GET /admin/v1/metrics/weekly (F5.3): weeks are Monday 00:00 IST, newest first. */
+export interface WeekMetrics {
+  week_start: string;
+  partial: boolean;
+  new_freelancers: number;
+  new_clients: number;
+  jobs_posted: number;
+  applications: number;
+  hires: number;
+  unlocks: number;
+  unlock_to_hire_pct: number | null;
+  median_response_minutes: number | null;
+  finished: number;
+  no_shows: number;
+  no_show_rate_pct: number | null;
+  unlock_paid_paise: number;
+  boost_paid_paise: number;
+}
+export interface Cohort {
+  week_start: string;
+  size: number;
+  /** % active in weeks 1..4 after signing up; null = that week isn't over */
+  retention_pct: Array<number | null>;
+}
+export interface WeeklyMetrics {
+  generated_at: string;
+  timezone: string;
+  weeks: WeekMetrics[];
+  freelancer_cohorts: Cohort[];
+  client_cohorts: Cohort[];
+}
+
+/** GET /admin/v1/prices (Payments, B5): per kind and category, now and the next change. */
+export type PriceKind = "unlock" | "boost_urgent" | "boost_wide";
+export interface PriceEntry {
+  amount_paise: number;
+  valid_from: string;
+  /** set when a scheduled change ends this price */
+  valid_to: string | null;
+}
+export interface PriceItem {
+  kind: PriceKind;
+  category: string;
+  current: PriceEntry | null;
+  scheduled: PriceEntry | null;
+}
+
+/** GET /admin/v1/no-shows (Safety, BR-15) */
+export interface NoShowItem {
+  strike_id: string;
+  user_id: string;
+  job_id: string;
+  application_id: string;
+  created_at: string;
+  voided_at: string | null;
+  voided_by: string | null;
+  void_note: string | null;
+  /** counted (not voided) no-shows of this worker in the last 30 days */
+  strikes_30d: number;
+  /** running apply ban, if any */
+  ban_until: string | null;
+}
+
+/** GET /admin/v1/deletion-requests (Identity, DPDP) */
+export interface DeletionRequestItem {
+  request_id: string;
+  user_id: string;
+  /** "rejected" = the user undid it within 7 days */
+  status: "requested" | "in_progress" | "completed" | "rejected";
+  requested_at: string;
+  erase_after: string;
+  started_at: string | null;
+  completed_at: string | null;
+  /** module -> when it finished */
+  steps: Record<string, string> | null;
+  /** in progress for over an hour */
+  stuck: boolean;
 }
 
 // ---------------------------------------------------------------- identity (backend: identity/api)

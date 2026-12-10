@@ -1,3 +1,4 @@
+import { type StringKey, translate } from "../i18n";
 import type { Coords } from "./location";
 import { istDateKey, istIso, parseHhMm } from "./time";
 
@@ -6,6 +7,28 @@ import { istDateKey, istIso, parseHhMm } from "./time";
  * the rules are unit-tested and match the server's `PostJobBody` limits one for one.
  */
 export type PayUnit = "hour" | "half_day" | "day" | "fixed";
+
+/**
+ * BR-06: every nearby worker sees the area label before any unlock, so it may name a
+ * neighbourhood ("Koramangala 5th Block") but not a door, street, PIN or phone number.
+ * Same rules as the server (`jobs.domain.models.area_label_too_exact`, error AREA_TOO_EXACT);
+ * both are tested against contracts/area_label_cases.json. The server is the gate; this only
+ * shows the message on the field before sending.
+ */
+const ADDRESS_PATTERNS = [
+  /\b\d+\s*(st|nd|rd|th)?\s*(cross|main)\b/, // "5th Cross", "8th Main"
+  /\b(flats?|door|plot|apt|apartments?|floor)\b/,
+  /\b(house|h)\s*\.?\s*no\b/, // "House no", "H.No"
+  /#\s*\d|\bno\s*\.?\s*\d/, // "#42", "No. 7"
+  /^\s*\d+[a-z]?\s*[,/]/, // starts with a door number
+  /\d+\s*\/\s*\d+/, // "12/3"
+];
+
+export function areaLabelTooExact(label: string): boolean {
+  const text = label.toLowerCase();
+  if (/\d{6,}/.test(text.replace(/[\s.-]/g, ""))) return true; // PIN code or phone number
+  return ADDRESS_PATTERNS.some((p) => p.test(text));
+}
 
 export interface PostJobForm {
   category: string | null;
@@ -37,23 +60,24 @@ function startIso(form: PostJobForm, now: Date): string | null {
 
 export function validatePostJob(form: PostJobForm, pin: Coords | null, now: Date = new Date()): PostJobErrors {
   const e: PostJobErrors = {};
-  if (!form.category) e.category = "Pick a category.";
-  if (form.title.trim().length < 5) e.title = "At least 5 characters.";
-  if (form.description.trim().length < 10) e.description = "Describe the work in at least 10 characters.";
+  if (!form.category) e.category = translate("v.category");
+  if (form.title.trim().length < 5) e.title = translate("v.title");
+  if (form.description.trim().length < 10) e.description = translate("v.description");
   const pay = Number(form.pay);
-  if (!form.pay.trim() || !Number.isFinite(pay) || pay < MIN_PAY_RUPEES) e.pay = `At least ₹${MIN_PAY_RUPEES}.`;
-  else if (pay > MAX_PAY_RUPEES) e.pay = `At most ₹${MAX_PAY_RUPEES.toLocaleString("en-IN")}.`;
-  if (form.payNote.trim().length > 80) e.payNote = "Keep it under 80 characters.";
+  if (!form.pay.trim() || !Number.isFinite(pay) || pay < MIN_PAY_RUPEES) e.pay = translate("v.payMin", { min: MIN_PAY_RUPEES });
+  else if (pay > MAX_PAY_RUPEES) e.pay = translate("v.payMax", { max: MAX_PAY_RUPEES.toLocaleString("en-IN") });
+  if (form.payNote.trim().length > 80) e.payNote = translate("v.payNote");
   const slots = Number(form.slots);
-  if (!Number.isInteger(slots) || slots < 1 || slots > MAX_SLOTS) e.slots = `1 to ${MAX_SLOTS}.`;
+  if (!Number.isInteger(slots) || slots < 1 || slots > MAX_SLOTS) e.slots = translate("v.slots", { max: MAX_SLOTS });
   const iso = startIso(form, now);
-  if (!iso) e.startTime = "Use 24-hour time, e.g. 09:30 or 18:00.";
-  else if (new Date(iso).getTime() < now.getTime()) e.startTime = "That time has already passed.";
+  if (!iso) e.startTime = translate("v.startTime");
+  else if (new Date(iso).getTime() < now.getTime()) e.startTime = translate("v.startPassed");
   const h = Number(form.hours);
-  if (!form.hours.trim() || !Number.isFinite(h) || h <= 0 || h > 24) e.hours = "1 to 24 hours.";
-  if (form.areaLabel.trim().length < 2) e.areaLabel = "Name the area, e.g. Indiranagar.";
-  if (form.address.trim().length < 5) e.address = "Enter the full address.";
-  if (!pin) e.pin = "Pin the gig's location first.";
+  if (!form.hours.trim() || !Number.isFinite(h) || h <= 0 || h > 24) e.hours = translate("v.hours");
+  if (form.areaLabel.trim().length < 2) e.areaLabel = translate("v.area");
+  else if (areaLabelTooExact(form.areaLabel)) e.areaLabel = translate("v.areaExact");
+  if (form.address.trim().length < 5) e.address = translate("v.address");
+  if (!pin) e.pin = translate("v.pin");
   return e;
 }
 
@@ -81,17 +105,20 @@ export function buildPostJobBody(form: PostJobForm, pin: Coords, now: Date = new
 }
 
 /** Job status -> words and badge tone, for "My posts" and the success screen. */
-export const JOB_STATUS: Record<string, { label: string; tone: "teal" | "amber" | "neutral" | "coral" }> = {
-  open: { label: "Open", tone: "teal" },
-  filled: { label: "Filled", tone: "amber" },
-  in_progress: { label: "In progress", tone: "amber" },
-  completed: { label: "Completed", tone: "neutral" },
-  cancelled: { label: "Cancelled", tone: "coral" },
-  expired: { label: "Expired", tone: "neutral" },
+type StatusTone = "teal" | "amber" | "neutral" | "coral";
+export const JOB_STATUS: Record<string, { key: StringKey; tone: StatusTone }> = {
+  open: { key: "jobStatus.open", tone: "teal" },
+  filled: { key: "jobStatus.filled", tone: "amber" },
+  in_progress: { key: "jobStatus.in_progress", tone: "amber" },
+  completed: { key: "jobStatus.completed", tone: "neutral" },
+  cancelled: { key: "jobStatus.cancelled", tone: "coral" },
+  expired: { key: "jobStatus.expired", tone: "neutral" },
 };
 
-export function jobStatusInfo(status: string) {
-  return JOB_STATUS[status] ?? { label: status.replace(/_/g, " "), tone: "neutral" as const };
+/** Words in the app's language (read at call time, so a language switch re-labels). */
+export function jobStatusInfo(status: string): { label: string; tone: StatusTone } {
+  const s = JOB_STATUS[status];
+  return s ? { label: translate(s.key), tone: s.tone } : { label: status.replace(/_/g, " "), tone: "neutral" };
 }
 
 export type MyPostsFilter = "active" | "past" | "all";

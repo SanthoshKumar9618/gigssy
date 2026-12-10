@@ -6,6 +6,7 @@ import { usePano } from "../../src/api/queries";
 import { apiUrl } from "../../src/config/env";
 import { spacing } from "../../src/theme/tokens";
 import { ErrorState, LoadingState, Screen, Text } from "../../src/ui";
+import { useT } from "../../src/i18n";
 
 /**
  * The 360° entrance photo. A phone panorama is a wide strip (up to 2:1 or wider); the viewer
@@ -14,17 +15,18 @@ import { ErrorState, LoadingState, Screen, Text } from "../../src/ui";
  */
 export default function PanoViewerScreen() {
   const { jobId } = useLocalSearchParams<{ jobId: string }>();
+  const { t } = useT();
   const pano = usePano(jobId, true);
   const { height: screenHeight } = useWindowDimensions();
   const [ratio, setRatio] = useState(2);
   const [failed, setFailed] = useState(false);
 
-  if (pano.isPending) return <LoadingState label="Opening the 360° photo…" />;
+  if (pano.isPending) return <LoadingState label={t("pano.opening")} />;
   if (pano.isError) {
     const locked = isApiError(pano.error, "PANO_LOCKED");
     return (
       <ErrorState
-        message={locked ? "This photo opens after you unlock the client's contact." : friendlyMessage(pano.error)}
+        message={locked ? t("pano.locked") : friendlyMessage(pano.error)}
         onRetry={locked ? undefined : () => void pano.refetch()}
         retrying={pano.isFetching}
       />
@@ -33,7 +35,7 @@ export default function PanoViewerScreen() {
   if (failed) {
     return (
       <ErrorState
-        message="Couldn't load the photo. The link may have expired."
+        message={t("pano.loadFailed")}
         onRetry={() => {
           setFailed(false);
           void pano.refetch();
@@ -46,13 +48,13 @@ export default function PanoViewerScreen() {
   return (
     <Screen edges={[]}>
       <Text variant="caption" color="inkMuted" style={styles.hint}>
-        Drag sideways to look around the entrance.
+        {t("pano.drag")}
       </Text>
       <View style={{ height }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           <Image
             accessible
-            accessibilityLabel="360 degree entrance photo"
+            accessibilityLabel={t("pano.a11y")}
             source={{ uri: apiUrl(pano.data.url) }}
             style={{ height, width: Math.round(height * ratio) }}
             resizeMode="cover"

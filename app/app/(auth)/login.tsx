@@ -9,6 +9,7 @@ import { toLoginIdentifier } from "../../src/lib/identifier";
 import { colors, radii, spacing } from "../../src/theme/tokens";
 import { Button, Logo, OfflineBanner, PasswordField, Text, TextField, TextLink } from "../../src/ui";
 import { ShieldCheck, Smartphone } from "../../src/ui/icons";
+import { useT } from "../../src/i18n";
 
 const NOTCHES = 14; // ticket perforation along the bottom of the brand header
 
@@ -16,6 +17,7 @@ const NOTCHES = 14; // ticket perforation along the bottom of the brand header
 export default function LoginScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { t } = useT();
   const { status, signInWithPassword } = useSession();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -27,10 +29,10 @@ export default function LoginScreen() {
 
   async function signIn() {
     const id = toLoginIdentifier(identifier);
-    setIdError(id ? null : "Enter a 10-digit mobile number or an email address.");
+    setIdError(id ? null : t("auth.idError"));
     setError(null);
     if (!id || !password) {
-      if (id) setError("Enter your password.");
+      if (id) setError(t("auth.passwordMissing"));
       return;
     }
     setBusy(true);
@@ -62,10 +64,10 @@ export default function LoginScreen() {
         <View style={[styles.hero, { paddingTop: insets.top + spacing.xl }]}>
           <Logo size={52} onDark />
           <Text variant="display" color="onDark" style={styles.heroTitle} role="heading">
-            Welcome back
+            {t("auth.welcomeBack")}
           </Text>
           <Text variant="body" color="cream" style={styles.heroSub}>
-            Find work or hire help near you, with one account.
+            {t("auth.heroSub")}
           </Text>
           <View style={styles.notches} importantForAccessibility="no-hide-descendants">
             {Array.from({ length: NOTCHES }, (_, i) => (
@@ -77,7 +79,7 @@ export default function LoginScreen() {
         <View style={styles.card}>
           <OfflineBanner />
           <TextField
-            label="Mobile number or email"
+            label={t("auth.idLabel")}
             value={identifier}
             onChangeText={setIdentifier}
             autoCapitalize="none"
@@ -86,43 +88,43 @@ export default function LoginScreen() {
             textContentType="username"
             keyboardType="email-address"
             returnKeyType="next"
-            placeholder="98765 43210 or you@example.com"
+            placeholder={t("auth.idPlaceholder")}
             editable={!busy}
             error={idError}
           />
           <PasswordField
-            label="Password"
+            label={t("auth.password")}
             value={password}
             onChangeText={setPassword}
             autoComplete="current-password"
             textContentType="password"
             returnKeyType="go"
-            placeholder="Your password"
+            placeholder={t("auth.passwordPlaceholder")}
             editable={!busy}
             error={error}
             onSubmitEditing={() => void signIn()}
           />
           <View style={styles.forgot}>
             <TextLink
-              title="Forgot password?"
+              title={t("auth.forgot")}
               disabled={busy}
               onPress={() =>
                 router.push({ pathname: "/(auth)/forgot-password", params: { identifier: typed } })
               }
             />
           </View>
-          <Button title="Sign in" block loading={busy} onPress={() => void signIn()} />
+          <Button title={t("profile.signIn")} block loading={busy} onPress={() => void signIn()} />
 
           <View style={styles.or} importantForAccessibility="no-hide-descendants">
             <View style={styles.rule} />
             <Text variant="caption" color="inkMuted">
-              or
+              {t("auth.or")}
             </Text>
             <View style={styles.rule} />
           </View>
 
           <Button
-            title="Sign in with OTP"
+            title={t("auth.withOtp")}
             variant="secondary"
             block
             disabled={busy}
@@ -134,10 +136,10 @@ export default function LoginScreen() {
         <View style={styles.footer}>
           <View style={styles.signup}>
             <Text variant="body" color="inkMuted">
-              New to Gigssy?
+              {t("auth.newHere")}
             </Text>
             <TextLink
-              title="Create an account"
+              title={t("auth.createAccountLink")}
               disabled={busy}
               onPress={() => router.push("/(auth)/signup")}
             />
@@ -145,7 +147,7 @@ export default function LoginScreen() {
           <View style={styles.trust}>
             <ShieldCheck size={16} color={colors.tealInk} />
             <Text variant="caption" color="inkMuted" style={styles.trustText}>
-              Your number stays private. Others see it only after a gig is accepted and unlocked.
+              {t("auth.trust")}
             </Text>
           </View>
         </View>

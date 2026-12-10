@@ -8,6 +8,8 @@
  *   judge: the precheck is only a courtesy, and a stale badge still ends here.
  */
 
+import { type StringKey, translate as tr } from "../i18n";
+
 export type ApplyFix = "kyc" | "police" | "feed" | "refresh";
 
 export interface ApplyBlock {
@@ -18,60 +20,41 @@ export interface ApplyBlock {
   action?: { label: string; fix: ApplyFix };
 }
 
-const REFUSALS: Record<string, Omit<ApplyBlock, "code">> = {
-  KYC_REQUIRED: {
-    title: "Verify your ID to apply",
-    message: "Clients only see applicants with a verified ID. It takes about 2 minutes.",
-    action: { label: "Verify my ID", fix: "kyc" },
-  },
+/** Words are i18n keys, turned into the app's language when the block is built. */
+type BlockKeys = { title: StringKey; message: StringKey; action?: { label: StringKey; fix: ApplyFix } };
+
+function build(code: string, k: BlockKeys): ApplyBlock {
+  return {
+    code,
+    title: tr(k.title),
+    message: tr(k.message),
+    ...(k.action ? { action: { label: tr(k.action.label), fix: k.action.fix } } : {}),
+  };
+}
+
+const FIND_OTHER = { label: "gate.findOther", fix: "feed" } as const;
+const REFRESH = { label: "gate.refresh", fix: "refresh" } as const;
+
+const REFUSALS: Record<string, BlockKeys> = {
+  KYC_REQUIRED: { title: "gate.kycTitle", message: "gate.kycBody", action: { label: "gate.kycAction", fix: "kyc" } },
   POLICE_CHECK_REQUIRED: {
-    title: "This gig needs a police verification",
-    message:
-      "Gigs in this category (for example tuition or home help) need a police verification on your profile. " +
-      "Upload your police clearance certificate once; our team checks it, usually within 2 working days.",
-    action: { label: "Get police verified", fix: "police" },
+    title: "gate.policeTitle",
+    message: "gate.policeBody",
+    action: { label: "gate.policeAction", fix: "police" },
   },
-  APPLY_BANNED: {
-    title: "Applying is paused for now",
-    message:
-      "You missed two accepted gigs in the last 30 days, so you can't apply for 7 days. " +
-      "It ends on its own; nothing to do meanwhile.",
-  },
-  ACCOUNT_SUSPENDED: {
-    title: "Your account is suspended",
-    message: "You can't apply while it is suspended. Contact support if you think this is a mistake.",
-  },
-  BLOCKED: {
-    title: "You can't apply to this gig",
-    message: "You or this client blocked the other, so you can't apply to their gigs.",
-    action: { label: "Find other gigs", fix: "feed" },
-  },
-  SLOTS_FULL: {
-    title: "All slots are taken",
-    message: "Someone was accepted for the last slot. There are other gigs near you.",
-    action: { label: "Find other gigs", fix: "feed" },
-  },
-  JOB_NOT_OPEN: {
-    title: "This gig is closed",
-    message: "It was cancelled, finished or expired, so it takes no more applications.",
-    action: { label: "Find other gigs", fix: "feed" },
-  },
-  OWN_JOB: {
-    title: "This is your own gig",
-    message: "You posted it, so you can't apply. Its applicants are listed on this page.",
-    action: { label: "Refresh", fix: "refresh" },
-  },
-  ALREADY_APPLIED: {
-    title: "You already applied",
-    message: "One application per gig. Pull down to see its status.",
-    action: { label: "Refresh", fix: "refresh" },
-  },
+  APPLY_BANNED: { title: "gate.bannedTitle", message: "gate.bannedBody" },
+  ACCOUNT_SUSPENDED: { title: "gate.suspendedTitle", message: "gate.suspendedBody" },
+  BLOCKED: { title: "gate.blockedTitle", message: "gate.blockedBody", action: FIND_OTHER },
+  SLOTS_FULL: { title: "gate.fullTitle", message: "gate.fullBody", action: FIND_OTHER },
+  JOB_NOT_OPEN: { title: "gate.closedTitle", message: "gate.closedBody", action: FIND_OTHER },
+  OWN_JOB: { title: "gate.ownTitle", message: "gate.ownBody", action: REFRESH },
+  ALREADY_APPLIED: { title: "gate.alreadyTitle", message: "gate.alreadyBody", action: REFRESH },
 };
 
 /** The block for a refusal code from `POST /v1/jobs/{id}/applications`, or null if unknown. */
 export function applyRefusal(code: string): ApplyBlock | null {
   const known = REFUSALS[code];
-  return known ? { code, ...known } : null;
+  return known ? build(code, known) : null;
 }
 
 export interface ApplicantBadges {
@@ -85,29 +68,26 @@ export interface ApplicantBadges {
  */
 export function applyPrecheck(me: ApplicantBadges, categoryNeedsPolice: boolean): ApplyBlock | null {
   if (me.kycStatus === "in_review") {
-    return {
-      code: "KYC_IN_REVIEW",
-      title: "Your ID is being checked",
-      message: "You can apply as soon as it is verified. We'll send you a notification.",
-      action: { label: "Check status", fix: "kyc" },
-    };
+    return build("KYC_IN_REVIEW", {
+      title: "gate.kycReviewTitle",
+      message: "gate.kycReviewBody",
+      action: { label: "gate.checkStatus", fix: "kyc" },
+    });
   }
   if (me.kycStatus !== "verified") return applyRefusal("KYC_REQUIRED");
   if (categoryNeedsPolice && me.policeStatus === "in_review") {
-    return {
-      code: "POLICE_IN_REVIEW",
-      title: "Your police verification is being checked",
-      message: "You can apply to this gig once it is approved. We'll send you a notification.",
-      action: { label: "Check status", fix: "police" },
-    };
+    return build("POLICE_IN_REVIEW", {
+      title: "gate.policeReviewTitle",
+      message: "gate.policeReviewBody",
+      action: { label: "gate.checkStatus", fix: "police" },
+    });
   }
   if (categoryNeedsPolice && me.policeStatus === "expired") {
-    return {
-      code: "POLICE_EXPIRED",
-      title: "Your police verification has expired",
-      message: "Upload a new certificate to apply to gigs in this category again.",
-      action: { label: "Renew verification", fix: "police" },
-    };
+    return build("POLICE_EXPIRED", {
+      title: "gate.policeExpiredTitle",
+      message: "gate.policeExpiredBody",
+      action: { label: "gate.renew", fix: "police" },
+    });
   }
   if (categoryNeedsPolice && me.policeStatus !== "cleared") return applyRefusal("POLICE_CHECK_REQUIRED");
   return null;

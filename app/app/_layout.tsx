@@ -14,9 +14,11 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { connectOnline } from "../src/api/online";
 import { connectAppFocus, makeQueryClient } from "../src/api/queryClient";
-import { SessionProvider } from "../src/auth/SessionContext";
+import { SessionProvider, useSession } from "../src/auth/SessionContext";
+import { usePushRegistration } from "../src/lib/push";
 import { ChatSocketProvider } from "../src/realtime/ChatSocketProvider";
 import { RoleProvider } from "../src/state/RoleContext";
+import { LanguageProvider, useT } from "../src/i18n";
 import { colors, fonts } from "../src/theme/tokens";
 
 // Keep the splash up until the brand fonts are ready, so text never flashes in the
@@ -47,47 +49,60 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
+      <LanguageProvider>
       <QueryClientProvider client={queryClient}>
         <SessionProvider>
         <ChatSocketProvider>
         <RoleProvider>
           <StatusBar style="dark" />
-          <Stack
-            screenOptions={{
-              headerStyle: { backgroundColor: colors.paper },
-              headerTintColor: colors.ink,
-              headerTitleStyle: { fontFamily: fonts.sansSemi },
-              headerShadowVisible: false,
-              contentStyle: { backgroundColor: colors.paper },
-            }}
-          >
-            <Stack.Screen name="index" options={{ headerShown: false }} />
-            <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
-            <Stack.Screen name="(auth)/otp-login" options={{ title: "Sign in with a code" }} />
-            <Stack.Screen name="(auth)/signup" options={{ title: "Create account" }} />
-            <Stack.Screen name="(auth)/forgot-password" options={{ title: "Forgot password" }} />
-            <Stack.Screen name="(auth)/kyc" options={{ title: "KYC Verification" }} />
-            <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
-            <Stack.Screen name="edit-profile" options={{ title: "Edit profile" }} />
-            <Stack.Screen name="notification-settings" options={{ title: "Notification settings" }} />
-            <Stack.Screen name="pano/[jobId]" options={{ title: "360° entrance" }} />
-            <Stack.Screen name="rate/[jobId]" options={{ title: "Rate your gig" }} />
-            <Stack.Screen name="report/[userId]" options={{ title: "Report or block" }} />
-            <Stack.Screen name="blocked" options={{ title: "Blocked people" }} />
-            <Stack.Screen name="police-check" options={{ title: "Police verification" }} />
-            <Stack.Screen name="privacy" options={{ title: "Privacy & your data" }} />
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            <Stack.Screen name="jobs/new" options={{ title: "Post a gig" }} />
-            <Stack.Screen name="jobs/posted" options={{ title: "Gig posted", headerBackVisible: false, gestureEnabled: false }} />
-            <Stack.Screen name="jobs/[id]" options={{ title: "Gig details" }} />
-            <Stack.Screen name="unlock/[applicationId]" options={{ title: "Unlock Contact" }} />
-            <Stack.Screen name="chat/[conversationId]" options={{ title: "Chat" }} />
-            <Stack.Screen name="inbox" options={{ title: "Alerts" }} />
-          </Stack>
+          <AppStack />
         </RoleProvider>
         </ChatSocketProvider>
         </SessionProvider>
       </QueryClientProvider>
+      </LanguageProvider>
     </SafeAreaProvider>
+  );
+}
+
+/** The screens. A child of LanguageProvider, so header titles follow the chosen language. */
+function AppStack() {
+  const { t } = useT();
+  usePushRegistration(useSession().status === "signedIn");
+  return (
+    <Stack
+      screenOptions={{
+        headerStyle: { backgroundColor: colors.paper },
+        headerTintColor: colors.ink,
+        headerTitleStyle: { fontFamily: fonts.sansSemi },
+        headerShadowVisible: false,
+        contentStyle: { backgroundColor: colors.paper },
+      }}
+    >
+      <Stack.Screen name="index" options={{ headerShown: false }} />
+      <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
+      <Stack.Screen name="(auth)/otp-login" options={{ title: t("hdr.otp") }} />
+      <Stack.Screen name="(auth)/signup" options={{ title: t("hdr.signup") }} />
+      <Stack.Screen name="(auth)/forgot-password" options={{ title: t("hdr.forgot") }} />
+      <Stack.Screen name="(auth)/kyc" options={{ title: t("hdr.kyc") }} />
+      <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
+      <Stack.Screen name="edit-profile" options={{ title: t("hdr.editProfile") }} />
+      <Stack.Screen name="notification-settings" options={{ title: t("hdr.notifications") }} />
+      <Stack.Screen name="pano/[jobId]" options={{ title: t("hdr.pano") }} />
+      <Stack.Screen name="rate/[jobId]" options={{ title: t("hdr.rate") }} />
+      <Stack.Screen name="report/[userId]" options={{ title: t("hdr.report") }} />
+      <Stack.Screen name="invite" options={{ title: t("hdr.invite") }} />
+      <Stack.Screen name="blocked" options={{ title: t("hdr.blocked") }} />
+      <Stack.Screen name="police-check" options={{ title: t("hdr.police") }} />
+      <Stack.Screen name="privacy" options={{ title: t("hdr.privacy") }} />
+      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="jobs/new" options={{ title: t("hdr.newJob") }} />
+      <Stack.Screen name="jobs/posted" options={{ title: t("hdr.posted"), headerBackVisible: false, gestureEnabled: false }} />
+      <Stack.Screen name="jobs/[id]" options={{ title: t("hdr.job") }} />
+      <Stack.Screen name="unlock/[applicationId]" options={{ title: t("hdr.unlock") }} />
+      <Stack.Screen name="boost/[jobId]" options={{ title: t("hdr.boost") }} />
+      <Stack.Screen name="chat/[conversationId]" options={{ title: t("hdr.chat") }} />
+      <Stack.Screen name="inbox" options={{ title: t("hdr.inbox") }} />
+    </Stack>
   );
 }

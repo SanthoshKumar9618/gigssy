@@ -81,6 +81,11 @@ class StrikesStore(Protocol):
     def ban(self, ban_id: uuid.UUID, user_id: uuid.UUID, reason: str, until: datetime) -> None: ...
     def active_ban_until(self, user_id: uuid.UUID, now: datetime) -> datetime | None: ...
     def lift_bans(self, user_id: uuid.UUID, at: datetime, by: uuid.UUID) -> int: ...
+    def get_for_update(self, strike_id: uuid.UUID) -> dict[str, Any] | None: ...
+    def void(self, strike_id: uuid.UUID, at: datetime, by: uuid.UUID, note: str) -> None: ...
+    def admin_list(
+        self, voided: bool, user_id: uuid.UUID | None, limit: int, now: datetime, since: datetime
+    ) -> list[dict[str, Any]]: ...
 
 
 class SafetyUnitOfWork(Protocol):
@@ -450,3 +455,76 @@ class ApplyBans:
             )
             uow.commit()
             return lifted
+
+
+@dataclass
+class VoidResult:
+    user_id: uuid.UUID
+    strikes_30d: int
+    ban_lifted: bool
+
+
+@dataclass
+class NoShowDisputes:
+    """F4.7: staff review no-shows and void one the worker disputes successfully.
+
+    Voiding never deletes the strike (history + the UNIQUE guard stay). If the worker no
+    longer has 2 counted no-shows in 30 days, their BR-15 apply ban ends at once. The job's
+    application keeps its ``no_show`` status: that is what the client reported; only the
+    penalty is withdrawn."""
+
+    uow_factory: UowFactory
+    clock: Clock
+
+    def list(
+        self, voided: bool = False, user_id: uuid.UUID | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        now = self.clock.now()
+        with self.uow_factory() as uow:
+            return uow.strikes.admin_list(voided, user_id, limit, now, now - NO_SHOW_WINDOW)
+
+    def void(
+        self, staff_id: uuid.UUID, strike_id: uuid.UUID, note: str, ip: str | None
+    ) -> VoidResult:
+        now = self.clock.now()
+        with self.uow_factory() as uow:
+            strike = uow.strikes.get_for_update(strike_id)
+            if strike is None:
+                raise NotFound("no-show")
+            if strike["voided_at"] is not None:
+                raise Conflict("this no-show was already voided")
+            user_id = uuid.UUID(str(strike["user_id"]))
+            uow.strikes.void(strike_id, now, staff_id, note)
+            count = uow.strikes.count_since(user_id, now - NO_SHOW_WINDOW)
+            ban_lifted = False
+            if count < BAN_AFTER and uow.strikes.active_ban_until(user_id, now) is not None:
+                ban_lifted = uow.strikes.lift_bans(user_id, now, staff_id) > 0
+            uow.outbox.add(
+                [
+                    _event(
+                        "NoShowVoided",
+                        user_id,
+                        user_id=user_id,
+                        job_id=strike["job_id"],
+                        ban_lifted="yes" if ban_lifted else "",
+                    )
+                ]
+            )
+            uow.audit.append(
+                AuditEntry(
+                    staff_id,
+                    "staff",
+                    "no_show.void",
+                    "user",
+                    user_id,
+                    {
+                        "note": note,
+                        "strike_id": str(strike_id),
+                        "job_id": str(strike["job_id"]),
+                        "ban_lifted": ban_lifted,
+                    },
+                    ip,
+                )
+            )
+            uow.commit()
+            return VoidResult(user_id, count, ban_lifted)

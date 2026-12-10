@@ -11,6 +11,7 @@ from gigssy.modules.safety.application.safety import (
     Blocks,
     ExpireSuspensions,
     FileReport,
+    NoShowDisputes,
     NoShowPolicy,
     StaffSafety,
 )
@@ -43,6 +44,9 @@ class SafetyServices:
 
     def apply_bans(self) -> ApplyBans:
         return ApplyBans(self._uow, self.clock)
+
+    def no_shows(self) -> NoShowDisputes:
+        return NoShowDisputes(self._uow, self.clock)
 
     def on_no_show_recorded(self, event: DomainEvent) -> None:
         NoShowPolicy(self._uow, self.clock)(event)

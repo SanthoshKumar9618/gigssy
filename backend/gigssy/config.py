@@ -144,6 +144,12 @@ class Settings:
             problems.append("PAYMENT_GATEWAY=fake")
         if self.razorpay_webhook_secret == "whsec_test":
             problems.append("RAZORPAY_WEBHOOK_SECRET")
+        # main.py sends allow_credentials=True: with "*" Starlette echoes ANY site's origin,
+        # so any web page could call the API with a signed-in browser's cookies/headers.
+        # Plain http (localhost dev servers) has no place outside local/test either.
+        bad_origins = [o for o in self.cors_origins if o == "*" or not o.startswith("https://")]
+        if bad_origins:
+            problems.append(f"CORS_ORIGINS ({', '.join(bad_origins)}: https origins only)")
         if problems:
             raise InsecureConfiguration(
                 f"APP_ENV={self.app_env} must not use dev values: {', '.join(problems)}"

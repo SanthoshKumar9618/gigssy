@@ -197,3 +197,38 @@ describe("storageUrl", () => {
     expect(storageUrl(gcs, "http://localhost:8080")).toBe(gcs);
   });
 });
+
+// ---------------------------------------------------------------- ids in URLs (audit, 10 Dec 2026)
+describe("ids are encoded in request paths", () => {
+  it("an id with '/', '?' or '#' can't change which endpoint is called", async () => {
+    const store = createTokenStore(memoryStorage());
+    store.set("A1", "R1");
+    const urls: string[] = [];
+    const fetchMock = vi.fn(async (url: string) => {
+      urls.push(url);
+      return json(200, {});
+    });
+    const api = createApiClient(fetchMock, store, "http://api");
+    const evil = "x/../../refunds?all=1#";
+
+    await api.openKycSubmission(evil);
+    await api.decideKyc(evil, { approve: true } as never);
+    await api.openPoliceCheck(evil);
+    await api.decidePoliceCheck(evil, { clear: true });
+    await api.decideRefund(evil, true);
+    await api.retryRefund(evil);
+    await api.resolveReport(evil, { action: "dismiss", note: "n" } as never);
+    await api.suspendUser(evil, { reason: "r" });
+    await api.unsuspendUser(evil, "n");
+    await api.getPublicProfile(evil);
+    await api.listRefunds("a&b" as never);
+
+    const encoded = encodeURIComponent(evil);
+    for (const u of urls.slice(0, 10)) {
+      expect(u).toContain(encoded);
+      expect(u).not.toContain("/../");
+      expect(u).not.toContain("#");
+    }
+    expect(urls[10]).toBe("http://api/admin/v1/refunds?limit=100&status=a%26b");
+  });
+});

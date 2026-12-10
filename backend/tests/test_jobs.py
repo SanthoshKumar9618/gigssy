@@ -145,6 +145,20 @@ def test_free_urgent_and_unknown_category_are_rejected() -> None:
         assert bad.status_code == 422 and "unknown category" in bad.json()["detail"]
 
 
+def test_area_label_that_looks_like_an_address_is_rejected() -> None:
+    """BR-06: the area label is public, so no door number, street, PIN or phone in it."""
+    lat, lng = _spot()
+    with _client() as client:
+        owner = _user(client, "Kavya Client")
+        resp = client.post(
+            "/v1/jobs",
+            json=_job_body(lat, lng, area_label="12, 5th Cross, Indiranagar"),
+            headers=owner["auth"],
+        )
+        assert resp.status_code == 422 and resp.json()["code"] == "AREA_TOO_EXACT"
+        assert _post(client, owner, lat, lng, area_label="Koramangala 5th Block")
+
+
 # ---------------------------------------------------------------- feed
 def test_feed_shows_nearby_jobs_today_first_without_address() -> None:
     lat, lng = _spot()

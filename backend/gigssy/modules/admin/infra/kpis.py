@@ -35,7 +35,33 @@ SELECT
   (SELECT count(*) FROM trust.kyc_submissions WHERE status = 'in_review') AS kyc_queue_depth,
   (SELECT COALESCE(floor(extract(epoch FROM now() - min(submitted_at)) / 60), 0)
      FROM trust.kyc_submissions WHERE status = 'in_review') AS oldest_kyc_minutes,
-  (SELECT count(*) FROM ops.dead_letters WHERE replayed_at IS NULL) AS dead_letters_count
+  (SELECT count(*) FROM ops.dead_letters WHERE replayed_at IS NULL) AS dead_letters_count,
+  (SELECT count(*) FROM safety.reports WHERE status = 'open') AS open_reports,
+  (SELECT COALESCE(floor(extract(epoch FROM now() - min(created_at)) / 60), 0)
+     FROM safety.reports WHERE status = 'open') AS oldest_report_minutes,
+  (SELECT count(*) FROM trust.police_checks WHERE status IN ('requested','in_review'))
+      AS police_checks_waiting,
+  (SELECT COALESCE(floor(extract(epoch FROM now() - min(requested_at)) / 60), 0)
+     FROM trust.police_checks WHERE status IN ('requested','in_review'))
+      AS oldest_police_minutes,
+  (SELECT count(*) FROM safety.strikes
+    WHERE voided_at IS NULL AND created_at >= now() - interval '7 days') AS no_shows_7d,
+  (SELECT count(DISTINCT user_id) FROM safety.apply_bans
+    WHERE lifted_at IS NULL AND until > now()) AS apply_bans_active,
+  (SELECT count(*) FROM identity.deletion_requests
+    WHERE status IN ('requested','in_progress')) AS deletions_pending,
+  (SELECT count(*) FROM identity.deletion_requests
+    WHERE status = 'in_progress' AND started_at < now() - interval '1 hour')
+      AS deletions_stuck,
+  (SELECT count(*) FROM payments.refunds WHERE status IN ('requested','approved'))
+      AS refunds_waiting,
+  (SELECT COALESCE(floor(extract(epoch FROM now() - min(created_at)) / 60), 0)
+     FROM payments.refunds WHERE status IN ('requested','approved')) AS oldest_refund_minutes,
+  (SELECT count(*) FROM payments.refunds WHERE status = 'failed') AS refunds_failed,
+  (SELECT count(*) FROM payments.orders o
+    WHERE o.kind = 'unlock' AND o.status = 'paid' AND o.paid_at < now() - interval '10 minutes'
+      AND NOT EXISTS (SELECT 1 FROM payments.unlocks u WHERE u.order_id = o.id))
+      AS stuck_unlocks
 """
 
 
@@ -50,4 +76,16 @@ def read_kpis(session_factory: sessionmaker[Session]) -> OpsKpiSnapshot:
         kyc_queue_depth=int(row["kyc_queue_depth"]),
         oldest_kyc_minutes=int(row["oldest_kyc_minutes"]),
         dead_letters_count=int(row["dead_letters_count"]),
+        open_reports=int(row["open_reports"]),
+        oldest_report_minutes=int(row["oldest_report_minutes"]),
+        police_checks_waiting=int(row["police_checks_waiting"]),
+        oldest_police_minutes=int(row["oldest_police_minutes"]),
+        no_shows_7d=int(row["no_shows_7d"]),
+        apply_bans_active=int(row["apply_bans_active"]),
+        deletions_pending=int(row["deletions_pending"]),
+        deletions_stuck=int(row["deletions_stuck"]),
+        refunds_waiting=int(row["refunds_waiting"]),
+        oldest_refund_minutes=int(row["oldest_refund_minutes"]),
+        refunds_failed=int(row["refunds_failed"]),
+        stuck_unlocks=int(row["stuck_unlocks"]),
     )

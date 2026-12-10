@@ -11,8 +11,19 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from gigssy.modules.payments.application.boosts import CreateBoost, GetBoost, JobFactsLookup
+from gigssy.modules.payments.application.boosts import (
+    BoostOptions,
+    CreateBoost,
+    GetBoost,
+    JobFactsLookup,
+)
 from gigssy.modules.payments.application.pricing import ManagePrices
+from gigssy.modules.payments.application.referrals import (
+    FinishedGigsLookup,
+    JoinedAtLookup,
+    Referrals,
+    UnlockWithCredit,
+)
 from gigssy.modules.payments.application.refunds import (
     ManualRefunds,
     ProcessRefunds,
@@ -68,6 +79,9 @@ class PaymentsServices:
     facts: ApplicationFactsLookup
     clock: Clock = field(default_factory=SystemClock)
     jobs: JobFactsLookup | None = None  # Jobs' answers for boosts (composition root)
+    # F5.5 referral rules need Identity (joined when?) and Jobs (finished gigs?): composition root.
+    joined_at: JoinedAtLookup | None = None
+    finished_gigs: FinishedGigsLookup | None = None
 
     def __post_init__(self) -> None:
         self.prices = SqlPriceBook(self.session_factory)
@@ -99,6 +113,22 @@ class PaymentsServices:
 
     def get_boost(self) -> GetBoost:
         return GetBoost(self._uow, self.clock)
+
+    def boost_options(self) -> BoostOptions:
+        assert self.jobs is not None, "build_payments(..., jobs=...) wires boosts"
+        return BoostOptions(self._uow, self.prices, self.jobs, self.clock)
+
+    # -- referral codes and free unlocks (F5.5)
+    def referrals(self) -> Referrals:
+        assert self.joined_at is not None and self.finished_gigs is not None, "wire F5.5 ports"
+        return Referrals(self._uow, self.joined_at, self.finished_gigs, self.clock)
+
+    def unlock_with_credit(self) -> UnlockWithCredit:
+        return UnlockWithCredit(self._uow, self.prices, self.facts, self.clock)
+
+    def on_gig_completed(self, event: DomainEvent) -> None:
+        """GigCompleted -> a referred person's first finished gig rewards both sides."""
+        self.referrals().on_gig_completed(event)
 
     # -- refunds (Phase 3b)
     def manual_refunds(self) -> ManualRefunds:
@@ -138,6 +168,16 @@ class PaymentsServices:
                 "orders": q(
                     "SELECT id, kind, amount_paise, status, created_at, paid_at "
                     "FROM payments.orders WHERE user_id = :u ORDER BY created_at"
+                ),
+                "referral": q(
+                    "SELECT c.code, r.code AS referred_by_code, r.created_at AS referred_at, "
+                    "r.qualified_at FROM payments.referral_codes c "
+                    "FULL JOIN payments.referrals r ON r.referee_id = c.user_id "
+                    "WHERE c.user_id = :u OR r.referee_id = :u"
+                ),
+                "unlock_credits": q(
+                    "SELECT granted_at, used_at FROM payments.unlock_credits "
+                    "WHERE user_id = :u ORDER BY granted_at"
                 ),
                 "refunds": q(
                     "SELECT r.amount_paise, r.reason, r.status, r.created_at, r.processed_at "

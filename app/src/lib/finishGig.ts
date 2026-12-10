@@ -1,4 +1,5 @@
 import { ApiError } from "../api/errors";
+import { type StringKey, translate as tr } from "../i18n";
 
 /**
  * Finishing a gig (F4.1): the client marks it done or marks a worker as a no-show, then both
@@ -30,13 +31,18 @@ export function noShowState(appStatus: string, jobStatus: string, startsAtIso: s
   return now < at ? { kind: "later", at } : { kind: "allowed" };
 }
 
-export const STAR_LABELS = ["", "Poor", "Below average", "Okay", "Good", "Excellent"] as const;
+/** Words under the stars, in the app's language (index = stars; 0 = none picked). */
+export const STAR_KEYS: (StringKey | null)[] = [null, "star.1", "star.2", "star.3", "star.4", "star.5"];
+export const starLabel = (stars: number): string => {
+  const key = STAR_KEYS[stars];
+  return key ? tr(key) : "";
+};
 export const COMMENT_MAX = 500;
 
 /** Stars 1..5 and comment <= 500 (same as the server). Message or null. */
 export function ratingProblem(stars: number, comment: string): string | null {
-  if (!Number.isInteger(stars) || stars < 1 || stars > 5) return "Tap the stars to choose 1 to 5.";
-  if (comment.trim().length > COMMENT_MAX) return `Keep the comment under ${COMMENT_MAX} characters.`;
+  if (!Number.isInteger(stars) || stars < 1 || stars > 5) return tr("rate.pickStars");
+  if (comment.trim().length > COMMENT_MAX) return tr("rate.commentLong", { max: COMMENT_MAX });
   return null;
 }
 
@@ -46,11 +52,11 @@ export function ratingProblem(stars: number, comment: string): string | null {
  */
 export function ratingErrorMessage(err: unknown): { text: string; done: boolean } {
   if (err instanceof ApiError) {
-    if (err.code === "ALREADY_RATED") return { text: "You already rated this person for this gig.", done: true };
-    if (err.code === "NOT_RATEABLE") return { text: "Ratings open once the client marks the gig done.", done: false };
-    if (err.status === 409) return { text: `The ${RATING_WINDOW_HOURS}-hour rating window has closed.`, done: true };
+    if (err.code === "ALREADY_RATED") return { text: tr("rate.already"), done: true };
+    if (err.code === "NOT_RATEABLE") return { text: tr("rate.notYet"), done: false };
+    if (err.status === 409) return { text: tr("rate.closed", { hours: RATING_WINDOW_HOURS }), done: true };
   }
-  return { text: "Couldn't send your rating. Check your connection and try again.", done: false };
+  return { text: tr("rate.failed"), done: false };
 }
 
 /** Who you are rating: the client (for a worker) or a worker by name (for the client). */
@@ -59,6 +65,6 @@ export function rateeName(
   job: { client_id: string; client_name: string | null },
   applicants: { freelancer_id: string; display_name: string | null }[] | undefined,
 ): string {
-  if (rateeId === job.client_id) return job.client_name ?? "The client";
-  return applicants?.find((a) => a.freelancer_id === rateeId)?.display_name ?? "Your worker";
+  if (rateeId === job.client_id) return job.client_name ?? tr("rate.theClient");
+  return applicants?.find((a) => a.freelancer_id === rateeId)?.display_name ?? tr("rate.yourWorker");
 }

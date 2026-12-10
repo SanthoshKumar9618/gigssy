@@ -1,4 +1,5 @@
 import { ApiError } from "../api/errors";
+import { type StringKey, translate as tr } from "../i18n";
 
 /**
  * Privacy (F4.4, DPDP Act): see and withdraw consents, download my data, delete my account with
@@ -11,30 +12,12 @@ export interface Consent {
   withdrawn_at: string | null;
 }
 
-const PURPOSES: Record<string, { label: string; about: string; required?: boolean; afterWithdraw?: string }> = {
-  terms: {
-    label: "Terms of use",
-    about: "The rules for using Gigssy.",
-    required: true,
-  },
-  privacy: {
-    label: "Privacy notice",
-    about: "How Gigssy collects and uses your personal data.",
-    required: true,
-  },
-  kyc_processing: {
-    label: "ID verification",
-    about: "Using your ID and selfie photos to verify who you are.",
-    afterWithdraw: "A check already done stays on your profile. To verify again later you'll be asked to agree again.",
-  },
-  location: {
-    label: "Location",
-    about: "Using where you are to show nearby gigs and send alerts.",
-  },
-  marketing: {
-    label: "Offers and news",
-    about: "Messages about Gigssy offers and new features.",
-  },
+const PURPOSES: Record<string, { label: StringKey; about: StringKey; required?: boolean; afterWithdraw?: StringKey }> = {
+  terms: { label: "consent.terms", about: "consent.termsAbout", required: true },
+  privacy: { label: "consent.privacy", about: "consent.privacyAbout", required: true },
+  kyc_processing: { label: "consent.kyc", about: "consent.kycAbout", afterWithdraw: "consent.kycAfter" },
+  location: { label: "consent.location", about: "consent.locationAbout" },
+  marketing: { label: "consent.marketing", about: "consent.marketingAbout" },
 };
 
 export interface ConsentRow {
@@ -58,15 +41,15 @@ export function consentRows(consents: Consent[]): ConsentRow[] {
   }
   return [...latest.values()]
     .map((c) => {
-      const info = PURPOSES[c.purpose] ?? { label: c.purpose.replace(/_/g, " "), about: "" };
+      const info = PURPOSES[c.purpose];
       const active = c.withdrawn_at === null;
       return {
         purpose: c.purpose,
-        label: info.label,
-        about: info.about,
+        label: info ? tr(info.label) : c.purpose.replace(/_/g, " "),
+        about: info ? tr(info.about) : "",
         active,
-        canWithdraw: active && !info.required,
-        afterWithdraw: info.afterWithdraw,
+        canWithdraw: active && !info?.required,
+        afterWithdraw: info?.afterWithdraw ? tr(info.afterWithdraw) : undefined,
         version: c.version,
         since: active ? c.granted_at : (c.withdrawn_at as string),
       };
@@ -88,7 +71,7 @@ export function exportSummary(data: Record<string, unknown>): { sections: string
 
 export function deletionErrorMessage(err: unknown, fallback: (e: unknown) => string): string {
   if (err instanceof ApiError && err.status === 409) {
-    return "There is no deletion you can still undo. If 7 days have passed, the account has been erased.";
+    return tr("privacy.noUndo");
   }
   return fallback(err);
 }

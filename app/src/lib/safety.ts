@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { Schemas } from "../api/types";
+import { translate as tr } from "../i18n";
 
 /**
  * Report and block (F4.2). The server decides what happens to a report and never tells the
@@ -8,24 +9,17 @@ import type { Schemas } from "../api/types";
  */
 export type ReportReason = Schemas["ReportReason"];
 
-export const REPORT_REASONS: { value: ReportReason; label: string }[] = [
-  { value: "harassment", label: "Harassment or abuse" },
-  { value: "unsafe", label: "Made me feel unsafe" },
-  { value: "fraud", label: "Scam or fraud" },
-  { value: "fee_bypass", label: "Asked to pay outside Gigssy" },
-  { value: "fake_profile", label: "Fake profile" },
-  { value: "no_show", label: "Didn't show up" },
-  { value: "other", label: "Something else" },
-];
+/** The reasons in screen order; words come from `report.<value>` in the app's language. */
+export const REPORT_REASONS: ReportReason[] = ["harassment", "unsafe", "fraud", "fee_bypass", "fake_profile", "no_show", "other"];
 
 export const DETAILS_MAX = 1000;
 
 /** Reason required; details optional but required for "other"; at most 1000 characters. */
 export function reportProblem(reason: ReportReason | null, details: string): string | null {
-  if (!reason) return "Choose what happened.";
+  if (!reason) return tr("report.chooseReason");
   const n = details.trim().length;
-  if (reason === "other" && n < 5) return "Tell us briefly what happened.";
-  if (n > DETAILS_MAX) return `Keep it under ${DETAILS_MAX} characters.`;
+  if (reason === "other" && n < 5) return tr("report.tellBriefly");
+  if (n > DETAILS_MAX) return tr("report.tooLong", { max: DETAILS_MAX });
   return null;
 }
 

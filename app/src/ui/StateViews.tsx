@@ -4,13 +4,16 @@ import { CircleAlert, Inbox } from "./icons";
 import { colors, spacing } from "../theme/tokens";
 import { Button } from "./Button";
 import { Text } from "./Text";
+import { useT } from "../i18n";
 
 /**
  * Every screen that loads data shows exactly one of: loading, empty, error, or the data.
  * Using the same three views everywhere keeps the app predictable.
  */
 
-export function LoadingState({ label = "Loading…" }: { label?: string }) {
+export function LoadingState({ label: given }: { label?: string }) {
+  const { t } = useT(); // always called: hooks must run on every render
+  const label = given ?? t("common.loading");
   return (
     <View style={styles.center} accessibilityRole="progressbar" accessibilityLabel={label}>
       <ActivityIndicator color={colors.teal} size="large" />
@@ -54,12 +57,9 @@ export interface ErrorStateProps {
   retrying?: boolean;
 }
 
-export function ErrorState({
-  title = "Something went wrong",
-  message,
-  onRetry,
-  retrying = false,
-}: ErrorStateProps) {
+export function ErrorState({ title: given, message, onRetry, retrying = false }: ErrorStateProps) {
+  const { t } = useT();
+  const title = given ?? t("common.somethingWrong");
   return (
     <View style={styles.center} role="alert">
       <CircleAlert color={colors.coral} size={40} />
@@ -70,7 +70,7 @@ export function ErrorState({
         {message}
       </Text>
       {onRetry ? (
-        <Button title="Try again" variant="secondary" onPress={onRetry} loading={retrying} />
+        <Button title={t("common.tryAgain")} variant="secondary" onPress={onRetry} loading={retrying} />
       ) : null}
     </View>
   );

@@ -7,6 +7,7 @@ The app's "payment succeeded" callback is never trusted. It only starts polling
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
@@ -71,6 +72,52 @@ def get_unlock_status(order_id: uuid.UUID, user_id: CurrentUser, payments: Payme
     return UnlockOut.of(payments.get_unlock()(user_id, order_id))
 
 
+@router.post("/unlocks/credit", status_code=201, response_model=UnlockOut)
+def unlock_with_credit(
+    body: CreateUnlockBody,
+    user_id: CurrentUser,
+    payments: Payments,
+    idempotency_key: Annotated[str | None, Header(min_length=8, max_length=80)] = None,
+) -> UnlockOut:
+    """F5.5: use one free unlock (earned by a referral) instead of paying. Unlocked at once:
+    ``status`` 'paid', ``gateway`` 'credit', ``unlocked`` true. 409 ``NO_UNLOCK_CREDIT`` when
+    none are left, ``PAYMENT_PENDING`` while a gateway payment for it may still land."""
+    key = idempotency_key or str(new_id())
+    return UnlockOut.of(payments.unlock_with_credit()(user_id, body.application_id, key))
+
+
+class ReferralOut(BaseModel):
+    code: str = Field(description="My code to share")
+    invited: int = Field(description="People who entered my code")
+    qualified: int = Field(description="... of whom finished a first gig (each gave me a credit)")
+    credits_available: int = Field(description="Free unlocks I can use now")
+    credits_used: int
+    referred_by_code: str | None = Field(description="The code I entered, if any")
+    can_enter_code: bool
+    enter_code_until: datetime | None = Field(description="Last moment to enter a code")
+
+
+class EnterReferralBody(BaseModel):
+    code: str = Field(..., min_length=4, max_length=20)
+
+
+@router.get("/me/referral", response_model=ReferralOut)
+def my_referral(user_id: CurrentUser, payments: Payments) -> ReferralOut:
+    """My code (made on first view), how many people it brought, and my free unlocks."""
+    return ReferralOut(**payments.referrals().summary(user_id).__dict__)
+
+
+@router.post("/me/referral", response_model=ReferralOut)
+def enter_referral_code(
+    body: EnterReferralBody, user_id: CurrentUser, payments: Payments
+) -> ReferralOut:
+    """Enter a friend's code: once, within 7 days of joining, before the first finished gig.
+    Both people get a free unlock when this person finishes their first gig (worker or
+    client). Errors: ``REFERRAL_CODE_UNKNOWN``, ``REFERRAL_OWN_CODE``, ``REFERRAL_ALREADY_SET``,
+    ``REFERRAL_TOO_LATE``."""
+    return ReferralOut(**payments.referrals().enter_code(user_id, body.code).__dict__)
+
+
 class BoostOut(BaseModel):
     order_id: uuid.UUID
     job_id: uuid.UUID
@@ -105,6 +152,30 @@ def create_boost_order(
 def get_boost_status(order_id: uuid.UUID, user_id: CurrentUser, payments: Payments) -> BoostOut:
     """Poll after checkout, like unlocks."""
     return BoostOut.of(payments.get_boost()(user_id, order_id))
+
+
+class BoostOptionOut(BaseModel):
+    tier: str = Field(description="urgent | wide")
+    price_paise: int | None = Field(description="None = no price set for this category yet")
+    available: bool = Field(description="Can be bought now (a pending order is resumed)")
+    reason: str | None = Field(
+        description="Why not: active | pending | not_open | starts_too_late | too_short | no_price"
+    )
+    active_until: datetime | None
+    pending_order_id: uuid.UUID | None
+
+
+class BoostOptionsOut(BaseModel):
+    job_id: uuid.UUID
+    options: list[BoostOptionOut]
+
+
+@router.get("/jobs/{job_id}/boost-options", response_model=BoostOptionsOut)
+def boost_options(job_id: uuid.UUID, user_id: CurrentUser, payments: Payments) -> BoostOptionsOut:
+    """The job's client only (404 for anyone else): price, whether each tier can be bought
+    now and why not, a running boost's end, and an unpaid order to resume (F5.1)."""
+    opts = payments.boost_options()(user_id, job_id)
+    return BoostOptionsOut(job_id=job_id, options=[BoostOptionOut(**o.__dict__) for o in opts])
 
 
 @router.post("/webhooks/{provider}")

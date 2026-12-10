@@ -7,6 +7,7 @@ import { api } from "../../src/api/instance";
 import { DETAILS_MAX, refreshAfterBlock, REPORT_REASONS, type ReportReason, reportProblem } from "../../src/lib/safety";
 import { spacing } from "../../src/theme/tokens";
 import { Button, Card, Checkbox, Chip, Screen, Text, TextField } from "../../src/ui";
+import { useT } from "../../src/i18n";
 
 /**
  * Report or block one person (F4.2), opened from a gig, an applicant card or a chat.
@@ -15,8 +16,9 @@ import { Button, Card, Checkbox, Chip, Screen, Text, TextField } from "../../src
 export default function ReportScreen() {
   const { userId, name, jobId } = useLocalSearchParams<{ userId: string; name?: string; jobId?: string }>();
   const router = useRouter();
+  const { t } = useT();
   const queryClient = useQueryClient();
-  const who = name || "this person";
+  const who = name || t("report.thisPerson");
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [details, setDetails] = useState("");
   const [alsoBlock, setAlsoBlock] = useState(true);
@@ -50,12 +52,12 @@ export default function ReportScreen() {
 
   function confirmBlock() {
     Alert.alert(
-      `Block ${who}?`,
-      "You won't see each other's gigs, applications or chats, and neither of you can apply or message. You can unblock later in Profile.",
+      t("report.blockTitle", { who }),
+      t("report.blockBody"),
       [
-        { text: "Cancel", style: "cancel" },
+        { text: t("blocked.cancel"), style: "cancel" },
         {
-          text: "Block",
+          text: t("report.block"),
           style: "destructive",
           onPress: () =>
             block.mutate(undefined, {
@@ -72,59 +74,59 @@ export default function ReportScreen() {
       <Screen>
         <Card>
           <Text variant="heading">
-            {done === "blocked" ? `${who} is blocked` : done === "both" ? "Reported and blocked" : "Thanks for reporting"}
+            {done === "blocked" ? t("report.isBlocked", { who }) : done === "both" ? t("report.both") : t("report.thanks")}
           </Text>
           <Text variant="body" color="inkMuted">
             {done === "reported"
-              ? "Our safety team reviews every report. We don't share the outcome, to protect everyone involved."
-              : "You won't see each other on Gigssy any more. You can unblock in Profile → Blocked people."}
+              ? t("report.reviewed")
+              : t("report.blockedBody")}
           </Text>
           {done !== "blocked" ? (
             <Text variant="caption" color="inkMuted">
-              In danger right now? Call 112.
+              {t("report.danger")}
             </Text>
           ) : null}
         </Card>
-        <Button title="Done" variant="accent" block onPress={() => router.replace("/(tabs)/feed")} />
+        <Button title={t("report.done")} variant="accent" block onPress={() => router.replace("/(tabs)/feed")} />
       </Screen>
     );
   }
 
   return (
     <Screen scroll>
-      <Text variant="title">Report {who}</Text>
+      <Text variant="title">{t("report.title", { who })}</Text>
       <Text variant="caption" color="inkMuted">
-        They won't know who reported them. In danger right now? Call 112.
+        {t("report.anonymous")}
       </Text>
       <Text variant="label" color="inkMuted">
-        What happened?
+        {t("report.what")}
       </Text>
       <View style={styles.chips}>
         {REPORT_REASONS.map((r) => (
-          <Chip key={r.value} label={r.label} selected={reason === r.value} onPress={() => setReason(r.value)} />
+          <Chip key={r} label={t(`report.${r}`)} selected={reason === r} onPress={() => setReason(r)} />
         ))}
       </View>
       <TextField
-        label={reason === "other" ? "Details" : "Details (optional)"}
+        label={reason === "other" ? t("report.details") : t("report.detailsOptional")}
         value={details}
         onChangeText={setDetails}
         maxLength={DETAILS_MAX}
         multiline
-        placeholder="What happened, and when?"
+        placeholder={t("report.detailsPlaceholder")}
       />
-      <Checkbox label={`Also block ${who}`} checked={alsoBlock} onChange={setAlsoBlock} />
+      <Checkbox label={t("report.alsoBlock", { who })} checked={alsoBlock} onChange={setAlsoBlock} />
       {problem ? (
         <Text variant="caption" color="coralInk" role="alert">
           {problem}
         </Text>
       ) : null}
-      <Button title="Send report" variant="accent" block loading={report.isPending} onPress={sendReport} />
+      <Button title={t("report.send")} variant="accent" block loading={report.isPending} onPress={sendReport} />
       <Card>
-        <Text variant="bodyStrong">Just want to stop seeing them?</Text>
+        <Text variant="bodyStrong">{t("report.justBlock")}</Text>
         <Text variant="caption" color="inkMuted">
-          Blocking is private: they aren't told.
+          {t("report.private")}
         </Text>
-        <Button title={`Block ${who}`} variant="ghost" loading={block.isPending && !report.isPending} onPress={confirmBlock} />
+        <Button title={t("report.blockWho", { who })} variant="ghost" loading={block.isPending && !report.isPending} onPress={confirmBlock} />
       </Card>
     </Screen>
   );

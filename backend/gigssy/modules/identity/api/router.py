@@ -179,6 +179,10 @@ class DeviceRegisterBody(BaseModel):
     app_version: str | None = None
 
 
+class DeviceUnregisterBody(BaseModel):
+    push_token: str = Field(..., min_length=8)
+
+
 class PublicProfileResponse(BaseModel):
     user_id: uuid.UUID
     display_name: str
@@ -369,6 +373,13 @@ def register_device(body: DeviceRegisterBody, user_id: CurrentUser, identity: Id
     """Save this phone's push token (FCM). Re-registering the same token is harmless; a token
     seen under a new account moves to that account."""
     identity.devices.register(user_id, body.platform, body.push_token, body.app_version)
+
+
+@router.delete("/me/devices", status_code=204)
+def unregister_device(body: DeviceUnregisterBody, user_id: CurrentUser, identity: Identity) -> None:
+    """Called by the app just before sign-out, so this phone stops getting your alerts.
+    Only removes your own token; always 204 (nothing to reveal about other accounts)."""
+    identity.devices.unregister(user_id, body.push_token)
 
 
 @router.put("/me/skills", response_model=MeResponse)

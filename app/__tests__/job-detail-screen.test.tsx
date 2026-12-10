@@ -75,7 +75,7 @@ function job(over: Record<string, unknown> = {}) {
 }
 
 async function show() {
-  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } } });
   await render(
     <QueryClientProvider client={client}>
       <JobDetailScreen />

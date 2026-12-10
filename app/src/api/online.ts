@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react";
 import { AccessibilityInfo, AppState } from "react-native";
 import type { QueryClient } from "@tanstack/react-query";
 import { API_BASE_URL } from "../config/env";
+import { translate } from "../i18n";
 import { Connectivity, probeServer } from "./connectivity";
 
 /** The app's one connection state; src/api/instance.ts feeds it. */
@@ -11,6 +12,7 @@ export function useOnline(): boolean {
   return useSyncExternalStore(connectivity.subscribe, connectivity.isOnline);
 }
 
+/** English, for tests and logs; screens show translate("offline.title"). */
 export const OFFLINE_TITLE = "No connection to Gigssy";
 
 /**
@@ -20,7 +22,7 @@ export const OFFLINE_TITLE = "No connection to Gigssy";
 export function connectOnline(queryClient: QueryClient): () => void {
   const unsubscribe = connectivity.subscribe(() => {
     const online = connectivity.isOnline();
-    AccessibilityInfo.announceForAccessibility(online ? "Connected again" : OFFLINE_TITLE);
+    AccessibilityInfo.announceForAccessibility(translate(online ? "online.again" : "offline.title"));
     if (online) void queryClient.invalidateQueries({ refetchType: "active" });
   });
   const sub = AppState.addEventListener("change", (s) => connectivity.setActive(s === "active"));

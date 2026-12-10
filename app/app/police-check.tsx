@@ -9,6 +9,7 @@ import { istToday, policeView } from "../src/lib/policeCheck";
 import { pickPhoto, uploadPhoto } from "../src/media/upload";
 import { radii, spacing } from "../src/theme/tokens";
 import { Badge, Button, Card, ErrorState, LoadingState, Screen, Text } from "../src/ui";
+import { useT } from "../src/i18n";
 
 /**
  * Profile → Police verification (F4.3). Status, expiry, and the certificate upload.
@@ -16,6 +17,7 @@ import { Badge, Button, Card, ErrorState, LoadingState, Screen, Text } from "../
  * open it, through an audited view.
  */
 export default function PoliceCheckScreen() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const check = usePoliceCheck();
   const [photo, setPhoto] = useState<string | null>(null);
@@ -34,7 +36,7 @@ export default function PoliceCheckScreen() {
     },
     onError: (err) => {
       if (isApiError(err, "CONFLICT")) {
-        setMessage("You already have a certificate in review. We'll notify you when it's checked.");
+        setMessage(t("police.alreadyOpen"));
         void queryClient.invalidateQueries({ queryKey: queryKeys.policeCheck });
       } else {
         setMessage(friendlyMessage(err));
@@ -46,10 +48,10 @@ export default function PoliceCheckScreen() {
     setMessage(null);
     const uri = await pickPhoto(source);
     if (uri) setPhoto(uri);
-    else if (source === "camera") setMessage("No photo taken. Allow camera access in Settings, or choose from your gallery.");
+    else if (source === "camera") setMessage(t("police.noPhoto"));
   }
 
-  if (check.isPending) return <LoadingState label="Loading…" />;
+  if (check.isPending) return <LoadingState label={t("common.loading")} />;
   if (failedToLoad(check)) {
     return <ErrorState message={friendlyMessage(check.error)} onRetry={() => void check.refetch()} />;
   }
@@ -69,20 +71,19 @@ export default function PoliceCheckScreen() {
         <Card>
           <Text variant="bodyStrong">{view.uploadLabel}</Text>
           <Text variant="caption" color="inkMuted">
-            Lay it flat in good light. Your full name, the date and the police seal must be readable. Only Gigssy's
-            safety team can see it.
+            {t("police.howTo")}
           </Text>
           {photo ? (
             <Image
               source={{ uri: photo }}
               style={styles.preview}
               resizeMode="contain"
-              accessibilityLabel="Your certificate photo"
+              accessibilityLabel={t("police.photoA11y")}
             />
           ) : null}
           <View style={styles.row}>
-            <Button title={photo ? "Retake" : "Take photo"} variant="secondary" onPress={() => void choose("camera")} />
-            <Button title="From gallery" variant="ghost" onPress={() => void choose("library")} />
+            <Button title={photo ? t("kyc.retake") : t("kyc.takePhoto")} variant="secondary" onPress={() => void choose("camera")} />
+            <Button title={t("kyc.gallery")} variant="ghost" onPress={() => void choose("library")} />
           </View>
           {message ? (
             <Text variant="caption" color="coralInk" role="alert">
@@ -90,7 +91,7 @@ export default function PoliceCheckScreen() {
             </Text>
           ) : null}
           <Button
-            title="Send for review"
+            title={t("police.send")}
             variant="accent"
             block
             disabled={!photo}

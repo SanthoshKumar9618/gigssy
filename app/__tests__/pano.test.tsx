@@ -36,7 +36,7 @@ jest.mock("../src/api/queries", () => ({
 
 function withClient(ui: React.ReactElement) {
   const { QueryClient, QueryClientProvider } = jest.requireActual("@tanstack/react-query");
-  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+  const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } } });
   return <QueryClientProvider client={client}>{ui}</QueryClientProvider>;
 }
 

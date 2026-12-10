@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import datetime as dt
+from dataclasses import asdict
 from typing import Annotated, Any, Protocol
 
 from fastapi import APIRouter, Depends, Query, Request
+from pydantic import BaseModel, Field
 
 from gigssy.modules.admin.infra.kpis import read_kpis
+from gigssy.modules.admin.infra.metrics import COHORT_WEEKS, read_cohorts, read_weekly
 from gigssy.shared.auth import CurrentStaff, current_staff
 from gigssy.shared.kernel import Conflict, DomainError, Forbidden, NotFound
 
@@ -24,17 +28,66 @@ router = APIRouter(prefix="/admin/v1", tags=["admin"], dependencies=[Depends(cur
 
 @router.get("/kpis")
 def get_kpis(request: Request) -> dict[str, object]:
-    """Live pilot numbers from the database ("today" = IST calendar day)."""
+    """Live pilot numbers from the database ("today" = IST calendar day), plus the
+    safety/privacy queues: open reports, police checks waiting, no-shows (7 days), running
+    apply bans, deletion requests pending and stuck (in progress over an hour)."""
     snap = read_kpis(request.app.state.container.identity.session_factory)
-    return {
-        "open_jobs": snap.open_jobs,
-        "applications_today": snap.applications_today,
-        "unlocks_today": snap.unlocks_today,
-        "unlock_to_hire_pct": snap.unlock_to_hire_pct,
-        "kyc_queue_depth": snap.kyc_queue_depth,
-        "oldest_kyc_minutes": snap.oldest_kyc_minutes,
-        "dead_letters_count": snap.dead_letters_count,
-    }
+    return asdict(snap)
+
+
+# ---------------------------------------------------------------- weekly metrics (F5.3)
+class WeekMetricsOut(BaseModel):
+    week_start: dt.date = Field(description="Monday, IST")
+    partial: bool = Field(description="The current week: still counting")
+    new_freelancers: int
+    new_clients: int
+    jobs_posted: int
+    applications: int
+    hires: int = Field(description="Applications accepted that week")
+    unlocks: int
+    unlock_to_hire_pct: float | None = Field(description="Of that week's unlocks, % completed")
+    median_response_minutes: float | None = Field(description="Apply -> accept/decline")
+    finished: int = Field(description="Completed + no-show, gigs ending that week")
+    no_shows: int = Field(description="Counted (not voided)")
+    no_show_rate_pct: float | None
+    unlock_paid_paise: int = Field(description="Gross, by payment time")
+    boost_paid_paise: int
+
+
+class CohortOut(BaseModel):
+    week_start: dt.date = Field(description="Signup week (Monday, IST)")
+    size: int
+    retention_pct: list[float | None] = Field(
+        description=f"% active in weeks 1..{COHORT_WEEKS} after; null = week not over"
+    )
+
+
+class WeeklyMetricsOut(BaseModel):
+    generated_at: dt.datetime
+    timezone: str = "Asia/Kolkata"
+    weeks: list[WeekMetricsOut] = Field(description="Newest first")
+    freelancer_cohorts: list[CohortOut] = Field(description="Active = applied to a gig")
+    client_cohorts: list[CohortOut] = Field(description="Active = posted a gig")
+
+
+@router.get("/metrics/weekly", response_model=WeeklyMetricsOut)
+def weekly_metrics(
+    request: Request,
+    staff: CurrentStaff,
+    weeks: Annotated[int, Query(ge=4, le=52)] = 12,
+) -> WeeklyMetricsOut:
+    """Admin only. Pilot metrics per IST week (unlock-to-hire, median response, no-show rate,
+    growth, money) and signup cohorts, for the ops view and the investor export. Counts only:
+    no personal data."""
+    if "admin" not in staff.roles:
+        raise Forbidden("only admins can export metrics")
+    sf = request.app.state.container.identity.session_factory
+    return WeeklyMetricsOut(
+        generated_at=dt.datetime.now(dt.UTC),
+        weeks=[WeekMetricsOut(**asdict(w)) for w in read_weekly(sf, weeks)],
+        freelancer_cohorts=[CohortOut(**asdict(c)) for c in read_cohorts(sf, "freelancer", weeks)],
+        client_cohorts=[CohortOut(**asdict(c)) for c in read_cohorts(sf, "client", weeks)],
+    )
 
 
 # ---------------------------------------------------------------- dead letters (ops-wide)

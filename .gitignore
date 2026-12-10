@@ -21,6 +21,9 @@ web-build/
 !.env.example
 *.pem
 *.key
+# Firebase app config (holds an API key): local file or EAS file variable, never git
+google-services.json
+GoogleService-Info.plist
 
 # Dev file storage (KYC photos uploaded from a phone in APP_ENV=local): personal data
 .local-storage/
@@ -41,3 +44,4 @@ docs/*
 
 # Expo regenerates this on every start
 expo-env.d.ts
+Claude outputs/

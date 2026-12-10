@@ -4,6 +4,7 @@ import type { Category } from "../api/queries";
 import { MAX_SKILLS, toggleSkill } from "../lib/profile";
 import { spacing } from "../theme/tokens";
 import { Chip, Text } from "../ui";
+import { useT } from "../i18n";
 
 export interface City {
   code: string;
@@ -21,11 +22,12 @@ export function CityPicker({
   value: string | null;
   onChange: (code: string) => void;
 }) {
+  const { t } = useT();
   const live = cities.filter((c) => c.is_live);
   return (
     <View style={styles.group}>
       <Text variant="label" color="inkMuted">
-        Home city
+        {t("edit.homeCity")}
       </Text>
       <View style={styles.chips}>
         {live.map((c) => (
@@ -34,7 +36,7 @@ export function CityPicker({
       </View>
       {live.length === 0 ? (
         <Text variant="caption" color="coralInk">
-          No cities are open yet. Please try again later.
+          {t("edit.noCities")}
         </Text>
       ) : null}
     </View>
@@ -51,13 +53,14 @@ export function SkillPicker({
   value: string[];
   onChange: (skills: string[]) => void;
 }) {
+  const { t } = useT();
   return (
     <View style={styles.group}>
       <Text variant="label" color="inkMuted">
-        Skills
+        {t("edit.skills")}
       </Text>
       <Text variant="caption" color="inkMuted">
-        Pick up to {MAX_SKILLS}. You'll get alerts for these; pick none to hear about every gig.
+        {t("edit.skillsHint", { max: MAX_SKILLS })}
       </Text>
       <View style={styles.chips}>
         {categories.map((c) => (

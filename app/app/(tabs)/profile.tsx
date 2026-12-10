@@ -7,25 +7,62 @@ import { failedToLoad } from "../../src/api/queryState";
 import { useSession } from "../../src/auth/SessionContext";
 import { useRoleMode } from "../../src/state/RoleContext";
 import { colors, radii, spacing, touch } from "../../src/theme/tokens";
-import { Avatar, Badge, Button, Card, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
+import { Avatar, Badge, Button, Card, Chip, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
 import { ChevronRight } from "../../src/ui/icons";
+import { LANGUAGES, type StringKey, useT } from "../../src/i18n";
 
-const LINKS: { label: string; href: Href }[] = [
-  { label: "Edit profile & skills", href: "/edit-profile" },
-  { label: "Identity verification (KYC)", href: "/(auth)/kyc" },
-  { label: "Police verification", href: "/police-check" },
-  { label: "Notifications inbox", href: "/inbox" },
-  { label: "Notification settings", href: "/notification-settings" },
-  { label: "Blocked people", href: "/blocked" },
-  { label: "Privacy & your data", href: "/privacy" },
+const LINKS: { label: StringKey; href: Href }[] = [
+  { label: "profile.editProfile", href: "/edit-profile" },
+  { label: "profile.invite", href: "/invite" },
+  { label: "profile.kyc", href: "/(auth)/kyc" },
+  { label: "profile.police", href: "/police-check" },
+  { label: "profile.inbox", href: "/inbox" },
+  { label: "profile.notificationSettings", href: "/notification-settings" },
+  { label: "profile.blocked", href: "/blocked" },
+  { label: "profile.privacy", href: "/privacy" },
 ];
 
+/** Server badge value -> words (identity KycBadgeStatus). Unknown -> "not verified yet". */
+const KYC_LABEL: Record<string, StringKey> = {
+  none: "profile.kycNone",
+  in_review: "profile.kycInReview",
+  verified: "profile.kycVerified",
+  rejected: "profile.kycRejected",
+};
+
+/** F5.4: each choice is written in its own script, so anyone can find theirs. */
+function LanguageCard() {
+  const { lang, setLang, t } = useT();
+  return (
+    <Card>
+      <Text variant="label" color="inkMuted">
+        {t("language.title")}
+      </Text>
+      <View style={styles.badges} accessibilityRole="radiogroup">
+        {LANGUAGES.map((l) => (
+          <Chip
+            key={l.code}
+            label={l.native}
+            selected={lang === l.code}
+            accessibilityLabel={l.code === "en" ? l.english : `${l.native}, ${l.english}`}
+            onPress={() => setLang(l.code)}
+          />
+        ))}
+      </View>
+      <Text variant="caption" color="inkMuted">
+        {t("language.hint")}
+      </Text>
+    </Card>
+  );
+}
+
 function MeCard() {
+  const { t } = useT();
   const me = useMe();
   const meta = useMeta();
   const categoryName = (code: string) =>
     meta.data?.categories.find((c) => c.code === code)?.name ?? code;
-  if (me.isPending) return <LoadingState label="Loading your profile…" />;
+  if (me.isPending) return <LoadingState label={t("profile.loading")} />;
   if (failedToLoad(me)) {
     return (
       <ErrorState
@@ -43,27 +80,27 @@ function MeCard() {
         <View style={styles.headerText}>
           <Text variant="title">{u.display_name}</Text>
           <Text variant="caption" color="inkMuted">
-            Mobile ending {u.phone_last4}
+            {t("profile.mobileEnding", { last4: u.phone_last4 })}
             {u.home_city_code ? ` • ${u.home_city_code}` : ""}
           </Text>
         </View>
       </View>
       <View style={styles.badges}>
         <Badge
-          label={u.kyc_status === "verified" ? "KYC verified" : `KYC ${u.kyc_status}`}
+          label={t(KYC_LABEL[u.kyc_status] ?? "profile.kycNone")}
           tone={u.kyc_status === "verified" ? "teal" : "amber"}
         />
         {u.rating_avg != null ? (
           <Badge label={`★ ${u.rating_avg.toFixed(1)} (${u.rating_count})`} tone="neutral" />
         ) : null}
-        <Badge label={`${u.jobs_done} gigs done`} tone="neutral" />
+        <Badge label={t("profile.gigsDone", { count: u.jobs_done })} tone="neutral" />
       </View>
       {u.bio ? <Text variant="body">{u.bio}</Text> : null}
       {u.roles.includes("freelancer") ? (
         <Text variant="caption" color="inkMuted">
           {u.skills && u.skills.length > 0
-            ? `Skills: ${u.skills.map((s) => categoryName(s)).join(", ")}`
-            : "Skills: none picked, so you hear about every gig"}
+            ? t("profile.skills", { list: u.skills.map((s) => categoryName(s)).join(", ") })
+            : t("profile.noSkills")}
         </Text>
       ) : null}
     </Card>
@@ -74,16 +111,18 @@ export default function ProfileScreen() {
   const router = useRouter();
   const { status, signOut } = useSession();
   const { mode, toggleMode } = useRoleMode();
+  const { t } = useT();
 
   if (status !== "signedIn") {
     return (
       <Screen edges={[]}>
         <Card>
-          <Text variant="heading">You're not signed in</Text>
+          <Text variant="heading">{t("profile.notSignedIn")}</Text>
           <Text variant="caption" color="inkMuted">
-            Sign in with your mobile number to apply for gigs or post one.
+            {t("profile.notSignedInBody")}
           </Text>
-          <Button title="Sign in" block onPress={() => router.push("/(auth)/login")} />
+          <LanguageCard />
+          <Button title={t("profile.signIn")} block onPress={() => router.push("/(auth)/login")} />
         </Card>
       </Screen>
     );
@@ -95,18 +134,20 @@ export default function ProfileScreen() {
 
       <Card>
         <Text variant="label" color="inkMuted">
-          Active mode
+          {t("profile.activeMode")}
         </Text>
         <Text variant="title" color="tealInk">
-          {mode === "freelancer" ? "Find Work" : "Need Help"}
+          {mode === "freelancer" ? t("profile.findWork") : t("profile.needHelp")}
         </Text>
         <Button
-          title={`Switch to ${mode === "freelancer" ? "Need Help" : "Find Work"}`}
+          title={t("profile.switchTo", { mode: mode === "freelancer" ? t("profile.needHelp") : t("profile.findWork") })}
           variant="secondary"
           block
           onPress={toggleMode}
         />
       </Card>
+
+      <LanguageCard />
 
       {LINKS.map((l) => (
         <Pressable
@@ -115,12 +156,12 @@ export default function ProfileScreen() {
           onPress={() => router.push(l.href)}
           style={({ pressed }) => [styles.row, pressed && styles.pressed]}
         >
-          <Text variant="bodyStrong">{l.label}</Text>
+          <Text variant="bodyStrong">{t(l.label)}</Text>
           <ChevronRight color={colors.inkMuted} size={20} />
         </Pressable>
       ))}
 
-      <Button title="Sign out" variant="danger" block onPress={() => void signOut()} />
+      <Button title={t("profile.signOut")} variant="danger" block onPress={() => void signOut()} />
     </Screen>
   );
 }

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
 import type { DeadLetter } from "../api/types";
 import { useAuth } from "../auth/AuthContext";

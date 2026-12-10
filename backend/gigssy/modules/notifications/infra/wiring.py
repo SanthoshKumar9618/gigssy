@@ -29,6 +29,7 @@ from gigssy.modules.notifications.application.use_cases import (
     job_expired_handler,
     kyc_decided_handler,
     no_show_handler,
+    no_show_voided_handler,
     police_decided_handler,
     rate_gig_handler,
     refund_issued_handler,
@@ -147,6 +148,9 @@ class NotificationsServices:
 
     def on_no_show_recorded(self, event: DomainEvent) -> None:
         no_show_handler(self.store, self.push, self.clock)(event)
+
+    def on_no_show_voided(self, event: DomainEvent) -> None:
+        no_show_voided_handler(self.store, self.push, self.clock)(event)
 
     def on_apply_banned(self, event: DomainEvent) -> None:
         apply_banned_handler(self.store, self.push, self.clock)(event)

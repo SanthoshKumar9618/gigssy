@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
 import { StatusBadge } from "../components/StatusBadge";
 import { JOB_STATUSES, isJobStatus, jobTone, totalCount } from "./jobs/logic";

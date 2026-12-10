@@ -24,9 +24,12 @@ export const orderKind = (kind: string) => KIND[kind] ?? kind;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const isUuid = (s: string) => UUID.test(s.trim());
 
-/** Paid money in this list (what a refund could be taken from). */
-export function paidTotalPaise(orders: Pick<AdminOrder, "status" | "amount_paise">[]): number {
-  return orders.filter((o) => o.status === "paid").reduce((sum, o) => sum + o.amount_paise, 0);
+/** Paid money in this list (what a refund could be taken from). A free referral unlock
+ * (gateway "credit", F5.5) is "paid" with the unlock's price but no money moved: left out. */
+export function paidTotalPaise(orders: Pick<AdminOrder, "status" | "amount_paise" | "gateway">[]): number {
+  return orders
+    .filter((o) => o.status === "paid" && o.gateway !== "credit")
+    .reduce((sum, o) => sum + o.amount_paise, 0);
 }
 
 /**

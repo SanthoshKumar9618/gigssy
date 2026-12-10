@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { ApiError, gigssyWebApi, storageUrl } from "../api/client";
 import type { PoliceCheckDetail } from "../api/types";
 import { Notice, type NoticeValue } from "../components/Notice";

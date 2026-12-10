@@ -31,6 +31,8 @@ export const queryKeys = {
   messages: (conversationId: string) => ["conversations", conversationId, "messages"] as const,
   kyc: ["kyc"] as const,
   unlock: (orderId: string) => ["unlock", orderId] as const,
+  boostOptions: (jobId: string) => ["job", jobId, "boost-options"] as const,
+  referral: ["me", "referral"] as const,
 };
 
 function useSignedIn(): boolean {
@@ -284,5 +286,25 @@ export function useKycStatus() {
     queryKey: queryKeys.kyc,
     queryFn: ({ signal }) => api.get("/v1/kyc/status", { signal }),
     enabled,
+  });
+}
+
+/** F5.5: my invite code, people it brought, and my free unlocks. */
+export function useReferral(enabled = true) {
+  const signedIn = useSignedIn();
+  return useQuery({
+    queryKey: queryKeys.referral,
+    queryFn: ({ signal }) => api.get("/v1/me/referral", { signal }),
+    enabled: signedIn && enabled,
+  });
+}
+
+/** F5.1: the job owner's boost choices (price, can buy now, running, pending). */
+export function useBoostOptions(jobId: string | undefined, enabled = true) {
+  const signedIn = useSignedIn();
+  return useQuery({
+    queryKey: queryKeys.boostOptions(jobId ?? ""),
+    queryFn: ({ signal }) => api.get("/v1/jobs/{job_id}/boost-options", { path: { job_id: jobId! }, signal }),
+    enabled: signedIn && enabled && !!jobId,
   });
 }

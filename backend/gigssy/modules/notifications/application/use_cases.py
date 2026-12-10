@@ -451,6 +451,23 @@ def no_show_handler(store: NotifyStore, push: PushSender, clock: Clock) -> Notif
     )
 
 
+def no_show_voided_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Safety NoShowVoided -> the worker. Says whether applying is open again."""
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.NO_SHOW_VOIDED,
+        title=lambda _p: "A no-show was removed from your record",
+        body=lambda p: (
+            "Gigssy reviewed it. You can apply for gigs again."
+            if p.get("ban_lifted")
+            else "Gigssy reviewed it. It no longer counts against you."
+        ),
+    )
+
+
 def apply_banned_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
     return NotifyOneUser(
         store,

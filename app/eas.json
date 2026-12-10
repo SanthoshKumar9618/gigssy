@@ -32,6 +32,9 @@
     "production": {
       "channel": "production",
       "autoIncrement": true,
+      "android": {
+        "buildType": "app-bundle"
+      },
       "env": {
         "APP_ENV": "production",
         "EXPO_PUBLIC_API_URL": "https://api.gigssy.com",
@@ -40,9 +43,17 @@
     }
   },
   "submit": {
+    "beta": {
+      "android": {
+        "track": "internal",
+        "releaseStatus": "completed"
+      }
+    },
     "production": {
       "android": {
-        "track": "internal"
+        "track": "production",
+        "releaseStatus": "inProgress",
+        "rollout": 0.1
       }
     }
   }

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { ApiError, formatPaise, gigssyWebApi } from "../../api/client";
 import type { AdminOrder } from "../../api/types";
 import { REFUND_REASONS, refundFormProblem, rupeesToPaise } from "./logic";

@@ -9,30 +9,32 @@ import { formatUtcToIst } from "../../src/lib/format";
 import { filterMyPosts, jobStatusInfo, type MyPostsFilter } from "../../src/lib/postJob";
 import { colors, spacing } from "../../src/theme/tokens";
 import { Badge, Button, Card, Chip, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
+import { type StringKey, useT } from "../../src/i18n";
 
-const FILTERS: { code: MyPostsFilter; label: string }[] = [
-  { code: "active", label: "Active" },
-  { code: "past", label: "Past" },
-  { code: "all", label: "All" },
+const FILTERS: { code: MyPostsFilter; label: StringKey }[] = [
+  { code: "active", label: "apps.active" },
+  { code: "past", label: "apps.past" },
+  { code: "all", label: "posts.all" },
 ];
 
 export default function MyGigsScreen() {
   const router = useRouter();
+  const { t } = useT();
   const jobs = useMyJobs();
   const [filter, setFilter] = useState<MyPostsFilter>("active");
   const shown = jobs.data ? filterMyPosts(jobs.data, filter) : [];
 
   return (
     <Screen edges={[]}>
-      <Button title="Post a new gig" variant="accent" block onPress={() => router.push("/jobs/new")} />
+      <Button title={t("posts.new")} variant="accent" block onPress={() => router.push("/jobs/new")} />
       <View style={styles.filters}>
         {FILTERS.map((f) => (
-          <Chip key={f.code} label={f.label} selected={filter === f.code} onPress={() => setFilter(f.code)} />
+          <Chip key={f.code} label={t(f.label)} selected={filter === f.code} onPress={() => setFilter(f.code)} />
         ))}
       </View>
       {jobs.data ? <RefreshNote query={jobs} /> : null}
       {jobs.isPending ? (
-        <LoadingState label="Loading your gigs…" />
+        <LoadingState label={t("posts.loading")} />
       ) : failedToLoad(jobs) ? (
         <ErrorState
           message={friendlyMessage(jobs.error)}
@@ -50,13 +52,13 @@ export default function MyGigsScreen() {
           ListEmptyComponent={
             jobs.data.length === 0 ? (
               <EmptyState
-                title="You haven't posted a gig"
-                message="Need help today? Post a gig and people within 10 km are notified."
+                title={t("posts.emptyTitle")}
+                message={t("posts.emptyBody")}
               />
             ) : (
               <EmptyState
-                title={filter === "active" ? "No active gigs" : "No past gigs"}
-                message={filter === "active" ? "Every gig you posted has finished." : "Finished gigs show up here."}
+                title={filter === "active" ? t("posts.noActiveTitle") : t("posts.noPastTitle")}
+                message={filter === "active" ? t("posts.noActiveBody") : t("posts.noPastBody")}
               />
             )
           }
@@ -70,7 +72,7 @@ export default function MyGigsScreen() {
               </View>
               <Text variant="heading">{item.title}</Text>
               <Text variant="caption" color="inkMuted">
-                {item.filled_slots} of {item.slots} filled • {item.interested} applied
+                {t("posts.filled", { filled: item.filled_slots, slots: item.slots, applied: item.interested })}
               </Text>
             </Card>
           )}

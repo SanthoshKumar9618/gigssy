@@ -76,6 +76,7 @@ class BoostStore(Protocol):
     def order(self, order_id: uuid.UUID) -> Any: ...
     def live_boost_order(self, job_id: uuid.UUID, tier: str) -> Any: ...
     def active_boost(self, job_id: uuid.UUID, tier: str, at: datetime) -> bool: ...
+    def active_boost_until(self, job_id: uuid.UUID, tier: str, at: datetime) -> datetime | None: ...
     def insert_boost_order(
         self,
         order_id: uuid.UUID,
@@ -216,6 +217,70 @@ class GetBoost:
                 order.job_id, order.boost_tier, self.clock.now()
             )
             return _result(order, active)
+
+
+@dataclass(frozen=True)
+class BoostOption:
+    """What the client's boost screen shows for one tier (F5.1)."""
+
+    tier: str
+    price_paise: int | None  # None = no price set for this category yet
+    available: bool  # can be bought right now
+    reason: (
+        str | None
+    )  # why not: active | pending | not_open | starts_too_late | too_short | no_price
+    active_until: datetime | None
+    pending_order_id: uuid.UUID | None  # an order created but not paid yet (resume it)
+
+
+@dataclass
+class BoostOptions:
+    """F5.1: the client's view of both tiers for one job, so the app never offers a boost
+    the server would refuse, and shows a pending or running one after an app restart."""
+
+    uow_factory: Callable[[], BoostUnitOfWork]
+    prices: PriceBook
+    jobs: JobFactsLookup
+    clock: Clock
+
+    def __call__(self, user_id: uuid.UUID, job_id: uuid.UUID) -> list[BoostOption]:
+        job = self.jobs(job_id)
+        if job is None or job.client_id != user_id:
+            raise NotFound("job")
+        now = self.clock.now()
+        out: list[BoostOption] = []
+        with self.uow_factory() as uow:
+            for tier in BOOST_TIERS:
+                price = self.prices.current(f"boost_{tier}", job.category, now)
+                until = uow.payments.active_boost_until(job_id, tier, now)
+                live = uow.payments.live_boost_order(job_id, tier)
+                pending = live.id if live is not None and live.status == "created" else None
+                window = boost_window(tier, job, now)
+                reason: str | None = None
+                if until is not None:
+                    reason = "active"
+                elif pending is not None:
+                    reason = "pending"
+                elif job.status != "open" or job.ends_at <= now:
+                    reason = "not_open"
+                elif tier == "urgent" and job.starts_at - now > URGENT_WINDOW:
+                    reason = "starts_too_late"
+                elif window is None or window[1] - now < MIN_RUNWAY:
+                    reason = "too_short"
+                elif price is None:
+                    reason = "no_price"
+                out.append(
+                    BoostOption(
+                        tier=tier,
+                        price_paise=None if price is None else price.paise,
+                        # a pending order can be resumed: buying again returns the same order
+                        available=reason in (None, "pending"),
+                        reason=reason,
+                        active_until=until,
+                        pending_order_id=pending,
+                    )
+                )
+        return out
 
 
 # ---------------------------------------------------------------- grant (from _grant)

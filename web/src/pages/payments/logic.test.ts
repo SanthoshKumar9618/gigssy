@@ -31,11 +31,20 @@ describe("orders", () => {
   it("totals only paid orders", () => {
     expect(
       paidTotalPaise([
-        { status: "paid", amount_paise: 3900 },
-        { status: "created", amount_paise: 3900 },
-        { status: "paid", amount_paise: 4900 },
+        { status: "paid", amount_paise: 3900, gateway: "razorpay" },
+        { status: "created", amount_paise: 3900, gateway: "razorpay" },
+        { status: "paid", amount_paise: 4900, gateway: "razorpay" },
       ]),
     ).toBe(8800);
+  });
+
+  it("leaves free referral unlocks out of the paid money", () => {
+    expect(
+      paidTotalPaise([
+        { status: "paid", amount_paise: 2900, gateway: "fake" },
+        { status: "paid", amount_paise: 2900, gateway: "credit" },
+      ]),
+    ).toBe(2900);
   });
 });
 

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import { AdminLayout, PublicLayout } from "./components/Layout";
 import { AuthProvider } from "./auth/AuthContext";
 import { AdminDashboardPage } from "./pages/AdminDashboardPage";
@@ -7,6 +7,10 @@ import { AdminLoginPage } from "./pages/AdminLoginPage";
 import { KycQueuePage } from "./pages/KycQueuePage";
 import { LandingPage } from "./pages/LandingPage";
 import { DeadLettersPage } from "./pages/DeadLettersPage";
+import { DeletionsPage } from "./pages/DeletionsPage";
+import { NoShowsPage } from "./pages/NoShowsPage";
+import { PricesPage } from "./pages/PricesPage";
+import { MetricsPage } from "./pages/MetricsPage";
 import { OrdersPage } from "./pages/OrdersPage";
 import { PaymentsRefundsPage } from "./pages/PaymentsRefundsPage";
 import { PoliceChecksPage } from "./pages/PoliceChecksPage";
@@ -44,6 +48,10 @@ export function App() {
             <Route path="payments" element={<PaymentsRefundsPage />} />
             <Route path="webhooks" element={<WebhooksPage />} />
             <Route path="dead-letters" element={<DeadLettersPage />} />
+            <Route path="no-shows" element={<NoShowsPage />} />
+            <Route path="prices" element={<PricesPage />} />
+            <Route path="metrics" element={<MetricsPage />} />
+            <Route path="deletions" element={<DeletionsPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

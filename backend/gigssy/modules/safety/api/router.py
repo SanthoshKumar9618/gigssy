@@ -144,6 +144,35 @@ def suspension_history(user_id: uuid.UUID, safety: Safety) -> list[dict[str, Any
     return safety.staff().history(user_id)
 
 
+@admin_router.get("/no-shows")
+def no_shows(
+    safety: Safety,
+    status: Literal["counted", "voided"] = "counted",
+    user_id: uuid.UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+) -> list[dict[str, Any]]:
+    """F4.7: no-show strikes for review. ``counted`` = still counts towards BR-15 (newest
+    first); ``voided`` = withdrawn after a dispute (newest decision first). Each row carries
+    the worker's counted no-shows in 30 days and their running apply ban, if any."""
+    return safety.no_shows().list(status == "voided", user_id, limit)
+
+
+@admin_router.post("/no-shows/{strike_id}/void")
+def void_no_show(
+    strike_id: uuid.UUID, body: LiftBody, staff: CurrentStaff, safety: Safety
+) -> dict[str, object]:
+    """Admin only, audited. The strike stops counting; if fewer than 2 remain in 30 days the
+    apply ban ends now. The worker gets an inbox item. 409 = already voided."""
+    s = _admin(staff)
+    r = safety.no_shows().void(s.user_id, strike_id, body.note, s.ip)
+    return {
+        "strike_id": str(strike_id),
+        "user_id": str(r.user_id),
+        "strikes_30d": r.strikes_30d,
+        "ban_lifted": r.ban_lifted,
+    }
+
+
 @admin_router.post("/users/{user_id}/lift-apply-ban")
 def lift_apply_ban(
     user_id: uuid.UUID, body: LiftBody, staff: CurrentStaff, safety: Safety

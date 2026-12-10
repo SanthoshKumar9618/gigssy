@@ -11,11 +11,13 @@ from typing import Protocol
 from gigssy.modules.jobs import ApplicationSummaryDTO, JobSummaryDTO
 from gigssy.modules.jobs.domain.models import (
     Application,
+    AreaTooExact,
     BoostRequired,
     IllegalTransition,
     Job,
     PayUnit,
     Urgency,
+    area_label_too_exact,
 )
 from gigssy.shared.audit import AuditEntry, AuditWriter
 from gigssy.shared.kernel import (
@@ -206,6 +208,9 @@ class PostJob:
         if cmd.urgency is Urgency.URGENT:
             # BR-18: URGENT comes only from a paid boost (POST /boosts), never free on create.
             raise BoostRequired("URGENT requires a paid boost; post as normal or today first")
+        if area_label_too_exact(cmd.area_label):
+            # BR-06: the area label is public; the address stays encrypted until an unlock.
+            raise AreaTooExact("area label looks like an address; give only the area name")
         job = Job(
             id=new_id(),
             client_id=cmd.client_id,

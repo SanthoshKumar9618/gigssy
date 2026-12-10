@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from gigssy.modules.identity.application.deletion import AccountDeletion
@@ -192,6 +193,16 @@ class IdentityServices:
             user.set_public_stats(average, count)
             uow.users.save(user)
             uow.commit()
+
+    def joined_at(self, user_id: uuid.UUID) -> datetime | None:
+        """When the account was made (F5.5: referral codes only in the first days)."""
+        from sqlalchemy import text
+
+        with self.session_factory() as s:
+            row = s.execute(
+                text("SELECT created_at FROM identity.users WHERE id = :u"), {"u": user_id}
+            ).first()
+            return row[0] if row else None
 
     def set_jobs_done(self, user_id: uuid.UUID, jobs_done: int) -> None:
         with self._uow() as uow:

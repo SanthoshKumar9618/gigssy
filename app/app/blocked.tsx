@@ -10,26 +10,28 @@ import { formatUtcToIst } from "../src/lib/format";
 import { refreshAfterBlock } from "../src/lib/safety";
 import { spacing } from "../src/theme/tokens";
 import { Button, Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../src/ui";
+import { useT } from "../src/i18n";
 
 /** Profile → Blocked people (F4.2): who I blocked, and Unblock. */
 export default function BlockedScreen() {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const blocks = useBlocks();
 
   const unblock = useMutation({
     mutationFn: (userId: string) => api.delete("/v1/blocks/{blocked_user_id}", { path: { blocked_user_id: userId } }),
     onSuccess: () => refreshAfterBlock(queryClient),
-    onError: (err) => Alert.alert("Couldn't unblock", friendlyMessage(err)),
+    onError: (err) => Alert.alert(t("blocked.unblockFailed"), friendlyMessage(err)),
   });
 
   function confirmUnblock(userId: string, name: string) {
-    Alert.alert(`Unblock ${name}?`, "You'll see each other's gigs and chats again. They aren't told.", [
-      { text: "Cancel", style: "cancel" },
-      { text: "Unblock", onPress: () => unblock.mutate(userId) },
+    Alert.alert(t("blocked.unblockTitle", { name }), t("blocked.unblockBody"), [
+      { text: t("blocked.cancel"), style: "cancel" },
+      { text: t("blocked.unblock"), onPress: () => unblock.mutate(userId) },
     ]);
   }
 
-  if (blocks.isPending) return <LoadingState label="Loading…" />;
+  if (blocks.isPending) return <LoadingState label={t("common.loading")} />;
   if (failedToLoad(blocks)) {
     return <ErrorState message={friendlyMessage(blocks.error)} onRetry={() => void blocks.refetch()} />;
   }
@@ -37,8 +39,8 @@ export default function BlockedScreen() {
     return (
       <Screen>
         <EmptyState
-          title="Nobody blocked"
-          message="Block someone from a gig, an applicant or a chat with “Report or block”."
+          title={t("blocked.emptyTitle")}
+          message={t("blocked.emptyBody")}
         />
       </Screen>
     );
@@ -47,10 +49,10 @@ export default function BlockedScreen() {
   return (
     <Screen scroll>
       <Text variant="caption" color="inkMuted">
-        Blocking works both ways: neither of you sees the other's gigs, applications or chats.
+        {t("blocked.bothWays")}
       </Text>
       {blocks.data.map((b) => {
-        const name = b.display_name ?? "Gigssy user";
+        const name = b.display_name ?? t("chats.someone");
         return (
           <Card key={b.user_id}>
             <View style={styles.row}>
@@ -58,11 +60,11 @@ export default function BlockedScreen() {
               <View style={styles.flex}>
                 <Text variant="bodyStrong">{name}</Text>
                 <Text variant="caption" color="inkMuted">
-                  Blocked {formatUtcToIst(b.created_at)}
+                  {t("blocked.at", { when: formatUtcToIst(b.created_at) })}
                 </Text>
               </View>
               <Button
-                title="Unblock"
+                title={t("blocked.unblock")}
                 variant="secondary"
                 loading={unblock.isPending && unblock.variables === b.user_id}
                 onPress={() => confirmUnblock(b.user_id, name)}

@@ -103,7 +103,7 @@ describe("offline banner", () => {
     const realFetch = globalThis.fetch;
     globalThis.fetch = jest.fn().mockRejectedValue(new TypeError("down")) as unknown as typeof fetch;
     const say = jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation(() => undefined);
-    const client = new QueryClient();
+    const client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity }, mutations: { gcTime: Infinity } } });
     const invalidate = jest.spyOn(client, "invalidateQueries").mockResolvedValue(undefined);
     const stop = connectOnline(client);
     try {

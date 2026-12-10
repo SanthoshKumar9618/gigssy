@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { StatusBadge } from "../components/StatusBadge";
@@ -188,7 +188,10 @@ export function UserDetailPage() {
             suspended={suspensions.data.some((s) => isActiveSuspension(s))}
           />
         )}
-        <Link to={`/admin/reports?user=${userId}`}>Reports about this user →</Link>
+        <div style={{ display: "flex", gap: "1.25rem", flexWrap: "wrap" }}>
+          <Link to={`/admin/reports?user=${encodeURIComponent(userId)}`}>Reports about this user →</Link>
+          <Link to={`/admin/no-shows?user=${encodeURIComponent(userId)}`}>No-shows →</Link>
+        </div>
       </Section>
 
       <Section
@@ -270,7 +273,7 @@ export function UserDetailPage() {
                 ))}
               </tbody>
             </table>
-            <Link to={`/admin/orders?user=${userId}`}>All orders of this user →</Link>
+            <Link to={`/admin/orders?user=${encodeURIComponent(userId)}`}>All orders of this user →</Link>
           </>
         )}
       </Section>

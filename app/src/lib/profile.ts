@@ -4,6 +4,8 @@
  * everything again); checking here only saves a round trip and gives a clear message.
  */
 
+import { translate as tr } from "../i18n";
+
 /** The name a phone-OTP account gets until the person types their own (backend constant). */
 export const PLACEHOLDER_NAME = "Gigssy User";
 export const BIO_MAX = 500;
@@ -17,9 +19,9 @@ export function tidyName(raw: string): string {
 /** A message for a bad name, or null when it is fine. */
 export function nameProblem(raw: string): string | null {
   const name = tidyName(raw);
-  if (name.length < 2) return "Enter your name (at least 2 letters).";
-  if (name.length > 80) return "Keep your name under 80 characters.";
-  if (name.toLowerCase() === PLACEHOLDER_NAME.toLowerCase()) return "Please enter your own name.";
+  if (name.length < 2) return tr("auth.nameShort");
+  if (name.length > 80) return tr("auth.nameLong");
+  if (name.toLowerCase() === PLACEHOLDER_NAME.toLowerCase()) return tr("auth.nameOwn");
   return null;
 }
 

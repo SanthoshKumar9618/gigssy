@@ -32,6 +32,7 @@ class InboxType:
     RATE_GIG = "rate_gig"
     NO_SHOW = "no_show"
     APPLY_BANNED = "apply_banned"
+    NO_SHOW_VOIDED = "no_show_voided"
     KYC_DECIDED = "kyc_decided"
     POLICE_DECIDED = "police_decided"
 

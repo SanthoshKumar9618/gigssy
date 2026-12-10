@@ -7,9 +7,11 @@ import { feedItemToTicket, JobTicketCard, type JobTicketItem } from "../../src/c
 import { useCurrentLocation } from "../../src/lib/location";
 import { colors, spacing } from "../../src/theme/tokens";
 import { Button, Chip, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
+import { useT } from "../../src/i18n";
 
 export default function FeedScreen() {
   const router = useRouter();
+  const { t } = useT();
   const [category, setCategory] = useState<string | null>(null);
   const [radiusKm, setRadiusKm] = useState<number>(DEFAULT_FEED_RADIUS_KM);
   const { state: loc, retry: retryLocation } = useCurrentLocation();
@@ -32,13 +34,13 @@ export default function FeedScreen() {
     return out;
   }, [feed.data]);
 
-  if (loc.status === "loading") return <LoadingState label="Finding gigs near you…" />;
+  if (loc.status === "loading") return <LoadingState label={t("feed.finding")} />;
   if (loc.status === "denied") {
     return (
       <EmptyState
-        title="Location is off for Gigssy"
-        message="We use your location only to show gigs near you. It is never shared with clients."
-        actionTitle={loc.canAskAgain ? "Allow location" : "Open settings"}
+        title={t("feed.locationOffTitle")}
+        message={t("feed.locationOffBody")}
+        actionTitle={loc.canAskAgain ? t("feed.allowLocation") : t("feed.openSettings")}
         onAction={() => (loc.canAskAgain ? void retryLocation() : void Linking.openSettings())}
       />
     );
@@ -54,14 +56,14 @@ export default function FeedScreen() {
   const footer = !hasData ? null : feed.isFetchNextPageError ? (
     <View style={styles.footer}>
       <Text variant="caption" color="coralInk" style={styles.centerText}>
-        Couldn&apos;t load more gigs. {friendlyMessage(feed.error)}
+        {t("feed.loadMoreFailed", { reason: friendlyMessage(feed.error) })}
       </Text>
-      <Button title="Try again" variant="secondary" onPress={() => void feed.fetchNextPage()} />
+      <Button title={t("common.tryAgain")} variant="secondary" onPress={() => void feed.fetchNextPage()} />
     </View>
   ) : feed.hasNextPage ? (
     <View style={styles.footer}>
       <Button
-        title="Load more"
+        title={t("feed.loadMore")}
         variant="secondary"
         loading={feed.isFetchingNextPage}
         onPress={() => void feed.fetchNextPage()}
@@ -69,7 +71,7 @@ export default function FeedScreen() {
     </View>
   ) : tickets.length > 0 ? (
     <Text variant="caption" color="inkMuted" style={[styles.centerText, styles.footer]}>
-      That&apos;s every open gig within {radiusKm} km.
+      {t("feed.allShown", { km: radiusKm })}
     </Text>
   ) : null;
 
@@ -80,9 +82,9 @@ export default function FeedScreen() {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.filters}
         style={styles.filterBar}
-        accessibilityLabel="Category filter"
+        accessibilityLabel={t("feed.categoryFilter")}
       >
-        <Chip label="All" selected={category === null} onPress={() => setCategory(null)} />
+        <Chip label={t("feed.all")} selected={category === null} onPress={() => setCategory(null)} />
         {categories.map((c) => (
           <Chip key={c.code} label={c.name} selected={category === c.code} onPress={() => setCategory(c.code)} />
         ))}
@@ -92,22 +94,22 @@ export default function FeedScreen() {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.filters}
         style={styles.filterBar}
-        accessibilityLabel="Distance filter"
+        accessibilityLabel={t("feed.distanceFilter")}
       >
         {FEED_RADII_KM.map((r) => (
-          <Chip key={r} label={`Within ${r} km`} selected={radiusKm === r} onPress={() => setRadiusKm(r)} />
+          <Chip key={r} label={t("feed.within", { km: r })} selected={radiusKm === r} onPress={() => setRadiusKm(r)} />
         ))}
       </ScrollView>
 
       {/* A failed refresh keeps the tickets already shown and says so, instead of blanking them. */}
       {hasData && feed.isRefetchError ? (
         <Text variant="caption" color="coralInk" role="alert" style={styles.banner}>
-          Couldn&apos;t refresh. {friendlyMessage(feed.error)} Pull down to try again.
+          {t("feed.refreshFailed", { reason: friendlyMessage(feed.error) })}
         </Text>
       ) : null}
 
       {feed.isPending ? (
-        <LoadingState label="Finding gigs near you…" />
+        <LoadingState label={t("feed.finding")} />
       ) : !hasData ? (
         <ErrorState
           message={friendlyMessage(feed.error)}
@@ -128,13 +130,13 @@ export default function FeedScreen() {
           }
           ListEmptyComponent={
             <EmptyState
-              title="No gigs near you yet"
+              title={t("feed.emptyTitle")}
               message={
                 category
-                  ? `Nothing in this category within ${radiusKm} km right now. Try another one.`
-                  : `Nobody within ${radiusKm} km has posted a gig yet. Pull down to check again.`
+                  ? t("feed.emptyCategory", { km: radiusKm })
+                  : t("feed.emptyAll", { km: radiusKm })
               }
-              actionTitle={category ? "Show all categories" : wider ? `Look within ${wider} km` : undefined}
+              actionTitle={category ? t("feed.showAll") : wider ? t("feed.lookWithin", { km: wider }) : undefined}
               onAction={category ? () => setCategory(null) : wider ? () => setRadiusKm(wider) : undefined}
             />
           }

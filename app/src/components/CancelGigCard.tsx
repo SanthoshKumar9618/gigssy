@@ -3,6 +3,7 @@ import { StyleSheet, View } from "react-native";
 import { CANCEL_REASONS, type CancelReason } from "../lib/applicants";
 import { spacing } from "../theme/tokens";
 import { Button, Card, Chip, Text } from "../ui";
+import { useT } from "../i18n";
 
 interface Props {
   acceptedCount: number;
@@ -12,33 +13,36 @@ interface Props {
 
 /** "Cancel this gig" that asks why first. The reason goes to the server and the admin console. */
 export function CancelGigCard({ acceptedCount, loading, onConfirm }: Props) {
+  const { t } = useT();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState<CancelReason | null>(null);
 
-  if (!open) return <Button title="Cancel this gig" variant="danger" block onPress={() => setOpen(true)} />;
+  if (!open) return <Button title={t("cancelCard.open")} variant="danger" block onPress={() => setOpen(true)} />;
 
   return (
     <Card>
-      <Text variant="bodyStrong">Why are you cancelling?</Text>
+      <Text variant="bodyStrong">{t("cancelCard.why")}</Text>
       <Text variant="caption" color="inkMuted">
         {acceptedCount > 0
-          ? `${acceptedCount === 1 ? "The person" : `The ${acceptedCount} people`} you accepted will be told, and paid unlocks are refunded.`
-          : "Everyone who applied will be told the gig is cancelled."}
+          ? acceptedCount === 1
+            ? t("cancelCard.oneAccepted")
+            : t("cancelCard.manyAccepted", { count: acceptedCount })
+          : t("cancelCard.noneAccepted")}
       </Text>
       <View style={styles.chips}>
         {CANCEL_REASONS.map((r) => (
-          <Chip key={r.code} label={r.label} selected={reason === r.code} onPress={() => setReason(r.code)} />
+          <Chip key={r.code} label={t(`cancel.${r.code}`)} selected={reason === r.code} onPress={() => setReason(r.code)} />
         ))}
       </View>
       <View style={styles.chips}>
         <Button
-          title="Cancel gig"
+          title={t("cancelCard.confirm")}
           variant="danger"
           disabled={!reason}
           loading={loading}
           onPress={() => reason && onConfirm(reason)}
         />
-        <Button title="Keep it" variant="ghost" disabled={loading} onPress={() => setOpen(false)} />
+        <Button title={t("cancelCard.keep")} variant="ghost" disabled={loading} onPress={() => setOpen(false)} />
       </View>
     </Card>
   );

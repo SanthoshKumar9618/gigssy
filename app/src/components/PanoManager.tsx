@@ -7,6 +7,7 @@ import { queryKeys } from "../api/queries";
 import { pickPhoto, uploadPhoto } from "../media/upload";
 import { spacing } from "../theme/tokens";
 import { Button, Card, Text } from "../ui";
+import { useT } from "../i18n";
 
 // Panoramas are wide: keep enough pixels to look around (the API strips EXIF/GPS on complete).
 const PANO_MAX_WIDTH = 4096;
@@ -19,6 +20,7 @@ interface Props {
 
 /** The client's own gig: add, replace, view or remove the 360° entrance photo. */
 export function PanoManager({ jobId, hasPano, onView }: Props) {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const refresh = () => {
@@ -45,9 +47,9 @@ export function PanoManager({ jobId, hasPano, onView }: Props) {
   });
 
   function confirmRemove() {
-    Alert.alert("Remove the 360° photo?", "Workers who unlock will see only the address.", [
-      { text: "Keep", style: "cancel" },
-      { text: "Remove", style: "destructive", onPress: () => remove.mutate() },
+    Alert.alert(t("pano.removeTitle"), t("pano.removeBody"), [
+      { text: t("job.keep"), style: "cancel" },
+      { text: t("pano.remove"), style: "destructive", onPress: () => remove.mutate() },
     ]);
   }
 
@@ -55,12 +57,12 @@ export function PanoManager({ jobId, hasPano, onView }: Props) {
   return (
     <Card>
       <Text variant="label" color="inkMuted">
-        360° entrance photo
+        {t("pano.label")}
       </Text>
       <Text variant="caption" color="inkMuted">
         {hasPano
-          ? "Shown only to the person you accept, after they unlock."
-          : "Helps the worker find the right gate. Take it with your camera's Panorama mode, then pick it here."}
+          ? t("pano.shownTo")
+          : t("pano.helps")}
       </Text>
       {error ? (
         <Text variant="caption" color="coralInk" role="alert">
@@ -69,7 +71,7 @@ export function PanoManager({ jobId, hasPano, onView }: Props) {
       ) : null}
       <View style={styles.row}>
         <Button
-          title={hasPano ? "Replace photo" : "Add 360° photo"}
+          title={hasPano ? t("pano.replace") : t("pano.add")}
           variant="secondary"
           loading={upload.isPending}
           disabled={busy}
@@ -78,9 +80,9 @@ export function PanoManager({ jobId, hasPano, onView }: Props) {
             upload.mutate();
           }}
         />
-        {hasPano ? <Button title="View" variant="ghost" disabled={busy} onPress={onView} /> : null}
+        {hasPano ? <Button title={t("pano.view")} variant="ghost" disabled={busy} onPress={onView} /> : null}
         {hasPano ? (
-          <Button title="Remove" variant="ghost" loading={remove.isPending} disabled={busy} onPress={confirmRemove} />
+          <Button title={t("pano.remove")} variant="ghost" loading={remove.isPending} disabled={busy} onPress={confirmRemove} />
         ) : null}
       </View>
     </Card>

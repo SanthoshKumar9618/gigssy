@@ -21,12 +21,14 @@ import { reportHref } from "../../src/lib/safety";
 import { useChatSocket } from "../../src/realtime/ChatSocketProvider";
 import { colors, radii, spacing, touch } from "../../src/theme/tokens";
 import { Button, Card, ErrorState, LoadingState, Screen, Text, TextField, TextLink } from "../../src/ui";
+import { useT } from "../../src/i18n";
 
 type Message = Schemas["MessageOut"];
 
 export default function ChatThreadScreen() {
   const { conversationId } = useLocalSearchParams<{ conversationId: string }>();
   const router = useRouter();
+  const { t } = useT();
   const queryClient = useQueryClient();
   const me = useMe();
   const messages = useMessages(conversationId);
@@ -94,7 +96,7 @@ export default function ChatThreadScreen() {
     void deliver(id, body);
   }
 
-  if (messages.isPending || me.isPending) return <LoadingState label="Loading chat…" />;
+  if (messages.isPending || me.isPending) return <LoadingState label={t("chat.loading")} />;
   // Without my own id every bubble would look like the other person's.
   if (failedToLoad(messages) || !me.data) {
     return (
@@ -121,27 +123,27 @@ export default function ChatThreadScreen() {
         {chat ? (
           <View style={styles.header}>
             <Text variant="bodyStrong" style={styles.flex}>
-              {chat.other_name ?? "Gigssy user"} · {iAmWorker ? "Client" : "Worker"}
+              {chat.other_name ?? t("chats.someone")} · {iAmWorker ? t("chats.client") : t("chat.worker")}
             </Text>
             <TextLink
-              title="Report or block"
+              title={t("job.reportBlock")}
               onPress={() => router.push(reportHref(chat.other_user_id, chat.other_name, chat.job_id) as never)}
             />
           </View>
         ) : null}
         {socketState !== "open" ? (
           <Text variant="caption" color="inkMuted">
-            {socketState === "connecting" ? "Connecting…" : "Offline: checking for new messages every few seconds."}
+            {socketState === "connecting" ? t("chat.connecting") : t("chat.polling")}
           </Text>
         ) : null}
         {masked ? (
           <Card>
             <Text variant="caption" color="inkMuted">
-              Phone numbers and links are hidden until the contact is unlocked.
+              {t("chat.masked")}
             </Text>
             {iAmWorker && chat?.application_id ? (
               <Button
-                title="Unlock contact"
+                title={t("apps.unlockContact")}
                 variant="secondary"
                 onPress={() => router.push(`/unlock/${chat.application_id}?jobId=${chat.job_id}`)}
               />
@@ -156,7 +158,7 @@ export default function ChatThreadScreen() {
           contentContainerStyle={styles.list}
           ListEmptyComponent={
             <Text variant="caption" color="inkMuted" style={styles.empty}>
-              Say hello and agree the details. Messages stay in Gigssy.
+              {t("chat.empty")}
             </Text>
           }
           renderItem={({ item }) => {
@@ -167,7 +169,7 @@ export default function ChatThreadScreen() {
                   <Text variant="body">{p.body}</Text>
                   {p.status === "sending" ? (
                     <Text variant="caption" color="inkMuted">
-                      Sending…
+                      {t("chat.sending")}
                     </Text>
                   ) : (
                     <Pressable
@@ -176,7 +178,7 @@ export default function ChatThreadScreen() {
                       onPress={() => void deliver(p.client_msg_id, p.body)}
                     >
                       <Text variant="caption" color="coralInk">
-                        Not sent. Tap to retry.
+                        {t("chat.failed")}
                       </Text>
                     </Pressable>
                   )}
@@ -193,7 +195,7 @@ export default function ChatThreadScreen() {
                 </Text>
                 <Text variant="caption" color="inkMuted">
                   {formatUtcToIst(m.created_at)}
-                  {mine ? " · Sent" : ""}
+                  {mine ? t("chat.sent") : ""}
                 </Text>
               </View>
             );
@@ -202,16 +204,16 @@ export default function ChatThreadScreen() {
         <View style={styles.composer}>
           <View style={styles.flex}>
             <TextField
-              label="Message"
+              label={t("chat.message")}
               value={draft}
               onChangeText={setDraft}
-              placeholder="Type a message"
+              placeholder={t("chat.placeholder")}
               maxLength={2000}
               onSubmitEditing={send}
               returnKeyType="send"
             />
           </View>
-          <Button title="Send" variant="accent" disabled={!draft.trim()} onPress={send} />
+          <Button title={t("chat.send")} variant="accent" disabled={!draft.trim()} onPress={send} />
         </View>
       </Screen>
     </KeyboardAvoidingView>

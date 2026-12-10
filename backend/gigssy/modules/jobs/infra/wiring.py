@@ -36,6 +36,7 @@ from gigssy.modules.jobs.infra.postgres import (
     application_facts,
     apply_boost,
     completed_gigs,
+    finished_gigs_any_role,
     job_facts,
     pano_access,
     rating_facts,
@@ -105,6 +106,9 @@ class JobsServices:
 
     def completed_gigs(self, freelancer_id: uuid.UUID) -> int:
         return completed_gigs(self.session_factory, freelancer_id)
+
+    def finished_gigs_any_role(self, user_id: uuid.UUID) -> int:
+        return finished_gigs_any_role(self.session_factory, user_id)
 
     def job_facts(self, job_id: uuid.UUID) -> JobFactsDTO | None:
         """Payments' boost checks (BR-18), answered by Jobs (customer-supplier, doc 6)."""

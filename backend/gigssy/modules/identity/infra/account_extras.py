@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 
 from gigssy.modules.identity.application.use_cases import ConsentDTO, hash_phone
+from gigssy.shared.db import like_contains
 from gigssy.shared.kernel import NotFound, new_id
 
 if TYPE_CHECKING:
@@ -121,6 +122,15 @@ class SqlDevices:
                     "token": push_token,
                     "ver": app_version,
                 },
+            )
+
+    def unregister(self, user_id: uuid.UUID, push_token: str) -> None:
+        """Sign-out on this phone: stop pushes to it. Only the caller's own row; a token that
+        already moved to another account (or is unknown) is left alone."""
+        with self.session_factory.begin() as s:
+            s.execute(
+                text("DELETE FROM identity.devices WHERE push_token = :t AND user_id = :u"),
+                {"t": push_token, "u": user_id},
             )
 
     def forget_token(self, push_token: str) -> None:
@@ -236,7 +246,9 @@ class SqlIdentityAdminRead:
             phone = digits if digits.startswith("+") else f"+91{digits[-10:]}"
             where, params = "WHERE u.phone_hash = :h", {"h": hash_phone(phone, self.pepper)}
         else:
-            where, params = "WHERE u.display_name ILIKE '%' || :q || '%'", {"q": q}
+            # Literal match: "%" or "_" in a name must not act as a wildcard.
+            where = "WHERE u.display_name ILIKE :pattern ESCAPE '\\'"
+            params = {"pattern": like_contains(q)}
         with self.session_factory() as s:
             rows = s.execute(
                 text(f"{_ADMIN_USER_SQL} {where} ORDER BY u.created_at DESC LIMIT :limit"),

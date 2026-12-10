@@ -149,7 +149,9 @@ export interface paths {
         };
         /**
          * Get Kpis
-         * @description Live pilot numbers from the database ("today" = IST calendar day).
+         * @description Live pilot numbers from the database ("today" = IST calendar day), plus the
+         *     safety/privacy queues: open reports, police checks waiting, no-shows (7 days), running
+         *     apply bans, deletion requests pending and stuck (in progress over an hour).
          */
         get: operations["get_kpis_admin_v1_kpis_get"];
         put?: never;
@@ -234,6 +236,71 @@ export interface paths {
         get: operations["ledger_check_admin_v1_ledger_check_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/metrics/weekly": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Weekly Metrics
+         * @description Admin only. Pilot metrics per IST week (unlock-to-hire, median response, no-show rate,
+         *     growth, money) and signup cohorts, for the ops view and the investor export. Counts only:
+         *     no personal data.
+         */
+        get: operations["weekly_metrics_admin_v1_metrics_weekly_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/no-shows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * No Shows
+         * @description F4.7: no-show strikes for review. ``counted`` = still counts towards BR-15 (newest
+         *     first); ``voided`` = withdrawn after a dispute (newest decision first). Each row carries
+         *     the worker's counted no-shows in 30 days and their running apply ban, if any.
+         */
+        get: operations["no_shows_admin_v1_no_shows_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/no-shows/{strike_id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Void No Show
+         * @description Admin only, audited. The strike stops counting; if fewer than 2 remain in 30 days the
+         *     apply ban ends now. The worker gets an inbox item. 409 = already voided.
+         */
+        post: operations["void_no_show_admin_v1_no_shows__strike_id__void_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -659,7 +726,8 @@ export interface paths {
         };
         /**
          * Readyz
-         * @description Doc 9: Cloud Run startup probe. Ready only when Postgres answers SELECT 1.
+         * @description Doc 9: Cloud Run startup probe. Ready only when Postgres answers SELECT 1 AND its
+         *     schema is not behind this code (else every request touching a new column fails).
          */
         get: operations["readyz_readyz_get"];
         put?: never;
@@ -1147,6 +1215,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/jobs/{job_id}/boost-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Boost Options
+         * @description The job's client only (404 for anyone else): price, whether each tier can be bought
+         *     now and why not, a running boost's end, and an unpaid order to resume (F5.1).
+         */
+        get: operations["boost_options_v1_jobs__job_id__boost_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/jobs/{job_id}/cancel": {
         parameters: {
             query?: never;
@@ -1490,7 +1579,12 @@ export interface paths {
          *     seen under a new account moves to that account.
          */
         post: operations["register_device_v1_me_devices_post"];
-        delete?: never;
+        /**
+         * Unregister Device
+         * @description Called by the app just before sign-out, so this phone stops getting your alerts.
+         *     Only removes your own token; always 204 (nothing to reveal about other accounts).
+         */
+        delete: operations["unregister_device_v1_me_devices_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1525,6 +1619,33 @@ export interface paths {
         /** Update Notification Prefs */
         put: operations["update_notification_prefs_v1_me_notification_prefs_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/referral": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Referral
+         * @description My code (made on first view), how many people it brought, and my free unlocks.
+         */
+        get: operations["my_referral_v1_me_referral_get"];
+        put?: never;
+        /**
+         * Enter Referral Code
+         * @description Enter a friend's code: once, within 7 days of joining, before the first finished gig.
+         *     Both people get a free unlock when this person finishes their first gig (worker or
+         *     client). Errors: ``REFERRAL_CODE_UNKNOWN``, ``REFERRAL_OWN_CODE``, ``REFERRAL_ALREADY_SET``,
+         *     ``REFERRAL_TOO_LATE``.
+         */
+        post: operations["enter_referral_code_v1_me_referral_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1703,6 +1824,28 @@ export interface paths {
          * @description Accepted freelancer only. Same Idempotency-Key (or a second tap) -> the same order.
          */
         post: operations["create_unlock_order_v1_unlocks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/unlocks/credit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unlock With Credit
+         * @description F5.5: use one free unlock (earned by a referral) instead of paying. Unlocked at once:
+         *     ``status`` 'paid', ``gateway`` 'credit', ``unlocked`` true. 409 ``NO_UNLOCK_CREDIT`` when
+         *     none are left, ``PAYMENT_PENDING`` while a gateway payment for it may still land.
+         */
+        post: operations["unlock_with_credit_v1_unlocks_credit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2117,6 +2260,43 @@ export interface components {
              */
             blocked_user_id: string;
         };
+        /** BoostOptionOut */
+        BoostOptionOut: {
+            /** Active Until */
+            active_until: string | null;
+            /**
+             * Available
+             * @description Can be bought now (a pending order is resumed)
+             */
+            available: boolean;
+            /** Pending Order Id */
+            pending_order_id: string | null;
+            /**
+             * Price Paise
+             * @description None = no price set for this category yet
+             */
+            price_paise: number | null;
+            /**
+             * Reason
+             * @description Why not: active | pending | not_open | starts_too_late | too_short | no_price
+             */
+            reason: string | null;
+            /**
+             * Tier
+             * @description urgent | wide
+             */
+            tier: string;
+        };
+        /** BoostOptionsOut */
+        BoostOptionsOut: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Options */
+            options: components["schemas"]["BoostOptionOut"][];
+        };
         /** BoostOut */
         BoostOut: {
             /**
@@ -2160,6 +2340,22 @@ export interface components {
              * @default client_cancelled
              */
             reason?: string;
+        };
+        /** CohortOut */
+        CohortOut: {
+            /**
+             * Retention Pct
+             * @description % active in weeks 1..4 after; null = week not over
+             */
+            retention_pct: (number | null)[];
+            /** Size */
+            size: number;
+            /**
+             * Week Start
+             * Format: date
+             * @description Signup week (Monday, IST)
+             */
+            week_start: string;
         };
         /** ConsentBody */
         ConsentBody: {
@@ -2214,6 +2410,16 @@ export interface components {
             platform: string;
             /** Push Token */
             push_token: string;
+        };
+        /** DeviceUnregisterBody */
+        DeviceUnregisterBody: {
+            /** Push Token */
+            push_token: string;
+        };
+        /** EnterReferralBody */
+        EnterReferralBody: {
+            /** Code */
+            code: string;
         };
         /** FeedItemOut */
         FeedItemOut: {
@@ -3018,6 +3224,35 @@ export interface components {
              */
             starts_at: string;
         };
+        /** PriceEntryOut */
+        PriceEntryOut: {
+            /** Amount Paise */
+            amount_paise: number;
+            /**
+             * Valid From
+             * Format: date-time
+             */
+            valid_from: string;
+            /**
+             * Valid To
+             * @description Set when a scheduled change ends this price
+             */
+            valid_to: string | null;
+        };
+        /** PriceItemOut */
+        PriceItemOut: {
+            /** Category */
+            category: string;
+            /** @description In force now; None = not priced yet */
+            current: components["schemas"]["PriceEntryOut"] | null;
+            /**
+             * Kind
+             * @description unlock | boost_urgent | boost_wide
+             */
+            kind: string;
+            /** @description The next change, not started yet */
+            scheduled: components["schemas"]["PriceEntryOut"] | null;
+        };
         /**
          * ProfileUpdateBody
          * @description Send only what changes. An empty ``bio`` clears it.
@@ -3105,6 +3340,43 @@ export interface components {
             rating_id: string;
             /** Stars */
             stars: number;
+        };
+        /** ReferralOut */
+        ReferralOut: {
+            /** Can Enter Code */
+            can_enter_code: boolean;
+            /**
+             * Code
+             * @description My code to share
+             */
+            code: string;
+            /**
+             * Credits Available
+             * @description Free unlocks I can use now
+             */
+            credits_available: number;
+            /** Credits Used */
+            credits_used: number;
+            /**
+             * Enter Code Until
+             * @description Last moment to enter a code
+             */
+            enter_code_until: string | null;
+            /**
+             * Invited
+             * @description People who entered my code
+             */
+            invited: number;
+            /**
+             * Qualified
+             * @description ... of whom finished a first gig (each gave me a credit)
+             */
+            qualified: number;
+            /**
+             * Referred By Code
+             * @description The code I entered, if any
+             */
+            referred_by_code: string | null;
         };
         /** RefreshBody */
         RefreshBody: {
@@ -3447,6 +3719,92 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** WeekMetricsOut */
+        WeekMetricsOut: {
+            /** Applications */
+            applications: number;
+            /** Boost Paid Paise */
+            boost_paid_paise: number;
+            /**
+             * Finished
+             * @description Completed + no-show, gigs ending that week
+             */
+            finished: number;
+            /**
+             * Hires
+             * @description Applications accepted that week
+             */
+            hires: number;
+            /** Jobs Posted */
+            jobs_posted: number;
+            /**
+             * Median Response Minutes
+             * @description Apply -> accept/decline
+             */
+            median_response_minutes: number | null;
+            /** New Clients */
+            new_clients: number;
+            /** New Freelancers */
+            new_freelancers: number;
+            /** No Show Rate Pct */
+            no_show_rate_pct: number | null;
+            /**
+             * No Shows
+             * @description Counted (not voided)
+             */
+            no_shows: number;
+            /**
+             * Partial
+             * @description The current week: still counting
+             */
+            partial: boolean;
+            /**
+             * Unlock Paid Paise
+             * @description Gross, by payment time
+             */
+            unlock_paid_paise: number;
+            /**
+             * Unlock To Hire Pct
+             * @description Of that week's unlocks, % completed
+             */
+            unlock_to_hire_pct: number | null;
+            /** Unlocks */
+            unlocks: number;
+            /**
+             * Week Start
+             * Format: date
+             * @description Monday, IST
+             */
+            week_start: string;
+        };
+        /** WeeklyMetricsOut */
+        WeeklyMetricsOut: {
+            /**
+             * Client Cohorts
+             * @description Active = posted a gig
+             */
+            client_cohorts: components["schemas"]["CohortOut"][];
+            /**
+             * Freelancer Cohorts
+             * @description Active = applied to a gig
+             */
+            freelancer_cohorts: components["schemas"]["CohortOut"][];
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Timezone
+             * @default Asia/Kolkata
+             */
+            timezone?: string;
+            /**
+             * Weeks
+             * @description Newest first
+             */
+            weeks: components["schemas"]["WeekMetricsOut"][];
         };
     };
     responses: never;
@@ -3831,6 +4189,109 @@ export interface operations {
             };
         };
     };
+    weekly_metrics_admin_v1_metrics_weekly_get: {
+        parameters: {
+            query?: {
+                weeks?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeeklyMetricsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    no_shows_admin_v1_no_shows_get: {
+        parameters: {
+            query?: {
+                status?: "counted" | "voided";
+                user_id?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    void_no_show_admin_v1_no_shows__strike_id__void_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                strike_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiftBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_orders_admin_v1_orders_get: {
         parameters: {
             query?: {
@@ -3978,9 +4439,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["PriceItemOut"][];
                 };
             };
         };
@@ -5495,6 +5954,37 @@ export interface operations {
             };
         };
     };
+    boost_options_v1_jobs__job_id__boost_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoostOptionsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     cancel_job_v1_jobs__job_id__cancel_post: {
         parameters: {
             query?: never;
@@ -6111,6 +6601,37 @@ export interface operations {
             };
         };
     };
+    unregister_device_v1_me_devices_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceUnregisterBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     my_posted_jobs_v1_me_jobs_get: {
         parameters: {
             query?: never;
@@ -6171,6 +6692,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreferencesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_referral_v1_me_referral_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferralOut"];
+                };
+            };
+        };
+    };
+    enter_referral_code_v1_me_referral_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnterReferralBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferralOut"];
                 };
             };
             /** @description Validation Error */
@@ -6421,6 +6995,41 @@ export interface operations {
         };
     };
     create_unlock_order_v1_unlocks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "idempotency-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUnlockBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnlockOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlock_with_credit_v1_unlocks_credit_post: {
         parameters: {
             query?: never;
             header?: {

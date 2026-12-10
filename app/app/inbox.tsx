@@ -11,6 +11,7 @@ import { formatUtcToIst } from "../src/lib/format";
 import { inboxTarget } from "../src/lib/notifications";
 import { colors, spacing } from "../src/theme/tokens";
 import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../src/ui";
+import { useT } from "../src/i18n";
 
 type InboxItem = {
   id: string;
@@ -24,6 +25,7 @@ type InboxItem = {
 
 export default function InboxScreen() {
   const router = useRouter();
+  const { t } = useT();
   const queryClient = useQueryClient();
   const inbox = useInbox();
 
@@ -38,7 +40,7 @@ export default function InboxScreen() {
       .catch(() => undefined);
   }, [unreadKey, queryClient]);
 
-  if (inbox.isPending) return <LoadingState label="Loading alerts…" />;
+  if (inbox.isPending) return <LoadingState label={t("inbox.loading")} />;
   if (failedToLoad(inbox)) {
     return <ErrorState message={friendlyMessage(inbox.error)} onRetry={() => void inbox.refetch()} retrying={inbox.isFetching} />;
   }
@@ -59,15 +61,15 @@ export default function InboxScreen() {
           <RefreshControl refreshing={inbox.isRefetching} onRefresh={() => void inbox.refetch()} colors={[colors.teal]} />
         }
         ListHeaderComponent={
-          <Button title="Notification settings" variant="ghost" onPress={() => router.push("/notification-settings")} />
+          <Button title={t("profile.notificationSettings")} variant="ghost" onPress={() => router.push("/notification-settings")} />
         }
-        ListEmptyComponent={<EmptyState title="All caught up" message="New alerts about your gigs show up here." />}
+        ListEmptyComponent={<EmptyState title={t("inbox.emptyTitle")} message={t("inbox.emptyBody")} />}
         renderItem={({ item }) => (
           <Card
             onPress={inboxTarget(item) ? () => open(item) : undefined}
             style={!item.read ? styles.unread : undefined}
           >
-            {!item.read ? <Badge label="New" tone="teal" /> : null}
+            {!item.read ? <Badge label={t("inbox.new")} tone="teal" /> : null}
             <Text variant="bodyStrong">{item.title}</Text>
             <Text variant="caption" color="inkMuted">
               {item.body}

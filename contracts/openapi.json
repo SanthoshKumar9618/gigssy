@@ -778,6 +778,100 @@
         "title": "BlockBody",
         "type": "object"
       },
+      "BoostOptionOut": {
+        "properties": {
+          "active_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Until"
+          },
+          "available": {
+            "description": "Can be bought now (a pending order is resumed)",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "pending_order_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Order Id"
+          },
+          "price_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None = no price set for this category yet",
+            "title": "Price Paise"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why not: active | pending | not_open | starts_too_late | too_short | no_price",
+            "title": "Reason"
+          },
+          "tier": {
+            "description": "urgent | wide",
+            "title": "Tier",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tier",
+          "price_paise",
+          "available",
+          "reason",
+          "active_until",
+          "pending_order_id"
+        ],
+        "title": "BoostOptionOut",
+        "type": "object"
+      },
+      "BoostOptionsOut": {
+        "properties": {
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/BoostOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_id",
+          "options"
+        ],
+        "title": "BoostOptionsOut",
+        "type": "object"
+      },
       "BoostOut": {
         "properties": {
           "active": {
@@ -846,6 +940,42 @@
           }
         },
         "title": "CancelBody",
+        "type": "object"
+      },
+      "CohortOut": {
+        "properties": {
+          "retention_pct": {
+            "description": "% active in weeks 1..4 after; null = week not over",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Retention Pct",
+            "type": "array"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "week_start": {
+            "description": "Signup week (Monday, IST)",
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_start",
+          "size",
+          "retention_pct"
+        ],
+        "title": "CohortOut",
         "type": "object"
       },
       "ConsentBody": {
@@ -974,6 +1104,35 @@
           "push_token"
         ],
         "title": "DeviceRegisterBody",
+        "type": "object"
+      },
+      "DeviceUnregisterBody": {
+        "properties": {
+          "push_token": {
+            "minLength": 8,
+            "title": "Push Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "push_token"
+        ],
+        "title": "DeviceUnregisterBody",
+        "type": "object"
+      },
+      "EnterReferralBody": {
+        "properties": {
+          "code": {
+            "maxLength": 20,
+            "minLength": 4,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "EnterReferralBody",
         "type": "object"
       },
       "FeedItemOut": {
@@ -2871,6 +3030,82 @@
         "title": "PriceChangeOut",
         "type": "object"
       },
+      "PriceEntryOut": {
+        "properties": {
+          "amount_paise": {
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "valid_from": {
+            "format": "date-time",
+            "title": "Valid From",
+            "type": "string"
+          },
+          "valid_to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when a scheduled change ends this price",
+            "title": "Valid To"
+          }
+        },
+        "required": [
+          "amount_paise",
+          "valid_from",
+          "valid_to"
+        ],
+        "title": "PriceEntryOut",
+        "type": "object"
+      },
+      "PriceItemOut": {
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriceEntryOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In force now; None = not priced yet"
+          },
+          "kind": {
+            "description": "unlock | boost_urgent | boost_wide",
+            "title": "Kind",
+            "type": "string"
+          },
+          "scheduled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PriceEntryOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next change, not started yet"
+          }
+        },
+        "required": [
+          "kind",
+          "category",
+          "current",
+          "scheduled"
+        ],
+        "title": "PriceItemOut",
+        "type": "object"
+      },
       "ProfileUpdateBody": {
         "description": "Send only what changes. An empty ``bio`` clears it.",
         "properties": {
@@ -3088,6 +3323,75 @@
           "stars"
         ],
         "title": "RatingOut",
+        "type": "object"
+      },
+      "ReferralOut": {
+        "properties": {
+          "can_enter_code": {
+            "title": "Can Enter Code",
+            "type": "boolean"
+          },
+          "code": {
+            "description": "My code to share",
+            "title": "Code",
+            "type": "string"
+          },
+          "credits_available": {
+            "description": "Free unlocks I can use now",
+            "title": "Credits Available",
+            "type": "integer"
+          },
+          "credits_used": {
+            "title": "Credits Used",
+            "type": "integer"
+          },
+          "enter_code_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last moment to enter a code",
+            "title": "Enter Code Until"
+          },
+          "invited": {
+            "description": "People who entered my code",
+            "title": "Invited",
+            "type": "integer"
+          },
+          "qualified": {
+            "description": "... of whom finished a first gig (each gave me a credit)",
+            "title": "Qualified",
+            "type": "integer"
+          },
+          "referred_by_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The code I entered, if any",
+            "title": "Referred By Code"
+          }
+        },
+        "required": [
+          "code",
+          "invited",
+          "qualified",
+          "credits_available",
+          "credits_used",
+          "referred_by_code",
+          "can_enter_code",
+          "enter_code_until"
+        ],
+        "title": "ReferralOut",
         "type": "object"
       },
       "RefreshBody": {
@@ -3837,6 +4141,165 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "WeekMetricsOut": {
+        "properties": {
+          "applications": {
+            "title": "Applications",
+            "type": "integer"
+          },
+          "boost_paid_paise": {
+            "title": "Boost Paid Paise",
+            "type": "integer"
+          },
+          "finished": {
+            "description": "Completed + no-show, gigs ending that week",
+            "title": "Finished",
+            "type": "integer"
+          },
+          "hires": {
+            "description": "Applications accepted that week",
+            "title": "Hires",
+            "type": "integer"
+          },
+          "jobs_posted": {
+            "title": "Jobs Posted",
+            "type": "integer"
+          },
+          "median_response_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Apply -> accept/decline",
+            "title": "Median Response Minutes"
+          },
+          "new_clients": {
+            "title": "New Clients",
+            "type": "integer"
+          },
+          "new_freelancers": {
+            "title": "New Freelancers",
+            "type": "integer"
+          },
+          "no_show_rate_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Show Rate Pct"
+          },
+          "no_shows": {
+            "description": "Counted (not voided)",
+            "title": "No Shows",
+            "type": "integer"
+          },
+          "partial": {
+            "description": "The current week: still counting",
+            "title": "Partial",
+            "type": "boolean"
+          },
+          "unlock_paid_paise": {
+            "description": "Gross, by payment time",
+            "title": "Unlock Paid Paise",
+            "type": "integer"
+          },
+          "unlock_to_hire_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of that week's unlocks, % completed",
+            "title": "Unlock To Hire Pct"
+          },
+          "unlocks": {
+            "title": "Unlocks",
+            "type": "integer"
+          },
+          "week_start": {
+            "description": "Monday, IST",
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "week_start",
+          "partial",
+          "new_freelancers",
+          "new_clients",
+          "jobs_posted",
+          "applications",
+          "hires",
+          "unlocks",
+          "unlock_to_hire_pct",
+          "median_response_minutes",
+          "finished",
+          "no_shows",
+          "no_show_rate_pct",
+          "unlock_paid_paise",
+          "boost_paid_paise"
+        ],
+        "title": "WeekMetricsOut",
+        "type": "object"
+      },
+      "WeeklyMetricsOut": {
+        "properties": {
+          "client_cohorts": {
+            "description": "Active = posted a gig",
+            "items": {
+              "$ref": "#/components/schemas/CohortOut"
+            },
+            "title": "Client Cohorts",
+            "type": "array"
+          },
+          "freelancer_cohorts": {
+            "description": "Active = applied to a gig",
+            "items": {
+              "$ref": "#/components/schemas/CohortOut"
+            },
+            "title": "Freelancer Cohorts",
+            "type": "array"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "timezone": {
+            "default": "Asia/Kolkata",
+            "title": "Timezone",
+            "type": "string"
+          },
+          "weeks": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/WeekMetricsOut"
+            },
+            "title": "Weeks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "generated_at",
+          "weeks",
+          "freelancer_cohorts",
+          "client_cohorts"
+        ],
+        "title": "WeeklyMetricsOut",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -4334,7 +4797,7 @@
     },
     "/admin/v1/kpis": {
       "get": {
-        "description": "Live pilot numbers from the database (\"today\" = IST calendar day).",
+        "description": "Live pilot numbers from the database (\"today\" = IST calendar day), plus the\nsafety/privacy queues: open reports, police checks waiting, no-shows (7 days), running\napply bans, deletion requests pending and stuck (in progress over an hour).",
         "operationId": "get_kpis_admin_v1_kpis_get",
         "responses": {
           "200": {
@@ -4544,6 +5007,205 @@
         "summary": "Ledger Check",
         "tags": [
           "admin: payments"
+        ]
+      }
+    },
+    "/admin/v1/metrics/weekly": {
+      "get": {
+        "description": "Admin only. Pilot metrics per IST week (unlock-to-hire, median response, no-show rate,\ngrowth, money) and signup cohorts, for the ops view and the investor export. Counts only:\nno personal data.",
+        "operationId": "weekly_metrics_admin_v1_metrics_weekly_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "weeks",
+            "required": false,
+            "schema": {
+              "default": 12,
+              "maximum": 52,
+              "minimum": 4,
+              "title": "Weeks",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WeeklyMetricsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Weekly Metrics",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/v1/no-shows": {
+      "get": {
+        "description": "F4.7: no-show strikes for review. ``counted`` = still counts towards BR-15 (newest\nfirst); ``voided`` = withdrawn after a dispute (newest decision first). Each row carries\nthe worker's counted no-shows in 30 days and their running apply ban, if any.",
+        "operationId": "no_shows_admin_v1_no_shows_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "counted",
+              "enum": [
+                "counted",
+                "voided"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response No Shows Admin V1 No Shows Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "No Shows",
+        "tags": [
+          "admin: safety"
+        ]
+      }
+    },
+    "/admin/v1/no-shows/{strike_id}/void": {
+      "post": {
+        "description": "Admin only, audited. The strike stops counting; if fewer than 2 remain in 30 days the\napply ban ends now. The worker gets an inbox item. 409 = already voided.",
+        "operationId": "void_no_show_admin_v1_no_shows__strike_id__void_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "strike_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Strike Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiftBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Void No Show Admin V1 No Shows  Strike Id  Void Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Void No Show",
+        "tags": [
+          "admin: safety"
         ]
       }
     },
@@ -4808,8 +5470,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "additionalProperties": true,
-                    "type": "object"
+                    "$ref": "#/components/schemas/PriceItemOut"
                   },
                   "title": "Response List Prices Admin V1 Prices Get",
                   "type": "array"
@@ -5840,7 +6501,7 @@
     },
     "/readyz": {
       "get": {
-        "description": "Doc 9: Cloud Run startup probe. Ready only when Postgres answers SELECT 1.",
+        "description": "Doc 9: Cloud Run startup probe. Ready only when Postgres answers SELECT 1 AND its\nschema is not behind this code (else every request touching a new column fails).",
         "operationId": "readyz_readyz_get",
         "responses": {
           "200": {
@@ -7275,6 +7936,55 @@
         ]
       }
     },
+    "/v1/jobs/{job_id}/boost-options": {
+      "get": {
+        "description": "The job's client only (404 for anyone else): price, whether each tier can be bought\nnow and why not, a running boost's end, and an unpaid order to resume (F5.1).",
+        "operationId": "boost_options_v1_jobs__job_id__boost_options_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoostOptionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Boost Options",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
     "/v1/jobs/{job_id}/cancel": {
       "post": {
         "operationId": "cancel_job_v1_jobs__job_id__cancel_post",
@@ -8132,6 +8842,44 @@
       }
     },
     "/v1/me/devices": {
+      "delete": {
+        "description": "Called by the app just before sign-out, so this phone stops getting your alerts.\nOnly removes your own token; always 204 (nothing to reveal about other accounts).",
+        "operationId": "unregister_device_v1_me_devices_delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceUnregisterBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unregister Device",
+        "tags": [
+          "identity"
+        ]
+      },
       "post": {
         "description": "Save this phone's push token (FCM). Re-registering the same token is harmless; a token\nseen under a new account moves to that account.",
         "operationId": "register_device_v1_me_devices_post",
@@ -8268,6 +9016,78 @@
         "summary": "Update Notification Prefs",
         "tags": [
           "notifications"
+        ]
+      }
+    },
+    "/v1/me/referral": {
+      "get": {
+        "description": "My code (made on first view), how many people it brought, and my free unlocks.",
+        "operationId": "my_referral_v1_me_referral_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferralOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Referral",
+        "tags": [
+          "payments"
+        ]
+      },
+      "post": {
+        "description": "Enter a friend's code: once, within 7 days of joining, before the first finished gig.\nBoth people get a free unlock when this person finishes their first gig (worker or\nclient). Errors: ``REFERRAL_CODE_UNKNOWN``, ``REFERRAL_OWN_CODE``, ``REFERRAL_ALREADY_SET``,\n``REFERRAL_TOO_LATE``.",
+        "operationId": "enter_referral_code_v1_me_referral_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnterReferralBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferralOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Enter Referral Code",
+        "tags": [
+          "payments"
         ]
       }
     },
@@ -8659,6 +9479,73 @@
           }
         ],
         "summary": "Create Unlock Order",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/v1/unlocks/credit": {
+      "post": {
+        "description": "F5.5: use one free unlock (earned by a referral) instead of paying. Unlocked at once:\n``status`` 'paid', ``gateway`` 'credit', ``unlocked`` true. 409 ``NO_UNLOCK_CREDIT`` when\nnone are left, ``PAYMENT_PENDING`` while a gateway payment for it may still land.",
+        "operationId": "unlock_with_credit_v1_unlocks_credit_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "minLength": 8,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUnlockBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnlockOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unlock With Credit",
         "tags": [
           "payments"
         ]

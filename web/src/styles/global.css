@@ -97,6 +97,159 @@ a {
   border-bottom: 1px solid var(--color-border);
 }
 
+/* Wide tables scroll inside their card instead of pushing the whole page sideways
+   (phones, tablets, a shrunk browser window). */
+.card {
+  overflow-x: auto;
+}
+
+/* Long ids and emails in detail lists wrap instead of widening the page. */
+dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------------ public header */
+.public-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  min-height: 64px;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+
+.public-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.2rem;
+  align-items: center;
+  font-size: 0.9rem;
+}
+
+/* ------------------------------------------------------------------ staff console shell */
+.admin-shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+}
+
+.admin-side {
+  background: var(--color-ink);
+  color: var(--color-paper);
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  /* Twelve menu items + sign out stay reachable on a short window. */
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
+}
+
+.admin-side-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.admin-menu-btn {
+  display: none;
+  align-items: center;
+  gap: 0.4rem;
+  background: transparent;
+  border: 1px solid #5b574d;
+  color: #ffffff;
+  padding: 0.45rem 0.75rem;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.admin-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.admin-nav a {
+  padding: 0.55rem 0.7rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.875rem;
+  color: #d6d1c4;
+}
+
+.admin-nav a.active {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.admin-account {
+  margin-top: auto;
+  display: grid;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+  color: #a8a499;
+}
+
+.admin-main {
+  padding: 2rem;
+  min-width: 0; /* a wide table must not stretch the grid column past the window */
+}
+
+@media (max-width: 900px) {
+  .admin-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .admin-side {
+    height: auto;
+    max-height: 100vh;
+    padding: 0.75rem 1rem;
+    gap: 0.75rem;
+    z-index: 10;
+  }
+
+  .admin-menu-btn {
+    display: inline-flex;
+  }
+
+  /* Closed menu: only the top bar shows. */
+  .admin-side[data-open="false"] .admin-nav,
+  .admin-side[data-open="false"] .admin-account {
+    display: none;
+  }
+
+  .admin-nav {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  }
+
+  .admin-nav a {
+    padding: 0.7rem; /* bigger touch target on phones */
+  }
+
+  .admin-main {
+    padding: 1rem;
+  }
+}
+
+@media (max-width: 480px) {
+  .public-tag {
+    display: none;
+  }
+
+  h1 {
+    font-size: 1.5rem;
+  }
+}
+
 .table th {
   font-size: 0.75rem;
   text-transform: uppercase;

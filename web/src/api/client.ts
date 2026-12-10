@@ -10,6 +10,11 @@ import type {
   KycStatus,
   KycSubmissionDetail,
   Me,
+  NoShowItem,
+  PriceItem,
+  PriceKind,
+  WeeklyMetrics,
+  DeletionRequestItem,
   OpsKpiSnapshot,
   PoliceCheckDetail,
   PoliceCheckResult,
@@ -186,7 +191,7 @@ export function createApiClient(
     },
 
     getMe: () => request<Me>("/v1/me"),
-    getPublicProfile: (userId: string) => request<PublicProfile>(`/v1/users/${userId}/public`),
+    getPublicProfile: (userId: string) => request<PublicProfile>(`/v1/users/${encodeURIComponent(userId)}/public`),
 
     // ---------------------------------------------------------------- meta / ops
     getMeta: () =>
@@ -203,15 +208,18 @@ export function createApiClient(
 
     getAdminKpis: () => request<OpsKpiSnapshot>("/admin/v1/kpis"),
 
+    /** Admins only (F5.3). Counts, rates and money per IST week, plus signup cohorts. */
+    getWeeklyMetrics: (weeks = 12) => request<WeeklyMetrics>(`/admin/v1/metrics/weekly?weeks=${weeks}`),
+
     // ---------------------------------------------------------------- KYC review (Trust)
     getKycQueue: (limit = 50) => request<KycQueueResponse>(`/admin/v1/kyc/queue?limit=${limit}`),
 
     /** Opens the ID images. The server writes a `pii.view` audit row on EVERY call. */
     openKycSubmission: (submissionId: string) =>
-      request<KycSubmissionDetail>(`/admin/v1/kyc/${submissionId}`),
+      request<KycSubmissionDetail>(`/admin/v1/kyc/${encodeURIComponent(submissionId)}`),
 
     decideKyc: (submissionId: string, decision: KycDecision) =>
-      request<KycStatus>(`/admin/v1/kyc/${submissionId}/decision`, {
+      request<KycStatus>(`/admin/v1/kyc/${encodeURIComponent(submissionId)}/decision`, {
         method: "POST",
         body: JSON.stringify(decision),
       }),
@@ -221,10 +229,10 @@ export function createApiClient(
       request<PoliceQueueItem[]>(`/admin/v1/police-checks/queue?limit=${limit}`),
 
     /** Opens the certificate. The server writes a `pii.view` audit row on EVERY call. */
-    openPoliceCheck: (checkId: string) => request<PoliceCheckDetail>(`/admin/v1/police-checks/${checkId}`),
+    openPoliceCheck: (checkId: string) => request<PoliceCheckDetail>(`/admin/v1/police-checks/${encodeURIComponent(checkId)}`),
 
     decidePoliceCheck: (checkId: string, body: { clear: boolean; valid_until?: string; note?: string }) =>
-      request<PoliceCheckResult>(`/admin/v1/police-checks/${checkId}/decision`, {
+      request<PoliceCheckResult>(`/admin/v1/police-checks/${encodeURIComponent(checkId)}/decision`, {
         method: "POST",
         body: JSON.stringify(body),
       }),
@@ -233,13 +241,13 @@ export function createApiClient(
     /** status=requested: waiting for a SECOND admin; status=failed: the gateway refused. */
     listRefunds: (status?: RefundStatus, limit = 100) =>
       request<RefundQueueItem[]>(
-        `/admin/v1/refunds?limit=${limit}${status ? `&status=${status}` : ""}`
+        `/admin/v1/refunds?limit=${limit}${status ? `&status=${encodeURIComponent(status)}` : ""}`
       ),
 
     /** The server refuses (409) if you are the admin who requested it (two-person rule). */
     decideRefund: (refundId: string, approve: boolean) =>
       request<{ refund_id: string; status: string }>(
-        `/admin/v1/refunds/${refundId}/${approve ? "approve" : "reject"}`,
+        `/admin/v1/refunds/${encodeURIComponent(refundId)}/${approve ? "approve" : "reject"}`,
         { method: "POST" }
       ),
 
@@ -252,7 +260,7 @@ export function createApiClient(
 
     /** A refund the gateway refused 5 times goes back to the worker. */
     retryRefund: (refundId: string) =>
-      request<{ refund_id: string; status: string }>(`/admin/v1/refunds/${refundId}/retry`, {
+      request<{ refund_id: string; status: string }>(`/admin/v1/refunds/${encodeURIComponent(refundId)}/retry`, {
         method: "POST",
       }),
 
@@ -292,7 +300,7 @@ export function createApiClient(
       reportId: string,
       payload: { action: ReportAction; note: string; duration_days?: number | null }
     ) =>
-      request<{ report_id: string; status: string; user_suspended: boolean }>(`/admin/v1/reports/${reportId}/resolve`, {
+      request<{ report_id: string; status: string; user_suspended: boolean }>(`/admin/v1/reports/${encodeURIComponent(reportId)}/resolve`, {
         method: "POST",
         body: JSON.stringify(payload),
       }),
@@ -335,14 +343,47 @@ export function createApiClient(
 
     // ---------------------------------------------------------------- account actions (admins)
     suspendUser: (userId: string, payload: { reason: string; duration_days?: number }) =>
-      request<{ user_id: string; status: string }>(`/admin/v1/users/${userId}/suspend`, {
+      request<{ user_id: string; status: string }>(`/admin/v1/users/${encodeURIComponent(userId)}/suspend`, {
         method: "POST",
         body: JSON.stringify(payload),
       }),
 
+    // ---------------------------------------------------------------- no-shows + deletions (F4.7)
+    getNoShows: (f: { status?: "counted" | "voided"; userId?: string; limit?: number } = {}) => {
+      const q = new URLSearchParams({ status: f.status ?? "counted", limit: String(f.limit ?? 100) });
+      if (f.userId) q.set("user_id", f.userId);
+      return request<NoShowItem[]>(`/admin/v1/no-shows?${q}`);
+    },
+
+    /** Admins only, audited. 409 = already voided. */
+    voidNoShow: (strikeId: string, note: string) =>
+      request<{ strike_id: string; user_id: string; strikes_30d: number; ban_lifted: boolean }>(
+        `/admin/v1/no-shows/${encodeURIComponent(strikeId)}/void`,
+        { method: "POST", body: JSON.stringify({ note }) }
+      ),
+
+    getPrices: () => request<PriceItem[]>("/admin/v1/prices"),
+
+    /** Admins only, audited (`price.change`). No category = every category. No startsAt = now. */
+    changePrice: (b: { kind: PriceKind; amount_paise: number; category_code?: string; starts_at?: string; reason: string }) =>
+      request<{ kind: PriceKind; categories: string[]; amount_paise: number; starts_at: string }>("/admin/v1/prices", {
+        method: "POST",
+        body: JSON.stringify(b),
+      }),
+
+    /** Admins only: drop a change that hasn't started; the current price runs on. */
+    cancelScheduledPrice: (b: { kind: PriceKind; category_code: string; reason: string }) =>
+      request<void>("/admin/v1/prices/cancel-scheduled", { method: "POST", body: JSON.stringify(b) }),
+
+    getDeletionRequests: (status?: DeletionRequestItem["status"], limit = 200) => {
+      const q = new URLSearchParams({ limit: String(limit) });
+      if (status) q.set("status", status);
+      return request<DeletionRequestItem[]>(`/admin/v1/deletion-requests?${q}`);
+    },
+
     /** Lifts every active suspension, the automatic BR-20 hide included. 409 = none active. */
     unsuspendUser: (userId: string, note: string) =>
-      request<{ user_id: string; lifted: number; status: string }>(`/admin/v1/users/${userId}/unsuspend`, {
+      request<{ user_id: string; lifted: number; status: string }>(`/admin/v1/users/${encodeURIComponent(userId)}/unsuspend`, {
         method: "POST",
         body: JSON.stringify({ note }),
       }),

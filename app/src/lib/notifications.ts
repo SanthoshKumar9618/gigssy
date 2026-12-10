@@ -1,4 +1,5 @@
 import { parseHhMm } from "./time";
+import { translate as tr } from "../i18n";
 
 /**
  * Where an inbox item (or, later, a push) opens. The server's `data` carries only
@@ -25,6 +26,7 @@ export function inboxTarget(item: { type: string; data?: Record<string, unknown>
       return job ? `/rate/${job}` : null;
     case "apply_banned":
     case "no_show":
+    case "no_show_voided":
       return job ? `/jobs/${job}` : "/(tabs)/applications";
     case "account_warning":
     case "account_suspended":
@@ -51,8 +53,8 @@ export function parseQuietHours(from: string, to: string): QuietHours | string {
   if (!from.trim() && !to.trim()) return { quiet_from: null, quiet_to: null };
   const f = parseHhMm(from);
   const t = parseHhMm(to);
-  if (!f || !t) return "Use 24-hour times for both, e.g. 22:00 and 07:00, or leave both empty.";
-  if (f.h === t.h && f.m === t.m) return "Start and end can't be the same time.";
+  if (!f || !t) return tr("nset.quietBad");
+  if (f.h === t.h && f.m === t.m) return tr("nset.quietSame");
   const pad = (n: number) => String(n).padStart(2, "0");
   return { quiet_from: `${pad(f.h)}:${pad(f.m)}`, quiet_to: `${pad(t.h)}:${pad(t.m)}` };
 }

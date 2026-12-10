@@ -1,4 +1,8 @@
+/// <reference types="node" />
+import fs from "fs";
+import path from "path";
 import {
+  areaLabelTooExact,
   buildPostJobBody,
   filterMyPosts,
   jobStatusInfo,
@@ -95,5 +99,21 @@ describe("My posts helpers", () => {
   it("labels statuses, and survives one it doesn't know", () => {
     expect(jobStatusInfo("in_progress")).toEqual({ label: "In progress", tone: "amber" });
     expect(jobStatusInfo("on_hold").label).toBe("on hold");
+  });
+});
+
+// BR-06: the same cases the backend tests (contracts/area_label_cases.json).
+describe("area label stays an area, not an address", () => {
+  const cases = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "..", "contracts", "area_label_cases.json"), "utf8"),
+  ) as { allowed: string[]; rejected: string[] };
+
+  it.each(cases.allowed)("allows %s", (label) => expect(areaLabelTooExact(label)).toBe(false));
+  it.each(cases.rejected)("rejects %s", (label) => expect(areaLabelTooExact(label)).toBe(true));
+
+  it("shows the message on the area field", () => {
+    const e = validatePostJob(form({ areaLabel: "12, 5th Cross, Indiranagar" }), PIN, NOW);
+    expect(Object.keys(e)).toEqual(["areaLabel"]);
+    expect(e.areaLabel).toMatch(/Only the area name/);
   });
 });

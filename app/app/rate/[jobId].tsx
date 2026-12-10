@@ -7,9 +7,10 @@ import { api } from "../../src/api/instance";
 import { queryKeys, useApplicants, useJob, usePendingRatings } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { PosterAvatar } from "../../src/components/PosterAvatar";
-import { COMMENT_MAX, ratingErrorMessage, ratingProblem, rateeName, STAR_LABELS } from "../../src/lib/finishGig";
+import { COMMENT_MAX, ratingErrorMessage, ratingProblem, rateeName, starLabel } from "../../src/lib/finishGig";
 import { spacing, touch } from "../../src/theme/tokens";
 import { Button, Card, EmptyState, ErrorState, LoadingState, Screen, Text, TextField } from "../../src/ui";
+import { useT } from "../../src/i18n";
 
 /**
  * "Rate your gig" (F4.1, BR-16): opened from the inbox's rate_gig item or the gig page.
@@ -19,12 +20,13 @@ import { Button, Card, EmptyState, ErrorState, LoadingState, Screen, Text, TextF
 export default function RateGigScreen() {
   const { jobId } = useLocalSearchParams<{ jobId: string }>();
   const router = useRouter();
+  const { t } = useT();
   const job = useJob(jobId);
   const pending = usePendingRatings(jobId, true);
   const applicants = useApplicants(jobId, !!job.data?.is_mine);
   const [rated, setRated] = useState<string[]>([]);
 
-  if (job.isPending || pending.isPending) return <LoadingState label="Loading…" />;
+  if (job.isPending || pending.isPending) return <LoadingState label={t("common.loading")} />;
   if (failedToLoad(job) || failedToLoad(pending)) {
     const err = job.error ?? pending.error;
     return (
@@ -45,25 +47,25 @@ export default function RateGigScreen() {
     return (
       <Screen>
         <EmptyState
-          title={rated.length ? "Thanks for rating" : "Nothing to rate"}
+          title={rated.length ? t("rate.thanks") : t("rate.nothing")}
           message={
             rated.length
-              ? "Your rating helps the next person choose safely."
+              ? t("rate.helps")
               : j.status !== "completed"
-                ? "Ratings open once the client marks the gig done."
-                : "You've rated everyone on this gig, or the 72-hour window has closed."
+                ? t("rate.notYet")
+                : t("rate.allDone")
           }
         />
-        <Button title="Back to the gig" variant="secondary" onPress={() => router.replace(`/jobs/${j.job_id}`)} />
+        <Button title={t("rate.backToGig")} variant="secondary" onPress={() => router.replace(`/jobs/${j.job_id}`)} />
       </Screen>
     );
   }
 
   return (
     <Screen scroll>
-      <Text variant="title">How was {j.title}?</Text>
+      <Text variant="title">{t("rate.title", { title: j.title })}</Text>
       <Text variant="caption" color="inkMuted">
-        Be fair and specific. Ratings can't be changed once sent.
+        {t("rate.beFair")}
       </Text>
       {left.map((rateeId) => (
         <RateCard
@@ -79,6 +81,7 @@ export default function RateGigScreen() {
 }
 
 function RateCard({ jobId, rateeId, name, onDone }: { jobId: string; rateeId: string; name: string; onDone: () => void }) {
+  const { t } = useT();
   const queryClient = useQueryClient();
   const [stars, setStars] = useState(0);
   const [comment, setComment] = useState("");
@@ -116,12 +119,12 @@ function RateCard({ jobId, rateeId, name, onDone }: { jobId: string; rateeId: st
         <PosterAvatar userId={rateeId} name={name} size={40} />
         <Text variant="bodyStrong">{name}</Text>
       </View>
-      <View style={styles.stars} accessibilityRole="radiogroup" accessibilityLabel={`Stars for ${name}`}>
+      <View style={styles.stars} accessibilityRole="radiogroup" accessibilityLabel={t("rate.starsFor", { name })}>
         {[1, 2, 3, 4, 5].map((n) => (
           <Pressable
             key={n}
             accessibilityRole="radio"
-            accessibilityLabel={`${n} star${n > 1 ? "s" : ""}`}
+            accessibilityLabel={n === 1 ? t("rate.oneStar") : t("rate.nStars", { n })}
             accessibilityState={{ checked: stars === n }}
             onPress={() => setStars(n)}
             style={styles.star}
@@ -133,23 +136,23 @@ function RateCard({ jobId, rateeId, name, onDone }: { jobId: string; rateeId: st
           </Pressable>
         ))}
         <Text variant="caption" color="inkMuted">
-          {STAR_LABELS[stars] ?? ""}
+          {starLabel(stars)}
         </Text>
       </View>
       <TextField
-        label="Comment (optional)"
+        label={t("rate.comment")}
         value={comment}
         onChangeText={setComment}
         maxLength={COMMENT_MAX}
         multiline
-        placeholder="What went well, or what could be better?"
+        placeholder={t("rate.commentPlaceholder")}
       />
       {message ? (
         <Text variant="caption" color="coralInk" role="alert">
           {message}
         </Text>
       ) : null}
-      <Button title="Send rating" variant="accent" loading={send.isPending} onPress={submit} />
+      <Button title={t("rate.send")} variant="accent" loading={send.isPending} onPress={submit} />
     </Card>
   );
 }

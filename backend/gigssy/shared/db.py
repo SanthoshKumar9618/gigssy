@@ -23,6 +23,17 @@ _SESSION_LIMITS_MS = {
 }
 
 
+def like_contains(term: str) -> str:
+    """A "contains" pattern for ``ILIKE :p ESCAPE '\\'`` that matches ``term`` literally.
+
+    ``%`` and ``_`` are LIKE wildcards: without escaping, a search for ``_`` or ``%`` matches
+    every row and ``a_b`` also finds ``axb``. The backslash is escaped first, so a term that
+    already contains one stays literal too. Pair it with an explicit ``ESCAPE '\\'`` in SQL.
+    """
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def to_sync_url(database_url: str) -> str:
     """Convert the app's asyncpg URL to the psycopg 3 dialect.
 

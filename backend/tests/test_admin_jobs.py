@@ -137,6 +137,23 @@ def test_list_filters_and_pages() -> None:
         assert bad.status_code == 422
 
 
+def test_search_treats_percent_and_underscore_literally() -> None:
+    tag = uuid.uuid4().hex[:8]
+    with _client() as client:
+        owner, staff = _user(client, "Owner Wild"), _user(client, "Rev Wild", "reviewer")
+        underscored = _post(client, owner, f"Crates_{tag} to van")
+        lookalike = _post(client, owner, f"CratesX{tag} to van")  # "_" as a wildcard hits this
+
+        def search(q: str) -> list[str]:
+            r = client.get("/admin/v1/jobs", params={"q": q}, headers=staff["auth"])
+            assert r.status_code == 200
+            return [i["job_id"] for i in r.json()["items"]]
+
+        assert search(f"Crates_{tag}") == [underscored]
+        assert search(f"CratesX{tag}") == [lookalike]
+        assert search(f"Crates%{tag}") == []  # no title has a real "%"
+
+
 def test_detail_shows_applicants_and_history_without_address() -> None:
     with _client() as client:
         owner, worker = _user(client, "Owner Odi"), _user(client, "Worker Wes")

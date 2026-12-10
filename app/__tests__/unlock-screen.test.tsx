@@ -8,6 +8,7 @@ import { alreadyUnlocked, unlockErrorMessage, unlockPriceFor } from "../src/lib/
 const mockPost = jest.fn();
 const mockGet = jest.fn();
 let mockJob: Record<string, unknown>;
+let mockCredits = 0;
 
 jest.mock("expo-router", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -27,7 +28,8 @@ jest.mock("../src/components/LocationBlock", () => {
   return { LocationBlock: ({ exactAddress }: { exactAddress?: string }) => <Text>{exactAddress}</Text> };
 });
 jest.mock("../src/api/queries", () => ({
-  queryKeys: { myApplications: ["me", "applications"], job: (id: string) => ["job", id] },
+  queryKeys: { myApplications: ["me", "applications"], job: (id: string) => ["job", id], referral: ["me", "referral"] },
+  useReferral: () => ({ data: { credits_available: mockCredits } }),
   useJob: () => mockJob,
   useMeta: () => ({
     data: { categories: [{ code: "event_staff", name: "Event staff", requires_police_check: false, unlock_paise: 2900 }] },
@@ -60,6 +62,7 @@ const apiError = (status: number, code: string) =>
 beforeEach(() => {
   mockPost.mockReset();
   mockGet.mockReset();
+  mockCredits = 0;
 });
 
 describe("unlock helpers", () => {
@@ -118,6 +121,37 @@ describe("Unlock screen", () => {
     await render(<UnlockScreen />);
     await fireEvent.press(screen.getByText("Pay ₹29 to unlock"));
     expect(await screen.findByText("Unlocked")).toBeTruthy();
+  });
+});
+
+describe("free unlocks (F5.5)", () => {
+  it("offers no free unlock when there are none", async () => {
+    mockJob = job();
+    await render(<UnlockScreen />);
+    expect(screen.queryByText(/free unlock/)).toBeNull();
+  });
+
+  it("spends a free unlock without checkout and opens the contact", async () => {
+    mockJob = job();
+    mockCredits = 2;
+    mockPost.mockResolvedValue({ order_id: "o9", gateway: "credit", status: "paid", unlocked: true });
+    await render(<UnlockScreen />);
+    await fireEvent.press(screen.getByText("Use a free unlock (2 left)"));
+    expect(mockPost).toHaveBeenCalledWith(
+      "/v1/unlocks/credit",
+      expect.objectContaining({ body: { application_id: "app-1" } }),
+    );
+    expect(await screen.findByText("Unlocked")).toBeTruthy();
+    expect(mockGet).not.toHaveBeenCalled(); // nothing to poll: no bank involved
+  });
+
+  it("says so when the credit is already gone", async () => {
+    mockJob = job();
+    mockCredits = 1;
+    mockPost.mockRejectedValue(apiError(409, "NO_UNLOCK_CREDIT"));
+    await render(<UnlockScreen />);
+    await fireEvent.press(screen.getByText("Use a free unlock (1 left)"));
+    expect(await screen.findByText("You have no free unlocks left.")).toBeTruthy();
   });
 });
 

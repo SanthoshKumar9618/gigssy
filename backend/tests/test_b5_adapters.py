@@ -327,6 +327,7 @@ def test_production_refuses_console_push_and_local_storage() -> None:
         sms_provider="msg91",
         payment_gateway="razorpay",
         razorpay_webhook_secret="whsec_live_real",
+        cors_origins=("https://admin.gigssy.com",),
     )
     with pytest.raises(InsecureConfiguration) as err:
         dataclasses.replace(
@@ -341,3 +342,27 @@ def test_production_refuses_console_push_and_local_storage() -> None:
     dataclasses.replace(
         base, push_provider="fcm", storage_backend="gcs"
     ).assert_safe_for_environment()
+
+
+def test_production_refuses_wildcard_or_http_cors_origins() -> None:
+    safe = dataclasses.replace(
+        get_settings(),
+        app_env="production",
+        jwt_secret="x" * 40,
+        phone_pepper="p" * 40,
+        pii_key_b64="cHJvZC1rZXktMzItYnl0ZXMtISEhISEhISEhISEhISE=",
+        sms_provider="msg91",
+        push_provider="fcm",
+        storage_backend="gcs",
+        payment_gateway="razorpay",
+        razorpay_webhook_secret="whsec_live_real",
+        cors_origins=("https://admin.gigssy.com",),
+    )
+    safe.assert_safe_for_environment()
+    dataclasses.replace(safe, cors_origins=()).assert_safe_for_environment()  # no browser access
+    for bad in (("*",), ("https://admin.gigssy.com", "http://localhost:5173")):
+        with pytest.raises(InsecureConfiguration) as err:
+            dataclasses.replace(safe, cors_origins=bad).assert_safe_for_environment()
+        assert "CORS_ORIGINS" in str(err.value) and bad[-1] in str(err.value)
+    # local/test keep their http dev servers
+    dataclasses.replace(safe, app_env="local", cors_origins=("*",)).assert_safe_for_environment()

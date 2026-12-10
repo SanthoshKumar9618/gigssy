@@ -1,5 +1,6 @@
 import { isApiError } from "../api/client";
 import { CheckoutUnavailable } from "../payments/checkout";
+import { translate as tr } from "../i18n";
 
 /**
  * Unlock screen rules, kept apart from the screen so they're unit-tested.
@@ -20,12 +21,12 @@ export function unlockPriceFor(
  */
 export function unlockErrorMessage(err: unknown): string | null {
   if (err instanceof CheckoutUnavailable) {
-    return "Online payment isn't switched on yet: it needs the Razorpay account and the Gigssy app build. Nothing was charged.";
+    return tr("pay.notOn");
   }
   if (isApiError(err, "ALREADY_UNLOCKED")) return null;
-  if (isApiError(err, "PAYMENT_UNAVAILABLE")) return "Payments are busy right now. Nothing was charged; try again in a minute.";
-  if (isApiError(err, "NOT_ACCEPTED")) return "You can unlock only after the client accepts you.";
-  if (isApiError(err, "PRICE_NOT_SET")) return "Unlocking isn't priced for this kind of gig yet. Nothing was charged.";
+  if (isApiError(err, "PAYMENT_UNAVAILABLE")) return tr("pay.busy");
+  if (isApiError(err, "NOT_ACCEPTED")) return tr("unlock.notAccepted");
+  if (isApiError(err, "PRICE_NOT_SET")) return tr("unlock.noPrice");
   return "";
 }
 

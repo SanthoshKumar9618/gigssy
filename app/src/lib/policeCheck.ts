@@ -1,4 +1,5 @@
 import type { BadgeTone } from "../ui";
+import { translate as tr } from "../i18n";
 
 /**
  * Police verification (F4.3). Manual in v1: the person uploads a police clearance certificate,
@@ -40,10 +41,10 @@ export function policeView(check: PoliceCheck, today: string): PoliceView {
     case "requested":
     case "in_review":
       return {
-        badge: "In review",
+        badge: tr("police.inReview"),
         tone: "amber",
-        title: "We're checking your certificate",
-        message: "This usually takes up to 2 working days. We'll send you a notification when it's done.",
+        title: tr("police.checkingTitle"),
+        message: tr("police.checkingBody"),
         canUpload: false,
         uploadLabel: "",
       };
@@ -52,44 +53,44 @@ export function policeView(check: PoliceCheck, today: string): PoliceView {
       const left = until ? daysUntil(until, today) : null;
       const soon = left !== null && left <= EXPIRY_WARNING_DAYS;
       return {
-        badge: "Police verified",
+        badge: tr("applicant.policeVerified"),
         tone: "teal",
-        title: until ? `Verified until ${formatDay(until)}` : "Verified",
-        message: soon
-          ? `It expires in ${Math.max(left!, 0)} day${left === 1 ? "" : "s"}. Upload a new certificate now so you can keep applying.`
-          : "You can apply to gigs that need a police verification.",
+        title: until ? tr("police.verifiedUntil", { day: formatDay(until) }) : tr("kyc.verified"),
+        message: !soon
+          ? tr("police.canApply")
+          : left === 1
+            ? tr("police.expiresIn1")
+            : tr("police.expiresIn", { days: Math.max(left!, 0) }),
         canUpload: soon,
-        uploadLabel: "Upload a new certificate",
+        uploadLabel: tr("police.uploadNew"),
       };
     }
     case "rejected":
       return {
-        badge: "Not accepted",
+        badge: tr("kyc.notAccepted"),
         tone: "coral",
-        title: "We couldn't accept that certificate",
-        message:
-          "Common reasons: the photo was blurred or cut off, the name didn't match your ID, or it was too old. Please upload a clear photo of a recent certificate.",
+        title: tr("police.rejectedTitle"),
+        message: tr("police.rejectedBody"),
         canUpload: true,
-        uploadLabel: "Upload again",
+        uploadLabel: tr("police.uploadAgain"),
       };
     case "expired":
       return {
-        badge: "Expired",
+        badge: tr("track.expired"),
         tone: "coral",
-        title: "Your police verification has expired",
-        message: "Upload a new certificate to apply to gigs that need one again.",
+        title: tr("gate.policeExpiredTitle"),
+        message: tr("police.expiredBody"),
         canUpload: true,
-        uploadLabel: "Upload a new certificate",
+        uploadLabel: tr("police.uploadNew"),
       };
     default:
       return {
-        badge: "Not started",
+        badge: tr("police.notStarted"),
         tone: "neutral",
-        title: "Get police verified",
-        message:
-          "Some gigs (like tuition or home help) need a police clearance certificate. Get one from your local police station or the state police's online service, then upload a clear photo of it here.",
+        title: tr("gate.policeAction"),
+        message: tr("police.startBody"),
         canUpload: true,
-        uploadLabel: "Upload certificate",
+        uploadLabel: tr("police.upload"),
       };
   }
 }

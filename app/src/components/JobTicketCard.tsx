@@ -6,6 +6,7 @@ import { formatRupeesFromPaise, formatUtcToIst, payUnitLabel } from "../lib/form
 import { colors, spacing } from "../theme/tokens";
 import { Badge, Card, Text } from "../ui";
 import { PosterAvatar } from "./PosterAvatar";
+import { translate, useT } from "../i18n";
 
 export interface JobTicketItem {
   id: string;
@@ -36,14 +37,14 @@ export function feedItemToTicket(j: Schemas["FeedItemOut"]): JobTicketItem {
     id: j.job_id,
     title: j.title,
     category: j.category,
-    areaLabel: `${j.area_label} • ${j.distance_km.toFixed(1)} km`,
+    areaLabel: translate("ticket.km", { area: j.area_label, km: j.distance_km.toFixed(1) }),
     payPaise: j.pay_paise,
     payUnit: j.pay_unit,
     slots: j.slots,
     filledSlots: j.filled_slots,
     urgency: j.urgency === "urgent" || j.urgency === "today" ? j.urgency : "normal",
     startsAt: j.starts_at,
-    clientName: j.client_name ?? "Client",
+    clientName: j.client_name ?? translate("chats.client"),
     clientVerified: j.client_verified,
     clientRating: j.client_rating,
     clientId: j.client_id ?? null,
@@ -55,6 +56,7 @@ export function categoryLabel(code: string): string {
 }
 
 export function JobTicketCard({ job, onPress }: JobTicketCardProps) {
+  const { t } = useT();
   const left = Math.max(job.slots - job.filledSlots, 0);
   const pay = formatRupeesFromPaise(job.payPaise);
   const unit = payUnitLabel(job.payUnit);
@@ -64,31 +66,31 @@ export function JobTicketCard({ job, onPress }: JobTicketCardProps) {
       onPress={onPress}
       // One clear sentence for screen readers instead of reading each fragment.
       accessibilityLabel={[
-        job.urgency === "normal" ? null : job.urgency,
+        job.urgency === "normal" ? null : job.urgency === "urgent" ? t("job.urgent") : t("job.today"),
         job.title,
         `${pay} ${unit}`,
         job.areaLabel,
         when,
-        `${left} of ${job.slots} slots left`,
-        `posted by ${job.clientName}`,
-        job.clientVerified ? "KYC verified" : null,
-        job.clientRating != null ? `rated ${job.clientRating.toFixed(1)} out of 5` : null,
+        t("ticket.slotsLeft", { left, slots: job.slots }),
+        t("ticket.postedBy", { name: job.clientName }),
+        job.clientVerified ? t("profile.kycVerified") : null,
+        job.clientRating != null ? t("ticket.rated", { rating: job.clientRating.toFixed(1) }) : null,
       ]
         .filter(Boolean)
         .join(", ")}
     >
       <View style={styles.row}>
         {job.urgency === "urgent" ? (
-          <Badge label="Urgent" tone="coral" />
+          <Badge label={t("job.urgent")} tone="coral" />
         ) : job.urgency === "today" ? (
-          <Badge label="Today" tone="amber" />
+          <Badge label={t("job.today")} tone="amber" />
         ) : (
           <Text variant="label" color="inkMuted">
             {categoryLabel(job.category)}
           </Text>
         )}
         <Text variant="caption" color="inkMuted">
-          {left} of {job.slots} slots left
+          {t("ticket.slotsLeft", { left, slots: job.slots })}
         </Text>
       </View>
 
@@ -110,7 +112,7 @@ export function JobTicketCard({ job, onPress }: JobTicketCardProps) {
             {job.clientName}
           </Text>
           {job.clientVerified ? (
-            <BadgeCheck color={colors.teal} size={16} accessibilityLabel="KYC verified" />
+            <BadgeCheck color={colors.teal} size={16} accessibilityLabel={t("profile.kycVerified")} />
           ) : null}
           {job.clientRating != null ? (
             <Text variant="caption" color="inkMuted">

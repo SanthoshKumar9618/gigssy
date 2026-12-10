@@ -4,10 +4,12 @@ import { friendlyMessage, isApiError } from "../../src/api/client";
 import { useSession } from "../../src/auth/SessionContext";
 import { toIndianE164 } from "../../src/lib/phone";
 import { Button, Screen, Text, TextField } from "../../src/ui";
+import { useT } from "../../src/i18n";
 
 /** Sign in with a 6-digit SMS code: works with or without a password. */
 export default function OtpLoginScreen() {
   const router = useRouter();
+  const { t } = useT();
   const { status, requestOtp, verifyOtp } = useSession();
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
@@ -21,7 +23,7 @@ export default function OtpLoginScreen() {
 
   async function sendOtp() {
     if (!e164) {
-      setError("Enter a 10-digit Indian mobile number.");
+      setError(t("auth.phoneError"));
       return;
     }
     setBusy(true);
@@ -31,7 +33,7 @@ export default function OtpLoginScreen() {
       setSentTo(res.phone_last4);
       setStep("otp");
     } catch (err) {
-      setError(isApiError(err, "VALIDATION_ERROR") ? "Enter a valid mobile number." : friendlyMessage(err));
+      setError(isApiError(err, "VALIDATION_ERROR") ? t("auth.phoneInvalid") : friendlyMessage(err));
     } finally {
       setBusy(false);
     }
@@ -54,15 +56,15 @@ export default function OtpLoginScreen() {
 
   return (
     <Screen scroll>
-      <Text variant="title">Sign in with a code</Text>
+      <Text variant="title">{t("auth.otpTitle")}</Text>
       <Text variant="body" color="inkMuted">
-        We'll text a 6-digit code to your mobile number.
+        {t("auth.otpIntro")}
       </Text>
 
       {step === "phone" ? (
         <>
           <TextField
-            label="Mobile number"
+            label={t("auth.mobile")}
             value={phone}
             onChangeText={setPhone}
             keyboardType="phone-pad"
@@ -73,7 +75,7 @@ export default function OtpLoginScreen() {
             error={error}
             onSubmitEditing={() => void sendOtp()}
           />
-          <Button title="Send OTP" block loading={busy} onPress={() => void sendOtp()} />
+          <Button title={t("auth.sendOtp")} block loading={busy} onPress={() => void sendOtp()} />
         </>
       ) : (
         <>
@@ -84,21 +86,21 @@ export default function OtpLoginScreen() {
             keyboardType="number-pad"
             autoComplete="sms-otp"
             textContentType="oneTimeCode"
-            placeholder="6-digit code"
+            placeholder={t("auth.codePlaceholder")}
             maxLength={6}
             autoFocus
-            hint={`Sent to the number ending ${sentTo}. Valid for 5 minutes.`}
+            hint={t("auth.sentTo", { last4: sentTo })}
             error={error}
           />
           <Button
-            title="Verify & continue"
+            title={t("auth.verify")}
             block
             loading={busy}
             disabled={otp.length !== 6}
             onPress={() => void confirmOtp()}
           />
           <Button
-            title="Change number"
+            title={t("auth.changeNumber")}
             variant="ghost"
             block
             disabled={busy}

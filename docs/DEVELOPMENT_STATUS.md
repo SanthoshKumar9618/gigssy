@@ -1,6 +1,6 @@
 # Gigssy: development status
 
-**Last updated:** 6 Dec 2026, 20:49 IST · branch `feature/marketplace` · last commit `a54f888`
+**Last updated:** 10 Dec 2026, 22:07 IST · branch `feature/marketplace` · last commit `f880f8e`
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
@@ -8,10 +8,106 @@ of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
 
+- **F2.6 push to Android phones: code done 10 Dec 2026 (guide 69); real push waits for a
+  Firebase project + an EAS build.** App: `expo-notifications` ~58.1.11, `src/lib/push.ts`
+  (asks only on "Turn on phone notifications" in Notification settings, quiet re-register on
+  each signed-in start, token rotation, tap opens the inbox, clear texts for blocked / Expo Go /
+  no Firebase / iPhone later). Backend: `DELETE /v1/me/devices` (own token only, always 204),
+  called before sign-out, so a shared phone stops getting the old account's alerts.
+  `google-services.json` is optional in `app.config.ts` (local file or EAS file variable
+  `GOOGLE_SERVICES_JSON`) and git-ignored. iPhone push needs a server APNs sender (not done).
+- **Area label can't carry an address (guide 68.7, 10 Dec 2026):** the public `area_label` was
+  free text checked only for length, so a poster could put the door number, street, PIN or a
+  phone number there (BR-06 bypass). Server: `area_label_too_exact` + `AREA_TOO_EXACT` (422) on
+  `POST /v1/jobs` (new gigs only; old rows untouched). App: same rules on the area field
+  (`postJob.ts`), messages in en/kn/hi/te. Shared cases `contracts/area_label_cases.json`.
+  Checks: backend **396 passed** (2 min, run alone), ruff + format + mypy clean, contract
+  unchanged; app jest **380 passed** (39 suites), tsc + lint clean, Android export OK.
+  No maps API key is needed today (owner asked; guide 68.5).
+- **Admin console on React Router 7 (guide 68.6, 10 Dec 2026):** `react-router-dom` 6.30.6 ->
+  `react-router` 7.18.7 (v7 ships everything from one package); 22 files switch the import, no
+  other code change. npm audit no longer lists react-router (it had a high open-redirect/ReDoS
+  advisory). Still listed: vite/vitest/esbuild/tinypool (dev and test tools only; their fix is
+  vite 8 + vitest 5, a separate upgrade). Web vitest **117 passed**, tsc + lint clean, build OK;
+  browser check of public pages, admin->login redirect and the catch-all (staff pages after
+  sign-in covered by tests only).
+- **Map links use https (guide 68.5, 10 Dec 2026):** iPhone "Open in Maps" used
+  `http://maps.apple.com` in `LocationBlock.tsx` and `jobs/new.tsx`; both now call
+  `src/lib/maps.ts` `mapsUrl`. Guard test `maps.test.ts` fails on any outside `http://` link.
+  App jest **353 passed** (39 suites), tsc + lint clean, Android export OK.
+- **Jest timer leak fixed (guide 68.4, 10 Dec 2026):** `invite`, `job-detail-screen`, `pano` tests
+  hung after passing (real `QueryClient` without `gcTime: Infinity`); fixed + guard test
+  `test-hygiene.test.ts`. App jest **350 passed**, no worker warning; tsc + lint clean.
+- **Admin console encodes every id it puts in a URL (guide 68.3, 10 Dec 2026):** ten API calls
+  and three in-console links used raw ids; web **117 passed**, tsc + lint clean.
+- **Audit leftovers fixed 10 Dec 2026 (guide 68.1, 68.2):** admin user search and admin job
+  search treat `%` and `_` literally (`shared/db.py` `like_contains` + `ESCAPE`); production
+  refuses `CORS_ORIGINS=*` and any non-https origin (empty is allowed). **Test-run lesson:** two
+  runs timed out at random (`statement timeout` on a plain INSERT/SELECT) while other heavy work
+  ran on the PC; a count of 17 k rows took 3.9 s then 8 ms. Run the backend suite alone.
+- **Checks after all of this (10 Dec 2026, 15:22):** backend **369 passed** (6 min, run alone),
+  ruff + format + mypy + import-linter clean, contract up to date; app jest **349 passed** (37
+  suites), tsc + lint clean, Android export OK; web **116 passed**, tsc + lint clean.
+- **F5.6 Release: config + runbook done 10 Dec 2026 (guide 68); the release itself waits for the
+  Expo, Google Play and Apple accounts.** `app/eas.json` submit profiles: `beta` (Play internal
+  track + TestFlight) and `production` (Play production, staged rollout from 10%). OTA: one
+  channel per build profile, `fingerprint` runtime, check on launch in the background
+  (`app.config.ts`). **Bug found and fixed before it shipped:** a bare `eas update` takes the API
+  URLs from `app/.env` (localhost) or the code default, not from `eas.json` (that `env` is for
+  builds only) -> a release app would crash on launch or talk to the wrong API; and `APP_ENV`
+  changes the fingerprint (production `def43253...` vs preview `b8783898...`), so a wrong one
+  reaches nobody. New `app/scripts/ota-update.js` (`npm run update:preview|update:production`)
+  pins the profile's env, refuses http/Supabase URLs and starts production OTAs at 10%. CI
+  (`mobile.yml`) uses it; a tag `app-v*` now submits to testers (`beta`) only. Runbook with every
+  command: `app/store/RELEASE_RUNBOOK.md`. Checks: app jest **331 passed** (36 suites, +15 in
+  `release-config.test.ts`), tsc + lint clean, Android export OK. Backend and web unchanged.
+- **F5.5 Referral codes: done 10 Dec 2026 (guide 67); awaiting owner checks 96-100.** Local test
+  DB migrated to `0014` (Claude ran it at the owner's request). Audit after F5.5 (guide 67.2):
+  console Orders "paid in this list" counted free credit unlocks as money -> fixed; the two schema
+  guard tests now read the migrations folder / list tables by name, so a failure names what
+  changed. Checks: backend **364 passed** (7 min), ruff + mypy clean; web 116 passed. Every user gets an 8-character code
+  (Profile -> Invite friends: share it, see free unlocks, enter a friend's code once, within 7
+  days of joining and before a first finished gig). When the new person finishes their first gig
+  (either role), both get **one free contact unlock**. The Unlock screen shows "Use a free unlock
+  (n)": a `gateway='credit'` order, `paid` at once, no payment/ledger rows, same `ContactUnlocked`
+  event; a BR-12 cancel gives the credit back. Migration `0014_referral_credits` (tables
+  `payments.referral_codes`, `referrals`, `unlock_credits`; gateway check allows `credit`),
+  `GET/POST /v1/me/referral`, `POST /v1/unlocks/credit`, weekly revenue excludes credits. Checks:
+  app jest 316 passed, tsc + lint clean, Android export OK; web 115 passed, tsc + lint clean;
+  backend ruff + mypy clean, web lint clean; `0014` applied cleanly to an empty DB (the demo DB below).
+  **Possible:** if an earlier `alembic upgrade head` ran with `DB_TARGET=supabase` in that
+  window, Supabase may already be at `0014` (harmless; check with `alembic current`).
+- **Demo database for client screenshots: 10 Dec 2026 (guide 67.1).** Separate local DB
+  `gigssy_demo` (same Docker Postgres, port 5434), filled by `python -m gigssy.seed_demo`
+  through the real API: 2 admins, 6 clients, 8 workers, 6 finished gigs over 6 weeks, 5 open
+  gigs (applicants, an accepted worker with chat, one URGENT), a cancelled gig with its automatic
+  refund, a safety report, a referral that earned 2 free unlocks. The tool refuses any database
+  not named `gigssy_demo` on localhost; the shared demo password is in `backend/.env.demo`
+  (git-ignored). Admin console screenshots: `Claude outputs/demo-screenshots/` (14 PNGs).
+  `.claude/launch.json` has `gigssy-api-demo` (:8092) and `gigssy-web-demo` (:5177).
+- **Audit of backend + app + console: 10 Dec 2026 (guide 66).** Fixed: (1) the F5.3 cohort query
+  still hit the 3 s `statement_timeout` after the morning rewrite: Postgres JIT (planner expects
+  ~1.4 M rows for 13 k real, so it compiles for ~4.5 s). `SET LOCAL jit = off` for the metrics
+  reads only: client cohort 3.76 s -> 0.24 s; (2) `/docs`, `/redoc`, `/openapi.json` now only in
+  local/test (`docs_urls()` in `main.py`; contract export unchanged); (3) `ruff format` on
+  `composition.py`. New test `tests/test_docs_exposure.py`. Checks after the fixes: backend **360
+  passed**, ruff + format + mypy + import-linter clean, contract re-exported unchanged. **Still open from the audit:** web
+  `react-router-dom` 6.30.6 has a high npm advisory (open redirect / ReDoS; fixed by the v7 upgrade, 68.6), `CORS_ORIGINS=*` isn't refused by the
+  production guard (fixed, guide 68.2), admin user search doesn't escape `%`/`_` (fixed, 68.1), a few console calls don't
+  `encodeURIComponent` a route id (fixed, 68.3), one Jest test leaks a timer (fixed, 68.4), `http://maps.apple.com` links (fixed, 68.5).
+  App npm audit: 24 moderate (test/build tools, `css-what` in react-native-svg); never run
+  `npm audit fix --force` (it downgrades Expo to SDK 52). Checked OK: staff auth on every
+  `/admin/v1` route, production config guard, JWT pinned + audience, OTP/login rate limits,
+  parameterised SQL, no PII in logs, upload limits + path checks, webhook signature, SecureStore.
+- **Admin console works on phones and narrow windows: 9 Dec 2026 (guide 66).** Under 900 px the
+  sidebar becomes a top bar with a Menu button (closes after picking a page); wide tables scroll
+  inside their card (`.card { overflow-x: auto }`, `.admin-main { min-width: 0 }`); public header
+  wraps and fits 375 px. `Layout.tsx`, `global.css`, test `Layout.test.tsx`. Signed-in admin pages
+  were **not** checked in a browser at phone width (needs a staff sign-in in the browser pane).
 - **Backend B0-B4 done**; B5 code done (MSG91, GCS, FCM, Razorpay adapters, boosts,
   admin-managed prices, Terraform written). Real use waits for those outside accounts.
 - **Frontend F0: phone sign-in works** (owner, 4 Dec 2026). Still open for sign-off:
-  1. Nothing since `12f99cb` is committed (next step 1).
+  1. Committed up to F4.6 in `f880f8e` (9 Dec 2026).
   2. No EAS build yet (needs `eas init` with your Expo account). Not required for F0 sign-off;
      Expo Go is enough until Razorpay/push need a dev build.
   F0 as doc 10 defines it ("Expo project with design tokens + generated API client, EAS
@@ -27,13 +123,94 @@ of each step is in `DEVELOPER_GUIDE.md`.
   consent (`422 KYC_CONSENT_REQUIRED`).
   Part 3 (guide 36): profile photo. `PUT/DELETE /v1/me/avatar`, `avatar_url` on `/v1/me`
   and public profiles; app Edit profile "Take/Choose photo" + "Remove", photo on Profile.
-  Not committed yet (next step 1).
+  Committed.
 - **F2.1 Feed and F2.2 Job detail: code + tests done (4 Dec 2026, guides 37-38), both
   awaiting the owner's phone check.** F2.1: filters, cursor paging, honest states, poster
   photo (feed items carry `client_id`). F2.2: detail with poster photo and police badge,
   optional note, and a reason card with the fix for every refusal (new codes `OWN_JOB`,
   `ALREADY_APPLIED`, `JOB_NOT_OPEN`; contract unchanged). Owner asked for F2.2 in the same
   chat as F2.1 ("if F2.1 is done go to next").
+- **F5.4 part 2 (every screen) + Telugu: done 10 Dec 2026 (guide 65).** Every remaining screen,
+  component and wording helper now reads from `app/src/i18n` (auth, onboarding, gig detail/new/posted,
+  applicants, applications, chats + thread, unlock, boost, KYC, police check, privacy, alert settings,
+  inbox, blocked, rate, report, 360° photo, edit profile, header titles, password eye). Owner asked
+  mid-step for **Telugu**: new `te.ts`, fourth choice తెలుగు on the Language card (1.3x line height).
+  Helpers in `src/lib/*.ts` return keys or call `translate()` at call time, so a language switch
+  shows on the next render. The KYC consent shown is translated; the recorded consent version still
+  refers to the English `KYC_CONSENT_TEXT` (kept as the legal reference). Also fixed: the F5.3
+  weekly/cohort metrics SQL hit the 3 s `statement_timeout` on a busy local DB (one LEFT JOIN per
+  metric over every week); rewritten as one grouped pass per table (52 weeks: 0.23-0.71 s).
+  Checks: app jest 308 passed (34 suites; i18n test now 11, incl. Telugu), tsc + lint clean,
+  Android export OK; backend 358 passed, ruff + mypy clean. **The kn/hi/te text is a developer
+  draft: native speakers must review it before release.** Sample names (e.g. the signup
+  placeholder) stay as they are.
+- **F5.4 Kannada + Hindi, part 1 (setup + main screens): done 10 Dec 2026 (guide 64).**
+  `app/src/i18n/`: `en.ts` (source of truth), `kn.ts`, `hi.ts` (typed `Strings`: tsc fails on a
+  missing key), `index.tsx` (`LanguageProvider`, `useT()`, `translate()` for code outside React,
+  saved in SecureStore `gigssy.language`, default English). No new package. Profile tab (and the
+  signed-out profile) has a **Language** card: English / ಕನ್ನಡ / हिन्दी, each in its own script,
+  read out as "ಕನ್ನಡ, Kannada". Translated: tab bar, Profile, Feed, loading/error/offline views,
+  and all 46 server error messages (`friendlyMessage`). `Text` gives Kannada 1.3x and Hindi 1.25x
+  line height so vowel signs aren't clipped. KYC badge now says "ID check in review" etc. instead
+  of the raw `in_review`. Gig titles, chats and names stay as people wrote them.
+  Tests: `__tests__/i18n.test.tsx` (10: every key in every language, same `{placeholders}`, really
+  in the script, switching + remembering, saved value on start, unknown value ignored, Hindi feed,
+  taller Kannada lines). App 307 passed, tsc + lint clean, Android export OK.
+  The rest was finished in part 2 (entry above).
+- **F5.3 Daily ops view + cohort export: done 9 Dec 2026 (guide 63).**
+  KPI page gets a **Money** group: refunds waiting (+ oldest), refunds failed, and "paid, not
+  unlocked > 10 min" (stuck unlocks), each linking to its queue. New admin-only
+  `GET /admin/v1/metrics/weekly?weeks=4..52` (`admin/infra/metrics.py`): per IST week (Mon-Sun)
+  new workers/clients, gigs, applications, hires, unlocks, unlock-to-hire, median response
+  (apply -> accept/decline), no-show rate (counted ÷ completed + no-show, by gig end), revenue;
+  plus freelancer and client signup cohorts (weeks 1-4 active %, null until the week is over).
+  Console `/admin/metrics` (Weekly metrics): tables, "N of 8 full weeks" badge (seed goal),
+  definitions, and Weekly / Cohorts CSV downloads (oldest first, rupees, formula-safe, UTF-8
+  BOM). Counts only, no personal data. Path is `/metrics`, not `/reports` (Safety owns that).
+  Tests: backend `test_admin_metrics.py` (3: planted data, exact weekly deltas; cohort; 403/422 +
+  money KPIs); web `metrics/logic.test.ts` (7) + `metrics/MetricsPage.test.tsx` (6) + a Money
+  KPI UI test. Web 115 passed, tsc + lint clean.
+  Debugged: the test's backdated job broke the DB rule "a gig ends after it starts"
+  (moved both dates); `safety.strikes.id` has no DB default (the test gives one).
+- **F5.2 Admin prices page: done 9 Dec 2026 (guide 62).** Console `/admin/prices`: tabs for
+  contact unlock, URGENT boost and wider reach; every category (from `/v1/meta`) with its price
+  now, since when, and any scheduled change ("Not priced" when none). Admins change one category
+  or all, now or on a date (up to 90 days), with a reason for the audit log; the form shows the
+  exact sentence of what will happen before saving and mirrors the server limits (₹1-₹1,000).
+  A category with a scheduled change must have it cancelled first (with a reason). Support
+  staff can read, not change. `GET /admin/v1/prices` now has a typed response in the contract.
+  Tests: web `prices/logic.test.ts` (9) + `prices/PricesPage.test.tsx` (6 UI); web 101 passed,
+  tsc + lint clean; backend price + contract + boost tests pass.
+- **F5.1 Boost / URGENT in the app: code done 9 Dec 2026 (guide 61); paying waits for Razorpay.**
+  New `GET /v1/jobs/{job_id}/boost-options` (job owner only, 404 for others): each tier's price,
+  whether it can be bought now and why not (`active`, `pending`, `not_open`, `starts_too_late`,
+  `too_short`, `no_price`), when a running boost ends, and an unpaid order to resume. App: the
+  owner's gig page has a "Need people faster?" card with "Urgent until 18:30"-style badges; the new
+  screen `boost/[jobId]` shows both tiers and buys with one idempotency key per tier (a retry is
+  the same order), polls `GET /v1/boosts/{id}`, and shows on / pending / honest errors. Checkout
+  still refuses until Razorpay + the EAS build exist, so nothing is ever charged by mistake.
+  Tests: backend `test_boost_options_tell_the_client_what_can_be_bought_now`; app `boost.test.tsx`
+  (12: helpers + screen). App 297 passed, tsc + lint clean, Android export OK.
+- **F4.8 Store prep: the code part done 9 Dec 2026 (guide 60); the build part waits for your Expo account.**
+  Permissions cut to what the app uses (no microphone, background location, Face ID or motion);
+  each permission text names every real use; iOS privacy manifest (no tracking + required-reason
+  APIs) and `ITSAppUsesNonExemptEncryption: false`. Icons/splash measured: OK for both stores.
+  `app/store/STORE_LISTING.md`: store text, Play Data safety and Apple privacy answers taken from
+  the code, content rating, screenshot sizes + shot list, and the blockers (B1-B6). New test
+  `store-config.test.ts` (8 checks). App: 285 passed, tsc + lint clean, Android export OK.
+  **Not done (needs you):** `eas init` + development build, the privacy policy URL, the account
+  deletion web page (Play rule), screenshots from a preview build.
+- **F4.7 Admin no-shows, deletions, KPIs: code + tests done 9 Dec 2026 (guide 59), awaiting the owner's check.**
+  No-shows page: counted / voided lists, an admin voids a disputed no-show with a note (audited);
+  it stops counting and ends the apply ban if fewer than 2 remain; the worker gets an inbox item.
+  Deletions page: DPDP tracker with undo-window countdown, modules not done, Stuck tab and the
+  Dead letters fix. KPI page: grouped (marketplace, trust, safety, privacy), each number opens
+  its queue, amber/red edge when it misses its target, "none waiting" for an empty queue.
+  Migration `0013_no_show_disputes`. Schema check: `/readyz` is 503 with the fix when the DB is
+  behind the code, the API prints the schema state at startup, and pytest stops with
+  "run alembic upgrade head" instead of 3 confusing failures (what happened on 9 Dec).
+  Tests: backend unit + API integration on the local DB; web unit (logic) + UI tests that render
+  each page with only the network faked (`@testing-library/react` + `jsdom`, dev only).
 - **F4.6 Admin reports + police checks: code + tests done 6 Dec 2026 (guide 58), awaiting the owner's check.**
   New console page Police checks (audited 60 s certificate view, clear with a date, reject with a note).
   Reports: Open / Warned or suspended / Dismissed tabs, filter by user, "still hidden" notice; admins
@@ -192,67 +369,34 @@ of each step is in `DEVELOPER_GUIDE.md`.
   `src/lib/postJob.ts` (same limits as `PostJobBody`), visible map pin with "Pin my exact
   spot" + "Check in Maps", optional pay note, success screen `jobs/posted.tsx`, My posts
   status labels + Active/Past/All filter. Jest 134 passed, tsc + lint clean.
-- **Databases:** local Docker at `0012_password_login` (head). **Supabase: `0005` as last known** (if you upgraded it since, `alembic current` in the Supabase window will say `0012_password_login`).
+- **Databases (9 Dec 2026):** local Docker at `0013_no_show_disputes` (head). Supabase: the
+  owner reported `0013` on 9 Dec; check with `alembic current` in a Supabase window.
+  Lesson: a window with `$env:DATABASE_URL` set sends Alembic to that database even when
+  `DB_TARGET=local`; use a fresh window for local work.
 
-## Done but NOT committed yet (on top of `12f99cb`)
+## Not committed yet (on top of `f880f8e`, which has everything up to F4.6)
 
 | Work | Guide section |
 |---|---|
-| Password login next to OTP: `identity.credentials` (migration `0012`), Argon2id, 5 tries -> 15 min lock, `/v1/auth/signup`, `/v1/auth/password/{login,forgot,reset}`; app screens login, otp-login, signup, forgot-password | 31 |
-| F0-A step 5: `app.config.ts` (development/preview/production), `eas.json` profiles, release builds refuse unsafe API URLs, `expo-dev-client` | 32.1 |
-| New sign-in screen design (app) | 32.2 |
-| Admin console on real data only: KPIs from real rows (`admin/infra/kpis.py`), Refunds and Reports on the real API, fake landing-page jobs removed | 32.3 |
-| `python -m gigssy.create_account` (first admin and test accounts, hidden password, audited) | 32.4 |
-| Admin console password sign-in (Password + One-time code tabs) | 32.5 |
-| Pre-commit audit fixes: sign-up without a code -> `INVALID_OTP` (was 404); role + audit row in one transaction; EAS project id lives in `app.config.ts` | 32.6 |
-| `create_account` friendlier after a failed first run: prints the password rules first, says which rule failed, refuses the guide's placeholders (`"Your Name"`, `@example.com`), warns when the database is localhost, Ctrl+C cancels without a traceback | 32.4, 10 |
-| Admin console labels made honest: sidebar said "STAFF 2FA" (there is no 2FA) -> "STAFF DECISIONS AUDITED"; menu "Orders, Refunds & DLQ" (page only shows refunds) -> "Refunds" | 33 |
-| F1 part 1: `PATCH /v1/me` (+ `bio`, `profile_complete` on `/v1/me`), app `onboarding.tsx` + `edit-profile.tsx` + KYC business proof, admin Users search + detail | 34 |
-| Fix: `media.erase_user` used two clocks, so `test_dpdp` failed about 1 run in 3 | 34 |
-| F1 part 2: dev disk storage + `/v1/dev-storage` routes, KYC screen rework (consent, progress, reasons), `KycDecided` alert, `Checkbox`, `apiUrl()` / `storageUrl()` | 35 |
-| F1 part 2.1: `SubmitKyc` requires an active `kyc_processing` consent (Trust port, Identity provides, wired in `composition.py`) | 35.1 |
-| F1 part 3: profile photo: `PUT/DELETE /v1/me/avatar`, `avatar_url`, avatar uploads photo-only, Media `discard()` for replaced photos; app `Avatar` component + photo editor (contract changed: types regenerated) | 36 |
-| F2.1 feed: `client_id` on `GET /v1/jobs` items; app infinite feed query, distance filter, "Load more", refresh/next-page errors that keep the tickets, poster `Avatar` via `usePublicProfile` | 37 |
-| F2.2 job detail: precise apply refusal codes (`OWN_JOB`, `ALREADY_APPLIED`, `JOB_NOT_OPEN`, `SLOTS_FULL` on a full job); app `applyGate.ts`, reason card + fix, note to the client, poster photo, police badge; `PosterAvatar` component | 38 |
-| F2.3 post a job: `src/lib/postJob.ts` (validation, body, status labels, filter), pin card + pay note in `jobs/new.tsx`, `jobs/posted.tsx` success screen (route in `_layout.tsx`), My posts filter in `(tabs)/post.tsx`; tests `post-job.test.ts`, `my-posts-screen.test.tsx` | 39 |
-| F2.4 applications (client): `src/lib/applicants.ts`, `ApplicantCard`, `CancelGigCard`, wired in `jobs/[id].tsx`; test `applicants.test.tsx` | 40 |
-| Test accounts tool: `python -m gigssy.seed_test_accounts` makes Asha (test) `9000020001` (4 open gigs) and Ravi (test) `9000020002` (1 application), both ID verified (audited `kyc.verified_for_testing`), one hidden password; `create_account.write_account()` now shared; tests `test_seed_test_accounts.py` | 41 |
-| F2.5 applications tracker: `src/lib/myApplications.ts`, rewritten `(tabs)/applications.tsx`; test `applications-screen.test.tsx` | 41 |
-| F2.6 notifications: `src/lib/notifications.ts`, `notification-settings.tsx` (route + Profile link), inbox routing + settings link, `useNotificationPrefs`; test `notifications.test.tsx` | 42 |
-| F2.7 admin Jobs: `web/src/pages/JobsPage.tsx`, `JobDetailPage.tsx`, `pages/jobs/logic.ts` (+ test), client `listAdminJobs` / `getAdminJob` / `staffCancelJob`, types, route + nav link | 43 |
-| F2.8 admin user detail: posted jobs section + linked, coloured applications in `UserDetailPage.tsx`; client-filter test | 44 |
-| Docker/Supabase switch: `DB_TARGET=local\|supabase` (`config.py`), Supabase pooler tenant-id + port check, dev-only `[DEV] 401 ...` reason line, `tests/conftest.py` refuses a non-local DB; tests `test_db_target.py` + new cases in `test_passwords.py` | 46 |
-| New password rules (owner, 4 Dec): 8-64, no spaces, A-Z/a-z/0-9/special, not common, not phone/email name; `models.py` `password_problems()`, router sign-up/reset `max_length=64` (login keeps 128), contract + `gen:api`, app `passwordProblems()` in `identifier.ts` used by signup + forgot-password, tool prompts; tests updated | 47 |
-| F3.1 unlock: `src/lib/unlock.ts`, rewritten `unlock/[applicationId].tsx` (price, contact card); test `unlock-screen.test.tsx` | 46 |
-| Phone and email rules (owner, 4 Dec): phone 10 digits, `+91` optional (API `IndianPhone`/`Identifier`, `normalise_indian_phone`, app + console `toIndianE164`, CLI tools); email required at sign-up, stricter format (server, app, console); tests `test_contact_rules.py`, `phone.test.ts`, `identifier.test.ts`, `logic.test.ts` | 48 |
-| F3.2 360°: `usePano`, `pano/[jobId].tsx`, `PanoManager`, `LocationBlock` props, wiring in job detail / unlock / posted / `_layout`; jest `testTimeout`; test `pano.test.tsx` | 47 |
-| F3.3 chat: `src/lib/chatOutbox.ts`, rewritten `chat/[conversationId].tsx`, list avatars in `(tabs)/chat.tsx`, unread badge in `(tabs)/_layout.tsx`; test `chat.test.tsx` | 48 |
-| F4.6 admin: backend `safety` (service, postgres, router), `notifications` (police alert), `trust` (audit note), `jobs/infra/postgres.py` (count per client), `composition.py`; web `PoliceChecksPage`, `police/`, `safety/`, `ReportsModerationPage`, `UserDetailPage`, `Notice`, `App`, `Layout`, `global.css`, API client; app `lib/notifications.ts`; contract + both `schema.d.ts`; tests | 58 |
-| F4.5 polish: `src/api/connectivity.ts`, `online.ts`, `queryState.ts`, `client.ts`/`instance.ts` (`onReachable`), `src/ui/OfflineBanner.tsx`, `src/components/RefreshNote.tsx`, `theme/tokens.ts`, UI kit (Text, TextField, Button, Chip, TextLink, PasswordField, Avatar, Screen), `JobTicketCard`, most screens; tests `polish.test.tsx`, `ui`, `unlock-screen`, `applications-screen` | 57 |
-| F4.4 privacy: `src/lib/privacy.ts`, `app/privacy.tsx`, `useConsents`, Profile link, route; test `privacy.test.tsx` | 56 |
-| F4.3 police: `src/lib/policeCheck.ts`, `app/police-check.tsx`, `usePoliceCheck`, `applyGate.ts` (police fix, in-review/expired cards), `jobs/[id].tsx`, Profile link, route; tests `police-check.test.tsx`, `job-detail-screen.test.tsx`, `apply-gate.test.ts` | 55 |
-| F4.2 report/block: backend `safety` `blocked_either_way`/`hidden_from`, `jobs` feed + applicants filter, `chat` list filter, `composition.py`, test in `test_safety.py`, contract + both `schema.d.ts`; app `src/lib/safety.ts`, `app/report/[userId].tsx`, `app/blocked.tsx`, `useBlocks`, links in `ApplicantCard`/`jobs/[id].tsx`/chat thread, Profile link, routes; test `safety.test.tsx` | 54 |
-| F4.1 finish a gig: `src/lib/finishGig.ts`, `app/rate/[jobId].tsx`, `usePendingRatings`, `ApplicantCard` no-show, confirm + rate card in `jobs/[id].tsx`, inbox `rate_gig`, route in `_layout.tsx`; test `finish-gig.test.tsx` | 53 |
-| F3.6 admin: `web/src/pages/payments/RefundForm.tsx`, `DeadLettersPage.tsx`, refund + retry in `OrdersPage.tsx`/`PaymentsRefundsPage.tsx`, client `requestRefund`/`retryRefund`/`listDeadLetters`/`replayDeadLetter`, logic + tests; backend `payments/infra/admin_read.py` orders query, `tests/test_refunds.py` | 51 |
-| F3.5 admin: `web/src/pages/OrdersPage.tsx`, `WebhooksPage.tsx`, `pages/payments/logic.ts` + test, client `listOrders`/`listUserUnlocks`/`listWebhooks`, types `AdminOrder`/`AdminUnlock`/`WebhookEvent`, routes + nav, unlocks section in `UserDetailPage.tsx` | 50 |
-| F3.4 live chat: `src/realtime/chatSocket.ts`, `ChatSocketProvider.tsx` (in `_layout.tsx`), `api.socketToken`, socket-aware `useMessages`, socket send in the thread; old `useChatSocket` hook removed; test `chat-socket.test.ts` | 49 |
-| Session-continuity docs: `CLAUDE.md`, `docs/PROJECT_OVERVIEW.md`, `docs/ARCHITECTURE.md`, this file; `.gitignore` lets these three through | — |
+| F4.7: migration `0013`; backend `safety` (disputes service, store, router), `notifications` (`no_show_voided`), `admin` KPIs, `shared/schema_version.py`, `main.py` (`/readyz` + startup line), `composition.py`; tests `test_ratings_noshows`, `test_admin_kpis`, `test_schema_version`, `conftest.py`, `test_db_integration`; web `NoShowsPage`, `DeletionsPage`, `AdminDashboardPage`, `pages/ops/` (logic + UI tests), `App`, `Layout`, `UserDetailPage`, API client/types, `package.json` (test libs); contract + both `schema.d.ts` | 59 |
+| F4.8: `app/app.json` (permissions, privacy manifest, encryption flag), `app/store/STORE_LISTING.md`, test `store-config.test.ts` | 60 |
+| F5.5: migration `0014`; payments `referrals.py`, `postgres.py`, `refunds.py`, `wiring.py`, `router.py`; `jobs` + `identity` wiring, `composition.py`, admin `metrics.py`; tests `test_referrals.py`, `test_schema_version.py`, `test_db_integration.py`; web `payments/logic.ts` + test; contract + both `schema.d.ts`; app `invite.tsx`, `src/lib/referral.ts`, `unlock/[applicationId].tsx`, `profile.tsx`, `_layout.tsx`, `queries.ts`, `errors.ts`, i18n `en/kn/hi/te`; tests `invite.test.tsx`, `unlock-screen.test.tsx`. Demo: `backend/gigssy/seed_demo.py`, `.claude/launch.json` | 67 |
+| F5.6: `app/eas.json`, `app/app.config.ts`, `app/package.json` (2 scripts), `app/scripts/ota-update.js` (new), `app/store/RELEASE_RUNBOOK.md` (new), `app/store/STORE_LISTING.md` (link), `.github/workflows/mobile.yml`; test `app/__tests__/release-config.test.ts` (new) | 68 |
+| Audit 68.1-68.2 + F2.6: backend `shared/db.py` (`like_contains`), `identity/infra/account_extras.py` (search, `unregister`), `identity/api/router.py` (`DELETE /v1/me/devices`), `jobs/infra/postgres.py` (search), `config.py` (CORS guard); tests `test_leftovers.py`, `test_admin_jobs.py`, `test_b5_adapters.py`; contract + both `schema.d.ts`; app `src/lib/push.ts` (new), `app/_layout.tsx`, `src/auth/SessionContext.tsx`, `app/notification-settings.tsx`, `app.json` (plugin), `app.config.ts` (Firebase file), `package.json` + lock (`expo-notifications`), i18n `en/kn/hi/te`; tests `push.test.ts` (new), `notifications.test.tsx`, `release-config.test.ts`; root `.gitignore` | 68.1, 68.2, 69 |
+| Audit 68.3: web `src/api/client.ts`, `client.test.ts`, `pages/NoShowsPage.tsx`, `ReportsModerationPage.tsx`, `UserDetailPage.tsx` | 68.3 |
+| 68.7 area label: backend `jobs/domain/models.py`, `jobs/application/use_cases.py`, tests `test_area_label.py` (new), `test_jobs.py`; `contracts/area_label_cases.json` (new); app `src/lib/postJob.ts`, `src/api/errors.ts`, i18n `en/kn/hi/te`, `__tests__/post-job.test.ts` | 68.7 |
+| Audit 68.6: web `package.json` + lock (`react-router` 7 replaces `react-router-dom` 6), 22 files under `web/src` (import path only) | 68.6 |
+| Audit 68.5: app `src/lib/maps.ts` (new), `src/components/LocationBlock.tsx`, `app/jobs/new.tsx`, `__tests__/maps.test.ts` (new) | 68.5 |
+| Audit 68.4: app `__tests__/invite.test.tsx`, `job-detail-screen.test.tsx`, `pano.test.tsx`, `polish.test.tsx`, `test-hygiene.test.ts` (new) | 68.4 |
+| F5.1: `GET /v1/jobs/{id}/boost-options` (payments `boosts.py`, `postgres.py`, `wiring.py`, `router.py`), contract + both `schema.d.ts`, app `boost/[jobId].tsx`, `src/lib/boost.ts`, boost card on `jobs/[id].tsx`, `queries.ts`, `checkout.ts`, `_layout.tsx`; tests `test_boosts.py`, `boost.test.tsx` | 61 |
+| F5.2: web `PricesPage.tsx`, `pages/prices/logic.ts` + tests, `App.tsx`, `Layout.tsx`, `api/types.ts`, `api/client.ts`; typed `GET /admin/v1/prices` (`admin_router.py`), contract + both `schema.d.ts` | 62 |
+| F5.3: backend `admin/infra/metrics.py` (new), `kpis.py`, `domain/models.py`, `api/router.py`, `tests/test_admin_metrics.py`; web `MetricsPage.tsx`, `pages/metrics/*` (+ tests), `AdminDashboardPage.tsx`, `ops/logic.ts`, `ops/pages.test.tsx`, `App.tsx`, `Layout.tsx`, `api/types.ts`, `api/client.ts`; contract + both `schema.d.ts` | 63 |
+| F5.4 part 1: app `src/i18n/` (new: `en.ts`, `kn.ts`, `hi.ts`, `index.tsx`), `_layout.tsx`, `(tabs)/_layout.tsx`, `(tabs)/feed.tsx`, `(tabs)/profile.tsx`, `src/api/errors.ts`, `src/api/online.ts`, `src/ui/Text.tsx`, `StateViews.tsx`, `OfflineBanner.tsx`, `Chip.tsx`; test `__tests__/i18n.test.tsx` | 64 |
+| F5.4 part 2: app `src/i18n/te.ts` (new), `en/kn/hi.ts`, `index.tsx`; every screen under `app/app/` not listed above, `src/components/*` (ApplicantCard, CancelGigCard, JobTicketCard, LocationBlock, PanoManager, ProfilePickers), `src/ui/PasswordField.tsx`, `src/lib/*` wording helpers; `__tests__/i18n.test.tsx`; backend `admin/infra/metrics.py` (faster SQL) | 65 |
 
-**Last test runs (4 Dec 2026):**
-- ~22:05 (phone + email rules), Docker DB: backend **341 passed**, ruff + format + mypy
-  clean; app **192 passed**, tsc + lint clean, Android export OK; web **49 passed**, tsc + lint clean.
-- ~21:25 (new password rules), Docker DB: backend **307 passed**, ruff + mypy clean; app
-  **165 passed**, tsc + lint clean; web **49 passed**, tsc + lint clean.
-- ~21:20 (Docker/Supabase switch), Docker DB up: backend **296 passed**, ruff + format +
-  mypy + import-linter clean; app **156 passed**, tsc + lint clean; web **49 passed**, tsc +
-  lint clean.
-- ~08:20, Docker DB up: backend **267 passed** (full run), ruff + format + mypy +
-  import-linter clean; web **41 passed**, tsc + lint clean.
-- ~14:50 (F2.2), **Docker Desktop was off**: backend **154 passed, 114 skipped** (every DB
-  test skipped, including the new F2.2 checks in `test_jobs.py`), ruff + format + mypy +
-  import-linter clean, contract re-exported and unchanged. App **121 passed** (35 new),
-  tsc + lint clean, Android bundle exported (3.1 MB). **Still to run: the full backend suite
-  with Docker up** (next step 1 below).
+**Last test runs (9 Dec 2026, ~21:45 IST), local Docker DB:** backend **354 passed**, ruff +
+mypy clean; web **84 passed** (10 files), tsc + lint clean; app tsc clean (no app code changed
+in F4.7 apart from regenerated types).
 
 ## Next steps (owner runs these by hand, in order)
 
@@ -326,6 +470,68 @@ F3.5 Admin orders (console, API running):
 42. Orders: chips filter by status; paste a user id + Apply filters; a bad id shows "Paste the full user id"; Clear resets.
 43. A user who paid an unlock: their page shows "Unlocks (as a worker)" and the link opens Orders filtered to them.
 44. Webhook log: "Problems only" is empty on a clean DB; "All events" lists webhooks once Razorpay test keys exist.
+F4.8 Store prep (owner, needs an Expo account; see `app/store/STORE_LISTING.md` section 1):
+80. In `D:\Gigssy_Architecture_Bundle\gigssy_bundle\app`: `npx eas-cli login`, then `npx eas-cli init`;
+    paste the project id into `EAS_PROJECT_ID_FROM_INIT` in `app.config.ts` (tell Claude, it adds a test).
+81. `npx eas-cli build --profile development --platform android`; install the APK: the icon on your home
+    screen and the splash look right; the first feed visit asks only for location "while using".
+82. Decide B2 (privacy policy URL), B3 (account deletion web page) and the 18+ rule.
+F5.5 Referral codes (two phones, API + worker running; local DB at `0014`):
+96. A: Profile -> Invite friends shows an 8-character code; Share opens the share sheet with it.
+97. B (new account, joined today, no finished gig): Invite friends -> enter A's code in lower case
+    with a space: accepted, the card turns into "You joined with code ...". Entering again is gone.
+98. B finishes a first gig (as worker or client). A minute later both A and B show 1 free unlock.
+99. A (as a worker, accepted on a gig): Unlock screen -> "Use a free unlock (1)": contact shows at
+    once, no payment. Console Orders shows the order with gateway `credit`; no ledger lines.
+100. The client cancels that gig: A's free unlock comes back (Invite friends shows 1 again).
+F5.6 Release (follow `app/store/RELEASE_RUNBOOK.md`; nothing here works before `eas init`):
+101. In `D:\Gigssy_Architecture_Bundle\gigssy_bundle\app`: `npm run update:production -- --message "test" --dry-run`
+    prints channel production, 10%, `https://api.gigssy.com` (no Expo account needed for the dry run).
+102. After S1-S2 of the runbook: push a small text change to `master`; the CI `ship` job publishes an
+    OTA to `preview`; a preview build shows it after two cold starts.
+103. After S3-S8: first release by runbook part 3 (tag -> internal/TestFlight -> 10% -> 100%).
+F2.6 push + audit fixes:
+104. Admin console -> Users: search `__` (two underscores): only names that really contain `__`,
+    not everyone. Jobs page: search `%`: no results unless a title has a real `%`.
+105. After the Firebase steps in guide 69: dev build, Profile -> Notification settings -> "Turn on
+    phone notifications" -> allow; post a gig nearby from a second account: the phone shows a
+    banner; tapping it opens the inbox. Sign out: the next alert doesn't reach this phone.
+106. In Expo Go the same card says push doesn't work in Expo Go (expected).
+F5.4 Language (on the phone):
+90. Profile → Language → ಕನ್ನಡ: tab names, Profile and the Jobs feed switch at once; close and
+    reopen the app: still Kannada. Same for हिन्दी, then back to English.
+91. In Kannada and Hindi no letters are cut at the top or bottom (vowel signs), and long words
+    wrap instead of running off the screen. Turn on airplane mode: the offline strip is translated.
+92. Ask a Kannada speaker and a Hindi speaker to read `app/src/i18n/kn.ts` and `hi.ts` and mark
+    anything unnatural (the text is a draft).
+F5.4 part 2 (on the phone):
+93. In ಕನ್ನಡ walk sign in, post a gig, apply, chat, unlock, KYC, privacy and report: no English left
+    except names, gig text and the PAN/Aadhaar labels; header titles switch too.
+94. Profile → Language → తెలుగు: tabs, Profile and feed switch; reopen the app: still Telugu; no
+    clipped vowel signs. Ask a Telugu speaker to review `app/src/i18n/te.ts`.
+95. Admin console → Weekly metrics with Weeks = 52 loads without a timeout error.
+F5.3 Ops + metrics (console as an admin; API running):
+87. KPIs & Ops shows a Money group; numbers match Refunds and Orders; a failed refund card is red.
+88. Weekly metrics: weeks newest first, this week says "so far"; change Weeks to 26. Download
+    Weekly CSV and Cohorts CSV and open them in Excel/Sheets: ₹ amounts and dates look right.
+89. As a reviewer (not admin): Weekly metrics says only admins can see it.
+F5.2 Prices (console as an admin; API running):
+85. Prices → Contact unlock lists every category with today's price. Change one to ₹39 "Now" with
+    a reason: the row shows ₹39; the app's unlock screen for that category shows ₹39.
+86. Schedule a change for next week: the row shows it in amber and "Change…" is disabled; cancel
+    it with a reason and the row goes back. As a support (non-admin) user there are no buttons.
+F5.1 Boost (API + worker running, an open gig of yours starting within 24 h):
+83. Your gig page shows "Need people faster?"; "Boost this gig" lists URGENT ₹49 and Wider reach ₹29
+    (or the admin's prices). For a gig 3 days away, URGENT says it's only for gigs within 24 hours.
+84. Tap a boost: the message says online payment isn't switched on and nothing was charged.
+    (Paying for real waits for Razorpay keys + the EAS build, like F3.7 Part B.)
+F4.7 Admin (console as an admin; API and worker running):
+76. KPIs: each card opens its queue; with nobody waiting the "oldest" cards say "none waiting".
+77. Mark a worker as no-show twice (F4.1 flow): No-shows lists them with "2 in 30 days · can't apply".
+78. Void one with a note: the message says the ban ended; the worker's phone gets "A no-show was removed"
+    and can apply again; the Voided tab shows your note.
+79. Request deletion on a throwaway account: Deletions shows the undo-window countdown; undo it in the
+    app and it moves to "Undone".
 F4.6 Admin (console as an admin, with the API **and the worker** running):
 71. Send a police certificate from the phone. Console > Police checks > Review: the photo shows and the link expires after 60 s.
 72. Clear it with a future date: the phone gets an inbox alert, and tapping it opens the police-check screen.
@@ -415,10 +621,10 @@ E6. A: Accept B. Counter shows the slot filled; B's inbox "accepted" -> unlock s
 E7. Admin console: Jobs -> the gig (applicants, history open -> filled); Users -> A shows
     it under Posted jobs, B shows the application.
 E8. Edge: set B's radius to 2 km and post another gig from A: B gets no alert.
-**Next step: F4.7 (admin: no-show disputes, deletion tracker, KPI page).** Owner still to run: F3.7 Part A (chat), F4.1 checks 49-53,
-F4.2 checks 54-57, F4.3 checks 58-61, F4.4 checks 62-65, F4.5 checks 66-70 and F4.6 checks 71-75; F3.7 Part B waits for Razorpay test keys. Start a new chat with:
-`Read CLAUDE.md, docs/DEVELOPMENT_STATUS.md and docs/BUILD_PHASES.md. Do step F4.7 only.`
-Commit F2.1-F2.8 before the test (eight steps of work are uncommitted).
+**Next step: every build step up to F5.6 is done in code, F2.6 push included.** What is left needs your accounts: F4.8 checks 80-82 (`eas init` + dev build), the Firebase setup for push (guide 69), then F4.9 closed beta and the first release by `app/store/RELEASE_RUNBOOK.md`. All audit leftovers from guide 66 are fixed (68.1-68.6); optional: web dev tools to vite 8 + vitest 5. Owner still to run: F3.7 Part A (chat), F4.1 checks 49-53,
+F4.2 checks 54-57, F4.3 checks 58-61, F4.4 checks 62-65, F4.5 checks 66-70, F4.6 checks 71-75, F4.7 checks 76-79, F4.8 checks 80-82, F5.1 checks 83-84, F5.2 checks 85-86, F5.3 checks 87-89 and F5.4 checks 90-95 and F5.5 checks 96-100 and F5.6 checks 101-103 and checks 104-106; F3.7 Part B waits for Razorpay test keys. Native review of kn/hi/te before release. Start a new chat with:
+`Read CLAUDE.md, docs/DEVELOPMENT_STATUS.md and docs/BUILD_PHASES.md. Do step F4.9 only (closed beta).` (after `eas init` and the store accounts), or name one audit leftover from guide 66.
+Commit F4.7 (see "Not committed yet").
 At the end of each step, update this line to the next step. Note: old test accounts that submitted KYC before
 consent was enforced have no consent row; the app records it on the next submit.
 Earlier items still open: Supabase `0012` + first accounts (guide 32.4) if not done yet, the

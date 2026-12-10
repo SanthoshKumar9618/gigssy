@@ -15,6 +15,7 @@ import pytest
 
 from gigssy.config import get_settings
 from gigssy.modules.identity.infra.account_extras import mask_phone
+from gigssy.shared.db import like_contains
 from gigssy.shared.kernel import DomainEvent
 from gigssy.workers.maintenance import PartitionMaintenance, month_starts, partition_name
 
@@ -163,6 +164,34 @@ def test_device_token_is_saved_and_moves_between_accounts() -> None:
 
 
 @needs_db
+def test_sign_out_removes_only_your_own_device_token() -> None:
+    token = f"fcm-{uuid.uuid4().hex}"
+    with _client() as client:
+        a, b = _user(client, "Leaving Lata"), _user(client, "Other Om")
+        body = {"platform": "android", "push_token": token, "app_version": "1.0.0"}
+        assert client.post("/v1/me/devices", json=body, headers=a["auth"]).status_code == 204
+
+        # B can't remove A's phone (still 204: nothing to learn about other accounts).
+        gone = client.request(
+            "DELETE", "/v1/me/devices", json={"push_token": token}, headers=b["auth"]
+        )
+        assert gone.status_code == 204
+        assert len(_sql("select 1 from identity.devices where push_token = $1", token)) == 1
+
+        mine = client.request(
+            "DELETE", "/v1/me/devices", json={"push_token": token}, headers=a["auth"]
+        )
+        assert mine.status_code == 204
+        assert _sql("select 1 from identity.devices where push_token = $1", token) == []
+        again = client.request(
+            "DELETE", "/v1/me/devices", json={"push_token": token}, headers=a["auth"]
+        )
+        assert again.status_code == 204  # unknown token: harmless
+        anon = client.request("DELETE", "/v1/me/devices", json={"push_token": token})
+        assert anon.status_code == 401
+
+
+@needs_db
 def test_staff_user_search_and_detail() -> None:
     with _client() as client:
         name = f"Findable {uuid.uuid4().hex[:6]}"
@@ -195,6 +224,33 @@ def test_staff_user_search_and_detail() -> None:
         assert "freelancer" in d["roles"]
         plain = client.get("/admin/v1/users", params={"q": "Findable"}, headers=target["auth"])
         assert plain.status_code == 403
+
+
+def test_like_contains_escapes_wildcards() -> None:
+    assert like_contains("Ravi") == "%Ravi%"
+    assert like_contains("50%") == "%50\\%%"
+    assert like_contains("a_b") == "%a\\_b%"
+    assert like_contains("c:\\x") == "%c:\\\\x%"  # backslash first, so it stays literal
+
+
+@needs_db
+def test_staff_user_search_treats_percent_and_underscore_literally() -> None:
+    with _client() as client:
+        tag = uuid.uuid4().hex[:6]
+        underscored = _user(client, f"Wild_{tag}")
+        lookalike = _user(client, f"WildX{tag}")  # "_" as a wildcard would match this too
+        staff = _user(client, "Rev Wild", "reviewer")
+
+        def search(q: str) -> list[dict[str, Any]]:
+            r = client.get("/admin/v1/users", params={"q": q}, headers=staff["auth"])
+            assert r.status_code == 200
+            return list(r.json())
+
+        assert [u["user_id"] for u in search(f"Wild_{tag}")] == [underscored["user_id"]]
+        assert [u["user_id"] for u in search(f"WildX{tag}")] == [lookalike["user_id"]]
+        assert search(f"Wild%{tag}") == []  # no name has a real "%"
+        # As wildcards "__" would list every user; literally, only names containing "__".
+        assert all("__" in u["display_name"] for u in search("__"))
 
 
 @needs_db

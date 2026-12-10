@@ -6,6 +6,7 @@ import type { NoShowState } from "../lib/finishGig";
 import { formatUtcToIst } from "../lib/format";
 import { spacing } from "../theme/tokens";
 import { Badge, Button, Card, Text, TextLink } from "../ui";
+import { useT } from "../i18n";
 import { PosterAvatar } from "./PosterAvatar";
 
 interface Props {
@@ -39,8 +40,9 @@ export function ApplicantCard({
   onNoShow,
   onReport,
 }: Props) {
+  const { t } = useT();
   const status = applicationStatusInfo(a.status);
-  const name = a.display_name ?? "Applicant";
+  const name = a.display_name ?? t("applicant.someone");
   return (
     <Card>
       <View style={styles.head}>
@@ -48,16 +50,16 @@ export function ApplicantCard({
         <View style={styles.flex}>
           <Text variant="bodyStrong">{name}</Text>
           <Text variant="caption" color="inkMuted">
-            {a.rating_avg != null ? `★ ${a.rating_avg.toFixed(1)} · ` : "No ratings yet · "}
-            {a.jobs_done === 1 ? "1 gig done" : `${a.jobs_done} gigs done`}
+            {a.rating_avg != null ? `★ ${a.rating_avg.toFixed(1)} · ` : t("applicant.noRatings")}
+            {a.jobs_done === 1 ? t("applicant.oneGig") : t("profile.gigsDone", { count: a.jobs_done })}
           </Text>
         </View>
         <Badge label={status.label} tone={status.tone} />
       </View>
       {a.id_verified || a.police_cleared ? (
         <View style={styles.badges}>
-          {a.id_verified ? <Badge label="ID verified" tone="teal" /> : null}
-          {a.police_cleared ? <Badge label="Police verified" tone="teal" /> : null}
+          {a.id_verified ? <Badge label={t("job.idVerified")} tone="teal" /> : null}
+          {a.police_cleared ? <Badge label={t("applicant.policeVerified")} tone="teal" /> : null}
         </View>
       ) : null}
       {a.note ? (
@@ -68,24 +70,24 @@ export function ApplicantCard({
       {a.status === "pending" ? (
         <View style={styles.badges}>
           {acceptAllowed ? (
-            <Button title="Accept" variant="accent" loading={busy === "accept"} disabled={disabled} onPress={onAccept} />
+            <Button title={t("applicant.accept")} variant="accent" loading={busy === "accept"} disabled={disabled} onPress={onAccept} />
           ) : null}
-          <Button title="Decline" variant="ghost" loading={busy === "decline"} disabled={disabled} onPress={onDecline} />
+          <Button title={t("job.decline")} variant="ghost" loading={busy === "decline"} disabled={disabled} onPress={onDecline} />
         </View>
       ) : a.status === "accepted" || a.status === "unlocked" ? (
         <View style={styles.badges}>
-          <Button title="Open chat" variant="secondary" onPress={onChat} />
+          <Button title={t("job.openChat")} variant="secondary" onPress={onChat} />
           {noShow?.kind === "allowed" && onNoShow ? (
-            <Button title="Didn't show up" variant="ghost" loading={noShowBusy} disabled={disabled} onPress={onNoShow} />
+            <Button title={t("applicant.noShowButton")} variant="ghost" loading={noShowBusy} disabled={disabled} onPress={onNoShow} />
           ) : null}
         </View>
       ) : null}
       {noShow?.kind === "later" && (a.status === "accepted" || a.status === "unlocked") ? (
         <Text variant="caption" color="inkMuted">
-          If they don't come, you can mark a no-show from {formatUtcToIst(noShow.at.toISOString())}.
+          {t("applicant.noShowLater", { when: formatUtcToIst(noShow.at.toISOString()) })}
         </Text>
       ) : null}
-      {onReport ? <TextLink title="Report or block" onPress={onReport} /> : null}
+      {onReport ? <TextLink title={t("job.reportBlock")} onPress={onReport} /> : null}
     </Card>
   );
 }
