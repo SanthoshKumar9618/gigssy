@@ -5,7 +5,7 @@ on:
     paths: ["app/**", "contracts/**"]
   push:
     branches: [master]
-    paths: ["app/**"]
+    paths: ["app/**", "contracts/**"]
     tags: ["app-v*"]
 
 jobs:
@@ -23,7 +23,9 @@ jobs:
 
   ship:
     needs: check
-    if: github.event_name == 'push'
+    # Skipped (not failed) until Expo is set up: after `eas init`, add the secret EXPO_TOKEN and
+    # the repository variable EXPO_READY=true (Settings -> Secrets and variables -> Actions).
+    if: github.event_name == 'push' && vars.EXPO_READY == 'true'
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: app } }
     steps:

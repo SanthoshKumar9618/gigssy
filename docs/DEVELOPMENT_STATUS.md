@@ -1,6 +1,6 @@
 # Gigssy: development status
 
-**Last updated:** 10 Dec 2026, 22:07 IST · branch `feature/marketplace` · last commit `f880f8e`
+**Last updated:** 10 Dec 2026, 22:27 IST · branch `feature/marketplace`, merged into `master` (`main` moved to the same commit)
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
@@ -107,7 +107,8 @@ of each step is in `DEVELOPER_GUIDE.md`.
 - **Backend B0-B4 done**; B5 code done (MSG91, GCS, FCM, Razorpay adapters, boosts,
   admin-managed prices, Terraform written). Real use waits for those outside accounts.
 - **Frontend F0: phone sign-in works** (owner, 4 Dec 2026). Still open for sign-off:
-  1. Committed up to F4.6 in `f880f8e` (9 Dec 2026).
+  1. Everything up to F5.6, F2.6 push and audit 68.1-68.7 committed and pushed in `54324f4`
+     (10 Dec 2026).
   2. No EAS build yet (needs `eas init` with your Expo account). Not required for F0 sign-off;
      Expo Go is enough until Razorpay/push need a dev build.
   F0 as doc 10 defines it ("Expo project with design tokens + generated API client, EAS
@@ -374,29 +375,25 @@ of each step is in `DEVELOPER_GUIDE.md`.
   Lesson: a window with `$env:DATABASE_URL` set sends Alembic to that database even when
   `DB_TARGET=local`; use a fresh window for local work.
 
-## Not committed yet (on top of `f880f8e`, which has everything up to F4.6)
+## Commits
 
-| Work | Guide section |
-|---|---|
-| F4.7: migration `0013`; backend `safety` (disputes service, store, router), `notifications` (`no_show_voided`), `admin` KPIs, `shared/schema_version.py`, `main.py` (`/readyz` + startup line), `composition.py`; tests `test_ratings_noshows`, `test_admin_kpis`, `test_schema_version`, `conftest.py`, `test_db_integration`; web `NoShowsPage`, `DeletionsPage`, `AdminDashboardPage`, `pages/ops/` (logic + UI tests), `App`, `Layout`, `UserDetailPage`, API client/types, `package.json` (test libs); contract + both `schema.d.ts` | 59 |
-| F4.8: `app/app.json` (permissions, privacy manifest, encryption flag), `app/store/STORE_LISTING.md`, test `store-config.test.ts` | 60 |
-| F5.5: migration `0014`; payments `referrals.py`, `postgres.py`, `refunds.py`, `wiring.py`, `router.py`; `jobs` + `identity` wiring, `composition.py`, admin `metrics.py`; tests `test_referrals.py`, `test_schema_version.py`, `test_db_integration.py`; web `payments/logic.ts` + test; contract + both `schema.d.ts`; app `invite.tsx`, `src/lib/referral.ts`, `unlock/[applicationId].tsx`, `profile.tsx`, `_layout.tsx`, `queries.ts`, `errors.ts`, i18n `en/kn/hi/te`; tests `invite.test.tsx`, `unlock-screen.test.tsx`. Demo: `backend/gigssy/seed_demo.py`, `.claude/launch.json` | 67 |
-| F5.6: `app/eas.json`, `app/app.config.ts`, `app/package.json` (2 scripts), `app/scripts/ota-update.js` (new), `app/store/RELEASE_RUNBOOK.md` (new), `app/store/STORE_LISTING.md` (link), `.github/workflows/mobile.yml`; test `app/__tests__/release-config.test.ts` (new) | 68 |
-| Audit 68.1-68.2 + F2.6: backend `shared/db.py` (`like_contains`), `identity/infra/account_extras.py` (search, `unregister`), `identity/api/router.py` (`DELETE /v1/me/devices`), `jobs/infra/postgres.py` (search), `config.py` (CORS guard); tests `test_leftovers.py`, `test_admin_jobs.py`, `test_b5_adapters.py`; contract + both `schema.d.ts`; app `src/lib/push.ts` (new), `app/_layout.tsx`, `src/auth/SessionContext.tsx`, `app/notification-settings.tsx`, `app.json` (plugin), `app.config.ts` (Firebase file), `package.json` + lock (`expo-notifications`), i18n `en/kn/hi/te`; tests `push.test.ts` (new), `notifications.test.tsx`, `release-config.test.ts`; root `.gitignore` | 68.1, 68.2, 69 |
-| Audit 68.3: web `src/api/client.ts`, `client.test.ts`, `pages/NoShowsPage.tsx`, `ReportsModerationPage.tsx`, `UserDetailPage.tsx` | 68.3 |
-| 68.7 area label: backend `jobs/domain/models.py`, `jobs/application/use_cases.py`, tests `test_area_label.py` (new), `test_jobs.py`; `contracts/area_label_cases.json` (new); app `src/lib/postJob.ts`, `src/api/errors.ts`, i18n `en/kn/hi/te`, `__tests__/post-job.test.ts` | 68.7 |
-| Audit 68.6: web `package.json` + lock (`react-router` 7 replaces `react-router-dom` 6), 22 files under `web/src` (import path only) | 68.6 |
-| Audit 68.5: app `src/lib/maps.ts` (new), `src/components/LocationBlock.tsx`, `app/jobs/new.tsx`, `__tests__/maps.test.ts` (new) | 68.5 |
-| Audit 68.4: app `__tests__/invite.test.tsx`, `job-detail-screen.test.tsx`, `pano.test.tsx`, `polish.test.tsx`, `test-hygiene.test.ts` (new) | 68.4 |
-| F5.1: `GET /v1/jobs/{id}/boost-options` (payments `boosts.py`, `postgres.py`, `wiring.py`, `router.py`), contract + both `schema.d.ts`, app `boost/[jobId].tsx`, `src/lib/boost.ts`, boost card on `jobs/[id].tsx`, `queries.ts`, `checkout.ts`, `_layout.tsx`; tests `test_boosts.py`, `boost.test.tsx` | 61 |
-| F5.2: web `PricesPage.tsx`, `pages/prices/logic.ts` + tests, `App.tsx`, `Layout.tsx`, `api/types.ts`, `api/client.ts`; typed `GET /admin/v1/prices` (`admin_router.py`), contract + both `schema.d.ts` | 62 |
-| F5.3: backend `admin/infra/metrics.py` (new), `kpis.py`, `domain/models.py`, `api/router.py`, `tests/test_admin_metrics.py`; web `MetricsPage.tsx`, `pages/metrics/*` (+ tests), `AdminDashboardPage.tsx`, `ops/logic.ts`, `ops/pages.test.tsx`, `App.tsx`, `Layout.tsx`, `api/types.ts`, `api/client.ts`; contract + both `schema.d.ts` | 63 |
-| F5.4 part 1: app `src/i18n/` (new: `en.ts`, `kn.ts`, `hi.ts`, `index.tsx`), `_layout.tsx`, `(tabs)/_layout.tsx`, `(tabs)/feed.tsx`, `(tabs)/profile.tsx`, `src/api/errors.ts`, `src/api/online.ts`, `src/ui/Text.tsx`, `StateViews.tsx`, `OfflineBanner.tsx`, `Chip.tsx`; test `__tests__/i18n.test.tsx` | 64 |
-| F5.4 part 2: app `src/i18n/te.ts` (new), `en/kn/hi.ts`, `index.tsx`; every screen under `app/app/` not listed above, `src/components/*` (ApplicantCard, CancelGigCard, JobTicketCard, LocationBlock, PanoManager, ProfilePickers), `src/ui/PasswordField.tsx`, `src/lib/*` wording helpers; `__tests__/i18n.test.tsx`; backend `admin/infra/metrics.py` (faster SQL) | 65 |
-
-**Last test runs (9 Dec 2026, ~21:45 IST), local Docker DB:** backend **354 passed**, ruff +
-mypy clean; web **84 passed** (10 files), tsc + lint clean; app tsc clean (no app code changed
-in F4.7 apart from regenerated types).
+- `54324f4` (10 Dec 2026, pushed to `origin/feature/marketplace`): F4.7-F5.6, F2.6 push, audit
+  fixes 68.1-68.7 (search escaping, CORS guard, encoded console ids, Jest timer leak, https map
+  links, React Router 7, area-label guard), migrations `0013` + `0014`. Tests at commit time:
+  backend **396**, app **380**, web **117** passed. `Claude outputs/` (personal PDFs,
+  screenshots) is git-ignored. Claude ran this commit and push at the owner's request.
+- `f880f8e` (9 Dec 2026): F3-F4.6.
+- 10 Dec 2026: `feature/marketplace` merged into `master` (owner's choice: `master` is the one main
+  line; `main` was fast-forwarded to the same commit so the two can't drift). Merged locally in a
+  separate worktree and pushed (no `gh` CLI on this PC), so the working folder kept another
+  session's uncommitted app tab redesign untouched; that work is NOT in the merge.
+- CI fixed in the same commit: backend and web ran on pushes to `main`, mobile on `master`; all
+  three now run on `master` (and on `contracts/**` changes). The deploy jobs are skipped, not
+  failed, until the accounts exist: backend `build-and-deploy` needs repository variables
+  `GCP_PROJECT`, `WIF_PROVIDER`, `DEPLOY_SA`; mobile `ship` needs secret `EXPO_TOKEN` + variable
+  `EXPO_READY=true`. Backend CI upgrades pip first (pip-audit flags pip < 26.2; local venv pip
+  24.2 too: `python -m pip install --upgrade pip`). Local CI dry run: backend 396 passed, 92%
+  coverage (gate 80%), import-linter + strict mypy clean; app/web generated types match.
 
 ## Next steps (owner runs these by hand, in order)
 
@@ -623,8 +620,7 @@ E7. Admin console: Jobs -> the gig (applicants, history open -> filled); Users -
 E8. Edge: set B's radius to 2 km and post another gig from A: B gets no alert.
 **Next step: every build step up to F5.6 is done in code, F2.6 push included.** What is left needs your accounts: F4.8 checks 80-82 (`eas init` + dev build), the Firebase setup for push (guide 69), then F4.9 closed beta and the first release by `app/store/RELEASE_RUNBOOK.md`. All audit leftovers from guide 66 are fixed (68.1-68.6); optional: web dev tools to vite 8 + vitest 5. Owner still to run: F3.7 Part A (chat), F4.1 checks 49-53,
 F4.2 checks 54-57, F4.3 checks 58-61, F4.4 checks 62-65, F4.5 checks 66-70, F4.6 checks 71-75, F4.7 checks 76-79, F4.8 checks 80-82, F5.1 checks 83-84, F5.2 checks 85-86, F5.3 checks 87-89 and F5.4 checks 90-95 and F5.5 checks 96-100 and F5.6 checks 101-103 and checks 104-106; F3.7 Part B waits for Razorpay test keys. Native review of kn/hi/te before release. Start a new chat with:
-`Read CLAUDE.md, docs/DEVELOPMENT_STATUS.md and docs/BUILD_PHASES.md. Do step F4.9 only (closed beta).` (after `eas init` and the store accounts), or name one audit leftover from guide 66.
-Commit F4.7 (see "Not committed yet").
+`Read CLAUDE.md, docs/DEVELOPMENT_STATUS.md and docs/BUILD_PHASES.md. Do step F4.9 only (closed beta).` (after `eas init` and the store accounts). All guide 66 audit leftovers are fixed; optional code-only work: web dev tools to vite 8 + vitest 5.
 At the end of each step, update this line to the next step. Note: old test accounts that submitted KYC before
 consent was enforced have no consent row; the app records it on the next submit.
 Earlier items still open: Supabase `0012` + first accounts (guide 32.4) if not done yet, the

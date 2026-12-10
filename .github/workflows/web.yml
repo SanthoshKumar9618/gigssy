@@ -4,8 +4,8 @@ on:
   pull_request:
     paths: ["web/**", "contracts/**"]
   push:
-    branches: [main]
-    paths: ["web/**"]
+    branches: [master]
+    paths: ["web/**", "contracts/**"]
 
 jobs:
   check-and-build:
