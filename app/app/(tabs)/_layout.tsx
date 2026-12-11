@@ -1,16 +1,20 @@
 import React from "react";
-import { Redirect, Tabs } from "expo-router";
+import { StyleSheet, View } from "react-native";
+import { Redirect, Tabs, useRouter } from "expo-router";
 import { useConversations, useMe } from "../../src/api/queries";
 import { unreadBadge } from "../../src/lib/chatOutbox";
 import { useSession } from "../../src/auth/SessionContext";
-import { Briefcase, CircleUser, ClipboardList, MessageCircle, SquarePen } from "../../src/ui/icons";
+import { Briefcase, CircleUser, ClipboardList, MessageCircle, Plus, SquarePen } from "../../src/ui/icons";
 import { useRoleMode } from "../../src/state/RoleContext";
-import { colors, fonts } from "../../src/theme/tokens";
+import { colors, fonts, radii } from "../../src/theme/tokens";
 import { LoadingState } from "../../src/ui";
 import { useT } from "../../src/i18n";
+import { FloatingDock } from "../../src/components/FloatingDock";
 
 export default function TabsLayout() {
   const { mode } = useRoleMode();
+  const router = useRouter();
+  const client = mode === "client";
   const { t } = useT();
   const { status } = useSession();
   const me = useMe();
@@ -24,13 +28,15 @@ export default function TabsLayout() {
   if (me.isPending) return <LoadingState label={t("common.starting")} />;
   if (me.data && !me.data.profile_complete) return <Redirect href="/onboarding" />;
 
+  // Four tabs that change with the side the user is on (UI redesign, Dec 2026):
+  //   worker: Jobs, Applications, Chat, Profile
+  //   client: My gigs, Post a gig, Chat, Profile
+  // `href: null` hides a tab from the bar; its screen still opens from a link.
   return (
     <Tabs
+      // Floating navy dock (Visual system v2, step V2): see src/components/FloatingDock.tsx.
+      tabBar={(props) => <FloatingDock {...props} />}
       screenOptions={{
-        tabBarActiveTintColor: colors.tealInk,
-        tabBarInactiveTintColor: colors.inkMuted,
-        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
-        tabBarLabelStyle: { fontFamily: fonts.sansSemi, fontSize: 11 },
         headerStyle: { backgroundColor: colors.paper },
         headerTitleStyle: { fontFamily: fonts.display, fontSize: 20 },
         headerShadowVisible: false,
@@ -40,7 +46,8 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="feed"
         options={{
-          title: t("tabs.feedTitle"),
+          href: client ? null : undefined,
+          headerShown: false, // the screen draws its own header (location, alerts, role switch)
           tabBarLabel: t("tabs.jobs"),
           tabBarIcon: ({ color, size }) => <Briefcase color={color} size={size} />,
         }}
@@ -48,14 +55,35 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="post"
         options={{
-          title: mode === "client" ? t("tabs.postTitleClient") : t("tabs.postTitleWorker"),
-          tabBarLabel: t("tabs.post"),
+          href: client ? undefined : null,
+          headerShown: false,
+          tabBarLabel: t("tabs.myGigs"),
           tabBarIcon: ({ color, size }) => <SquarePen color={color} size={size} />,
+        }}
+      />
+      <Tabs.Screen
+        name="post-gig"
+        options={{
+          href: client ? undefined : null,
+          tabBarLabel: t("tabs.postGig"),
+          tabBarIcon: () => (
+            <View style={styles.postIcon}>
+              <Plus color={colors.ink} size={22} />
+            </View>
+          ),
+        }}
+        // The form is a full stack screen (with its own back button), not a tab.
+        listeners={{
+          tabPress: (e) => {
+            e.preventDefault();
+            router.push("/jobs/new");
+          },
         }}
       />
       <Tabs.Screen
         name="applications"
         options={{
+          href: client ? null : undefined,
           title: t("tabs.applications"),
           tabBarIcon: ({ color, size }) => <ClipboardList color={color} size={size} />,
         }}
@@ -66,7 +94,6 @@ export default function TabsLayout() {
           title: t("tabs.chat"),
           tabBarIcon: ({ color, size }) => <MessageCircle color={color} size={size} />,
           tabBarBadge: unreadBadge(chats.data),
-          tabBarBadgeStyle: { backgroundColor: colors.coralInk, color: colors.onDark },
         }}
       />
       <Tabs.Screen
@@ -79,3 +106,14 @@ export default function TabsLayout() {
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  postIcon: {
+    width: 48,
+    height: 32,
+    borderRadius: radii.md,
+    backgroundColor: colors.amber,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+});

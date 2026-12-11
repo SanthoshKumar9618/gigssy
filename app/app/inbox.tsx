@@ -88,5 +88,7 @@ export default function InboxScreen() {
 
 const styles = StyleSheet.create({
   list: { gap: spacing.md, paddingBottom: spacing.xl, flexGrow: 1 },
-  unread: { borderColor: colors.teal },
+  // Cards lost their border in Visual system v2, so unread alerts get a soft teal fill
+  // (plus the "New" pill, so colour isn't the only sign).
+  unread: { backgroundColor: colors.tealSoft },
 });

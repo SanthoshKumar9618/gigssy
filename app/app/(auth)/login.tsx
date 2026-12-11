@@ -184,9 +184,7 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.md,
     backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderRadius: radii.card + 2, // Visual system v2: shadow only, no border
     shadowColor: colors.ink,
     shadowOpacity: 0.1,
     shadowRadius: 18,

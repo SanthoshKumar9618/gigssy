@@ -13,7 +13,20 @@ let mockLocation: unknown;
 let mockFeed: Record<string, unknown>;
 let mockAvatars: Record<string, string | null>;
 
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush, replace: jest.fn() }) }));
+const mockReplace = jest.fn();
+const mockSetMode = jest.fn();
+let mockMode: "freelancer" | "client" = "freelancer";
+let mockInboxItems: { read: boolean }[] = [];
+jest.mock("expo-router", () => ({
+  useRouter: () => ({ push: mockPush, replace: mockReplace }),
+  Redirect: ({ href }: { href: string }) => {
+    const { Text } = jest.requireActual("react-native");
+    return <Text>{`redirect:${href}`}</Text>;
+  },
+}));
+jest.mock("../src/state/RoleContext", () => ({
+  useRoleMode: () => ({ mode: mockMode, setMode: mockSetMode, toggleMode: jest.fn() }),
+}));
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
@@ -38,6 +51,7 @@ jest.mock("../src/api/queries", () => ({
       cities: [],
     },
   }),
+  useInbox: () => ({ data: { items: mockInboxItems } }),
   usePublicProfile: (id: string | null) => ({ data: id ? { avatar_url: mockAvatars[id] ?? null } : undefined }),
 }));
 
@@ -89,6 +103,8 @@ beforeEach(() => {
   mockLocation = READY;
   mockFeed = feedWith([[item()]]);
   mockAvatars = {};
+  mockMode = "freelancer";
+  mockInboxItems = [];
 });
 
 describe("Feed: location states", () => {
@@ -120,7 +136,9 @@ describe("Feed: tickets", () => {
   it("shows a ticket with distance and opens the job on tap", async () => {
     await render(<FeedScreen />);
     const card = screen.getByRole("button", { name: /Event registration desk, ₹800/ });
-    expect(screen.getByText(/Indiranagar • 1\.2 km/)).toBeOnTheScreen();
+    expect(screen.getByText("Indiranagar")).toBeOnTheScreen();
+    expect(screen.getByText("1.2 km")).toBeOnTheScreen();
+    expect(card.props.accessibilityLabel).toContain("Indiranagar, 1.2 km");
     expect(card.props.accessibilityLabel).toContain("posted by Rohan S, KYC verified");
     await fireEvent.press(card);
     expect(mockPush).toHaveBeenCalledWith("/jobs/job-1");
@@ -151,9 +169,79 @@ describe("Feed: filters", () => {
     expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, null, 10);
     await fireEvent.press(screen.getByRole("button", { name: "Delivery" }));
     expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, "delivery", 10);
+    // Distance moved out of a second chip row into the location button's sheet.
+    await fireEvent.press(screen.getByRole("button", { name: /Gigs within 10 km of you\. Change distance/ }));
+    expect(screen.getByText("How far will you go?")).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: "Within 5 km" }));
     expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, "delivery", 5);
-    expect(screen.getByRole("button", { name: "Within 5 km" })).toBeSelected();
+    expect(screen.getByText("5 km of you")).toBeOnTheScreen();
+  });
+});
+
+describe("Feed: redesigned header (Dec 2026)", () => {
+  it("counts the open gigs under a section title", async () => {
+    mockFeed = feedWith([[item(), item({ job_id: "job-2", title: "Flyer drop" })]]);
+    await render(<FeedScreen />);
+    expect(screen.getByText("Starting soon near you")).toBeOnTheScreen();
+    expect(screen.getByText("2 open")).toBeOnTheScreen();
+  });
+
+  it("puts a coloured category tile on each category chip and on the ticket (V3)", async () => {
+    await render(<FeedScreen />);
+    // chips: Delivery + Event staff; ticket: event_staff
+    expect(screen.getAllByTestId("category-icon-delivery", { includeHiddenElements: true })).toHaveLength(1);
+    expect(screen.getAllByTestId("category-icon-event_staff", { includeHiddenElements: true })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Delivery" })).toBeOnTheScreen();
+  });
+
+  it("says '+' when more pages are waiting", async () => {
+    mockFeed = feedWith([[item()]], { hasNextPage: true });
+    await render(<FeedScreen />);
+    expect(screen.getByText("1+ open")).toBeOnTheScreen();
+  });
+
+  it("shows pay big and a spots-left meter on the ticket", async () => {
+    mockFeed = feedWith([[item({ slots: 3, filled_slots: 1 })]]);
+    await render(<FeedScreen />);
+    expect(screen.getByText("₹800")).toBeOnTheScreen();
+    expect(screen.getByText("2 of 3 slots left")).toBeOnTheScreen();
+    expect(screen.getByTestId("spots-meter").props.children.props.style).toContainEqual({ width: "33%" });
+  });
+
+  it("switches to the client side and its home tab from the role control", async () => {
+    await render(<FeedScreen />);
+    expect(screen.getByRole("radio", { name: "Find work" })).toBeSelected();
+    await fireEvent.press(screen.getByRole("radio", { name: "Need help" }));
+    expect(mockSetMode).toHaveBeenCalledWith("client");
+    expect(mockReplace).toHaveBeenCalledWith("/(tabs)/post");
+  });
+
+  it("does nothing when the side already chosen is tapped again", async () => {
+    await render(<FeedScreen />);
+    await fireEvent.press(screen.getByRole("radio", { name: "Find work" }));
+    expect(mockSetMode).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it("sends a client to My gigs instead of the worker feed", async () => {
+    mockMode = "client";
+    await render(<FeedScreen />);
+    expect(screen.getByText("redirect:/(tabs)/post")).toBeOnTheScreen();
+  });
+
+  it("opens the inbox from the bell and marks unread alerts", async () => {
+    mockInboxItems = [{ read: false }, { read: true }, { read: false }];
+    await render(<FeedScreen />);
+    expect(screen.getByTestId("alerts-dot")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Alerts, 2 new" }));
+    expect(mockPush).toHaveBeenCalledWith("/inbox");
+  });
+
+  it("shows no dot when every alert is read", async () => {
+    mockInboxItems = [{ read: true }];
+    await render(<FeedScreen />);
+    expect(screen.queryByTestId("alerts-dot")).toBeNull();
+    expect(screen.getByRole("button", { name: "Alerts" })).toBeOnTheScreen();
   });
 });
 
@@ -226,7 +314,8 @@ describe("feedItemToTicket", () => {
       urgency: "normal",
       clientName: "Client",
       clientId: null,
-      areaLabel: "Indiranagar • 1.2 km",
+      areaLabel: "Indiranagar",
+      distanceKm: 1.24,
     });
   });
 });

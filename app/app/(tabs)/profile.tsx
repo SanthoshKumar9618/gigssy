@@ -6,7 +6,7 @@ import { useMe, useMeta } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { useSession } from "../../src/auth/SessionContext";
 import { useRoleMode } from "../../src/state/RoleContext";
-import { colors, radii, spacing, touch } from "../../src/theme/tokens";
+import { colors, radii, shadows, spacing, touch } from "../../src/theme/tokens";
 import { Avatar, Badge, Button, Card, Chip, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
 import { ChevronRight } from "../../src/ui/icons";
 import { LANGUAGES, type StringKey, useT } from "../../src/i18n";
@@ -177,9 +177,8 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingHorizontal: spacing.md,
     backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radii.sm,
+    borderRadius: radii.button,
+    ...shadows.card, // Visual system v2: white card rows, no border
   },
-  pressed: { backgroundColor: colors.paper },
+  pressed: { backgroundColor: colors.surfaceMuted },
 });

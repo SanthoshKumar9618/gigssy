@@ -28,6 +28,11 @@ export const en = {
   "tabs.applications": "Applications",
   "tabs.chat": "Chat",
   "tabs.profile": "Profile",
+  "tabs.myGigs": "My gigs",
+  "tabs.postGig": "Post a gig",
+  "role.group": "I want to",
+  "home.alerts": "Alerts",
+  "home.alertsNew": "Alerts, {n} new",
 
   // ---------------------------------------------------------------- feed
   "feed.finding": "Finding gigs near you…",
@@ -48,6 +53,14 @@ export const en = {
   "feed.emptyAll": "Nobody within {km} km has posted a gig yet. Pull down to check again.",
   "feed.showAll": "Show all categories",
   "feed.lookWithin": "Look within {km} km",
+  "feed.gigsWithin": "Gigs within",
+  "feed.kmOfYou": "{km} km of you",
+  "feed.changeDistance": "Gigs within {km} km of you. Change distance",
+  "feed.closeDistance": "Close",
+  "feed.distanceTitle": "How far will you go?",
+  "feed.startingSoon": "Starting soon near you",
+  "feed.open": "{n} open",
+  "feed.openMore": "{n}+ open",
 
   // ---------------------------------------------------------------- profile
   "profile.loading": "Loading your profile…",
@@ -412,10 +425,10 @@ export const en = {
   "posted.view": "View gig",
   "posted.tip": "Tip: on the gig page you can add a 360° photo of the entrance so the worker finds the right gate.",
   "posted.back": "Back to My posts",
-  "ticket.km": "{area} • {km} km",
   "ticket.slotsLeft": "{left} of {slots} slots left",
   "ticket.postedBy": "posted by {name}",
   "ticket.rated": "rated {rating} out of 5",
+  "ticket.distance": "{km} km",
   "loc.title": "Location",
   "loc.openMaps": "Open in Maps",
   "loc.pano": "360° entrance view",

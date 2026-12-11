@@ -2875,6 +2875,195 @@ settings screen (3 new), `release-config.test.ts` (3: plugin, file not in git, E
 - *Push is a doorbell:* the payload carries no personal data and the tap opens the inbox,
   the durable record that also works when push is off or dropped.
 
+## 70. UI redesign, part 1: role-aware tabs, feed header, job ticket (10 Dec 2026)
+
+Source: the owner's design canvas "Gigssy UI/UX audit and redesign" (claude.ai artifact,
+page "Phone app", 19 phone screens + an audit note). The colours and fonts in it are already
+`src/theme/tokens.ts`, so the work is layout. It is split into parts (U1 ... U6, listed in
+`docs/DEVELOPMENT_STATUS.md`); this is U1, the core flow every user sees first.
+
+**What changed**
+- **Tabs change with the side the user is on** (`app/(tabs)/_layout.tsx`). Worker: Jobs,
+  Applications, Chat, Profile. Client: My gigs, Post a gig, Chat, Profile. Before, five tabs
+  for everyone, and "Post" meant "My Posts" for a worker. Hidden tabs use `href: null`, so a
+  link (a notification, `jobs/posted` "Back") still opens them.
+- **"Post a gig" tab** (`app/(tabs)/post-gig.tsx` + a `tabPress` listener): pressing it pushes
+  `/jobs/new` on the stack (the form keeps its back button and header) instead of turning the
+  form into a tab. The file itself only redirects, for a deep link. Amber icon box, as drawn.
+- **Role switch at the top of both home tabs** (`src/components/RoleSwitch.tsx`): "Find work /
+  Need help" as a two-option radio group; switching saves the mode and `replace`s to that
+  side's home tab (`HOME_TAB`). The Profile card still works (no feature removed).
+- **Feed header** (`app/(tabs)/feed.tsx`): the stack header is gone (`headerShown: false`);
+  the screen draws a location button ("Gigs within / 10 km of you", opens a bottom sheet with
+  the four distances), the alerts bell, the role switch, then ONE category row. The second chip
+  row (distances) took ~60 px before the first gig. Then "Starting soon near you" with "N open"
+  ("N+ open" while more pages wait). A client who lands on the feed is redirected to My gigs.
+- **Alerts bell** (`src/components/AlertsButton.tsx`): opens the inbox, coral dot when
+  `GET /v1/inbox` has unread items (`unreadAlerts`). Before, the inbox was only in Profile.
+- **Job ticket** (`src/components/JobTicketCard.tsx`): pay is the biggest text (`moneyLarge`,
+  22 px mono), spots left has a meter (filled share, amber), urgency + category badges at the
+  top with the distance on the right, area and time with icons, poster row last.
+  `JobTicketItem` gets `distanceKm` (area and distance were one joined string before).
+- Tokens: `type.moneyLarge`, `colors.scrim` (sheet backdrop). Icons: Bell, ChevronDown, Clock,
+  Plus. Strings: 14 new keys in en/kn/hi/te (kn/hi/te drafts), `ticket.km` removed.
+
+**Not drawn the same, on purpose (no dummy data):** the design shows an area name
+("Indiranagar") and a search box. The app has no reverse geocoding (no maps key) and the feed
+API has no text search, so the button says "10 km of you" and there is no search box. Both
+are easy to add once the API has them.
+
+**Interview points**
+- *Why role-aware tabs instead of one bar?* A tab that means different things per role
+  ("Post" = My Posts for a worker) breaks the user's map of the app. Four tabs per role, each
+  with one meaning, and a one-tap switch, matches "one account, two jobs".
+- *Why push the post form instead of making it a tab?* A form needs a back button, a header
+  and to be dismissed after posting; a tab can't be "finished". The tab is a shortcut to a
+  stack screen.
+- *Why a bottom sheet for distance?* It's a rare setting; a permanent chip row costs screen
+  height on every visit. The current value stays visible in the button, so nothing is hidden.
+- *Why not draw the area name / search from the design?* Showing UI the backend can't fill is
+  a dummy feature; it waits for the API.
+
+## 71. Visual system v2, step V1: colours and the UI kit (11 Dec 2026)
+
+Source: board "Visual system v2" on the design canvas ("Navy chrome, amber action,
+colour-coded work"). Applied in layers so each step is small and testable: V1 colours + UI
+kit (this), V2 floating tab dock, V3 category icons, V4 remaining screen details.
+
+**What changed**
+- `src/theme/tokens.ts`: page `paper` `#FAF7F2` (warm beige) -> `#F3F4F8` (cool grey); muted
+  text, borders and the soft tints moved to the cool palette; new `navy` (#0E1630),
+  `surfaceMuted`, `coralBorder`, `onDarkMuted`; `coralInk` -> `#B4123A`. New `shadows.card`
+  / `shadows.accent` (iOS shadow props + Android `elevation`) and radii `button` 16, `card` 20.
+- `Card`: white, radius 20, soft shadow, no border.
+- `Button`: `accent` = amber + navy bold text + amber glow (the one action per screen that
+  moves a gig forward; it was already used only for those: Post, Accept, Unlock, Send rating);
+  `primary` = dark navy; `secondary` = white with a grey outline; `danger` = white with a coral
+  outline. Radius 16, 52 px tall (accent 54).
+- `Badge`: rounded pill with a 6 px dot in the text colour, so state never relies on colour
+  alone (the word is always there).
+- Small follow-ups: chip text on the selected (navy) chip uses `onDark`; ticket meter and role
+  switch track use `surfaceMuted`; the ticket takes the card radius from `Card`.
+
+**Why grey and not pure white for the page:** white cards need something to stand on; on a
+white page they only separate by border or shadow, which cheap phone screens wash out. The
+page colour is one token if the owner wants pure white later.
+
+**Tests:** `__tests__/visual-system.test.tsx` (18): every text/background pair the app uses
+is >= 4.5:1 (WCAG AA) and the test names the pair that fails; accent is amber with navy text;
+default is navy; a pill has its dot and keeps its word.
+
+**Interview points**
+- *Why change tokens and the kit, not screens?* Screens never hard-code colours (only
+  `tokens.ts` has hex values), so a re-skin is a handful of files and every screen follows.
+  That is the payoff of a design-token layer.
+- *Why a contrast test?* A designer's palette can look fine and still fail AA (the old web
+  teal was 3.7:1). The test makes accessibility a build failure, not a review comment.
+- *Why one amber button per screen?* The eye goes to the warmest, brightest thing; if two
+  buttons are amber, neither is the obvious next step.
+- *Shadows on Android:* RN's `shadow*` props are iOS-only; Android needs `elevation`. Both
+  live in one token so a card looks the same on both.
+
+## 72. Visual system v2, step V2: floating navy tab dock (11 Dec 2026)
+
+**What changed**
+- New `src/components/FloatingDock.tsx`, passed as `tabBar` to `<Tabs>` in
+  `app/(tabs)/_layout.tsx`. A navy (`colors.navy`) rounded bar (radius 26, deep shadow) inset
+  12 px from the edges over the page colour, so it reads as floating. Active tab: amber fill,
+  navy bold label and icon. Inactive: `onDarkMuted` (9.8:1 on navy). Badges: amber pill with a
+  navy ring, number in navy. 56 px tall items, label capped at 1.3x font scale so a big system
+  font doesn't break the bar.
+- The layout drops the stock tab-bar colours and the coral badge style (the dock draws both).
+  New token `dockPressed`.
+
+**How a custom tab bar works here (expo-router 58):** the navigator hands the bar
+`{ state, descriptors, emitter, navigateToTab, insets }`. The dock copies the stock bar's
+contract: `emitter.emit({ type: "tabPress", canPreventDefault: true })` first, and only if
+nothing called `preventDefault()` and the tab isn't already active, `navigateToTab(key)`.
+That keeps the "Post a gig" listener (guide 70) working: it cancels the press and pushes
+`/jobs/new`. `href: null` becomes `options.hidden`, which the dock skips. The prop type comes
+from the public `expo-router/js-tabs` entry, not an internal `build/` path (the package's
+`exports` map would refuse that in some tools).
+
+**Tests:** `__tests__/floating-dock.test.tsx` (6): only visible tabs, active state and icon
+colours, badge text + screen-reader label ("Chat, 3"), press -> tabPress -> navigate,
+cancelled press doesn't navigate, pressing the active tab doesn't re-navigate.
+
+**Interview points**
+- *Why a custom tab bar instead of styling the stock one?* The floating shape (inset,
+  rounded, pill-filled active item) isn't reachable with `tabBarStyle` alone; a custom bar is
+  ~100 lines and fully testable with fake navigator props.
+- *Why keep the event contract?* Other code relies on `tabPress` (cancel-to-push, scroll to
+  top on re-press in future). A custom bar that only calls `navigate` would silently break it.
+- *Accessibility:* each item is `role="tab"` with `selected`, the badge count is in the label,
+  and the bar is a `tablist`, so TalkBack reads "Chat, 3, tab, selected".
+
+## 73. Visual system v2, step V3: colour-coded categories (11 Dec 2026)
+
+**What changed**
+- `src/theme/tokens.ts`: `categoryColors`, keyed by the seven `kernel.categories` codes
+  (`backend/sql/gigssy_schema.sql`): event_staff violet, delivery orange, tuition blue,
+  dog_walking green, driving sky, senior_tech pink, other grey. Each is a soft tile colour plus
+  a dark icon colour; every pair is 7:1 or more.
+- New `src/components/CategoryIcon.tsx`: a rounded tile with the category's Lucide icon (Mic,
+  Truck, Book, PawPrint, Car, Monitor, LayoutGrid), sizes sm 24 / md 32 / lg 52.
+  `categoryStyle(code)` falls back to Other for a code the app doesn't know yet, so a category
+  added on the server later still renders.
+- `Chip` takes an optional `icon`. Used on the feed's category chips, at the start of the job
+  ticket (tile + category name, then the urgency pill) and in the job detail badges row.
+- 7 icon imports added to `src/ui/icons.ts` (per-file imports, so the bundle doesn't pull all
+  of Lucide).
+
+**Accessibility:** the tile is decorative (`importantForAccessibility="no-hide-descendants"`):
+the category name is always written next to it, so a colour-blind user or a screen reader
+loses nothing.
+
+**Tests:** in `visual-system.test.tsx`: the colour map has exactly the server's seven codes;
+each icon/tile pair is >= 4.5:1; an unknown code draws as Other; the tile is hidden from screen
+readers (React Native Testing Library leaves hidden elements out of queries by default, so
+the tests ask with `includeHiddenElements: true`, and the plain query returning nothing proves
+the hiding). Feed test: tiles on the chips and the ticket.
+
+**Interview points**
+- *Why colour-code categories?* Workers scan a feed in seconds; a colour + shape per category
+  is recognised before the text is read (pre-attentive processing).
+- *Why never colour alone?* About 1 in 12 men has a colour-vision deficiency; the name stays.
+- *Why a fallback instead of a crash for unknown codes?* The server owns the category list;
+  an old app version must keep working when ops adds a category (forward compatibility).
+
+## 74. Visual system v2, step V4: inputs, headers, the last bordered boxes (11 Dec 2026)
+
+Last layer of the v2 re-skin (V1 colours + kit, V2 dock, V3 category icons, V4 this).
+
+**What changed**
+- `src/ui/TextField.tsx`: 52 px tall, radius 14, `borderStrong` 1.5 px outline at rest, 2 px
+  teal while focused, 2 px `coralInk` with the message under it on error. Padding shrinks by
+  0.5 px when the edge thickens so the text doesn't jump. The show/hide-password slot grew
+  with the field.
+- `app/_layout.tsx`: stack header titles in Space Grotesk 19 (the display font), on the grey
+  page with no divider.
+- Bordered boxes -> white shadow cards: Profile link rows (`(tabs)/profile.tsx`), the photo box
+  in `edit-profile.tsx`, the sign-in card in `(auth)/login.tsx` (it already had a shadow), the
+  other person's bubbles in `chat/[conversationId].tsx`. System messages use `surfaceMuted`.
+  A failed chat message keeps a coral outline: an outline there is a state, not decoration.
+- `app/inbox.tsx`: **regression fix.** Unread alerts were marked by a teal card *border*; V1
+  removed card borders, so only the "New" pill was left. Unread cards now get a `tealSoft`
+  fill, plus the pill (two signals, not colour alone).
+
+**Lesson:** a global restyle can remove a signal a screen relied on (a border that meant
+"unread"). Before changing a shared component, grep for screens that override the property
+you change (`borderColor` on a `Card` here) and give each a new signal.
+
+**Tests:** `__tests__/inbox-screen.test.tsx` (new, 2: unread fill + pill, and the seen alerts
+are reported to `/v1/inbox/read`); `visual-system.test.tsx` +2 (field outline at rest,
+focused, blurred, and on error).
+
+**Interview points**
+- *Why a thicker border on focus instead of only a colour change?* Colour alone fails for
+  colour-blind users; the 2 px edge is visible in grey too.
+- *Why keep the outline on a failed chat message?* In a borderless system, an outline becomes
+  meaningful again; reserving it for states keeps it noticeable.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |

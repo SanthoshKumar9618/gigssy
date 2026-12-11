@@ -4,7 +4,9 @@ import { FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../../src/api/client";
 import { useMyJobs } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
+import { AlertsButton } from "../../src/components/AlertsButton";
 import { RefreshNote } from "../../src/components/RefreshNote";
+import { RoleSwitch } from "../../src/components/RoleSwitch";
 import { formatUtcToIst } from "../../src/lib/format";
 import { filterMyPosts, jobStatusInfo, type MyPostsFilter } from "../../src/lib/postJob";
 import { colors, spacing } from "../../src/theme/tokens";
@@ -25,7 +27,14 @@ export default function MyGigsScreen() {
   const shown = jobs.data ? filterMyPosts(jobs.data, filter) : [];
 
   return (
-    <Screen edges={[]}>
+    <Screen edges={["top"]}>
+      <View style={styles.header}>
+        <Text variant="display" style={styles.title}>
+          {t("tabs.myGigs")}
+        </Text>
+        <AlertsButton />
+      </View>
+      <RoleSwitch />
       <Button title={t("posts.new")} variant="accent" block onPress={() => router.push("/jobs/new")} />
       <View style={styles.filters}>
         {FILTERS.map((f) => (
@@ -83,7 +92,9 @@ export default function MyGigsScreen() {
 }
 
 const styles = StyleSheet.create({
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 48 },
+  title: { fontSize: 24, lineHeight: 30 },
   list: { gap: spacing.md, paddingVertical: spacing.md, flexGrow: 1 },
-  filters: { flexDirection: "row", gap: spacing.sm, paddingTop: spacing.md },
+  filters: { flexDirection: "row", gap: spacing.sm },
   row: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, justifyContent: "space-between", alignItems: "center" },
 });

@@ -23,7 +23,8 @@ export function TextField({
   ...rest
 }: TextFieldProps) {
   const [focused, setFocused] = useState(false);
-  const borderColor = error ? colors.coral : focused ? colors.teal : colors.inkFaint;
+  // Visual system v2: soft grey outline at rest, 2 px teal when typing, coral on error.
+  const borderColor = error ? colors.coralInk : focused ? colors.teal : colors.borderStrong;
   return (
     <View style={styles.wrap}>
       <Text variant="label" color="inkMuted">
@@ -35,7 +36,7 @@ export function TextField({
         maxFontSizeMultiplier={2}
         accessibilityHint={hint}
         placeholderTextColor={colors.inkFaint}
-        style={[styles.input, { borderColor }, right ? styles.withRight : null, style]}
+        style={[styles.input, { borderColor }, focused || error ? styles.inputStrong : null, right ? styles.withRight : null, style]}
         onFocus={(e) => {
           setFocused(true);
           onFocus?.(e);
@@ -66,19 +67,21 @@ const styles = StyleSheet.create({
   input: {
     ...type.body,
     color: colors.ink,
-    minHeight: touch.minHeight,
+    minHeight: touch.minHeight + 4,
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderRadius: radii.sm,
+    borderWidth: 1.5,
+    borderRadius: radii.md + 2,
     paddingHorizontal: spacing.md,
   },
+  // Thicker edge while focused or wrong; padding shrinks by the same 0.5 px so text doesn't jump.
+  inputStrong: { borderWidth: 2, paddingHorizontal: spacing.md - 0.5 },
   withRight: { paddingRight: touch.minHeight + spacing.xs },
   right: {
     position: "absolute",
     right: 0,
     top: 0,
     bottom: 0,
-    width: touch.minHeight,
+    width: touch.minHeight + 4,
     alignItems: "center",
     justifyContent: "center",
   },

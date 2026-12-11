@@ -9,19 +9,22 @@ export interface ChipProps {
   onPress: () => void;
   /** What a screen reader says when the label alone isn't enough (e.g. "ಕನ್ನಡ, Kannada"). */
   accessibilityLabel?: string;
+  /** Optional leading picture, e.g. a category tile (Visual system v2). */
+  icon?: React.ReactNode;
 }
 
 /** A filter toggle. A real 48 dp: Android cuts hitSlop off at the parent's edge. */
-export function Chip({ label, selected = false, onPress, accessibilityLabel }: ChipProps) {
+export function Chip({ label, selected = false, onPress, accessibilityLabel, icon }: ChipProps) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected }}
       accessibilityLabel={accessibilityLabel}
       onPress={onPress}
-      style={[styles.chip, selected && styles.selected]}
+      style={[styles.chip, icon ? styles.withIcon : null, selected && styles.selected]}
     >
-      <Text variant="caption" color={selected ? "paper" : "ink"} style={styles.text}>
+      {icon}
+      <Text variant="caption" color={selected ? "onDark" : "ink"} style={styles.text}>
         {label}
       </Text>
     </Pressable>
@@ -39,6 +42,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.surface,
   },
+  withIcon: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingLeft: spacing.sm },
   selected: { backgroundColor: colors.ink, borderColor: colors.ink },
   text: { textTransform: "capitalize" },
 });

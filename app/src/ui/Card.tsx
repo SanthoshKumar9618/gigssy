@@ -7,7 +7,7 @@ import {
   type ViewProps,
   type ViewStyle,
 } from "react-native";
-import { colors, radii, spacing } from "../theme/tokens";
+import { colors, radii, shadows, spacing } from "../theme/tokens";
 
 export interface CardProps extends ViewProps {
   /** Makes the whole card one tap target (e.g. a job ticket). */
@@ -37,13 +37,13 @@ export function Card({ onPress, style, children, ...rest }: CardProps) {
 }
 
 const styles = StyleSheet.create({
+  // Visual system v2: white, radius 20, soft shadow, no border.
   card: {
     backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radii.md,
-    padding: spacing.md,
+    borderRadius: radii.card,
+    padding: spacing.md + 2,
     gap: spacing.sm,
+    ...shadows.card,
   },
-  pressed: { backgroundColor: colors.paper },
+  pressed: { backgroundColor: colors.surfaceMuted },
 });

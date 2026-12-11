@@ -1,12 +1,69 @@
 # Gigssy: development status
 
-**Last updated:** 10 Dec 2026, 22:27 IST · branch `feature/marketplace`, merged into `master` (`main` moved to the same commit)
+**Last updated:** 11 Dec 2026, 07:04 IST · branch `feature/marketplace`, merged into `master` (`main` moved to the same commit)
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
 of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
+
+- **Visual system v2, step V4 (inputs, headers, rows): done 11 Dec 2026, NOT committed (guide
+  74); owner phone check pending. Visual system v2 is now fully applied (V1-V4).** Text fields:
+  52 px, radius 14, soft grey outline, 2 px teal while typing, coral on error. Stack headers:
+  Space Grotesk titles. Bordered boxes became shadow cards: Profile link rows, Edit profile photo
+  box, sign-in card, the other person's chat bubbles. **Fix of a V1 side effect:** unread inbox
+  alerts were marked by a teal card border that V1 removed; now a soft teal fill + the "New"
+  pill. New `inbox-screen.test.tsx` (2) + 2 input tests. Checks: app jest **428 passed** (42
+  suites), tsc + lint clean, Android export OK.
+  **Next:** owner phone check of U1 + V1-V4 together, commit, then U2 (client My gigs home).
+
+- **Visual system v2, step V3 (coloured category icons): done 11 Dec 2026, NOT committed
+  (guide 73); owner phone check pending.** `categoryColors` in `tokens.ts` (one soft tile + dark
+  icon colour per `kernel.categories` code, unknown codes look like Other), new
+  `src/components/CategoryIcon.tsx` (Mic, Truck, Book, PawPrint, Car, Monitor, LayoutGrid),
+  `Chip` takes an optional `icon`. Used on the feed's category chips, the job ticket and the job
+  detail badges. Checks: app jest **424 passed** (41 suites), tsc + lint clean, Android export OK.
+  **Next:** V4 (screen headers, inputs, bordered rows in Profile / inbox), then U2 client home.
+
+- **Visual system v2, step V2 (floating navy tab dock): done 11 Dec 2026, NOT committed
+  (guide 72); owner phone check pending.** New `src/components/FloatingDock.tsx`, used as the
+  `tabBar` in `app/(tabs)/_layout.tsx`: rounded navy bar inset from the edges, active tab amber
+  with navy text, others light grey-blue, unread counts as amber badges; hidden tabs skipped,
+  `tabPress` emitted first so "Post a gig" still opens the form. Tests `floating-dock.test.tsx`
+  (6). Checks: app jest **413 passed** (41 suites), tsc + lint clean, Android export OK.
+  **Next:** V3 coloured category icons, then V4 (headers, inputs, bordered rows).
+
+- **Visual system v2, step V1 (colours + UI kit): done 11 Dec 2026, NOT committed (guide 71);
+  owner phone check pending.** Source: board "Visual system v2" on the design canvas. Page
+  background is now cool light grey `#F3F4F8` with white cards (radius 20, soft shadow, no
+  border); `accent` buttons are amber with navy text (the one "move the gig forward" action),
+  default buttons dark navy, danger = white with a coral outline; status pills are rounded with
+  a dot. Only `tokens.ts`, `Card`, `Button`, `Badge`, `Chip` (+ two small tweaks) changed, so
+  every screen picks it up without a layout change. New guard test `visual-system.test.tsx`
+  (contrast of every text colour pair >= 4.5:1). Checks: app jest **407 passed** (40 suites),
+  tsc + lint clean, Android export OK.
+  **Next v2 steps, one per chat:** V2 floating navy tab dock (done, entry above),
+  V3 coloured category icons (feed chips + ticket), V4 restyle screen headers / inputs /
+  remaining bordered rows (Profile links, inbox rows). Then the screen redesign parts U2-U6.
+
+- **UI redesign U1 (role-aware tabs, feed header, job ticket): code done 10 Dec 2026, NOT
+  committed (guide 70); owner phone check pending.** Source: the design canvas "Gigssy UI/UX
+  audit and redesign" (claude.ai artifact, page "Phone app"). Worker tabs: Jobs, Applications,
+  Chat, Profile; client tabs: My gigs, Post a gig (opens `/jobs/new`), Chat, Profile. "Find work
+  / Need help" switch at the top of both home tabs (`RoleSwitch`), alerts bell with unread dot
+  (`AlertsButton`), distance moved into a location button + bottom sheet, "Starting soon near
+  you · N open", ticket with big pay and a spots-left meter. Not drawn as in the design (no API
+  for it): area name, search box. Checks: app jest **389 passed** (39 suites), tsc + lint clean,
+  Android export OK. Backend and web unchanged.
+  **Redesign plan, one part per chat:** U2 client home (needs-your-decision card, per-gig
+  filled / to review / unlocked counts, Boost button), U3 job detail with sticky CTA + unlock
+  sheet, U4 sign-in OTP-first + onboarding + post-gig steps, U5 applicants / rate /
+  applications / chat / profile / inbox, U6 trust and safety screens (KYC, police check,
+  report, privacy).
+  **Owner phone check (U1):** as a worker, the bar shows 4 tabs; tap the distance button and
+  pick 5 km; tap "Need help": the bar changes to My gigs / Post a gig / Chat / Profile and
+  "Post a gig" opens the form with a back button; the bell opens the inbox.
 
 - **F2.6 push to Android phones: code done 10 Dec 2026 (guide 69); real push waits for a
   Firebase project + an EAS build.** App: `expo-notifications` ~58.1.11, `src/lib/push.ts`

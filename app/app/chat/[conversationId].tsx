@@ -19,7 +19,7 @@ import {
 import { formatUtcToIst } from "../../src/lib/format";
 import { reportHref } from "../../src/lib/safety";
 import { useChatSocket } from "../../src/realtime/ChatSocketProvider";
-import { colors, radii, spacing, touch } from "../../src/theme/tokens";
+import { colors, radii, shadows, spacing, touch } from "../../src/theme/tokens";
 import { Button, Card, ErrorState, LoadingState, Screen, Text, TextField, TextLink } from "../../src/ui";
 import { useT } from "../../src/i18n";
 
@@ -225,11 +225,11 @@ const styles = StyleSheet.create({
   list: { gap: spacing.sm, paddingVertical: spacing.sm, flexGrow: 1 },
   empty: { textAlign: "center", transform: [{ scaleY: -1 }] }, // the list is inverted
   bubble: { padding: spacing.md, borderRadius: radii.md, maxWidth: "85%", gap: 2 },
-  system: { alignSelf: "center", backgroundColor: colors.border },
+  system: { alignSelf: "center", backgroundColor: colors.surfaceMuted },
   mine: { alignSelf: "flex-end", backgroundColor: colors.tealSoft },
   retry: { minHeight: touch.minHeight, justifyContent: "center" },
-  failed: { borderWidth: 1, borderColor: colors.coral },
-  theirs: { alignSelf: "flex-start", backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  failed: { borderWidth: 1.5, borderColor: colors.coralInk }, // a state, so it keeps an outline
+  theirs: { alignSelf: "flex-start", backgroundColor: colors.surface, ...shadows.card },
   composer: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm },
   header: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
 });

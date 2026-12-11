@@ -16,6 +16,7 @@ import {
 } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { RefreshNote } from "../../src/components/RefreshNote";
+import { CategoryIcon } from "../../src/components/CategoryIcon";
 import { categoryLabel } from "../../src/components/JobTicketCard";
 import { LocationBlock } from "../../src/components/LocationBlock";
 import { ApplicantCard } from "../../src/components/ApplicantCard";
@@ -336,6 +337,7 @@ export default function JobDetailScreen() {
       >
         <RefreshNote query={job} />
         <View style={styles.badges}>
+          <CategoryIcon code={j.category} size="sm" />
           {j.urgency === "urgent" ? <Badge label={t("job.urgent")} tone="coral" /> : null}
           {j.urgency === "today" ? <Badge label={t("job.today")} tone="amber" /> : null}
           <Badge label={categoryLabel(j.category)} />

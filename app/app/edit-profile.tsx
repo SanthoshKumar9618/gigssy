@@ -8,7 +8,7 @@ import { failedToLoad } from "../src/api/queryState";
 import { CityPicker, SkillPicker } from "../src/components/ProfilePickers";
 import { BIO_MAX, editableName, nameProblem, tidyName } from "../src/lib/profile";
 import { pickPhoto, UploadFailed } from "../src/media/upload";
-import { colors, radii, spacing } from "../src/theme/tokens";
+import { colors, radii, shadows, spacing } from "../src/theme/tokens";
 import { Avatar, Button, ErrorState, LoadingState, Screen, Text, TextField } from "../src/ui";
 import { translate as tr, useT } from "../src/i18n";
 
@@ -164,9 +164,8 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.md,
     backgroundColor: colors.surface,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radii.md,
+    borderRadius: radii.card,
+    ...shadows.card, // Visual system v2: same as Card
   },
   photoRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   photoText: { flex: 1, gap: spacing.xxs },
