@@ -8,7 +8,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import { colors, radii, spacing, touch, type ColorName } from "../theme/tokens";
+import { colors, fonts, radii, shadows, spacing, touch, type ColorName } from "../theme/tokens";
 import { Text } from "./Text";
 
 export type ButtonVariant = "primary" | "accent" | "secondary" | "ghost" | "danger";
@@ -24,12 +24,16 @@ export interface ButtonProps extends Omit<PressableProps, "children" | "style"> 
   style?: StyleProp<ViewStyle>;
 }
 
+/**
+ * Visual system v2: `accent` is the amber button, the ONE action per screen that moves a gig
+ * forward (post, accept, unlock, send rating). `primary` is the dark navy button.
+ */
 const look: Record<ButtonVariant, { bg: string; border: string; text: ColorName }> = {
-  primary: { bg: colors.ink, border: colors.ink, text: "paper" },
-  accent: { bg: colors.teal, border: colors.teal, text: "onDark" },
+  primary: { bg: colors.ink, border: colors.ink, text: "onDark" },
+  accent: { bg: colors.amber, border: colors.amber, text: "navy" },
   secondary: { bg: colors.surface, border: colors.borderStrong, text: "ink" },
   ghost: { bg: "transparent", border: "transparent", text: "tealInk" },
-  danger: { bg: colors.coralSoft, border: colors.coralSoft, text: "coralInk" },
+  danger: { bg: colors.surface, border: colors.coralBorder, text: "coralInk" },
 };
 
 export function Button({
@@ -53,6 +57,7 @@ export function Button({
       style={({ pressed }) => [
         styles.base,
         { backgroundColor: v.bg, borderColor: v.border },
+        variant === "accent" && !inactive && styles.accent,
         block && styles.block,
         pressed && styles.pressed,
         disabled && !loading && styles.disabled,
@@ -65,7 +70,7 @@ export function Button({
       ) : (
         <View style={styles.row}>
           {icon}
-          <Text variant="bodyStrong" color={v.text} style={styles.title}>
+          <Text variant="bodyStrong" color={v.text} style={[styles.title, variant === "accent" && styles.accentTitle]}>
             {title}
           </Text>
         </View>
@@ -76,18 +81,20 @@ export function Button({
 
 const styles = StyleSheet.create({
   base: {
-    minHeight: touch.minHeight,
+    minHeight: touch.minHeight + 4,
     maxWidth: "100%",
     paddingVertical: spacing.xs,
     paddingHorizontal: spacing.lg,
-    borderRadius: radii.sm,
-    borderWidth: 1,
+    borderRadius: radii.button,
+    borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center",
     alignSelf: "flex-start",
   },
   title: { flexShrink: 1, textAlign: "center" }, // wraps at large font sizes
   block: { alignSelf: "stretch" },
+  accent: { minHeight: touch.minHeight + 6, ...shadows.accent },
+  accentTitle: { fontFamily: fonts.sansBold, fontSize: 16 },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   pressed: { opacity: 0.85 },
   disabled: { opacity: 0.45 },

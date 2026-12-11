@@ -58,3 +58,64 @@ export function parseQuietHours(from: string, to: string): QuietHours | string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return { quiet_from: `${pad(f.h)}:${pad(f.m)}`, quiet_to: `${pad(t.h)}:${pad(t.m)}` };
 }
+
+/** IST calendar day ("2026-12-11") of a UTC instant. */
+function istDay(iso: string): string {
+  return new Date(new Date(iso).getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/**
+ * U5 (11 Dec 2026): inbox grouped as on the design, "Today" then "Earlier" (IST days),
+ * keeping the server's order inside each group. Empty groups are dropped.
+ */
+export function inboxSections<T extends { created_at: string | null }>(
+  items: T[],
+  now: Date = new Date(),
+): { key: "today" | "earlier"; items: T[] }[] {
+  const today = istDay(now.toISOString());
+  const t = items.filter((i) => i.created_at != null && istDay(i.created_at) === today);
+  const e = items.filter((i) => !(i.created_at != null && istDay(i.created_at) === today));
+  return [
+    { key: "today" as const, items: t },
+    { key: "earlier" as const, items: e },
+  ].filter((s) => s.items.length > 0);
+}
+
+/** The icon family for an inbox item (U5), from the types the server really sends. */
+export type InboxKind = "good" | "rate" | "warning" | "general";
+export function inboxKind(type: string): InboxKind {
+  switch (type) {
+    case "application_accepted":
+    case "kyc_decided":
+    case "police_decided":
+    case "no_show_voided":
+      return "good";
+    case "rate_gig":
+      return "rate";
+    case "apply_banned":
+    case "no_show":
+    case "account_warning":
+    case "account_suspended":
+      return "warning";
+    default:
+      return "general";
+  }
+}
+
+/**
+ * Short time for a list row (U5 chats): "3:02 pm" today, "Yesterday", else "3 Dec" (IST).
+ */
+export function shortWhen(iso: string, now: Date = new Date()): string {
+  const day = istDay(iso);
+  const today = istDay(now.toISOString());
+  const yesterday = istDay(new Date(now.getTime() - 86_400_000).toISOString());
+  if (day === today) {
+    return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" })
+      .format(new Date(iso))
+      .toLowerCase();
+  }
+  if (day === yesterday) return tr("time.yesterday");
+  return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" }).format(
+    new Date(iso),
+  );
+}

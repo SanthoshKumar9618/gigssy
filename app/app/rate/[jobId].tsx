@@ -8,7 +8,8 @@ import { queryKeys, useApplicants, useJob, usePendingRatings } from "../../src/a
 import { failedToLoad } from "../../src/api/queryState";
 import { PosterAvatar } from "../../src/components/PosterAvatar";
 import { COMMENT_MAX, ratingErrorMessage, ratingProblem, rateeName, starLabel } from "../../src/lib/finishGig";
-import { spacing, touch } from "../../src/theme/tokens";
+import { colors, spacing, touch } from "../../src/theme/tokens";
+import { Star } from "../../src/ui/icons";
 import { Button, Card, EmptyState, ErrorState, LoadingState, Screen, Text, TextField } from "../../src/ui";
 import { useT } from "../../src/i18n";
 
@@ -115,9 +116,10 @@ function RateCard({ jobId, rateeId, name, onDone }: { jobId: string; rateeId: st
 
   return (
     <Card>
+      {/* U5: the person first, big and centred, then big stars. */}
       <View style={styles.head}>
-        <PosterAvatar userId={rateeId} name={name} size={40} />
-        <Text variant="bodyStrong">{name}</Text>
+        <PosterAvatar userId={rateeId} name={name} size={64} />
+        <Text variant="heading">{t("rate.rateName", { name })}</Text>
       </View>
       <View style={styles.stars} accessibilityRole="radiogroup" accessibilityLabel={t("rate.starsFor", { name })}>
         {[1, 2, 3, 4, 5].map((n) => (
@@ -130,15 +132,18 @@ function RateCard({ jobId, rateeId, name, onDone }: { jobId: string; rateeId: st
             style={styles.star}
           >
             {/* Filled or outline, not only a colour, shows which are picked. */}
-            <Text variant="title" color={n <= stars ? "amberInk" : "inkFaint"}>
-              {n <= stars ? "★" : "☆"}
-            </Text>
+            <Star
+              size={36}
+              color={n <= stars ? colors.amber : colors.borderStrong}
+              fill={n <= stars ? colors.amber : "transparent"}
+              strokeWidth={1.75}
+            />
           </Pressable>
         ))}
-        <Text variant="caption" color="inkMuted">
-          {starLabel(stars)}
-        </Text>
       </View>
+      <Text variant="bodyStrong" color={stars ? "amberInk" : "inkMuted"} style={styles.starLabel}>
+        {starLabel(stars)}
+      </Text>
       <TextField
         label={t("rate.comment")}
         value={comment}
@@ -152,13 +157,14 @@ function RateCard({ jobId, rateeId, name, onDone }: { jobId: string; rateeId: st
           {message}
         </Text>
       ) : null}
-      <Button title={t("rate.send")} variant="accent" loading={send.isPending} onPress={submit} />
+      <Button title={t("rate.send")} variant="accent" block loading={send.isPending} onPress={submit} />
     </Card>
   );
 }
 
 const styles = StyleSheet.create({
-  head: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  stars: { flexDirection: "row", flexWrap: "wrap", alignItems: "center" },
+  head: { alignItems: "center", gap: spacing.sm },
+  stars: { flexDirection: "row", justifyContent: "center", alignItems: "center" },
+  starLabel: { textAlign: "center" },
   star: { width: touch.minHeight, height: touch.minHeight, alignItems: "center", justifyContent: "center" },
 });

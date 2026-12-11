@@ -37,6 +37,7 @@ jest.mock("../src/api/queries", () => ({
   queryKeys: { conversations: ["conversations"], messages: (id: string) => ["conversations", id, "messages"] },
   useMe: () => ({ isPending: false, data: { user_id: "me" } }),
   useMessages: () => ({ isPending: false, isError: false, data: mockMessages }),
+  usePublicProfile: () => ({ data: undefined }), // U5: the header avatar
   useConversations: () => ({
     data: [
       { conversation_id: "c1", job_id: "j1", application_id: "a1", my_role: mockRole, other_user_id: "u2", other_name: "Rohan S", unread: 0 },
@@ -96,7 +97,7 @@ describe("Chat thread", () => {
     );
     await render(<ChatThreadScreen />);
     await fireEvent.changeText(screen.getByPlaceholderText("Type a message"), "Reaching at 9");
-    await fireEvent.press(screen.getByText("Send"));
+    await fireEvent.press(screen.getByRole("button", { name: "Send" }));
     expect(screen.getByText("Sending…")).toBeTruthy();
     expect(mockPost).toHaveBeenCalledWith(
       "/v1/conversations/{conversation_id}/messages",
@@ -113,7 +114,7 @@ describe("Chat thread", () => {
     );
     await render(<ChatThreadScreen />);
     await fireEvent.changeText(screen.getByPlaceholderText("Type a message"), "Hello");
-    await fireEvent.press(screen.getByText("Send"));
+    await fireEvent.press(screen.getByRole("button", { name: "Send" }));
     const retry = await screen.findByText("Not sent. Tap to retry.");
     await fireEvent.press(retry);
     const sends = mockPost.mock.calls.filter(([p]) => String(p).endsWith("/messages"));
@@ -137,6 +138,9 @@ describe("Chat thread", () => {
     await render(<ChatThreadScreen />);
     expect(screen.getByText(/hidden until the contact is unlocked/)).toBeTruthy();
     expect(screen.queryByText("Unlock contact")).toBeNull();
-    expect(screen.getByText("Rohan S · Worker")).toBeTruthy();
+    // U5: name and role on two lines in the header card, with a way to the gig.
+    expect(screen.getByText("Rohan S")).toBeTruthy();
+    expect(screen.getByText("Worker")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Gig" })).toBeTruthy();
   });
 });

@@ -6,6 +6,10 @@ import {
   buildPostJobBody,
   filterMyPosts,
   jobStatusInfo,
+  needsDecision,
+  firstStepWithError,
+  stepErrors,
+  stepSlots,
   validatePostJob,
   type PostJobForm,
 } from "../src/lib/postJob";
@@ -115,5 +119,54 @@ describe("area label stays an area, not an address", () => {
     const e = validatePostJob(form({ areaLabel: "12, 5th Cross, Indiranagar" }), PIN, NOW);
     expect(Object.keys(e)).toEqual(["areaLabel"]);
     expect(e.areaLabel).toMatch(/Only the area name/);
+  });
+});
+
+describe("needsDecision (U2 client home)", () => {
+  const g = (id: string, status: string, pending: number | undefined, starts = "2026-12-06T03:30:00Z") => ({
+    job_id: id,
+    title: id,
+    status,
+    starts_at: starts,
+    pending,
+    interested: pending ?? 0,
+  });
+
+  it("picks the open gig with the most people waiting; ties go to the one starting first", () => {
+    const r = needsDecision([
+      g("late", "open", 2, "2026-12-08T03:30:00Z"),
+      g("soon", "open", 2, "2026-12-06T03:30:00Z"),
+      g("one", "open", 1),
+    ]);
+    expect(r.top?.job_id).toBe("soon");
+    expect(r.more).toBe(2);
+  });
+
+  it("ignores filled, finished and nobody-waiting gigs, and an older server without `pending`", () => {
+    const r = needsDecision([g("f", "filled", 4), g("c", "completed", 2), g("z", "open", 0), g("old", "open", undefined)]);
+    expect(r).toEqual({ top: null, more: 0 });
+  });
+});
+
+describe("post form steps (U4)", () => {
+  const errs = { title: "t", pay: "p", startTime: "s", pin: "x" };
+
+  it("splits the errors by step; the review step has none of its own", () => {
+    expect(stepErrors(errs, 1)).toEqual({ title: "t", pay: "p" });
+    expect(stepErrors(errs, 2)).toEqual({ startTime: "s", pin: "x" });
+    expect(stepErrors(errs, 3)).toEqual({});
+  });
+
+  it("finds the first step that needs fixing", () => {
+    expect(firstStepWithError(errs)).toBe(1);
+    expect(firstStepWithError({ hours: "h" })).toBe(2);
+    expect(firstStepWithError({})).toBeNull();
+  });
+
+  it("keeps the people stepper between 1 and the maximum", () => {
+    expect(stepSlots("1", -1)).toBe("1");
+    expect(stepSlots("3", 1)).toBe("4");
+    expect(stepSlots("20", 1)).toBe("20");
+    expect(stepSlots("abc", 1)).toBe("2");
   });
 });

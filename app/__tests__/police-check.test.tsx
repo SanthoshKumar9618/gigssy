@@ -73,6 +73,9 @@ describe("Police verification screen", () => {
     await render(withClient(<PoliceCheckScreen />));
     expect(screen.getByText("Get police verified")).toBeTruthy();
     expect(screen.getByText("Send for review")).toBeTruthy();
+    // U6: the advice as three tips.
+    expect(screen.getByText("Lay it flat in good light")).toBeTruthy();
+    expect(screen.getByText("Only Gigssy's safety team can see it")).toBeTruthy();
     await fireEvent.press(screen.getByText("Take photo"));
     await waitFor(() => expect(screen.getByLabelText("Your certificate photo")).toBeTruthy());
     await fireEvent.press(screen.getByText("Send for review"));

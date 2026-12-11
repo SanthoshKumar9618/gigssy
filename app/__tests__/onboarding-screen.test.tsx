@@ -65,7 +65,7 @@ describe("Onboarding screen", () => {
     mockMutate.mockImplementation((_changes, opts) => opts.onSuccess());
     await render(<OnboardingScreen />);
     await fireEvent.changeText(screen.getByLabelText("Your name"), "  Asha   Rao ");
-    await fireEvent.press(screen.getByRole("button", { name: "Both" }));
+    await fireEvent.press(screen.getByRole("radio", { name: "Both" }));
     await fireEvent.press(screen.getByRole("button", { name: "Delivery" }));
     await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
     expect(mockMutate).toHaveBeenCalledWith(
@@ -83,7 +83,16 @@ describe("Onboarding screen", () => {
 
   it("hides skills for someone who only needs help", async () => {
     await render(<OnboardingScreen />);
-    await fireEvent.press(screen.getByRole("button", { name: "Need help" }));
+    await fireEvent.press(screen.getByRole("radio", { name: "Need help" }));
     expect(screen.queryByRole("button", { name: "Delivery" })).toBeNull();
+  });
+
+  it("U4: intents are cards with what they mean; languages are offered", async () => {
+    await render(<OnboardingScreen />);
+    expect(screen.getByRole("radio", { name: "Find work" })).toBeChecked();
+    expect(screen.getByText("Post a gig and pick a verified person")).toBeOnTheScreen();
+    for (const name of ["English", "हिन्दी", "ಕನ್ನಡ", "తెలుగు"]) {
+      expect(screen.getByRole("button", { name })).toBeOnTheScreen();
+    }
   });
 });

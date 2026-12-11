@@ -1,12 +1,129 @@
 # Gigssy: development status
 
-**Last updated:** 10 Dec 2026, 22:27 IST · branch `feature/marketplace`, merged into `master` (`main` moved to the same commit)
+**Last updated:** 11 Dec 2026, 14:49 IST · branch `feature/marketplace`, U6 committed and pushed after `4d81a33` (see `git log`)
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
 of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
+
+- **UI redesign U6 (ID check, police check, report, privacy): done and committed 11 Dec 2026
+  (guide 79). This completes the redesign (U1-U6). Owner phone check pending for all of it.**
+  App only, no API change. New `PhotoTile` (dashed camera box -> preview, "Added", Retake;
+  gallery link except for the selfie) used by KYC and police. KYC: shield hero, icon per
+  photo, privacy promise in a teal strip by the consent, status screens with a big icon,
+  Submit in a bottom bar. Police: status icon, three photo tips, "usually within 2 working
+  days". Report: tappable coral "Call 112" strip first, reasons as a radio list. Privacy:
+  Download -> What you agreed to -> Delete (coral, danger button), icon headers.
+  Checks: app jest **466 passed** (45 suites), tsc + lint clean, Android export OK.
+  **Next:** owner phone pass over U1-U6; then back to the release blockers (accounts).
+
+- **UI redesign U5 (applicants, rate, applications, chat, profile, inbox): done and committed 11 Dec
+  2026 (guide 78); owner phone check pending.** App only, no API change.
+  Applicant card: no pill while waiting, note in a grey bubble, Decline | Accept side by side.
+  Rate: big centred avatar, "Rate <name>", 36 px star icons, label under. Applications:
+  "Active · n / Past · n", title + pill row, accepted next step in an amber box. Chats: tight
+  rows with short time (3:02 pm / Yesterday / 3 Dec), amber unread count, footer note;
+  thread header card (avatar, role, "Gig" button), round amber send button, tailed bubbles.
+  Profile: stats (gigs done, rating, ratings), icon rows with KYC / skills subtitles.
+  Inbox: Today / Earlier groups, icon per alert kind, settings link at the bottom.
+  Not built (no API data): pay on application rows, distance on applicants, the no-shows
+  count, the gig title in chat rows; "Mark all read" (opening the inbox already marks read).
+  Checks: app jest **461 passed** (44 suites), tsc + lint clean, Android export OK.
+
+- **UI redesign U4 (sign-in, code, onboarding, post a gig): done and committed 11 Dec 2026
+  (guide 77); owner phone check pending.** App only, no API change.
+  Sign-in opens on "+91 mobile number" + Send OTP (sends the code, then opens the code step);
+  "Use password or email instead" shows the old password form unchanged. Code step: six
+  boxes on one hidden input (paste / SMS autofill work), auto-verify on the 6th digit, "Send a
+  new code in 0:30" timer, Verify in a bottom bar; opened directly it still asks for the
+  number. Onboarding: intent cards with a line each, language chips, Continue in a bottom
+  bar. Post a gig: 3 steps (what · when and where · check and post) with a progress bar,
+  a − / + people stepper, Back / Edit, Android back = previous step, per-step checks from the
+  same `validatePostJob`. Not built: the design's "Step 2 of 3" on onboarding (no real step 3
+  follows). Checks: app jest **455 passed** (44 suites), tsc + lint clean, Android export OK.
+
+- **UI redesign U3 (job detail + unlock): done and committed 11 Dec 2026 (guide 76); owner
+  phone check pending.** App only, no API change. Job page: pay as the biggest number,
+  three fact tiles (when / where / spots), "How this gig works" with the real unlock price
+  from /v1/meta (shown only before applying), and a bottom bar that never scrolls away:
+  "I'm interested" + "exact address stays hidden" before applying, "Unlock contact" once
+  accepted, nothing on your own gig or while pending. Unlock screen: "<client> accepted
+  you" first, what you get with icons, the refund promise apart in teal, the one-time fee on
+  its own row. Also: unlock screen no longer crashes if a gig has no start time. Checks: app
+  jest **437 passed** (42 suites), tsc + lint clean, Android export OK. Notion row added at commit time.
+
+- **UI redesign U2 (client "My gigs" home): done and committed 11 Dec 2026 (guide 75); owner
+  phone check pending.** Backend: `GET /v1/me/jobs` gains `area_label`, `pending` (applications
+  waiting for accept/decline) and `unlocked` (contacts unlocked); additive, defaults 0, so old
+  apps are unaffected. Contract re-exported, `schema.d.ts` regenerated in app and web. App:
+  "Needs your decision" card (open gig with most people waiting, amber "Review applicants"),
+  gig cards with filled / to review / unlocked, "No applicants yet" + "Boost this gig" on an
+  open gig nobody applied to, gig count per filter; the top "Post a new gig" button moved into
+  the empty state (posting is the amber dock tab). Not drawn: applicant avatars (no names in
+  this list). Checks: backend **397 passed** (3 min, run alone), ruff + format + mypy clean;
+  app jest **434 passed** (42 suites), tsc + lint clean, Android export OK; web **117 passed**,
+  tsc + lint clean.
+- **Committed and pushed 11 Dec 2026: `ba2ca79`** (U1 + Visual system v2 V1-V4, guide 70-74).
+  Claude ran the commit and push at the owner's request.
+
+- **Visual system v2, step V4 (inputs, headers, rows): done 11 Dec 2026, NOT committed (guide
+  74); owner phone check pending. Visual system v2 is now fully applied (V1-V4).** Text fields:
+  52 px, radius 14, soft grey outline, 2 px teal while typing, coral on error. Stack headers:
+  Space Grotesk titles. Bordered boxes became shadow cards: Profile link rows, Edit profile photo
+  box, sign-in card, the other person's chat bubbles. **Fix of a V1 side effect:** unread inbox
+  alerts were marked by a teal card border that V1 removed; now a soft teal fill + the "New"
+  pill. New `inbox-screen.test.tsx` (2) + 2 input tests. Checks: app jest **428 passed** (42
+  suites), tsc + lint clean, Android export OK.
+  **Next:** owner phone check of U1 + V1-V4 together, commit, then U2 (client My gigs home).
+
+- **Visual system v2, step V3 (coloured category icons): done 11 Dec 2026, NOT committed
+  (guide 73); owner phone check pending.** `categoryColors` in `tokens.ts` (one soft tile + dark
+  icon colour per `kernel.categories` code, unknown codes look like Other), new
+  `src/components/CategoryIcon.tsx` (Mic, Truck, Book, PawPrint, Car, Monitor, LayoutGrid),
+  `Chip` takes an optional `icon`. Used on the feed's category chips, the job ticket and the job
+  detail badges. Checks: app jest **424 passed** (41 suites), tsc + lint clean, Android export OK.
+  **Next:** V4 (screen headers, inputs, bordered rows in Profile / inbox), then U2 client home.
+
+- **Visual system v2, step V2 (floating navy tab dock): done 11 Dec 2026, NOT committed
+  (guide 72); owner phone check pending.** New `src/components/FloatingDock.tsx`, used as the
+  `tabBar` in `app/(tabs)/_layout.tsx`: rounded navy bar inset from the edges, active tab amber
+  with navy text, others light grey-blue, unread counts as amber badges; hidden tabs skipped,
+  `tabPress` emitted first so "Post a gig" still opens the form. Tests `floating-dock.test.tsx`
+  (6). Checks: app jest **413 passed** (41 suites), tsc + lint clean, Android export OK.
+  **Next:** V3 coloured category icons, then V4 (headers, inputs, bordered rows).
+
+- **Visual system v2, step V1 (colours + UI kit): done 11 Dec 2026, NOT committed (guide 71);
+  owner phone check pending.** Source: board "Visual system v2" on the design canvas. Page
+  background is now cool light grey `#F3F4F8` with white cards (radius 20, soft shadow, no
+  border); `accent` buttons are amber with navy text (the one "move the gig forward" action),
+  default buttons dark navy, danger = white with a coral outline; status pills are rounded with
+  a dot. Only `tokens.ts`, `Card`, `Button`, `Badge`, `Chip` (+ two small tweaks) changed, so
+  every screen picks it up without a layout change. New guard test `visual-system.test.tsx`
+  (contrast of every text colour pair >= 4.5:1). Checks: app jest **407 passed** (40 suites),
+  tsc + lint clean, Android export OK.
+  **Next v2 steps, one per chat:** V2 floating navy tab dock (done, entry above),
+  V3 coloured category icons (feed chips + ticket), V4 restyle screen headers / inputs /
+  remaining bordered rows (Profile links, inbox rows). Then the screen redesign parts U2-U6.
+
+- **UI redesign U1 (role-aware tabs, feed header, job ticket): code done 10 Dec 2026, NOT
+  committed (guide 70); owner phone check pending.** Source: the design canvas "Gigssy UI/UX
+  audit and redesign" (claude.ai artifact, page "Phone app"). Worker tabs: Jobs, Applications,
+  Chat, Profile; client tabs: My gigs, Post a gig (opens `/jobs/new`), Chat, Profile. "Find work
+  / Need help" switch at the top of both home tabs (`RoleSwitch`), alerts bell with unread dot
+  (`AlertsButton`), distance moved into a location button + bottom sheet, "Starting soon near
+  you · N open", ticket with big pay and a spots-left meter. Not drawn as in the design (no API
+  for it): area name, search box. Checks: app jest **389 passed** (39 suites), tsc + lint clean,
+  Android export OK. Backend and web unchanged.
+  **Redesign plan, one part per chat:** U2 client home (needs-your-decision card, per-gig
+  filled / to review / unlocked counts, Boost button), U3 job detail with sticky CTA + unlock
+  sheet, U4 sign-in OTP-first + onboarding + post-gig steps, U5 applicants / rate /
+  applications / chat / profile / inbox, U6 trust and safety screens (KYC, police check,
+  report, privacy).
+  **Owner phone check (U1):** as a worker, the bar shows 4 tabs; tap the distance button and
+  pick 5 km; tap "Need help": the bar changes to My gigs / Post a gig / Chat / Profile and
+  "Post a gig" opens the form with a back button; the bell opens the inbox.
 
 - **F2.6 push to Android phones: code done 10 Dec 2026 (guide 69); real push waits for a
   Firebase project + an EAS build.** App: `expo-notifications` ~58.1.11, `src/lib/push.ts`

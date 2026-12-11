@@ -1,12 +1,13 @@
 import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { Alert, StyleSheet, View } from "react-native";
+import { Alert, Linking, Pressable, StyleSheet, View } from "react-native";
 import { friendlyMessage, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
 import { DETAILS_MAX, refreshAfterBlock, REPORT_REASONS, type ReportReason, reportProblem } from "../../src/lib/safety";
-import { spacing } from "../../src/theme/tokens";
-import { Button, Card, Checkbox, Chip, Screen, Text, TextField } from "../../src/ui";
+import { colors, radii, spacing, touch } from "../../src/theme/tokens";
+import { Phone } from "../../src/ui/icons";
+import { Button, Card, Checkbox, Screen, Text, TextField } from "../../src/ui";
 import { useT } from "../../src/i18n";
 
 /**
@@ -95,17 +96,45 @@ export default function ReportScreen() {
   return (
     <Screen scroll>
       <Text variant="title">{t("report.title", { who })}</Text>
+      {/* U6: emergency first, as a real call button, before any form. */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t("report.call112")}
+        onPress={() => void Linking.openURL("tel:112")}
+        style={({ pressed }) => [styles.danger, pressed && styles.dangerPressed]}
+      >
+        <Phone color={colors.coralInk} size={18} />
+        <Text variant="bodyStrong" color="coralInk" style={styles.flex}>
+          {t("report.danger")}
+        </Text>
+      </Pressable>
       <Text variant="caption" color="inkMuted">
-        {t("report.anonymous")}
+        {t("report.anonymousOnly")}
       </Text>
       <Text variant="label" color="inkMuted">
         {t("report.what")}
       </Text>
-      <View style={styles.chips}>
-        {REPORT_REASONS.map((r) => (
-          <Chip key={r} label={t(`report.${r}`)} selected={reason === r} onPress={() => setReason(r)} />
-        ))}
-      </View>
+      <Card style={styles.reasons}>
+        <View accessibilityRole="radiogroup">
+          {REPORT_REASONS.map((r, i) => {
+            const on = reason === r;
+            return (
+              <Pressable
+                key={r}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: on }}
+                onPress={() => setReason(r)}
+                style={[styles.reason, i > 0 && styles.reasonRule]}
+              >
+                <View style={[styles.radio, on && styles.radioOn]}>{on ? <View style={styles.radioDot} /> : null}</View>
+                <Text variant={on ? "bodyStrong" : "body"} style={styles.flex}>
+                  {t(`report.${r}`)}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </Card>
       <TextField
         label={reason === "other" ? t("report.details") : t("report.detailsOptional")}
         value={details}
@@ -133,5 +162,31 @@ export default function ReportScreen() {
 }
 
 const styles = StyleSheet.create({
-  chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  flex: { flex: 1 },
+  danger: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    minHeight: touch.minHeight,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.button,
+    borderWidth: 1.5,
+    borderColor: colors.coralBorder,
+    backgroundColor: colors.coralSoft,
+  },
+  dangerPressed: { opacity: 0.8 },
+  reasons: { paddingVertical: spacing.xs },
+  reason: { flexDirection: "row", alignItems: "center", gap: spacing.md, minHeight: touch.minHeight + 4 },
+  reasonRule: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  radio: {
+    width: 22,
+    height: 22,
+    borderRadius: radii.pill,
+    borderWidth: 2,
+    borderColor: colors.borderStrong,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  radioOn: { borderColor: colors.teal },
+  radioDot: { width: 10, height: 10, borderRadius: radii.pill, backgroundColor: colors.teal },
 });

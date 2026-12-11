@@ -8,10 +8,11 @@ import { queryKeys, useJob, useMeta, useReferral } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { LocationBlock } from "../../src/components/LocationBlock";
 import { PosterAvatar } from "../../src/components/PosterAvatar";
-import { formatRupeesFromPaise } from "../../src/lib/format";
+import { formatRupeesFromPaise, formatUtcToIst } from "../../src/lib/format";
 import { alreadyUnlocked, unlockErrorMessage, unlockPriceFor } from "../../src/lib/unlock";
 import { openCheckout, type UnlockOrder } from "../../src/payments/checkout";
-import { spacing } from "../../src/theme/tokens";
+import { colors, radii, spacing } from "../../src/theme/tokens";
+import { Camera, CircleCheck, MapPin, MessageCircle, ShieldCheck } from "../../src/ui/icons";
 import { Badge, Button, Card, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
 import { type StringKey, useT } from "../../src/i18n";
 
@@ -20,7 +21,12 @@ type Phase = "idle" | "creating" | "checkout" | "confirming" | "unlocked" | "pen
 const POLL_MS = 2_000;
 const POLL_FOR_MS = 30_000;
 
-const WHAT_YOU_GET: StringKey[] = ["unlock.address", "unlock.chat", "unlock.photo", "unlock.refund"];
+/** U3: each thing the fee buys, with its icon. The refund promise is shown apart, as a guarantee. */
+const WHAT_YOU_GET: { key: StringKey; Icon: typeof MapPin }[] = [
+  { key: "unlock.address", Icon: MapPin },
+  { key: "unlock.chat", Icon: MessageCircle },
+  { key: "unlock.photo", Icon: Camera },
+];
 
 export default function UnlockScreen() {
   const { applicationId, jobId } = useLocalSearchParams<{ applicationId: string; jobId?: string }>();
@@ -188,23 +194,46 @@ export default function UnlockScreen() {
 
   return (
     <Screen scroll>
-      <Text variant="title">{t("unlock.title")}</Text>
-      {j ? (
-        <Text variant="body" color="inkMuted">
-          {j.title} · {j.area_label}
+      {/* U3: lead with the good news (you were accepted), then what the fee buys. */}
+      <View style={styles.hero}>
+        <View style={styles.heroIcon}>
+          <CircleCheck color={colors.tealInk} size={28} />
+        </View>
+        <Text variant="title" accessibilityRole="header">
+          {j?.client_name ? t("unlock.acceptedBy", { name: j.client_name }) : t("unlock.acceptedYou")}
         </Text>
-      ) : null}
+        <Text variant="body" color="inkMuted">
+          {j ? `${j.starts_at ? `${j.title} · ${formatUtcToIst(j.starts_at)}` : j.title}. ` : ""}
+          {t("unlock.lead")}
+        </Text>
+      </View>
 
       <Card>
         <Text variant="label" color="inkMuted">
-          {t("unlock.fee")}
+          {t("unlock.whatYouGet")}
         </Text>
-        <Text variant="money">{price != null ? formatRupeesFromPaise(price) : t("unlock.atCheckout")}</Text>
-        {WHAT_YOU_GET.map((line) => (
-          <Text key={line} variant="caption" color="inkMuted">
-            • {t(line)}
-          </Text>
+        {WHAT_YOU_GET.map(({ key, Icon }) => (
+          <View key={key} style={styles.getRow}>
+            <View style={styles.getIcon}>
+              <Icon color={colors.tealInk} size={16} />
+            </View>
+            <Text variant="body" style={styles.flex}>
+              {t(key)}
+            </Text>
+          </View>
         ))}
+        <View style={styles.refund}>
+          <ShieldCheck color={colors.tealInk} size={16} />
+          <Text variant="caption" color="tealInk" style={styles.flex}>
+            {t("unlock.refund")}
+          </Text>
+        </View>
+        <View style={styles.feeRow}>
+          <Text variant="body" color="inkMuted">
+            {t("unlock.fee")}
+          </Text>
+          <Text variant="money">{price != null ? formatRupeesFromPaise(price) : t("unlock.atCheckout")}</Text>
+        </View>
       </Card>
 
       {phase === "pending" ? (
@@ -259,4 +288,38 @@ const styles = StyleSheet.create({
   contact: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.sm },
   flex: { flex: 1 },
   badges: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
+  hero: { gap: spacing.sm, alignItems: "flex-start" },
+  heroIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: radii.pill,
+    backgroundColor: colors.tealSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  getRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  getIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: radii.pill,
+    backgroundColor: colors.tealSoft,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  refund: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs + 2,
+    padding: spacing.sm,
+    borderRadius: radii.button,
+    backgroundColor: colors.tealSoft,
+  },
+  feeRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
 });

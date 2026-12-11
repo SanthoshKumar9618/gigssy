@@ -72,7 +72,7 @@ describe("Applications screen", () => {
     expect(screen.getByText("Desk staff")).toBeTruthy();
     expect(screen.getByText("Waiting for the client to decide.")).toBeTruthy();
     expect(screen.queryByText("Old move")).toBeNull();
-    await fireEvent.press(screen.getByText("Past"));
+    await fireEvent.press(screen.getByText(/^Past · \d+$/));
     expect(screen.getByText("Old move")).toBeTruthy();
     expect(screen.getByText("Declined")).toBeTruthy();
   });
@@ -96,6 +96,14 @@ describe("Applications screen", () => {
     expect(mockPush).toHaveBeenCalledWith("/unlock/a?jobId=job-a");
     await fireEvent.press(screen.getByText("Desk staff"));
     expect(mockPush).toHaveBeenCalledWith("/jobs/job-a");
+  });
+
+  it("U5: counts each filter and puts the accepted next step in its own box", async () => {
+    mockApps = loaded([app("a", "Desk staff", "accepted"), app("b", "Stage crew", "pending"), app("c", "Old move", "declined")]);
+    await render(<ApplicationsScreen />);
+    expect(screen.getByText("Active · 2")).toBeTruthy();
+    expect(screen.getByText("Past · 1")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Unlock contact" })).toHaveLength(1);
   });
 
   it("sends a newcomer to the feed", async () => {

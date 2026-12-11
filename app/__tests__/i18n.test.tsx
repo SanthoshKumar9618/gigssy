@@ -23,7 +23,7 @@ jest.mock("react-native-safe-area-context", () => {
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
 });
 jest.mock("../src/auth/SessionContext", () => ({ useSession: () => ({ status: "signedIn", signOut: jest.fn() }) }));
-jest.mock("../src/state/RoleContext", () => ({ useRoleMode: () => ({ mode: "freelancer", toggleMode: jest.fn() }) }));
+jest.mock("../src/state/RoleContext", () => ({ useRoleMode: () => ({ mode: "freelancer", setMode: jest.fn(), toggleMode: jest.fn() }) }));
 jest.mock("../src/lib/location", () => ({
   useCurrentLocation: () => ({ state: { status: "ready", coords: { lat: 12.97, lng: 77.6 } }, retry: jest.fn() }),
 }));
@@ -47,6 +47,7 @@ jest.mock("../src/api/queries", () => ({
     },
   }),
   useMeta: () => ({ data: { categories: [], cities: [] } }),
+  useInbox: () => ({ data: { items: [] } }),
   useFeed: () => ({
     isPending: false,
     isFetching: false,
@@ -118,7 +119,7 @@ describe("language setting", () => {
     expect(screen.getByText("Sign out")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("ಕನ್ನಡ, Kannada"));
     expect(screen.getByText("ಸೈನ್ ಔಟ್")).toBeTruthy();
-    expect(screen.getByText("ಮೊಬೈಲ್ ಕೊನೆಯ ಅಂಕಿಗಳು 4321 • BLR")).toBeTruthy();
+    expect(screen.getByText("ಮೊಬೈಲ್ ಕೊನೆಯ ಅಂಕಿಗಳು 4321 · BLR")).toBeTruthy();
     expect(mockSetItem).toHaveBeenCalledWith("gigssy.language", "kn");
     // error messages outside React follow the setting too
     expect(friendlyMessage(new ApiError(0, "NETWORK_ERROR"))).toMatch(/^ಇಂಟರ್ನೆಟ್ ಸಂಪರ್ಕವಿಲ್ಲ/);
@@ -165,7 +166,7 @@ describe("language setting", () => {
       </LanguageProvider>,
     );
     expect(screen.getByText("आपके आस-पास अभी कोई काम नहीं")).toBeTruthy();
-    expect(screen.getByText("25 किमी के अंदर")).toBeTruthy();
+    expect(screen.getByText("आपसे 10 किमी")).toBeTruthy(); // distance now in the location button
   });
 
   it("gives Kannada taller lines so vowel signs aren't clipped", async () => {

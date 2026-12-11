@@ -25,7 +25,7 @@ export function Text({ variant = "body", color = "ink", style, ...rest }: TextPr
   return (
     <RNText
       // Follow the phone's font size up to 200%; titles are big already, so they stop earlier.
-      maxFontSizeMultiplier={header || variant === "money" ? 1.6 : 2}
+      maxFontSizeMultiplier={header || variant === "money" || variant === "moneyLarge" ? 1.6 : 2}
       accessibilityRole={header && !role ? "header" : undefined}
       accessibilityLiveRegion={live ? "polite" : undefined}
       style={[base, scale !== 1 && base.lineHeight ? { lineHeight: Math.round(base.lineHeight * scale) } : null, { color: colors[color] }, style]}

@@ -91,6 +91,17 @@ describe("ApplicantCard", () => {
     await fireEvent.press(screen.getByText("Open chat"));
     expect(h.onChat).toHaveBeenCalled();
     expect(screen.queryByText("Decline")).toBeNull();
+    expect(screen.getByText("Accepted")).toBeTruthy(); // the pill shows once decided
+  });
+
+  it("U5: a waiting applicant shows no status pill, the note in a bubble, Decline then Accept", async () => {
+    await render(
+      <ApplicantCard applicant={applicant({ note: "Can reach by 3 pm" })} acceptAllowed busy={null} disabled={false} {...handlers()} />,
+    );
+    expect(screen.queryByText("Waiting")).toBeNull();
+    expect(screen.getByText("“Can reach by 3 pm”")).toBeTruthy();
+    const buttons = screen.getAllByRole("button").map((b) => b.props.accessibilityLabel ?? "");
+    expect(buttons.indexOf("Decline")).toBeLessThan(buttons.indexOf("Accept"));
   });
 });
 

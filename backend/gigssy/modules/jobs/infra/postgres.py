@@ -621,6 +621,10 @@ class MyJob:
     filled_slots: int
     applications_count: int
     starts_at: datetime
+    # U2 (11 Dec 2026): what the client's home needs to say "needs your decision".
+    area_label: str = ""
+    pending_count: int = 0  # applications still waiting for accept / decline
+    unlocked_count: int = 0  # applications whose contact the client paid to unlock
 
 
 @dataclass(frozen=True)
@@ -812,8 +816,13 @@ class SqlJobsReadModel:
     def my_jobs(self, client_id: uuid.UUID, limit: int = 50) -> list[MyJob]:
         rows = self._q(
             """
-            SELECT id, title, status, urgency, slots, filled_slots, applications_count, starts_at
-            FROM jobs.jobs WHERE client_id = :c ORDER BY created_at DESC LIMIT :n
+            SELECT j.id, j.title, j.status, j.urgency, j.slots, j.filled_slots,
+                   j.applications_count, j.starts_at, j.area_label,
+                   (SELECT count(*) FROM jobs.applications a
+                     WHERE a.job_id = j.id AND a.status = 'pending') AS pending_count,
+                   (SELECT count(*) FROM jobs.applications a
+                     WHERE a.job_id = j.id AND a.unlocked_at IS NOT NULL) AS unlocked_count
+            FROM jobs.jobs j WHERE j.client_id = :c ORDER BY j.created_at DESC LIMIT :n
             """,
             {"c": client_id, "n": limit},
         )
@@ -827,6 +836,9 @@ class SqlJobsReadModel:
                 int(r["filled_slots"]),
                 int(r["applications_count"]),
                 r["starts_at"],
+                r["area_label"],
+                int(r["pending_count"]),
+                int(r["unlocked_count"]),
             )
             for r in rows
         ]

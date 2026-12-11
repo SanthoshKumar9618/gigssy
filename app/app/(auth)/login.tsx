@@ -3,22 +3,29 @@ import { Redirect, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { friendlyMessage } from "../../src/api/client";
+import { friendlyMessage, isApiError } from "../../src/api/client";
 import { useSession } from "../../src/auth/SessionContext";
 import { toLoginIdentifier } from "../../src/lib/identifier";
+import { toIndianE164 } from "../../src/lib/phone";
 import { colors, radii, spacing } from "../../src/theme/tokens";
 import { Button, Logo, OfflineBanner, PasswordField, Text, TextField, TextLink } from "../../src/ui";
-import { ShieldCheck, Smartphone } from "../../src/ui/icons";
+import { KeyRound, ShieldCheck, Smartphone } from "../../src/ui/icons";
 import { useT } from "../../src/i18n";
 
 const NOTCHES = 14; // ticket perforation along the bottom of the brand header
 
-/** Sign in with mobile number or email + password. OTP sign-in is one tap away. */
+/**
+ * Sign in. U4 (11 Dec 2026): the mobile number + "Send OTP" comes first (most people have no
+ * password yet); mobile-or-email + password is one tap away, unchanged.
+ */
 export default function LoginScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { t } = useT();
-  const { status, signInWithPassword } = useSession();
+  const { status, signInWithPassword, requestOtp } = useSession();
+  const [mode, setMode] = useState<"otp" | "password">("otp");
+  const [phone, setPhone] = useState("");
+  const [phoneError, setPhoneError] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -47,7 +54,48 @@ export default function LoginScreen() {
     }
   }
 
+  async function sendOtp() {
+    const e164 = toIndianE164(phone);
+    if (!e164) {
+      setPhoneError(t("auth.phoneError"));
+      return;
+    }
+    setPhoneError(null);
+    setBusy(true);
+    try {
+      const res = await requestOtp(e164);
+      router.push({ pathname: "/(auth)/otp-login", params: { phone: e164, last4: res.phone_last4 } });
+    } catch (err) {
+      setPhoneError(isApiError(err, "VALIDATION_ERROR") ? t("auth.phoneInvalid") : friendlyMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const typed = toLoginIdentifier(identifier) ?? "";
+
+  const otpCard = (
+    <>
+      <TextField
+        label={t("auth.mobile")}
+        prefix="+91"
+        value={phone}
+        onChangeText={(v) => {
+          setPhone(v);
+          setPhoneError(null);
+        }}
+        keyboardType="phone-pad"
+        autoComplete="tel"
+        textContentType="telephoneNumber"
+        placeholder="98765 43210"
+        returnKeyType="go"
+        editable={!busy}
+        error={phoneError}
+        onSubmitEditing={() => void sendOtp()}
+      />
+      <Button title={t("auth.sendOtp")} variant="accent" block loading={busy} onPress={() => void sendOtp()} />
+    </>
+  );
 
   return (
     <KeyboardAvoidingView
@@ -78,42 +126,49 @@ export default function LoginScreen() {
 
         <View style={styles.card}>
           <OfflineBanner />
-          <TextField
-            label={t("auth.idLabel")}
-            value={identifier}
-            onChangeText={setIdentifier}
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="username"
-            textContentType="username"
-            keyboardType="email-address"
-            returnKeyType="next"
-            placeholder={t("auth.idPlaceholder")}
-            editable={!busy}
-            error={idError}
-          />
-          <PasswordField
-            label={t("auth.password")}
-            value={password}
-            onChangeText={setPassword}
-            autoComplete="current-password"
-            textContentType="password"
-            returnKeyType="go"
-            placeholder={t("auth.passwordPlaceholder")}
-            editable={!busy}
-            error={error}
-            onSubmitEditing={() => void signIn()}
-          />
-          <View style={styles.forgot}>
-            <TextLink
-              title={t("auth.forgot")}
-              disabled={busy}
-              onPress={() =>
-                router.push({ pathname: "/(auth)/forgot-password", params: { identifier: typed } })
-              }
-            />
-          </View>
-          <Button title={t("profile.signIn")} block loading={busy} onPress={() => void signIn()} />
+          {mode === "otp" ? (
+            otpCard
+          ) : (
+            <>
+              <TextField
+                label={t("auth.idLabel")}
+                value={identifier}
+                onChangeText={setIdentifier}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="username"
+                textContentType="username"
+                keyboardType="email-address"
+                returnKeyType="next"
+                placeholder={t("auth.idPlaceholder")}
+                editable={!busy}
+                error={idError}
+              />
+              <PasswordField
+                label={t("auth.password")}
+                value={password}
+                onChangeText={setPassword}
+                autoComplete="current-password"
+                textContentType="password"
+                returnKeyType="go"
+                placeholder={t("auth.passwordPlaceholder")}
+                editable={!busy}
+                error={error}
+                onSubmitEditing={() => void signIn()}
+              />
+              <View style={styles.forgot}>
+                <TextLink
+                  title={t("auth.forgot")}
+                  disabled={busy}
+                  onPress={() =>
+                    router.push({ pathname: "/(auth)/forgot-password", params: { identifier: typed } })
+                  }
+                />
+              </View>
+              <Button title={t("profile.signIn")} variant="accent" block loading={busy} onPress={() => void signIn()} />
+
+            </>
+          )}
 
           <View style={styles.or} importantForAccessibility="no-hide-descendants">
             <View style={styles.rule} />
@@ -123,14 +178,25 @@ export default function LoginScreen() {
             <View style={styles.rule} />
           </View>
 
-          <Button
-            title={t("auth.withOtp")}
-            variant="secondary"
-            block
-            disabled={busy}
-            icon={<Smartphone size={18} color={colors.ink} />}
-            onPress={() => router.push("/(auth)/otp-login")}
-          />
+          {mode === "otp" ? (
+            <Button
+              title={t("auth.withPassword")}
+              variant="secondary"
+              block
+              disabled={busy}
+              icon={<KeyRound size={18} color={colors.ink} />}
+              onPress={() => setMode("password")}
+            />
+          ) : (
+            <Button
+              title={t("auth.withOtp")}
+              variant="secondary"
+              block
+              disabled={busy}
+              icon={<Smartphone size={18} color={colors.ink} />}
+              onPress={() => setMode("otp")}
+            />
+          )}
         </View>
 
         <View style={styles.footer}>
@@ -184,9 +250,7 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.md,
     backgroundColor: colors.surface,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderRadius: radii.card + 2, // Visual system v2: shadow only, no border
     shadowColor: colors.ink,
     shadowOpacity: 0.1,
     shadowRadius: 18,

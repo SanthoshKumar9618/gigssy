@@ -2875,6 +2875,417 @@ settings screen (3 new), `release-config.test.ts` (3: plugin, file not in git, E
 - *Push is a doorbell:* the payload carries no personal data and the tap opens the inbox,
   the durable record that also works when push is off or dropped.
 
+## 70. UI redesign, part 1: role-aware tabs, feed header, job ticket (10 Dec 2026)
+
+Source: the owner's design canvas "Gigssy UI/UX audit and redesign" (claude.ai artifact,
+page "Phone app", 19 phone screens + an audit note). The colours and fonts in it are already
+`src/theme/tokens.ts`, so the work is layout. It is split into parts (U1 ... U6, listed in
+`docs/DEVELOPMENT_STATUS.md`); this is U1, the core flow every user sees first.
+
+**What changed**
+- **Tabs change with the side the user is on** (`app/(tabs)/_layout.tsx`). Worker: Jobs,
+  Applications, Chat, Profile. Client: My gigs, Post a gig, Chat, Profile. Before, five tabs
+  for everyone, and "Post" meant "My Posts" for a worker. Hidden tabs use `href: null`, so a
+  link (a notification, `jobs/posted` "Back") still opens them.
+- **"Post a gig" tab** (`app/(tabs)/post-gig.tsx` + a `tabPress` listener): pressing it pushes
+  `/jobs/new` on the stack (the form keeps its back button and header) instead of turning the
+  form into a tab. The file itself only redirects, for a deep link. Amber icon box, as drawn.
+- **Role switch at the top of both home tabs** (`src/components/RoleSwitch.tsx`): "Find work /
+  Need help" as a two-option radio group; switching saves the mode and `replace`s to that
+  side's home tab (`HOME_TAB`). The Profile card still works (no feature removed).
+- **Feed header** (`app/(tabs)/feed.tsx`): the stack header is gone (`headerShown: false`);
+  the screen draws a location button ("Gigs within / 10 km of you", opens a bottom sheet with
+  the four distances), the alerts bell, the role switch, then ONE category row. The second chip
+  row (distances) took ~60 px before the first gig. Then "Starting soon near you" with "N open"
+  ("N+ open" while more pages wait). A client who lands on the feed is redirected to My gigs.
+- **Alerts bell** (`src/components/AlertsButton.tsx`): opens the inbox, coral dot when
+  `GET /v1/inbox` has unread items (`unreadAlerts`). Before, the inbox was only in Profile.
+- **Job ticket** (`src/components/JobTicketCard.tsx`): pay is the biggest text (`moneyLarge`,
+  22 px mono), spots left has a meter (filled share, amber), urgency + category badges at the
+  top with the distance on the right, area and time with icons, poster row last.
+  `JobTicketItem` gets `distanceKm` (area and distance were one joined string before).
+- Tokens: `type.moneyLarge`, `colors.scrim` (sheet backdrop). Icons: Bell, ChevronDown, Clock,
+  Plus. Strings: 14 new keys in en/kn/hi/te (kn/hi/te drafts), `ticket.km` removed.
+
+**Not drawn the same, on purpose (no dummy data):** the design shows an area name
+("Indiranagar") and a search box. The app has no reverse geocoding (no maps key) and the feed
+API has no text search, so the button says "10 km of you" and there is no search box. Both
+are easy to add once the API has them.
+
+**Interview points**
+- *Why role-aware tabs instead of one bar?* A tab that means different things per role
+  ("Post" = My Posts for a worker) breaks the user's map of the app. Four tabs per role, each
+  with one meaning, and a one-tap switch, matches "one account, two jobs".
+- *Why push the post form instead of making it a tab?* A form needs a back button, a header
+  and to be dismissed after posting; a tab can't be "finished". The tab is a shortcut to a
+  stack screen.
+- *Why a bottom sheet for distance?* It's a rare setting; a permanent chip row costs screen
+  height on every visit. The current value stays visible in the button, so nothing is hidden.
+- *Why not draw the area name / search from the design?* Showing UI the backend can't fill is
+  a dummy feature; it waits for the API.
+
+## 71. Visual system v2, step V1: colours and the UI kit (11 Dec 2026)
+
+Source: board "Visual system v2" on the design canvas ("Navy chrome, amber action,
+colour-coded work"). Applied in layers so each step is small and testable: V1 colours + UI
+kit (this), V2 floating tab dock, V3 category icons, V4 remaining screen details.
+
+**What changed**
+- `src/theme/tokens.ts`: page `paper` `#FAF7F2` (warm beige) -> `#F3F4F8` (cool grey); muted
+  text, borders and the soft tints moved to the cool palette; new `navy` (#0E1630),
+  `surfaceMuted`, `coralBorder`, `onDarkMuted`; `coralInk` -> `#B4123A`. New `shadows.card`
+  / `shadows.accent` (iOS shadow props + Android `elevation`) and radii `button` 16, `card` 20.
+- `Card`: white, radius 20, soft shadow, no border.
+- `Button`: `accent` = amber + navy bold text + amber glow (the one action per screen that
+  moves a gig forward; it was already used only for those: Post, Accept, Unlock, Send rating);
+  `primary` = dark navy; `secondary` = white with a grey outline; `danger` = white with a coral
+  outline. Radius 16, 52 px tall (accent 54).
+- `Badge`: rounded pill with a 6 px dot in the text colour, so state never relies on colour
+  alone (the word is always there).
+- Small follow-ups: chip text on the selected (navy) chip uses `onDark`; ticket meter and role
+  switch track use `surfaceMuted`; the ticket takes the card radius from `Card`.
+
+**Why grey and not pure white for the page:** white cards need something to stand on; on a
+white page they only separate by border or shadow, which cheap phone screens wash out. The
+page colour is one token if the owner wants pure white later.
+
+**Tests:** `__tests__/visual-system.test.tsx` (18): every text/background pair the app uses
+is >= 4.5:1 (WCAG AA) and the test names the pair that fails; accent is amber with navy text;
+default is navy; a pill has its dot and keeps its word.
+
+**Interview points**
+- *Why change tokens and the kit, not screens?* Screens never hard-code colours (only
+  `tokens.ts` has hex values), so a re-skin is a handful of files and every screen follows.
+  That is the payoff of a design-token layer.
+- *Why a contrast test?* A designer's palette can look fine and still fail AA (the old web
+  teal was 3.7:1). The test makes accessibility a build failure, not a review comment.
+- *Why one amber button per screen?* The eye goes to the warmest, brightest thing; if two
+  buttons are amber, neither is the obvious next step.
+- *Shadows on Android:* RN's `shadow*` props are iOS-only; Android needs `elevation`. Both
+  live in one token so a card looks the same on both.
+
+## 72. Visual system v2, step V2: floating navy tab dock (11 Dec 2026)
+
+**What changed**
+- New `src/components/FloatingDock.tsx`, passed as `tabBar` to `<Tabs>` in
+  `app/(tabs)/_layout.tsx`. A navy (`colors.navy`) rounded bar (radius 26, deep shadow) inset
+  12 px from the edges over the page colour, so it reads as floating. Active tab: amber fill,
+  navy bold label and icon. Inactive: `onDarkMuted` (9.8:1 on navy). Badges: amber pill with a
+  navy ring, number in navy. 56 px tall items, label capped at 1.3x font scale so a big system
+  font doesn't break the bar.
+- The layout drops the stock tab-bar colours and the coral badge style (the dock draws both).
+  New token `dockPressed`.
+
+**How a custom tab bar works here (expo-router 58):** the navigator hands the bar
+`{ state, descriptors, emitter, navigateToTab, insets }`. The dock copies the stock bar's
+contract: `emitter.emit({ type: "tabPress", canPreventDefault: true })` first, and only if
+nothing called `preventDefault()` and the tab isn't already active, `navigateToTab(key)`.
+That keeps the "Post a gig" listener (guide 70) working: it cancels the press and pushes
+`/jobs/new`. `href: null` becomes `options.hidden`, which the dock skips. The prop type comes
+from the public `expo-router/js-tabs` entry, not an internal `build/` path (the package's
+`exports` map would refuse that in some tools).
+
+**Tests:** `__tests__/floating-dock.test.tsx` (6): only visible tabs, active state and icon
+colours, badge text + screen-reader label ("Chat, 3"), press -> tabPress -> navigate,
+cancelled press doesn't navigate, pressing the active tab doesn't re-navigate.
+
+**Interview points**
+- *Why a custom tab bar instead of styling the stock one?* The floating shape (inset,
+  rounded, pill-filled active item) isn't reachable with `tabBarStyle` alone; a custom bar is
+  ~100 lines and fully testable with fake navigator props.
+- *Why keep the event contract?* Other code relies on `tabPress` (cancel-to-push, scroll to
+  top on re-press in future). A custom bar that only calls `navigate` would silently break it.
+- *Accessibility:* each item is `role="tab"` with `selected`, the badge count is in the label,
+  and the bar is a `tablist`, so TalkBack reads "Chat, 3, tab, selected".
+
+## 73. Visual system v2, step V3: colour-coded categories (11 Dec 2026)
+
+**What changed**
+- `src/theme/tokens.ts`: `categoryColors`, keyed by the seven `kernel.categories` codes
+  (`backend/sql/gigssy_schema.sql`): event_staff violet, delivery orange, tuition blue,
+  dog_walking green, driving sky, senior_tech pink, other grey. Each is a soft tile colour plus
+  a dark icon colour; every pair is 7:1 or more.
+- New `src/components/CategoryIcon.tsx`: a rounded tile with the category's Lucide icon (Mic,
+  Truck, Book, PawPrint, Car, Monitor, LayoutGrid), sizes sm 24 / md 32 / lg 52.
+  `categoryStyle(code)` falls back to Other for a code the app doesn't know yet, so a category
+  added on the server later still renders.
+- `Chip` takes an optional `icon`. Used on the feed's category chips, at the start of the job
+  ticket (tile + category name, then the urgency pill) and in the job detail badges row.
+- 7 icon imports added to `src/ui/icons.ts` (per-file imports, so the bundle doesn't pull all
+  of Lucide).
+
+**Accessibility:** the tile is decorative (`importantForAccessibility="no-hide-descendants"`):
+the category name is always written next to it, so a colour-blind user or a screen reader
+loses nothing.
+
+**Tests:** in `visual-system.test.tsx`: the colour map has exactly the server's seven codes;
+each icon/tile pair is >= 4.5:1; an unknown code draws as Other; the tile is hidden from screen
+readers (React Native Testing Library leaves hidden elements out of queries by default, so
+the tests ask with `includeHiddenElements: true`, and the plain query returning nothing proves
+the hiding). Feed test: tiles on the chips and the ticket.
+
+**Interview points**
+- *Why colour-code categories?* Workers scan a feed in seconds; a colour + shape per category
+  is recognised before the text is read (pre-attentive processing).
+- *Why never colour alone?* About 1 in 12 men has a colour-vision deficiency; the name stays.
+- *Why a fallback instead of a crash for unknown codes?* The server owns the category list;
+  an old app version must keep working when ops adds a category (forward compatibility).
+
+## 74. Visual system v2, step V4: inputs, headers, the last bordered boxes (11 Dec 2026)
+
+Last layer of the v2 re-skin (V1 colours + kit, V2 dock, V3 category icons, V4 this).
+
+**What changed**
+- `src/ui/TextField.tsx`: 52 px tall, radius 14, `borderStrong` 1.5 px outline at rest, 2 px
+  teal while focused, 2 px `coralInk` with the message under it on error. Padding shrinks by
+  0.5 px when the edge thickens so the text doesn't jump. The show/hide-password slot grew
+  with the field.
+- `app/_layout.tsx`: stack header titles in Space Grotesk 19 (the display font), on the grey
+  page with no divider.
+- Bordered boxes -> white shadow cards: Profile link rows (`(tabs)/profile.tsx`), the photo box
+  in `edit-profile.tsx`, the sign-in card in `(auth)/login.tsx` (it already had a shadow), the
+  other person's bubbles in `chat/[conversationId].tsx`. System messages use `surfaceMuted`.
+  A failed chat message keeps a coral outline: an outline there is a state, not decoration.
+- `app/inbox.tsx`: **regression fix.** Unread alerts were marked by a teal card *border*; V1
+  removed card borders, so only the "New" pill was left. Unread cards now get a `tealSoft`
+  fill, plus the pill (two signals, not colour alone).
+
+**Lesson:** a global restyle can remove a signal a screen relied on (a border that meant
+"unread"). Before changing a shared component, grep for screens that override the property
+you change (`borderColor` on a `Card` here) and give each a new signal.
+
+**Tests:** `__tests__/inbox-screen.test.tsx` (new, 2: unread fill + pill, and the seen alerts
+are reported to `/v1/inbox/read`); `visual-system.test.tsx` +2 (field outline at rest,
+focused, blurred, and on error).
+
+**Interview points**
+- *Why a thicker border on focus instead of only a colour change?* Colour alone fails for
+  colour-blind users; the 2 px edge is visible in grey too.
+- *Why keep the outline on a failed chat message?* In a borderless system, an outline becomes
+  meaningful again; reserving it for states keeps it noticeable.
+
+## 75. UI redesign U2: the client's "My gigs" home (11 Dec 2026)
+
+Design board "Phone · My gigs (client)". Goal: when a client opens the app, the first thing
+they see is what needs them (applicants waiting), not a flat list.
+
+**Backend (additive API change)**
+- `GET /v1/me/jobs` (`modules/jobs/api/router.py` `MyJobOut`, `infra/postgres.py` `my_jobs`)
+  now also returns `area_label`, `pending` (applications with status `pending`) and `unlocked`
+  (applications with `unlocked_at` set), each via a correlated `count(*)` subquery per job.
+  New fields have defaults, so an older app ignores them and an older server just reads as 0.
+  The list is capped at 50 rows and index `applications_by_job (job_id, status)` answers the
+  `status = 'pending'` count straight from the index, so the subqueries stay cheap.
+- `interested` (= `applications_count`, everyone who ever applied) is NOT "to review":
+  accepted / declined / withdrawn applications are in it. Hence a separate `pending`.
+- Tests: `test_jobs.py` new `test_my_jobs_counts_what_still_needs_a_decision` (3 apply, 1
+  accepted -> pending 2; marking one unlocked -> unlocked 1) and two asserts in the
+  accept/decline test (pending 0 after deciding; `area_label` present, no `address`).
+- `python -m gigssy.openapi_export`, then `npm run gen:api` in `app/` and `web/`.
+
+**App (`app/(tabs)/post.tsx`)**
+- `needsDecision(jobs)` in `src/lib/postJob.ts` (pure, unit-tested): open gigs with
+  `pending > 0`, most waiting first, ties -> starts soonest. The top one gets an amber-soft
+  card "3 people want "Stage crew"" with the screen's one amber button, "Review applicants"
+  (opens the gig page, where the owner sees the applicants). "+ n more gigs have people
+  waiting" when there are others.
+- Gig cards: status pill, "time · area", then three numbers (filled x/y, to review in amber
+  when > 0, unlocked); the old sentence stays as the accessibility label. An open gig nobody
+  has applied to shows "No applicants yet" + "Boost this gig" (secondary) -> `/boost/{id}`.
+- "Post a new gig" left the top of the screen (posting is the amber dock tab since U1) and is
+  now the empty state's action for a client with no gigs. Nothing removed: same route, two
+  ways in.
+- Not drawn from the design: the applicant avatars (the list has no names; fetching every
+  gig's applicants for initials isn't worth N extra requests). 13 new strings in en/kn/hi/te.
+
+**Tests:** app `my-posts-screen.test.tsx` (decision card order + plural + "more", no card when
+nobody waits or the gig is filled, boost on a gig without applicants, gig count, the post
+button in the empty state), `post-job.test.ts` (+2 for `needsDecision`, incl. an older server
+without `pending`).
+
+**Interview points**
+- *Why add fields to the API instead of computing in the app?* The app would need every
+  gig's applicant list (N+1 requests on a phone network). The database counts in one query.
+- *Why additive and defaulted?* Mobile apps can't be force-updated; old builds must keep
+  working against the new server and the new build against an old one.
+- *"Interested" vs "pending":* naming a count after what the user must do (review) avoids a
+  card that nags about people already accepted.
+- *Prioritisation rule:* most waiting first (more people blocked), ties by start time (the
+  sooner gig is more urgent): a small, explainable rule tested in isolation.
+
+## 76. UI redesign U3: job detail with a sticky action, and the unlock screen (11 Dec 2026)
+
+Design boards "Phone · Job detail" and "Phone · Unlock". App only; no API change.
+
+**Job page (`app/jobs/[id].tsx`)**
+- Pay in `moneyLarge` (the biggest number, same as the feed ticket), then three fact tiles
+  (When + "until", Where = area label, Spots "1 of 2 left" + "3 applied"). The old sentence
+  is kept as the tiles' accessibility label, so screen readers hear one clear line.
+- `HowItWorks`: four numbered steps, shown to a worker only before applying. Step 3 names
+  the real unlock price (`unlockPriceFor(meta.categories, category)`); without a price it
+  says the same thing without a number. No invented figure.
+- Sticky bottom bar outside the `ScrollView`, padded by `useSafeAreaInsets().bottom`. It
+  holds the one main action for the worker's state: "I'm interested" (with the lock note
+  "exact address stays hidden...") before applying; "Unlock contact" once accepted; none on
+  your own gig, when a block card explains why you can't apply, or while pending (the
+  status card's Withdraw is a secondary action and stays in the page).
+  The apply note field stays in the page; the bar's button sends it.
+- Design's "Report or block" in the top bar: not moved; it stays in the "Posted by" card.
+
+**Unlock (`app/unlock/[applicationId].tsx`)**
+- Leads with "<client> accepted you" (teal check) and "title · time. Unlock to see where to
+  go...", then a card: what you get (address, chat, entrance photo) with icons, the refund
+  promise in its own teal strip, and "One-time fee ₹29" on a ruled row above the pay button.
+  Payment logic (order key, polling, free unlock) is untouched.
+- Fix found while testing: `formatUtcToIst(undefined)` throws, so the subtitle shows the
+  time only when `starts_at` is present. A payment screen must never crash on a missing field.
+
+**Tests:** `job-detail-screen.test.tsx` (fact tiles + label, steps with ₹29, one "I'm
+interested" in the bar with the address note, unlock button once accepted, no steps after
+applying; added the safe-area mock the bar needs), `unlock-screen.test.tsx` (accepted
+header, refund line, fee row). App jest 437 passed.
+
+**Interview points**
+- *Why a sticky CTA?* On long pages the main action scrolls off; a fixed bar in the thumb
+  zone keeps one obvious next step. One state -> one primary button.
+- *Why show the fee before applying?* Price transparency: a surprise charge after being
+  accepted feels like a bait-and-switch and hurts trust in a two-sided marketplace.
+- *Safe-area insets:* the bar must clear the gesture bar / home indicator on every phone;
+  hard-coded padding breaks on some devices.
+- *Defensive rendering:* UI code should survive missing optional data instead of throwing.
+
+## 77. UI redesign U4: code-first sign-in, onboarding, post a gig in steps (11 Dec 2026)
+
+Design boards "Sign in", "OTP", "Onboarding" and "Post a gig". App only; no API change.
+
+**Sign-in (`app/(auth)/login.tsx`)**
+- Opens in `mode = "otp"`: "Mobile number" with a fixed "+91" (new `prefix` prop on
+  `TextField`) and an amber "Send OTP". It validates with `toIndianE164`, calls
+  `requestOtp`, then pushes `/(auth)/otp-login` with `{ phone, last4 }`. Errors stay on the
+  sign-in screen. "Use password or email instead" switches to the old form (same fields,
+  Forgot password, same tests), and "Sign in with OTP" switches back. Nothing removed.
+- Why code first: most pilot users sign up with a phone and never set a password.
+
+**Code step (`app/(auth)/otp-login.tsx`, new `src/components/CodeBoxes.tsx`)**
+- Six boxes drawn over ONE invisible `TextInput` (`autoComplete="sms-otp"`,
+  `textContentType="oneTimeCode"`), so paste, the keyboard's SMS suggestion and screen
+  readers (one field labelled "6-digit code") all work. It strips non-digits and verifies
+  automatically on the sixth digit; Verify also sits in a bottom bar.
+- "Send a new code in 0:30" (`RESEND_AFTER_S`) is a client-side courtesy; the real abuse
+  limit is the server's per-phone / per-IP cap (`OTP_LIMIT_PER_PHONE`), whose refusal is shown
+  as is. "Valid for 5 minutes" matches `OTP_TTL` in identity use_cases.
+- With params it starts at the code and "Change number" goes back; opened directly
+  (old links) it asks for the number first.
+
+**Onboarding (`app/onboarding.tsx`)**: the three intents are radio cards with a one-line
+meaning (amber when chosen), a language row (`LANGUAGES`, `setLang`, saved like the
+profile's switch), Continue in a bottom bar. The design's "Step 2 of 3" was left out: no real
+third step follows, and a counter that lies is worse than none.
+
+**Post a gig (`app/jobs/new.tsx`, helpers in `src/lib/postJob.ts`)**
+- Steps: 1 what (category, title, description, pay + unit + note, people), 2 when and where
+  (day, time, hours, map pin, area, address), 3 check and post (summary cards with Edit).
+- `stepErrors(errors, step)` filters the one `validatePostJob` result to a step's fields,
+  so the steps and the final check can never disagree. Publishing validates everything
+  again and jumps to `firstStepWithError` (e.g. the start time passed while reviewing).
+- `stepSlots` drives the − / + stepper (1..`MAX_SLOTS`). Android hardware back moves to the
+  previous step (`BackHandler`) instead of losing the form. Same idempotency key logic.
+
+**Tests:** `login-screen` (+4 code-first; password tests now open the password form
+first), new `otp-login-screen` (6 boxes, auto-verify with pasted junk, wrong code clears,
+resend after the timer with fake timers, change number, direct open), `onboarding-screen`
+(radio cards, languages), new `post-gig-screen` (step 1 only checks its fields, stepper,
+full walk to review + publish, Back keeps values, Edit returns), `post-job` (+3 helpers).
+App jest 455 passed.
+
+**Interview points**
+- *One hidden input vs six inputs:* six inputs break paste, OS SMS autofill and screen
+  readers; one input drawn as boxes keeps all three.
+- *Client timer vs server limit:* the timer is UX; security lives on the server.
+- *Multi-step forms:* fewer fields per screen lowers drop-off; validate per step but keep one
+  source of truth for the rules.
+- *Honest UI:* no fake progress ("Step 2 of 3") when there's no step 3.
+
+## 78. UI redesign U5: applicants, rating, applications, chat, profile, inbox (11 Dec 2026)
+
+Design boards "Applicants", "Rate", "Applications", "Chats", "Chat thread", "Profile" and
+"Notifications". App only; no API change.
+
+- **`ApplicantCard`**: the status pill shows only once decided (a waiting card's buttons say
+  it). The note sits in a grey bubble. Decline (secondary) | Accept (amber), equal width,
+  Accept on the thumb side; Accept still hides when the gig is full.
+- **Rate (`app/rate/[jobId].tsx`)**: 64 px avatar, "Rate <name>", lucide `Star` icons
+  (filled vs outline, so not colour alone), label under; still one card per person, because a
+  client may rate several workers.
+- **Applications**: chips with counts ("Active · 2"), title + status pill on one row,
+  "area · start", "Applied <when>". An accepted application's hint + "Unlock contact" sit in
+  an amber box: the one thing to do next.
+- **Chats list**: one tight row per chat; `shortWhen` gives "3:02 pm" today, "Yesterday", else
+  "3 Dec" (IST); unread as an amber count (screen readers get it in the row label); a footer
+  explains when chats open and that numbers stay hidden.
+- **Chat thread**: header card (avatar, name, role, "Gig" button to the job page); Report or
+  block kept as a link; a round amber send button with an accessible "Send" label; bubbles
+  with a small tail corner.
+- **Profile**: KYC pill under the name, three stats (gigs done, rating or "–", ratings), and
+  icon rows in a new order (verification first) with subtitles from real data (KYC state,
+  skills). Every old link stays.
+- **Inbox**: `SectionList` grouped by `inboxSections` (IST "Today" / "Earlier"), an icon and
+  tint per `inboxKind` mapped from the alert types the server really sends, settings at the
+  bottom.
+
+**Left out, on purpose (no dummy data):** pay on application rows and the gig title in chat
+rows (not in those API responses), applicant distance, the no-shows count (not exposed), and
+"Mark all read" (opening the inbox already marks what's on screen as read).
+
+**Tests:** `notifications` (+3: IST day split at midnight, alert kinds, short times),
+`applicants` (no pill while waiting, note bubble, Decline before Accept), `applications-screen`
+(counts, one unlock box), `inbox-screen` (Today/Earlier); updated `chat` (header, Send by
+role, avatar mock), `finish-gig`, `i18n`. App jest 461 passed.
+
+**Interview points**
+- *Status vs action:* show a status pill only when there's no action; buttons already say
+  "this needs you".
+- *Time zones:* group by the user's calendar day (IST), not UTC; 00:15 IST is "today" even
+  though it's the previous UTC day. Tested at the boundary.
+- *Design vs data:* when a design shows a field the API doesn't return, leave it out or add it
+  to the API deliberately; never fake it in the client.
+- *Accessible icon buttons:* an icon-only send button needs `accessibilityLabel`.
+
+## 79. UI redesign U6: ID check, police check, report, privacy (11 Dec 2026)
+
+Design boards "Verify your ID", "Police verification", "Report" and "Privacy and your
+data". App only; no API change. Last part of the redesign.
+
+- **`src/components/PhotoTile.tsx` (new)**: one photo slot for KYC and police. Empty: a dashed
+  box ("Take photo: <label>" button) plus "From gallery" (left out for the selfie, which must
+  be live). Filled: preview, "Added", Retake. The caller still does `pickPhoto`, so
+  permissions, EXIF stripping and upload stay where they were. `previewLabel` lets a screen
+  keep its own screen-reader name (police: "Your certificate photo").
+- **KYC (`app/(auth)/kyc.tsx`)**: shield hero; ID / selfie / proof icons per slot; the privacy
+  promise moved next to the consent checkbox in a teal strip (where the decision is made);
+  approved / in-review shown as a `StatusHero` with a big icon; Submit and the "still
+  missing" hint in a bottom bar. Upload order, consent-first rule and ID types unchanged.
+- **Police check**: status icon + pill, "How to take the photo" as three icon tips (same
+  advice as before, split up), the photo tile, and the review time ("usually within 2
+  working days", matching the existing gate copy).
+- **Report**: a coral "In danger right now? Call 112." strip first that dials 112
+  (`Linking.openURL("tel:112")`, the user still presses call); "they won't know who reported
+  them" under it; reasons as a radio list (one choice, big rows) instead of chips. Block flow
+  unchanged.
+- **Privacy**: Download my data -> What you agreed to -> Delete my account, each with an icon
+  header; delete uses the coral danger button (still needs the typed word).
+
+**Tests:** new `photo-tile.test.tsx` (empty / selfie / filled), `safety` (112 dials, reasons
+are radios), `police-check` (tips; preview label kept), `privacy` (card order). App jest 466.
+
+**Interview points**
+- *Shared component, caller owns side effects:* the tile only draws and calls back;
+  permission prompts and uploads stay in the screen, so behaviour didn't change.
+- *Safety UX:* the emergency action comes before any form; one tap reaches the dialler.
+- *Consent placement:* the privacy promise sits next to the consent checkbox, where the user
+  decides, not at the top where it's skipped.
+- *Destructive actions:* red, separated, last, and gated by typing a word.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |

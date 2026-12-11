@@ -74,7 +74,8 @@ function AppStack() {
       screenOptions={{
         headerStyle: { backgroundColor: colors.paper },
         headerTintColor: colors.ink,
-        headerTitleStyle: { fontFamily: fonts.sansSemi },
+        // Visual system v2: Space Grotesk titles on the grey page, no divider line.
+        headerTitleStyle: { fontFamily: fonts.display, fontSize: 19 },
         headerShadowVisible: false,
         contentStyle: { backgroundColor: colors.paper },
       }}

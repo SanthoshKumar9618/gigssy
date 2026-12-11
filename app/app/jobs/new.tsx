@@ -1,22 +1,29 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { Linking, Platform, StyleSheet, View } from "react-native";
+import { BackHandler, Linking, Platform, Pressable, StyleSheet, View } from "react-native";
 import { friendlyMessage, isApiError, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
 import { queryKeys, useMeta } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { areaNameFor, preciseFix, useCurrentLocation, type Coords } from "../../src/lib/location";
 import { mapsUrl } from "../../src/lib/maps";
+import { formatRupeesFromPaise, payUnitLabel } from "../../src/lib/format";
 import {
+  POST_STEPS,
   buildPostJobBody,
+  firstStepWithError,
+  stepErrors,
+  stepSlots,
   validatePostJob,
   type PayUnit,
   type PostJobErrors,
   type PostJobForm,
 } from "../../src/lib/postJob";
-import { spacing } from "../../src/theme/tokens";
-import { Button, Card, Chip, ErrorState, LoadingState, Screen, Text, TextField } from "../../src/ui";
+import { colors, radii, shadows, spacing } from "../../src/theme/tokens";
+import { Lock, Minus, Plus } from "../../src/ui/icons";
+import { Button, Card, Chip, ErrorState, LoadingState, Screen, Text, TextField, TextLink } from "../../src/ui";
 import { type StringKey, useT } from "../../src/i18n";
 
 const PAY_UNITS: { code: PayUnit; label: StringKey }[] = [
@@ -31,8 +38,17 @@ const DAYS: { offset: number; label: StringKey }[] = [
   { offset: 2, label: "day.after" },
 ];
 
+const STEP_TITLE: StringKey[] = ["newJob.stepWhat", "newJob.stepWhere", "newJob.stepCheck"];
+const NEXT_LABEL: StringKey[] = ["newJob.nextWhere", "newJob.nextCheck", "newJob.publish"];
+
+/**
+ * Post a gig. U4 (11 Dec 2026): three steps (what · when and where · check and post) instead
+ * of one long form; the main button stays in a bottom bar with the privacy promise.
+ */
 export default function PostGigScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const [step, setStep] = useState(1);
   const { t } = useT();
   const queryClient = useQueryClient();
   const meta = useMeta();
@@ -105,10 +121,30 @@ export default function PostGigScreen() {
     },
   });
 
-  function validate(): boolean {
-    const e = validatePostJob(form, pin);
-    setFieldErrors(e);
-    return Object.keys(e).length === 0;
+  // Android back goes to the previous step instead of throwing the form away.
+  useEffect(() => {
+    if (step === 1) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setStep((s) => Math.max(1, s - 1));
+      return true;
+    });
+    return () => sub.remove();
+  }, [step]);
+
+  function next() {
+    setError(null);
+    const all = validatePostJob(form, pin);
+    if (step < POST_STEPS) {
+      const mine = stepErrors(all, step);
+      setFieldErrors(mine);
+      if (Object.keys(mine).length === 0) setStep(step + 1);
+      return;
+    }
+    // Last check before posting (e.g. a start time that passed while on the review step).
+    const bad = firstStepWithError(all);
+    setFieldErrors(all);
+    if (bad) setStep(bad);
+    else post.mutate();
   }
 
   if (loc.status === "loading" || meta.isPending) return <LoadingState label={t("newJob.loading")} />;
@@ -122,143 +158,277 @@ export default function PostGigScreen() {
     );
   }
 
+  const slotsN = Number(form.slots) || 1;
+  const categoryName = meta.data.categories.find((c) => c.code === form.category)?.name ?? "";
+  const payPaise = Math.round(Number(form.pay) * 100);
+
   return (
-    <Screen scroll>
-      <Text variant="caption" color="inkMuted">
-        {t("newJob.privacy")}
-      </Text>
-
-      <Text variant="label" color="inkMuted">
-        {t("newJob.category")}
-      </Text>
-      <View style={styles.chips}>
-        {meta.data.categories.map((c) => (
-          <Chip key={c.code} label={c.name} selected={form.category === c.code} onPress={() => set("category")(c.code)} />
-        ))}
-      </View>
-      {fieldErrors.category ? (
-        <Text variant="caption" color="coralInk" role="alert">
-          {fieldErrors.category}
-        </Text>
-      ) : null}
-
-      <TextField label={t("newJob.title")} value={form.title} onChangeText={set("title")} maxLength={120} placeholder={t("newJob.titlePlaceholder")} error={fieldErrors.title} />
-      <TextField
-        label={t("newJob.description")}
-        value={form.description}
-        onChangeText={set("description")}
-        maxLength={2000}
-        multiline
-        placeholder={t("newJob.descriptionPlaceholder")}
-        error={fieldErrors.description}
-      />
-
-      <View style={styles.row}>
-        <View style={styles.flex}>
-          <TextField label={t("newJob.pay")} value={form.pay} onChangeText={set("pay")} keyboardType="number-pad" error={fieldErrors.pay} />
-        </View>
-        <View style={styles.flex}>
-          <TextField label={t("newJob.slots")} value={form.slots} onChangeText={set("slots")} keyboardType="number-pad" error={fieldErrors.slots} />
-        </View>
-      </View>
-      <View style={styles.chips}>
-        {PAY_UNITS.map((u) => (
-          <Chip key={u.code} label={t(u.label)} selected={form.payUnit === u.code} onPress={() => set("payUnit")(u.code)} />
-        ))}
-      </View>
-
-      <TextField
-        label={t("newJob.payNote")}
-        value={form.payNote}
-        onChangeText={set("payNote")}
-        maxLength={80}
-        placeholder={t("newJob.payNotePlaceholder")}
-        error={fieldErrors.payNote}
-      />
-
-      <Text variant="label" color="inkMuted">
-        {t("newJob.day")}
-      </Text>
-      <View style={styles.chips}>
-        {DAYS.map((d) => (
-          <Chip key={d.offset} label={t(d.label)} selected={form.dayOffset === d.offset} onPress={() => set("dayOffset")(d.offset)} />
-        ))}
-      </View>
-      <View style={styles.row}>
-        <View style={styles.flex}>
-          <TextField
-            label={t("newJob.startTime")}
-            value={form.startTime}
-            onChangeText={set("startTime")}
-            placeholder="09:30"
-            keyboardType="numbers-and-punctuation"
-            maxLength={5}
-            error={fieldErrors.startTime}
-          />
-        </View>
-        <View style={styles.flex}>
-          <TextField label={t("newJob.hours")} value={form.hours} onChangeText={set("hours")} keyboardType="decimal-pad" error={fieldErrors.hours} />
-        </View>
-      </View>
-
-      <Card>
-        <Text variant="label" color="inkMuted">
-          {t("newJob.mapPin")}
-        </Text>
-        <Text variant="body">
-          {pin ? `${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}` : t("newJob.notPinned")}
-        </Text>
-        <Text variant="caption" color="inkMuted">
-          {t("newJob.pinHelp")}
-        </Text>
-        {fieldErrors.pin ? (
-          <Text variant="caption" color="coralInk" role="alert">
-            {fieldErrors.pin}
+    <View style={styles.fill}>
+      <Screen scroll>
+        <View style={styles.progressHead}>
+          <Text variant="heading" accessibilityRole="header">
+            {t(STEP_TITLE[step - 1])}
           </Text>
+          <Text variant="caption" color="inkMuted">
+            {t("newJob.stepOf", { n: step, total: POST_STEPS })}
+          </Text>
+        </View>
+        <View
+          style={styles.progress}
+          accessibilityRole="progressbar"
+          accessibilityValue={{ min: 1, max: POST_STEPS, now: step }}
+        >
+          {Array.from({ length: POST_STEPS }, (_, i) => (
+            <View key={i} style={[styles.segment, i < step ? styles.segmentOn : null]} />
+          ))}
+        </View>
+
+        {step === 1 ? (
+          <>
+            <Text variant="label" color="inkMuted">
+              {t("newJob.category")}
+            </Text>
+            <View style={styles.chips}>
+              {meta.data.categories.map((c) => (
+                <Chip key={c.code} label={c.name} selected={form.category === c.code} onPress={() => set("category")(c.code)} />
+              ))}
+            </View>
+            {fieldErrors.category ? (
+              <Text variant="caption" color="coralInk" role="alert">
+                {fieldErrors.category}
+              </Text>
+            ) : null}
+
+            <TextField label={t("newJob.title")} value={form.title} onChangeText={set("title")} maxLength={120} placeholder={t("newJob.titlePlaceholder")} error={fieldErrors.title} />
+            <TextField
+              label={t("newJob.description")}
+              value={form.description}
+              onChangeText={set("description")}
+              maxLength={2000}
+              multiline
+              placeholder={t("newJob.descriptionPlaceholder")}
+              error={fieldErrors.description}
+            />
+
+            <TextField label={t("newJob.pay")} value={form.pay} onChangeText={set("pay")} keyboardType="number-pad" error={fieldErrors.pay} />
+            <View style={styles.chips}>
+              {PAY_UNITS.map((u) => (
+                <Chip key={u.code} label={t(u.label)} selected={form.payUnit === u.code} onPress={() => set("payUnit")(u.code)} />
+              ))}
+            </View>
+            <TextField
+              label={t("newJob.payNote")}
+              value={form.payNote}
+              onChangeText={set("payNote")}
+              maxLength={80}
+              placeholder={t("newJob.payNotePlaceholder")}
+              error={fieldErrors.payNote}
+            />
+
+            <View style={styles.stepperRow}>
+              <Text variant="label" color="inkMuted" style={styles.flex}>
+                {t("newJob.slots")}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t("newJob.fewer")}
+                disabled={slotsN <= 1}
+                onPress={() => set("slots")(stepSlots(form.slots, -1))}
+                style={[styles.stepBtn, slotsN <= 1 ? styles.stepBtnOff : null]}
+              >
+                <Minus color={colors.ink} size={18} />
+              </Pressable>
+              <Text variant="money" style={styles.stepValue} accessibilityLiveRegion="polite">
+                {form.slots}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t("newJob.more")}
+                onPress={() => set("slots")(stepSlots(form.slots, 1))}
+                style={styles.stepBtn}
+              >
+                <Plus color={colors.ink} size={18} />
+              </Pressable>
+            </View>
+            {fieldErrors.slots ? (
+              <Text variant="caption" color="coralInk" role="alert">
+                {fieldErrors.slots}
+              </Text>
+            ) : null}
+          </>
         ) : null}
+
+        {step === 2 ? (
+          <>
+            <Text variant="caption" color="inkMuted">
+              {t("newJob.privacy")}
+            </Text>
+            <Text variant="label" color="inkMuted">
+              {t("newJob.day")}
+            </Text>
+            <View style={styles.chips}>
+              {DAYS.map((d) => (
+                <Chip key={d.offset} label={t(d.label)} selected={form.dayOffset === d.offset} onPress={() => set("dayOffset")(d.offset)} />
+              ))}
+            </View>
+            <View style={styles.row}>
+              <View style={styles.flex}>
+                <TextField
+                  label={t("newJob.startTime")}
+                  value={form.startTime}
+                  onChangeText={set("startTime")}
+                  placeholder="09:30"
+                  keyboardType="numbers-and-punctuation"
+                  maxLength={5}
+                  error={fieldErrors.startTime}
+                />
+              </View>
+              <View style={styles.flex}>
+                <TextField label={t("newJob.hours")} value={form.hours} onChangeText={set("hours")} keyboardType="decimal-pad" error={fieldErrors.hours} />
+              </View>
+            </View>
+
+            <Card>
+              <Text variant="label" color="inkMuted">
+                {t("newJob.mapPin")}
+              </Text>
+              <Text variant="body">
+                {pin ? `${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}` : t("newJob.notPinned")}
+              </Text>
+              <Text variant="caption" color="inkMuted">
+                {t("newJob.pinHelp")}
+              </Text>
+              {fieldErrors.pin ? (
+                <Text variant="caption" color="coralInk" role="alert">
+                  {fieldErrors.pin}
+                </Text>
+              ) : null}
+              <View style={styles.row}>
+                <View style={styles.flex}>
+                  <Button title={t("newJob.pinMe")} variant="secondary" loading={pinning} onPress={() => void repin()} />
+                </View>
+                <View style={styles.flex}>
+                  <Button title={t("newJob.checkMaps")} variant="ghost" disabled={!pin} onPress={openPinInMaps} />
+                </View>
+              </View>
+            </Card>
+
+            <TextField label={t("newJob.area")} value={form.areaLabel} onChangeText={set("areaLabel")} maxLength={60} error={fieldErrors.areaLabel} />
+            <TextField
+              label={t("newJob.address")}
+              value={form.address}
+              onChangeText={set("address")}
+              maxLength={300}
+              multiline
+              hint={t("newJob.addressHint")}
+              error={fieldErrors.address}
+            />
+          </>
+        ) : null}
+
+        {step === 3 ? (
+          <>
+            <Card>
+              <Text variant="label" color="inkMuted">
+                {categoryName}
+              </Text>
+              <Text variant="heading">{form.title.trim()}</Text>
+              <View style={styles.payRow}>
+                <Text variant="moneyLarge">{formatRupeesFromPaise(payPaise)}</Text>
+                <Text variant="caption" color="inkMuted">
+                  {payUnitLabel(form.payUnit)}
+                </Text>
+              </View>
+              {form.payNote.trim() ? (
+                <Text variant="caption" color="inkMuted">
+                  {form.payNote.trim()}
+                </Text>
+              ) : null}
+              <Text variant="body">{t("newJob.reviewPeople", { n: form.slots })}</Text>
+              <TextLinkButton title={t("newJob.edit")} onPress={() => setStep(1)} />
+            </Card>
+            <Card>
+              <Text variant="body">
+                {t(DAYS.find((d) => d.offset === form.dayOffset)!.label)} · {form.startTime} · {t("newJob.reviewHours", { n: form.hours })}
+              </Text>
+              <Text variant="body">{form.areaLabel.trim()}</Text>
+              <Text variant="caption" color="inkMuted">
+                {t("newJob.addressHint")}
+              </Text>
+              <TextLinkButton title={t("newJob.edit")} onPress={() => setStep(2)} />
+            </Card>
+          </>
+        ) : null}
+
+        {error ? (
+          <Card>
+            <Text variant="caption" color="coralInk" role="alert">
+              {error}
+            </Text>
+          </Card>
+        ) : null}
+      </Screen>
+
+      <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, spacing.sm) + spacing.sm }]}>
+        <View style={styles.barNote}>
+          <Lock color={colors.inkMuted} size={14} />
+          <Text variant="caption" color="inkMuted" style={styles.flex}>
+            {t("newJob.privacyShort")}
+          </Text>
+        </View>
         <View style={styles.row}>
+          {step > 1 ? (
+            <Button title={t("newJob.back")} variant="secondary" disabled={post.isPending} onPress={() => setStep(step - 1)} />
+          ) : null}
           <View style={styles.flex}>
-            <Button title={t("newJob.pinMe")} variant="secondary" loading={pinning} onPress={() => void repin()} />
-          </View>
-          <View style={styles.flex}>
-            <Button title={t("newJob.checkMaps")} variant="ghost" disabled={!pin} onPress={openPinInMaps} />
+            <Button title={t(NEXT_LABEL[step - 1])} variant="accent" block loading={post.isPending} onPress={next} />
           </View>
         </View>
-      </Card>
+      </View>
+    </View>
+  );
+}
 
-      <TextField label={t("newJob.area")} value={form.areaLabel} onChangeText={set("areaLabel")} maxLength={60} error={fieldErrors.areaLabel} />
-      <TextField
-        label={t("newJob.address")}
-        value={form.address}
-        onChangeText={set("address")}
-        maxLength={300}
-        multiline
-        hint={t("newJob.addressHint")}
-        error={fieldErrors.address}
-      />
-
-      {error ? (
-        <Card>
-          <Text variant="caption" color="coralInk" role="alert">
-            {error}
-          </Text>
-        </Card>
-      ) : null}
-      <Button
-        title={t("newJob.publish")}
-        variant="accent"
-        block
-        loading={post.isPending}
-        onPress={() => {
-          setError(null);
-          if (validate()) post.mutate();
-        }}
-      />
-    </Screen>
+/** A small "Edit" link on a review card. */
+function TextLinkButton({ title, onPress }: { title: string; onPress: () => void }) {
+  return (
+    <View style={styles.editRow}>
+      <TextLink title={title} onPress={onPress} />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  fill: { flex: 1, backgroundColor: colors.paper },
+  progressHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" },
+  progress: { flexDirection: "row", gap: spacing.xs },
+  segment: { flex: 1, height: 5, borderRadius: radii.pill, backgroundColor: colors.surfaceMuted },
+  segmentOn: { backgroundColor: colors.amber },
+  stepperRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  stepBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: radii.pill,
+    borderWidth: 1.5,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepBtnOff: { opacity: 0.4 },
+  stepValue: { minWidth: 32, textAlign: "center" },
+  payRow: { flexDirection: "row", alignItems: "baseline", gap: spacing.xs },
+  editRow: { alignItems: "flex-start" },
+  bar: {
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm + 2,
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radii.card,
+    borderTopRightRadius: radii.card,
+    ...shadows.card,
+  },
+  barNote: { flexDirection: "row", alignItems: "center", gap: spacing.xs + 2 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   row: { flexDirection: "row", gap: spacing.sm },
   flex: { flex: 1 },

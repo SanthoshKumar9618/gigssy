@@ -111,6 +111,20 @@ describe("Report screen", () => {
   });
 });
 
+describe("Report screen (U6)", () => {
+  it("puts a real 112 call first, and the reasons as one-choice radios", async () => {
+    const { Linking } = jest.requireActual("react-native");
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(true);
+    await render(withClient(<ReportScreen />));
+    await fireEvent.press(screen.getByRole("button", { name: "Call 112, the emergency number" }));
+    expect(open).toHaveBeenCalledWith("tel:112");
+    await fireEvent.press(screen.getByRole("radio", { name: "Scam or fraud" }));
+    expect(screen.getByRole("radio", { name: "Scam or fraud" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Harassment or abuse" })).not.toBeChecked();
+    open.mockRestore();
+  });
+});
+
 describe("Blocked people", () => {
   it("shows an empty state", async () => {
     await render(withClient(<BlockedScreen />));

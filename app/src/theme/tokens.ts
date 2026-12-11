@@ -8,24 +8,66 @@
 import type { TextStyle } from "react-native";
 
 export const colors = {
-  ink: "#16213D", // logo navy: text, primary buttons, splash/icon background
-  inkMuted: "#52514B", // 7.4:1 on paper, fine for body text
-  inkFaint: "#6E6B63", // placeholders, quiet icons, input outlines; 5:1 on paper
-  paper: "#FAF7F2",
+  // Visual system v2 (design canvas, 11 Dec 2026): cool grey page, white cards, navy chrome,
+  // amber for the one action that moves a gig forward. Contrast checked (WCAG AA, 4.5:1).
+  navy: "#0E1630", // darkest navy: floating tab dock, hero blocks; text on amber is 8.9:1
+  ink: "#16213D", // logo navy: text, dark buttons, splash/icon background (14.5:1 on paper)
+  inkMuted: "#5B6478", // secondary text: 5.4:1 on paper, 5.9:1 on white
+  inkFaint: "#636C80", // placeholders, quiet icons, input outlines; 4.8:1 on paper
+  paper: "#F3F4F8", // page background; cards sit on it in white
   cream: "#F7F4EB", // logo ticket body
   surface: "#FFFFFF",
-  border: "#E5DFD3",
-  borderStrong: "#C9C1B1",
-  amber: "#F1A93B", // logo ticket stub
-  amberSoft: "#FEF3C7",
-  amberInk: "#92400E",
-  teal: "#0F766E", // white text on it is 5.5:1 (was #0D9488 = 3.7:1, too low)
-  tealSoft: "#CCFBF1",
-  tealInk: "#115E59",
-  coral: "#F43F5E", // icons and outlines only; text uses coralInk
-  coralSoft: "#FFE4E6",
-  coralInk: "#9F1239",
+  surfaceMuted: "#EEF0F5", // neutral chips and tags (13.9:1 for ink text)
+  border: "#E3E7EF",
+  borderStrong: "#CDD3DF",
+  amber: "#F1A93B", // logo ticket stub: primary action, active tab
+  amberSoft: "#FFF4DE",
+  amberInk: "#8A4B05", // 6.2:1 on amberSoft
+  teal: "#0F766E", // verified, success; white text on it is 5.5:1
+  tealSoft: "#DDF5F0",
+  tealInk: "#0B5B55", // 7.0:1 on tealSoft
+  coral: "#E11D48", // icons and outlines only; text uses coralInk
+  coralSoft: "#FFE8EC",
+  coralBorder: "#F3B3C1", // outline of the danger button
+  coralInk: "#B4123A", // urgent, danger, report: 6.8:1 on white
   onDark: "#FFFFFF",
+  onDarkMuted: "#B7C0D8", // inactive tab labels on navy: 9.8:1
+  dockPressed: "rgba(255, 255, 255, 0.08)", // pressed tab on the navy dock
+  scrim: "rgba(22, 33, 61, 0.4)", // ink at 40%: behind bottom sheets
+} as const;
+
+/**
+ * Colour-coded work (Visual system v2, step V3): each category has a soft tile and a dark
+ * icon colour (7:1 or more). Keys are the `kernel.categories` codes; anything else uses `other`.
+ */
+export const categoryColors = {
+  event_staff: { bg: "#EDE9FE", fg: "#5B21B6" },
+  delivery: { bg: "#FFEDD5", fg: "#9A3412" },
+  tuition: { bg: "#DBEAFE", fg: "#1E40AF" },
+  dog_walking: { bg: "#DCFCE7", fg: "#166534" },
+  driving: { bg: "#E0F2FE", fg: "#075985" },
+  senior_tech: { bg: "#FCE7F3", fg: "#9D174D" },
+  other: { bg: "#EEF0F5", fg: "#3F4A5E" },
+} as const;
+
+export type CategoryCode = keyof typeof categoryColors;
+
+/** Soft card shadow from the design (iOS shadow* + Android elevation). Cards have no border. */
+export const shadows = {
+  card: {
+    shadowColor: "#0E1630",
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  accent: {
+    shadowColor: "#F1A93B",
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 4,
+  },
 } as const;
 
 export type ColorName = keyof typeof colors;
@@ -52,7 +94,9 @@ export const spacing = {
 export const radii = {
   sm: 8,
   md: 12,
+  button: 16,
   lg: 18,
+  card: 20,
   pill: 999,
 } as const;
 
@@ -78,6 +122,8 @@ export const type = {
     textTransform: "uppercase",
   },
   money: { fontFamily: fonts.mono, fontSize: 17, lineHeight: 22 },
+  /** Pay on a job ticket: the biggest thing on the card (UI redesign, Dec 2026). */
+  moneyLarge: { fontFamily: fonts.mono, fontSize: 22, lineHeight: 26 },
 } as const satisfies Record<string, TextStyle>;
 
 export type TypeVariant = keyof typeof type;

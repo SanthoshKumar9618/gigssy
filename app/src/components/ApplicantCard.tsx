@@ -4,7 +4,7 @@ import type { Schemas } from "../api/types";
 import { applicationStatusInfo } from "../lib/applicants";
 import type { NoShowState } from "../lib/finishGig";
 import { formatUtcToIst } from "../lib/format";
-import { spacing } from "../theme/tokens";
+import { colors, radii, spacing } from "../theme/tokens";
 import { Badge, Button, Card, Text, TextLink } from "../ui";
 import { useT } from "../i18n";
 import { PosterAvatar } from "./PosterAvatar";
@@ -46,7 +46,7 @@ export function ApplicantCard({
   return (
     <Card>
       <View style={styles.head}>
-        <PosterAvatar userId={a.freelancer_id} name={name} size={44} />
+        <PosterAvatar userId={a.freelancer_id} name={name} size={48} />
         <View style={styles.flex}>
           <Text variant="bodyStrong">{name}</Text>
           <Text variant="caption" color="inkMuted">
@@ -54,7 +54,8 @@ export function ApplicantCard({
             {a.jobs_done === 1 ? t("applicant.oneGig") : t("profile.gigsDone", { count: a.jobs_done })}
           </Text>
         </View>
-        <Badge label={status.label} tone={status.tone} />
+        {/* U5: a pending card's buttons say it all; the pill shows only once decided. */}
+        {a.status !== "pending" ? <Badge label={status.label} tone={status.tone} /> : null}
       </View>
       {a.id_verified || a.police_cleared ? (
         <View style={styles.badges}>
@@ -63,16 +64,21 @@ export function ApplicantCard({
         </View>
       ) : null}
       {a.note ? (
-        <Text variant="caption" color="inkMuted">
-          “{a.note}”
-        </Text>
+        <View style={styles.note}>
+          <Text variant="body">“{a.note}”</Text>
+        </View>
       ) : null}
       {a.status === "pending" ? (
-        <View style={styles.badges}>
+        // U5: Decline | Accept side by side, equal size; Accept on the thumb side.
+        <View style={styles.decide}>
+          <View style={styles.flex}>
+            <Button title={t("job.decline")} variant="secondary" block loading={busy === "decline"} disabled={disabled} onPress={onDecline} />
+          </View>
           {acceptAllowed ? (
-            <Button title={t("applicant.accept")} variant="accent" loading={busy === "accept"} disabled={disabled} onPress={onAccept} />
+            <View style={styles.flex}>
+              <Button title={t("applicant.accept")} variant="accent" block loading={busy === "accept"} disabled={disabled} onPress={onAccept} />
+            </View>
           ) : null}
-          <Button title={t("job.decline")} variant="ghost" loading={busy === "decline"} disabled={disabled} onPress={onDecline} />
         </View>
       ) : a.status === "accepted" || a.status === "unlocked" ? (
         <View style={styles.badges}>
@@ -96,4 +102,6 @@ const styles = StyleSheet.create({
   head: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   flex: { flex: 1 },
   badges: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.sm },
+  note: { marginTop: spacing.sm, padding: spacing.sm + 2, borderRadius: radii.button, backgroundColor: colors.surfaceMuted },
+  decide: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },
 });
