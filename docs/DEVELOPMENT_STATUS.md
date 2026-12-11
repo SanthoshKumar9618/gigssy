@@ -1,12 +1,26 @@
 # Gigssy: development status
 
-**Last updated:** 11 Dec 2026, 09:54 IST · branch `feature/marketplace`, U4 committed and pushed after `0b8a1ca` (see `git log`)
+**Last updated:** 11 Dec 2026, 14:43 IST · branch `feature/marketplace`, U5 committed and pushed after `07aecf9` (see `git log`)
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
 of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
+
+- **UI redesign U5 (applicants, rate, applications, chat, profile, inbox): done and committed 11 Dec
+  2026 (guide 78); owner phone check pending.** App only, no API change.
+  Applicant card: no pill while waiting, note in a grey bubble, Decline | Accept side by side.
+  Rate: big centred avatar, "Rate <name>", 36 px star icons, label under. Applications:
+  "Active · n / Past · n", title + pill row, accepted next step in an amber box. Chats: tight
+  rows with short time (3:02 pm / Yesterday / 3 Dec), amber unread count, footer note;
+  thread header card (avatar, role, "Gig" button), round amber send button, tailed bubbles.
+  Profile: stats (gigs done, rating, ratings), icon rows with KYC / skills subtitles.
+  Inbox: Today / Earlier groups, icon per alert kind, settings link at the bottom.
+  Not built (no API data): pay on application rows, distance on applicants, the no-shows
+  count, the gig title in chat rows; "Mark all read" (opening the inbox already marks read).
+  Checks: app jest **461 passed** (44 suites), tsc + lint clean, Android export OK.
+  **Next:** U6 trust and safety screens (KYC, police check, report, privacy).
 
 - **UI redesign U4 (sign-in, code, onboarding, post a gig): done and committed 11 Dec 2026
   (guide 77); owner phone check pending.** App only, no API change.
@@ -19,7 +33,6 @@ of each step is in `DEVELOPER_GUIDE.md`.
   a − / + people stepper, Back / Edit, Android back = previous step, per-step checks from the
   same `validatePostJob`. Not built: the design's "Step 2 of 3" on onboarding (no real step 3
   follows). Checks: app jest **455 passed** (44 suites), tsc + lint clean, Android export OK.
-  **Next:** U5 applicants / rate / applications / chat / profile / inbox.
 
 - **UI redesign U3 (job detail + unlock): done and committed 11 Dec 2026 (guide 76); owner
   phone check pending.** App only, no API change. Job page: pay as the biggest number,

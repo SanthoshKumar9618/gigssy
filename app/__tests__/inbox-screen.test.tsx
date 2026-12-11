@@ -58,3 +58,14 @@ it("tells the server which alerts were seen", async () => {
   await render(<InboxScreen />);
   expect(mockPost).toHaveBeenCalledWith("/v1/inbox/read", { body: { item_ids: ["a", "c"] } });
 });
+
+it("U5: groups alerts into Today and Earlier", async () => {
+  const now = new Date().toISOString();
+  mockItems = [
+    { ...item("a", true), created_at: now },
+    { ...item("b", true), created_at: "2026-01-02T04:30:00Z" },
+  ];
+  await render(<InboxScreen />);
+  expect(screen.getByText("Today")).toBeTruthy();
+  expect(screen.getByText("Earlier")).toBeTruthy();
+});

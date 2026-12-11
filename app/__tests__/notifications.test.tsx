@@ -1,7 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import NotificationSettingsScreen from "../app/notification-settings";
-import { hhmm, inboxTarget, parseQuietHours } from "../src/lib/notifications";
+import { hhmm, inboxKind, inboxSections, inboxTarget, parseQuietHours, shortWhen } from "../src/lib/notifications";
 
 const mockMutate = jest.fn();
 let mockPrefs: Record<string, unknown>;
@@ -144,5 +144,38 @@ describe("Notification settings screen", () => {
     mockPrefs = { isPending: false, isError: true, isFetching: false, error: new Error("Network down"), refetch: jest.fn() };
     await render(<NotificationSettingsScreen />);
     expect(screen.getByText("Network down")).toBeTruthy();
+  });
+});
+
+describe("U5 inbox and chat list helpers", () => {
+  // 11 Dec 2026, 15:00 IST
+  const NOW = new Date("2026-12-11T09:30:00Z");
+
+  it("splits by IST day: just after midnight IST counts as today", () => {
+    const items = [
+      { id: "a", created_at: "2026-12-10T18:45:00Z" }, // 00:15 IST on the 11th
+      { id: "b", created_at: "2026-12-10T18:00:00Z" }, // 23:30 IST on the 10th
+      { id: "c", created_at: null },
+    ];
+    const s = inboxSections(items, NOW);
+    expect(s.map((x) => [x.key, x.items.map((i) => i.id)])).toEqual([
+      ["today", ["a"]],
+      ["earlier", ["b", "c"]],
+    ]);
+    expect(inboxSections([], NOW)).toEqual([]);
+  });
+
+  it("gives each real server alert type an icon family; unknown ones stay general", () => {
+    expect(inboxKind("application_accepted")).toBe("good");
+    expect(inboxKind("rate_gig")).toBe("rate");
+    expect(inboxKind("account_suspended")).toBe("warning");
+    expect(inboxKind("job_nearby")).toBe("general");
+    expect(inboxKind("something_new")).toBe("general");
+  });
+
+  it("writes short times: clock today, Yesterday, then a date", () => {
+    expect(shortWhen("2026-12-11T09:32:00Z", NOW)).toBe("3:02 pm");
+    expect(shortWhen("2026-12-10T05:00:00Z", NOW)).toBe("Yesterday");
+    expect(shortWhen("2026-12-03T05:00:00Z", NOW)).toBe("3 Dec");
   });
 });

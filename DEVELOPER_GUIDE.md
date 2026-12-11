@@ -3206,6 +3206,51 @@ App jest 455 passed.
   source of truth for the rules.
 - *Honest UI:* no fake progress ("Step 2 of 3") when there's no step 3.
 
+## 78. UI redesign U5: applicants, rating, applications, chat, profile, inbox (11 Dec 2026)
+
+Design boards "Applicants", "Rate", "Applications", "Chats", "Chat thread", "Profile" and
+"Notifications". App only; no API change.
+
+- **`ApplicantCard`**: the status pill shows only once decided (a waiting card's buttons say
+  it). The note sits in a grey bubble. Decline (secondary) | Accept (amber), equal width,
+  Accept on the thumb side; Accept still hides when the gig is full.
+- **Rate (`app/rate/[jobId].tsx`)**: 64 px avatar, "Rate <name>", lucide `Star` icons
+  (filled vs outline, so not colour alone), label under; still one card per person, because a
+  client may rate several workers.
+- **Applications**: chips with counts ("Active · 2"), title + status pill on one row,
+  "area · start", "Applied <when>". An accepted application's hint + "Unlock contact" sit in
+  an amber box: the one thing to do next.
+- **Chats list**: one tight row per chat; `shortWhen` gives "3:02 pm" today, "Yesterday", else
+  "3 Dec" (IST); unread as an amber count (screen readers get it in the row label); a footer
+  explains when chats open and that numbers stay hidden.
+- **Chat thread**: header card (avatar, name, role, "Gig" button to the job page); Report or
+  block kept as a link; a round amber send button with an accessible "Send" label; bubbles
+  with a small tail corner.
+- **Profile**: KYC pill under the name, three stats (gigs done, rating or "–", ratings), and
+  icon rows in a new order (verification first) with subtitles from real data (KYC state,
+  skills). Every old link stays.
+- **Inbox**: `SectionList` grouped by `inboxSections` (IST "Today" / "Earlier"), an icon and
+  tint per `inboxKind` mapped from the alert types the server really sends, settings at the
+  bottom.
+
+**Left out, on purpose (no dummy data):** pay on application rows and the gig title in chat
+rows (not in those API responses), applicant distance, the no-shows count (not exposed), and
+"Mark all read" (opening the inbox already marks what's on screen as read).
+
+**Tests:** `notifications` (+3: IST day split at midnight, alert kinds, short times),
+`applicants` (no pill while waiting, note bubble, Decline before Accept), `applications-screen`
+(counts, one unlock box), `inbox-screen` (Today/Earlier); updated `chat` (header, Send by
+role, avatar mock), `finish-gig`, `i18n`. App jest 461 passed.
+
+**Interview points**
+- *Status vs action:* show a status pill only when there's no action; buttons already say
+  "this needs you".
+- *Time zones:* group by the user's calendar day (IST), not UTC; 00:15 IST is "today" even
+  though it's the previous UTC day. Tested at the boundary.
+- *Design vs data:* when a design shows a field the API doesn't return, leave it out or add it
+  to the API deliberately; never fake it in the client.
+- *Accessible icon buttons:* an icon-only send button needs `accessibilityLabel`.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |

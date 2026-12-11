@@ -9,7 +9,7 @@ import { failedToLoad } from "../../src/api/queryState";
 import { RefreshNote } from "../../src/components/RefreshNote";
 import { formatUtcToIst } from "../../src/lib/format";
 import { trackerView } from "../../src/lib/myApplications";
-import { colors, spacing } from "../../src/theme/tokens";
+import { colors, radii, spacing } from "../../src/theme/tokens";
 import { Badge, Button, Card, Chip, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
 import { useT } from "../../src/i18n";
 
@@ -51,13 +51,23 @@ export default function ApplicationsScreen() {
   }
 
   const shown = apps.data.filter((a) => trackerView(a).active === (filter === "active"));
+  const activeCount = apps.data.filter((a) => trackerView(a).active).length;
 
   return (
     <Screen edges={[]}>
       <RefreshNote query={apps} />
       <View style={styles.filters}>
-        <Chip label={t("apps.active")} selected={filter === "active"} onPress={() => setFilter("active")} />
-        <Chip label={t("apps.past")} selected={filter === "past"} onPress={() => setFilter("past")} />
+        {/* U5: each filter says how many it holds. */}
+        <Chip
+          label={t("apps.activeCount", { n: activeCount })}
+          selected={filter === "active"}
+          onPress={() => setFilter("active")}
+        />
+        <Chip
+          label={t("apps.pastCount", { n: apps.data.length - activeCount })}
+          selected={filter === "past"}
+          onPress={() => setFilter("past")}
+        />
       </View>
       <FlatList
         data={shown}
@@ -95,31 +105,43 @@ export default function ApplicationsScreen() {
                 onPress={() => router.push(`/jobs/${item.job_id}`)}
                 style={({ pressed }) => [styles.info, pressed && styles.pressed]}
               >
+                {/* U5: title first with the status pill on the right, then where and when. */}
                 <View style={styles.row}>
-                  <Badge label={v.label} tone={v.tone} />
-                  <Text variant="caption" color="inkMuted">
-                    {formatUtcToIst(item.starts_at)}
+                  <Text variant="heading" style={styles.flex}>
+                    {item.job_title}
                   </Text>
+                  <Badge label={v.label} tone={v.tone} />
                 </View>
-                <Text variant="heading">{item.job_title}</Text>
                 <Text variant="caption" color="inkMuted">
-                  {t("apps.areaApplied", { area: item.area_label, when: formatUtcToIst(item.applied_at) })}
+                  {item.area_label} · {formatUtcToIst(item.starts_at)}
                 </Text>
-                {v.hint ? (
+                <Text variant="caption" color="inkFaint">
+                  {t("apps.appliedWhen", { when: formatUtcToIst(item.applied_at) })}
+                </Text>
+                {v.hint && !v.canUnlock ? (
                   <Text variant="caption" color={v.tone === "teal" ? "tealInk" : "inkMuted"}>
                     {v.hint}
                   </Text>
                 ) : null}
               </Pressable>
-              {v.canUnlock || v.canWithdraw ? (
-                <View style={styles.actions}>
-                  {v.canUnlock ? (
-                    <Button
-                      title={t("apps.unlockContact")}
-                      variant="accent"
-                      onPress={() => router.push(`/unlock/${item.application_id}?jobId=${item.job_id}`)}
-                    />
+              {v.canUnlock ? (
+                // Accepted: the next step sits in its own amber box, as on the design.
+                <View style={styles.nextStep}>
+                  {v.hint ? (
+                    <Text variant="caption" color="amberInk">
+                      {v.hint}
+                    </Text>
                   ) : null}
+                  <Button
+                    title={t("apps.unlockContact")}
+                    variant="accent"
+                    block
+                    onPress={() => router.push(`/unlock/${item.application_id}?jobId=${item.job_id}`)}
+                  />
+                </View>
+              ) : null}
+              {v.canWithdraw ? (
+                <View style={styles.actions}>
                   {v.canWithdraw ? (
                     <Button
                       title={t("apps.withdraw")}
@@ -144,6 +166,14 @@ const styles = StyleSheet.create({
   list: { gap: spacing.md, paddingVertical: spacing.md, flexGrow: 1 },
   info: { gap: spacing.sm },
   pressed: { opacity: 0.7 },
-  row: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, justifyContent: "space-between", alignItems: "center" },
+  row: { flexDirection: "row", gap: spacing.sm, justifyContent: "space-between", alignItems: "flex-start" },
+  flex: { flex: 1 },
+  nextStep: {
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+    padding: spacing.sm + 2,
+    borderRadius: radii.button,
+    backgroundColor: colors.amberSoft,
+  },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.sm },
 });

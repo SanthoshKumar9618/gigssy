@@ -6,9 +6,9 @@ import { useConversations } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { RefreshNote } from "../../src/components/RefreshNote";
 import { PosterAvatar } from "../../src/components/PosterAvatar";
-import { formatUtcToIst } from "../../src/lib/format";
-import { colors, spacing } from "../../src/theme/tokens";
-import { Badge, Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
+import { shortWhen } from "../../src/lib/notifications";
+import { colors, fonts, radii, spacing } from "../../src/theme/tokens";
+import { Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
 import { useT } from "../../src/i18n";
 
 export default function ChatListScreen() {
@@ -31,36 +31,66 @@ export default function ChatListScreen() {
         refreshControl={
           <RefreshControl refreshing={chats.isRefetching} onRefresh={() => void chats.refetch()} colors={[colors.teal]} />
         }
+        ListFooterComponent={
+          chats.data.length > 0 ? (
+            <Text variant="caption" color="inkMuted" style={styles.footer}>
+              {t("chats.footer")}
+            </Text>
+          ) : undefined
+        }
         ListEmptyComponent={
           <EmptyState
             title={t("chats.emptyTitle")}
             message={t("chats.emptyBody")}
           />
         }
-        renderItem={({ item }) => (
-          <Card onPress={() => router.push(`/chat/${item.conversation_id}`)}>
-            <View style={styles.head}>
-              <PosterAvatar userId={item.other_user_id} name={item.other_name ?? t("chats.someone")} size={40} />
-              <View style={styles.flex}>
-                <View style={styles.row}>
-                  <Text variant="bodyStrong">{item.other_name ?? t("chats.someone")}</Text>
-                  {item.unread > 0 ? <Badge label={t("chats.new", { count: item.unread })} tone="teal" /> : null}
-                </View>
-                <Text variant="caption" color="inkMuted">
-                  {item.my_role === "client" ? t("chats.workerOnYourGig") : t("chats.client")}
-                </Text>
-                <Text variant={item.unread > 0 ? "bodyStrong" : "caption"} color={item.unread > 0 ? "ink" : "inkMuted"} numberOfLines={1}>
-                  {item.last_body ?? t("chats.noMessages")}
-                </Text>
-                {item.last_message_at ? (
+        renderItem={({ item }) => {
+          // U5: one tight row: who · when, their role, the last line; unread as an amber count.
+          const name = item.other_name ?? t("chats.someone");
+          const unread = item.unread > 0;
+          return (
+            <Card
+              onPress={() => router.push(`/chat/${item.conversation_id}`)}
+              accessibilityLabel={unread ? `${name}, ${t("chats.new", { count: item.unread })}` : name}
+            >
+              <View style={styles.head}>
+                <PosterAvatar userId={item.other_user_id} name={name} size={48} />
+                <View style={styles.flex}>
+                  <View style={styles.row}>
+                    <Text variant="bodyStrong" numberOfLines={1} style={styles.flex}>
+                      {name}
+                    </Text>
+                    {item.last_message_at ? (
+                      <Text variant="caption" color={unread ? "amberInk" : "inkMuted"}>
+                        {shortWhen(item.last_message_at)}
+                      </Text>
+                    ) : null}
+                  </View>
                   <Text variant="caption" color="inkMuted">
-                    {formatUtcToIst(item.last_message_at)}
+                    {item.my_role === "client" ? t("chats.workerOnYourGig") : t("chats.client")}
                   </Text>
-                ) : null}
+                  <View style={styles.row}>
+                    <Text
+                      variant={unread ? "bodyStrong" : "caption"}
+                      color={unread ? "ink" : "inkMuted"}
+                      numberOfLines={1}
+                      style={styles.flex}
+                    >
+                      {item.last_body ?? t("chats.noMessages")}
+                    </Text>
+                    {unread ? (
+                      <View style={styles.count} importantForAccessibility="no-hide-descendants">
+                        <Text variant="caption" color="navy" style={styles.countText}>
+                          {item.unread > 99 ? "99+" : String(item.unread)}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
               </View>
-            </View>
-          </Card>
-        )}
+            </Card>
+          );
+        }}
       />
     </Screen>
   );
@@ -68,7 +98,18 @@ export default function ChatListScreen() {
 
 const styles = StyleSheet.create({
   list: { gap: spacing.md, paddingBottom: spacing.xl, flexGrow: 1 },
-  head: { flexDirection: "row", gap: spacing.md, alignItems: "flex-start" },
+  head: { flexDirection: "row", gap: spacing.md, alignItems: "center" },
   flex: { flex: 1 },
-  row: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: spacing.xs },
+  row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: spacing.sm },
+  count: {
+    minWidth: 22,
+    height: 22,
+    paddingHorizontal: 6,
+    borderRadius: radii.pill,
+    backgroundColor: colors.amber,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  countText: { fontFamily: fonts.sansBold },
+  footer: { textAlign: "center", paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
 });

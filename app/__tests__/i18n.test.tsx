@@ -119,7 +119,7 @@ describe("language setting", () => {
     expect(screen.getByText("Sign out")).toBeTruthy();
     await fireEvent.press(screen.getByLabelText("ಕನ್ನಡ, Kannada"));
     expect(screen.getByText("ಸೈನ್ ಔಟ್")).toBeTruthy();
-    expect(screen.getByText("ಮೊಬೈಲ್ ಕೊನೆಯ ಅಂಕಿಗಳು 4321 • BLR")).toBeTruthy();
+    expect(screen.getByText("ಮೊಬೈಲ್ ಕೊನೆಯ ಅಂಕಿಗಳು 4321 · BLR")).toBeTruthy();
     expect(mockSetItem).toHaveBeenCalledWith("gigssy.language", "kn");
     // error messages outside React follow the setting too
     expect(friendlyMessage(new ApiError(0, "NETWORK_ERROR"))).toMatch(/^ಇಂಟರ್ನೆಟ್ ಸಂಪರ್ಕವಿಲ್ಲ/);

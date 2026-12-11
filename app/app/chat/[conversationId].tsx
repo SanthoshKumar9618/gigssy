@@ -18,6 +18,8 @@ import {
 } from "../../src/lib/chatOutbox";
 import { formatUtcToIst } from "../../src/lib/format";
 import { reportHref } from "../../src/lib/safety";
+import { PosterAvatar } from "../../src/components/PosterAvatar";
+import { SendHorizontal } from "../../src/ui/icons";
 import { useChatSocket } from "../../src/realtime/ChatSocketProvider";
 import { colors, radii, shadows, spacing, touch } from "../../src/theme/tokens";
 import { Button, Card, ErrorState, LoadingState, Screen, Text, TextField, TextLink } from "../../src/ui";
@@ -121,15 +123,25 @@ export default function ChatThreadScreen() {
     >
       <Screen>
         {chat ? (
+          // U5: who you're talking to, with a way to the gig and to report.
           <View style={styles.header}>
-            <Text variant="bodyStrong" style={styles.flex}>
-              {chat.other_name ?? t("chats.someone")} · {iAmWorker ? t("chats.client") : t("chat.worker")}
-            </Text>
-            <TextLink
-              title={t("job.reportBlock")}
-              onPress={() => router.push(reportHref(chat.other_user_id, chat.other_name, chat.job_id) as never)}
-            />
+            <PosterAvatar userId={chat.other_user_id} name={chat.other_name ?? t("chats.someone")} size={40} />
+            <View style={styles.flex}>
+              <Text variant="bodyStrong" numberOfLines={1}>
+                {chat.other_name ?? t("chats.someone")}
+              </Text>
+              <Text variant="caption" color="inkMuted">
+                {iAmWorker ? t("chats.client") : t("chat.worker")}
+              </Text>
+            </View>
+            <Button title={t("chat.gig")} variant="secondary" onPress={() => router.push(`/jobs/${chat.job_id}`)} />
           </View>
+        ) : null}
+        {chat ? (
+          <TextLink
+            title={t("job.reportBlock")}
+            onPress={() => router.push(reportHref(chat.other_user_id, chat.other_name, chat.job_id) as never)}
+          />
         ) : null}
         {socketState !== "open" ? (
           <Text variant="caption" color="inkMuted">
@@ -213,7 +225,16 @@ export default function ChatThreadScreen() {
               returnKeyType="send"
             />
           </View>
-          <Button title={t("chat.send")} variant="accent" disabled={!draft.trim()} onPress={send} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t("chat.send")}
+            accessibilityState={{ disabled: !draft.trim() }}
+            disabled={!draft.trim()}
+            onPress={send}
+            style={[styles.send, !draft.trim() ? styles.sendOff : null]}
+          >
+            <SendHorizontal color={colors.navy} size={22} />
+          </Pressable>
         </View>
       </Screen>
     </KeyboardAvoidingView>
@@ -224,12 +245,30 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   list: { gap: spacing.sm, paddingVertical: spacing.sm, flexGrow: 1 },
   empty: { textAlign: "center", transform: [{ scaleY: -1 }] }, // the list is inverted
-  bubble: { padding: spacing.md, borderRadius: radii.md, maxWidth: "85%", gap: 2 },
+  bubble: { padding: spacing.md, borderRadius: radii.card - 4, maxWidth: "85%", gap: 2 },
   system: { alignSelf: "center", backgroundColor: colors.surfaceMuted },
-  mine: { alignSelf: "flex-end", backgroundColor: colors.tealSoft },
+  mine: { alignSelf: "flex-end", backgroundColor: colors.tealSoft, borderBottomRightRadius: 4 },
   retry: { minHeight: touch.minHeight, justifyContent: "center" },
   failed: { borderWidth: 1.5, borderColor: colors.coralInk }, // a state, so it keeps an outline
-  theirs: { alignSelf: "flex-start", backgroundColor: colors.surface, ...shadows.card },
+  theirs: { alignSelf: "flex-start", backgroundColor: colors.surface, borderBottomLeftRadius: 4, ...shadows.card },
   composer: { flexDirection: "row", alignItems: "flex-end", gap: spacing.sm },
-  header: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    padding: spacing.sm + 2,
+    borderRadius: radii.card,
+    backgroundColor: colors.surface,
+    ...shadows.card,
+  },
+  send: {
+    width: 52,
+    height: 52,
+    borderRadius: radii.pill,
+    backgroundColor: colors.amber,
+    alignItems: "center",
+    justifyContent: "center",
+    ...shadows.accent,
+  },
+  sendOff: { opacity: 0.45 },
 });

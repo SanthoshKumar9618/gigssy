@@ -94,7 +94,7 @@ describe("Rate your gig screen", () => {
   it("needs stars, then sends one rating and thanks the person", async () => {
     mockPost.mockResolvedValue({ rating_id: "r1" });
     await render(withClient(<RateGigScreen />));
-    expect(screen.getByText("Asha K")).toBeTruthy();
+    expect(screen.getByText("Rate Asha K")).toBeTruthy();
     await fireEvent.press(screen.getByText("Send rating"));
     expect(screen.getByText(/1 to 5/)).toBeTruthy();
     expect(mockPost).not.toHaveBeenCalled();

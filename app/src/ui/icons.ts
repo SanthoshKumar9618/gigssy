@@ -5,6 +5,7 @@
  */
 export { default as BadgeCheck } from "lucide-react-native/icons/badge-check";
 export { default as Bell } from "lucide-react-native/icons/bell";
+export { default as BellRing } from "lucide-react-native/icons/bell-ring";
 export { default as Book } from "lucide-react-native/icons/book";
 export { default as Briefcase } from "lucide-react-native/icons/briefcase";
 export { default as Camera } from "lucide-react-native/icons/camera";
@@ -14,6 +15,7 @@ export { default as ChevronRight } from "lucide-react-native/icons/chevron-right
 export { default as CircleAlert } from "lucide-react-native/icons/circle-alert";
 export { default as CircleCheck } from "lucide-react-native/icons/circle-check";
 export { default as CircleUser } from "lucide-react-native/icons/circle-user";
+export { default as CircleX } from "lucide-react-native/icons/circle-x";
 export { default as ClipboardList } from "lucide-react-native/icons/clipboard-list";
 export { default as Clock } from "lucide-react-native/icons/clock";
 export { default as Eye } from "lucide-react-native/icons/eye";
@@ -29,9 +31,14 @@ export { default as Minus } from "lucide-react-native/icons/minus";
 export { default as Monitor } from "lucide-react-native/icons/monitor";
 export { default as PawPrint } from "lucide-react-native/icons/paw-print";
 export { default as Plus } from "lucide-react-native/icons/plus";
+export { default as SendHorizontal } from "lucide-react-native/icons/send-horizontal";
 export { default as ShieldCheck } from "lucide-react-native/icons/shield-check";
+export { default as SlidersHorizontal } from "lucide-react-native/icons/sliders-horizontal";
 export { default as Smartphone } from "lucide-react-native/icons/smartphone";
 export { default as Square } from "lucide-react-native/icons/square";
 export { default as SquareCheck } from "lucide-react-native/icons/square-check";
 export { default as SquarePen } from "lucide-react-native/icons/square-pen";
+export { default as Star } from "lucide-react-native/icons/star";
+export { default as TriangleAlert } from "lucide-react-native/icons/triangle-alert";
 export { default as Truck } from "lucide-react-native/icons/truck";
+export { default as UserRoundCheck } from "lucide-react-native/icons/user-round-check";
