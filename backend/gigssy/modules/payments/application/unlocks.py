@@ -22,7 +22,7 @@ from gigssy.modules.payments.application.boosts import JobFactsLookup, grant_boo
 from gigssy.modules.payments.application.refunds import (
     RefundsStore,
     schedule_order_refund,
-    schedule_system_refund,
+    schedule_payment_refund,
 )
 from gigssy.modules.payments.domain.models import (
     CapturedPayment,
@@ -30,7 +30,7 @@ from gigssy.modules.payments.domain.models import (
     GatewayUnavailable,
     InvalidSignature,
     LedgerLine,
-    build_unlock_ledger,
+    build_sale_ledger,
     is_ledger_balanced,
 )
 from gigssy.shared.kernel import (
@@ -47,6 +47,9 @@ from gigssy.shared.observability import get_logger
 
 logger = get_logger(__name__)
 
+# The job is still running: an unlock can be bought / granted (BR-06). A completed,
+# cancelled or expired job never sells contact access (audit 11 Dec 2026, P4).
+JOB_LIVE = frozenset({"open", "filled", "in_progress"})
 RECONCILE_AFTER = timedelta(minutes=15)
 EXPIRE_UNPAID_AFTER = timedelta(hours=24)
 
@@ -64,6 +67,12 @@ class PriceNotSet(Conflict):
     code = "PRICE_NOT_SET"
 
 
+class JobClosed(Conflict):
+    """The gig is completed, cancelled or expired: its contact can't be bought any more."""
+
+    code = "JOB_CLOSED"
+
+
 # ---------------------------------------------------------------- ports
 @dataclass(frozen=True)
 class ApplicationFacts:
@@ -75,6 +84,7 @@ class ApplicationFacts:
     status: str  # pending | accepted | unlocked | ...
     category: str
     city_code: str
+    job_status: str = "open"  # open | filled | in_progress | completed | cancelled | expired
 
 
 ApplicationFactsLookup = Callable[[uuid.UUID], "ApplicationFacts | None"]
@@ -111,6 +121,7 @@ class PaymentsStore(Protocol):
         idempotency_key: str,
     ) -> None: ...
     def mark_paid(self, order_id: uuid.UUID, at: datetime) -> None: ...
+    def mark_failed(self, order_id: uuid.UUID) -> None: ...
     def expire(self, order_id: uuid.UUID) -> None: ...
     def stale_created_orders(self, older_than: datetime, limit: int) -> list[Any]: ...
     def record_webhook(
@@ -207,6 +218,8 @@ class CreateUnlock:
             raise AlreadyUnlocked("contact already unlocked")
         if facts.status != "accepted":
             raise NotAccepted("the client must accept you before you can unlock (BR-06)")
+        if facts.job_status not in JOB_LIVE:
+            raise JobClosed("this gig is already finished or cancelled")
 
         with self.uow_factory() as uow:  # double tap / retry: hand back the same order
             same_key = uow.payments.order_by_key(user_id, idempotency_key)
@@ -261,6 +274,15 @@ class GetUnlock:
 
 
 # ---------------------------------------------------------------- 3 + 5. grant (shared)
+def _surplus(uow: PaymentsUnitOfWork, payment_id: uuid.UUID, outcome: str, **extra: str) -> str:
+    """Money we must not keep: refund this exact payment in full and tell the admins
+    (logged as an error, and the outcome is noted on the webhook row)."""
+    reason = "duplicate" if outcome == "duplicate_paid" else "other"
+    schedule_payment_refund(uow, payment_id, reason)
+    logger.error("payment_refund_scheduled", extra={"outcome": outcome, **extra})
+    return outcome
+
+
 def _grant(
     uow: PaymentsUnitOfWork,
     captured: CapturedPayment,
@@ -269,18 +291,35 @@ def _grant(
     jobs: JobFactsLookup | None = None,
 ) -> str:
     """Apply one captured payment (unlock or boost). Caller owns the transaction.
-    Returns an outcome label."""
+    Returns an outcome label.
+
+    Every captured payment we can tie to an order is recorded (payment row + sale ledger).
+    If it can't buy anything (wrong amount, a second payment for the same unlock, an
+    application or job that closed), it is refunded in full: we never keep money for nothing.
+    """
     order = uow.payments.order_for_update(captured.gateway, captured.gateway_order_id)
     if order is None:
         return "unknown_order"
-    if captured.amount.paise != order.amount_paise:
-        return "amount_mismatch"  # never grant on a partial or different amount
+    payment_id = new_id()
     if not uow.payments.insert_payment(
-        new_id(), order.id, captured.gateway_payment_id, captured.amount.paise, now
+        payment_id, order.id, captured.gateway_payment_id, captured.amount.paise, now
     ):
         return "duplicate"  # same payment already applied (webhook vs reconciliation)
-    uow.payments.mark_paid(order.id, now)
+    revenue = "revenue_boost" if order.kind == "boost" else "revenue_unlock"
+    lines = build_sale_ledger(new_id(), order.id, captured.amount.paise, revenue)
+    if not is_ledger_balanced(lines):  # can't happen; a money bug must stop here, loudly
+        raise DomainError("unbalanced ledger lines")
+    ids = {"order_id": str(order.id), "gateway_payment_id": captured.gateway_payment_id}
+
+    if captured.amount.paise != order.amount_paise:
+        # Never grant on a partial or different amount. The order is closed as 'failed' so
+        # reconciliation stops asking and the person can start a fresh order.
+        uow.payments.add_ledger(lines)
+        uow.payments.mark_failed(order.id)
+        return _surplus(uow, payment_id, "amount_mismatch", **ids)
+
     if order.kind == "boost":
+        uow.payments.mark_paid(order.id, now)
         return grant_boost(
             uow,
             order,
@@ -289,17 +328,26 @@ def _grant(
             now,
             lambda order_id: schedule_order_refund(uow, order_id, "other"),
         )
-    lines = build_unlock_ledger(new_id(), order.id, captured.amount.paise)
-    if not is_ledger_balanced(lines):  # can't happen; a money bug must stop here, loudly
-        raise DomainError("unbalanced ledger lines")
+
     uow.payments.add_ledger(lines)
+    live = uow.payments.live_unlock_order(order.application_id)
+    if live is not None and live.id != order.id:
+        if live.status != "created":
+            # A late capture on an old (expired) order after another order was already paid:
+            # the contact is bought once, this second payment goes back.
+            return _surplus(uow, payment_id, "duplicate_paid", **ids)
+        uow.payments.expire(live.id)  # the newer order is still unpaid: this payment wins
+    if uow.payments.is_unlocked(order.application_id):
+        # Same contact already unlocked (another order, or a free credit).
+        return _surplus(uow, payment_id, "duplicate_paid", **ids)
+    uow.payments.mark_paid(order.id, now)
     f = facts(order.application_id)
     if f is None:
-        return "paid_application_missing"
-    if f.status not in {"accepted", "unlocked"}:
-        # Doc 8 saga 2: the money arrived after the application was closed (job cancelled,
-        # freelancer withdrew before paying). Never unlock a closed application: refund it.
-        schedule_system_refund(uow, f.application_id, "other")
+        return _surplus(uow, payment_id, "paid_application_missing", **ids)
+    if f.status not in {"accepted", "unlocked"} or f.job_status not in JOB_LIVE:
+        # Doc 8 saga 2: the money arrived after the application or the job was closed (job
+        # cancelled or completed, freelancer withdrew before paying). Never unlock: refund.
+        schedule_payment_refund(uow, payment_id, "other")
         return "refund_scheduled"
     if uow.payments.insert_unlock(new_id(), f.application_id, order.id, f.freelancer_id, f.job_id):
         uow.outbox.add(
@@ -330,13 +378,15 @@ class HandleWebhook:
     clock: Clock
     jobs: JobFactsLookup | None = None
 
-    def __call__(self, provider: str, body: bytes, signature: str) -> str:
+    def __call__(
+        self, provider: str, body: bytes, signature: str, event_id: str | None = None
+    ) -> str:
         try:
             gateway = self.gateways.get(provider)
         except KeyError:
             raise NotFound("payment provider") from None
         try:
-            captured = gateway.parse_webhook(body, signature)
+            captured = gateway.parse_webhook(body, signature, event_id)
         except InvalidSignature:
             # Logged for the admin webhook viewer, then refused. The body can't be trusted,
             # so it gets a fresh id instead of the event id it claims.

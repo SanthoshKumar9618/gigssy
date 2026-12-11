@@ -184,6 +184,7 @@ async def payment_webhook(
     request: Request,
     payments: Payments,
     x_razorpay_signature: Annotated[str, Header()] = "",
+    x_razorpay_event_id: Annotated[str | None, Header(max_length=100)] = None,
 ) -> dict[str, str]:
     """Signed gateway webhook. Bad signature -> 400 (logged). Duplicates -> 200, no effect.
 
@@ -191,5 +192,8 @@ async def payment_webhook(
     re-serialising would break verification.
     """
     body = await request.body()
-    outcome = payments.handle_webhook()(provider, body, x_razorpay_signature)
+    # Razorpay puts the event id in a header, not in the body; it dedupes redeliveries.
+    outcome = payments.handle_webhook()(
+        provider, body, x_razorpay_signature, event_id=x_razorpay_event_id
+    )
     return {"provider": provider, "status": outcome}

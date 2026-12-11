@@ -17,13 +17,10 @@ from gigssy.main import create_app  # noqa: E402
 UNREACHABLE_DB = "postgresql+asyncpg://gigssy:gigssy@127.0.0.1:1/gigssy"
 
 
-def test_healthz_and_meta_endpoints() -> None:
+def test_healthz_endpoint() -> None:
+    # /v1/meta reads categories from the database now: tested in test_categories.py.
     client = TestClient(create_app())
     assert client.get("/healthz").json()["status"] == "ok"
-    meta = client.get("/v1/meta")
-    assert meta.status_code == 200
-    assert meta.json()["cities"][0]["code"] == "BLR"
-    assert len(meta.json()["categories"]) == 7
 
 
 def test_minimum_app_version_returns_426_upgrade_required() -> None:

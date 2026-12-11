@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from gigssy.config import get_settings
+from tests.legal_helper import accept_terms
 
 
 def _dsn() -> str:
@@ -79,6 +80,7 @@ def _login(client: Any, phone: str, name: str) -> dict[str, Any]:
     body: dict[str, Any] = client.post(
         "/v1/auth/otp/verify", json={"phone_e164": phone, "code": code, "display_name": name}
     ).json()
+    accept_terms(client, body)
     body["auth"] = {"Authorization": f"Bearer {body['access_token']}"}
     body["phone"] = phone
     return body
@@ -128,7 +130,7 @@ def _busy_client_account(client: Any) -> dict[str, Any]:
     worker = _user(client, "Worker Wes")
     h = me["auth"]
     client.put("/v1/me/skills", json={"category_codes": ["delivery"]}, headers=h)
-    client.post("/v1/me/consents", json={"purpose": "terms", "version": "v1"}, headers=h)
+    client.post("/v1/me/consents", json={"purpose": "marketing", "version": "v1"}, headers=h)
     client.post(
         "/v1/me/devices",
         json={"platform": "android", "push_token": f"tok-{uuid.uuid4()}"},
@@ -288,6 +290,20 @@ def test_full_erasure_across_modules() -> None:
             "media",
             "reviews",
         }
+
+        # Owner rule (11 Dec 2026): nothing about the gig is deleted. Staff still see the
+        # deleted person's gig, its applicants and its full status history, just without a name.
+        posted = client.get(
+            "/admin/v1/jobs", params={"client_id": me["user_id"]}, headers=admin["auth"]
+        ).json()["items"]
+        assert [(j["job_id"], j["status"]) for j in posted] == [(me["job_id"], "cancelled")]
+        assert posted[0]["client_name"] is None  # no public profile any more: no name shown
+        detail = client.get(f"/admin/v1/jobs/{me['job_id']}", headers=admin["auth"]).json()
+        assert [a["freelancer_id"] for a in detail["applicants"]] == [me["worker"]["user_id"]]
+        assert [h["to_status"] for h in detail["history"]][-1] == "cancelled"
+        account = client.get(f"/admin/v1/users/{me['user_id']}", headers=admin["auth"])
+        assert account.status_code == 200 and account.json()["status"] == "deleted"
+        assert account.json()["display_name"] == "Deleted user"
 
         again = _login(client, me["phone"], "Back Again")
         assert again["user_id"] != me["user_id"]  # same number = a brand-new account

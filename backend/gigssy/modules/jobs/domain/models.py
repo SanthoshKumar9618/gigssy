@@ -382,6 +382,10 @@ class Job:
                 app._move(ApplicationStatus.COMPLETED)
                 completed_apps.append(str(app.id))
                 freelancers.append(str(app.freelancer_id))
+            elif app.status in {ApplicationStatus.PENDING, ApplicationStatus.ACCEPTED}:
+                # The gig is over: a waiting or accepted-but-unpaid application closes too, so
+                # nobody can pay to unlock a finished gig (audit 11 Dec 2026, P4).
+                app._move(ApplicationStatus.CANCELLED)
         self._record(
             "GigCompleted",
             {"application_ids": ",".join(completed_apps), "freelancer_ids": ",".join(freelancers)},

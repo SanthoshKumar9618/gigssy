@@ -39,6 +39,7 @@ from gigssy.modules.trust.domain.models import (
 )
 from gigssy.modules.trust.infra.adapters import InMemoryTrustUoW
 from gigssy.shared.kernel import Conflict, DomainError
+from tests.legal_helper import accept_terms
 
 T0 = datetime(2026, 12, 6, 9, 0, tzinfo=UTC)
 
@@ -212,6 +213,7 @@ def _login(client: Any, phone: str, name: str) -> dict[str, Any]:
     body: dict[str, Any] = client.post(
         "/v1/auth/otp/verify", json={"phone_e164": phone, "code": code, "display_name": name}
     ).json()
+    accept_terms(client, body)
     body["auth"] = {"Authorization": f"Bearer {body['access_token']}"}
     return body
 

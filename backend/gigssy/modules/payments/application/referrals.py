@@ -21,8 +21,10 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 from gigssy.modules.payments.application.unlocks import (
+    JOB_LIVE,
     AlreadyUnlocked,
     ApplicationFactsLookup,
+    JobClosed,
     NotAccepted,
     PriceBook,
     PriceNotSet,
@@ -242,6 +244,8 @@ class UnlockWithCredit:
             raise AlreadyUnlocked("contact already unlocked")
         if facts.status != "accepted":
             raise NotAccepted("the client must accept you before you can unlock (BR-06)")
+        if facts.job_status not in JOB_LIVE:
+            raise JobClosed("this gig is already finished or cancelled")
         now = self.clock.now()
         # The order records what the unlock was worth (amount_paise > 0 in the schema).
         price = self.prices.current("unlock", facts.category, now)

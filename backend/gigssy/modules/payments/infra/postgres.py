@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
+from gigssy.modules.payments.application.categories import CategoryRow
 from gigssy.modules.payments.application.pricing import PriceRow
 from gigssy.modules.payments.domain.models import LedgerLine
 from gigssy.shared.audit import SqlAuditLog
@@ -87,6 +88,148 @@ class SqlPriceBook:
                 {"kind": kind, "cat": category, "at": at},
             ).scalar_one_or_none()
         return None if paise is None else Money(int(paise))
+
+
+_PRICE_NOW = """
+    (SELECT p.amount_paise FROM payments.price_book p
+     WHERE p.kind = '{kind}' AND p.category_code = c.code
+       AND p.valid_from <= :at AND (p.valid_to IS NULL OR p.valid_to > :at))
+"""
+
+
+@dataclass
+class SqlCatalog:
+    """Public category list for ``GET /v1/meta``: active categories that have an unlock price
+    in force, in the admin's order, with that price (so the app shows what will be charged)."""
+
+    session_factory: sessionmaker[Session]
+
+    def public_categories(self, at: datetime) -> list[dict[str, Any]]:
+        with self.session_factory() as s:
+            rows = s.execute(
+                text(
+                    f"""
+                    SELECT code, name, requires_police_check, unlock_paise FROM (
+                        SELECT c.code, c.name, c.requires_police_check, c.sort_order,
+                               {_PRICE_NOW.format(kind="unlock")} AS unlock_paise
+                        FROM kernel.categories c WHERE c.is_active
+                    ) x
+                    WHERE unlock_paise IS NOT NULL
+                    ORDER BY sort_order, name
+                    """
+                ),
+                {"at": at},
+            ).mappings()
+            return [
+                {
+                    "code": r["code"],
+                    "name": r["name"],
+                    "requires_police_check": bool(r["requires_police_check"]),
+                    "unlock_paise": int(r["unlock_paise"]),
+                }
+                for r in rows
+            ]
+
+
+class SqlCategoryAdmin:
+    """``CategoryAdminStore``: kernel.categories + their first prices, on the UoW's session."""
+
+    def __init__(self, session: Session) -> None:
+        self._s = session
+
+    def all(self, at: datetime) -> list[CategoryRow]:
+        rows = self._s.execute(
+            text(
+                f"""
+                SELECT c.code, c.name, c.requires_police_check, c.is_active, c.sort_order,
+                       {_PRICE_NOW.format(kind="unlock")} AS unlock_paise,
+                       {_PRICE_NOW.format(kind="boost_urgent")} AS urgent_paise,
+                       {_PRICE_NOW.format(kind="boost_wide")} AS wide_paise,
+                       (SELECT count(*) FROM jobs.jobs j WHERE j.category_code = c.code
+                          AND j.status IN ('open', 'filled', 'in_progress')) AS open_jobs
+                FROM kernel.categories c
+                ORDER BY c.sort_order, c.name
+                """
+            ),
+            {"at": at},
+        ).mappings()
+
+        def opt(v: Any) -> int | None:
+            return None if v is None else int(v)
+
+        return [
+            CategoryRow(
+                r["code"],
+                r["name"],
+                bool(r["requires_police_check"]),
+                bool(r["is_active"]),
+                int(r["sort_order"]),
+                opt(r["unlock_paise"]),
+                opt(r["urgent_paise"]),
+                opt(r["wide_paise"]),
+                int(r["open_jobs"]),
+            )
+            for r in rows
+        ]
+
+    def get_for_update(self, code: str) -> dict[str, Any] | None:
+        r = (
+            self._s.execute(
+                text(
+                    "SELECT code, name, requires_police_check, is_active, sort_order "
+                    "FROM kernel.categories WHERE code = :c FOR UPDATE"
+                ),
+                {"c": code},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(r) if r else None
+
+    def insert(self, code: str, name: str, police: bool, sort_order: int) -> bool:
+        row = self._s.execute(
+            text(
+                "INSERT INTO kernel.categories (code, name, requires_police_check, sort_order) "
+                "VALUES (:c, :n, :p, :o) ON CONFLICT (code) DO NOTHING RETURNING code"
+            ),
+            {"c": code, "n": name, "p": police, "o": sort_order},
+        ).first()
+        return row is not None
+
+    _UPDATABLE = ("name", "requires_police_check", "is_active", "sort_order")
+
+    def update(self, code: str, changes: dict[str, Any]) -> None:
+        cols = [k for k in self._UPDATABLE if k in changes]  # names from this list only
+        if not cols:
+            return
+        self._s.execute(
+            text(
+                f"UPDATE kernel.categories SET {', '.join(f'{k} = :{k}' for k in cols)} "
+                "WHERE code = :code"
+            ),
+            {"code": code, **{k: changes[k] for k in cols}},
+        )
+
+    def name_taken(self, name: str, except_code: str | None) -> bool:
+        return (
+            self._s.execute(
+                text(
+                    "SELECT 1 FROM kernel.categories WHERE lower(name) = lower(:n) "
+                    "AND code IS DISTINCT FROM :c"
+                ),
+                {"n": name, "c": except_code},
+            ).first()
+            is not None
+        )
+
+    def add_price(self, kind: str, code: str, paise: int, valid_from: datetime) -> None:
+        self._s.execute(
+            text(
+                "INSERT INTO payments.price_book (kind, category_code, amount_paise, valid_from) "
+                "VALUES (:k, :c, :p, :f)"
+            ),
+            {"k": kind, "c": code, "p": paise, "f": valid_from},
+        )
 
 
 class SqlPriceAdmin:
@@ -322,6 +465,14 @@ class SqlPayments:
         self._s.execute(
             text("UPDATE payments.orders SET status = 'paid', paid_at = :at WHERE id = :id"),
             {"id": order_id, "at": at},
+        )
+
+    def mark_failed(self, order_id: uuid.UUID) -> None:
+        """A capture that can't pay for this order (wrong amount): close it, so reconciliation
+        stops retrying it and a new order can be made."""
+        self._s.execute(
+            text("UPDATE payments.orders SET status = 'failed' WHERE id = :id"),
+            {"id": order_id},
         )
 
     def expire(self, order_id: uuid.UUID) -> None:
@@ -681,7 +832,12 @@ class SqlRefunds:
         return self._s.execute(text(sql), params).mappings().first()
 
     def captured_for_application(self, application_id: uuid.UUID) -> CapturedRow | None:
-        return self._captured("o.application_id = :k AND o.kind = 'unlock'", application_id)
+        # The payment of the order that bought the unlock: an application may also hold a
+        # surplus payment (late capture on an old order) that is refunded on its own.
+        return self._captured(
+            "o.id = (SELECT u.order_id FROM payments.unlocks u WHERE u.application_id = :k)",
+            application_id,
+        )
 
     def captured_for_order(self, order_id: uuid.UUID) -> CapturedRow | None:
         return self._captured("o.id = :k", order_id)
@@ -835,6 +991,7 @@ class SqlPaymentsUoW:
         self.referrals = SqlReferrals(self._session)
         self.audit = SqlAuditLog(self._session)
         self.prices = SqlPriceAdmin(self._session)
+        self.categories = SqlCategoryAdmin(self._session)
         return self
 
     def __exit__(self, *exc: object) -> None:

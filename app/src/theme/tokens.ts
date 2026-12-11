@@ -47,6 +47,21 @@ export const categoryColors = {
   dog_walking: { bg: "#DCFCE7", fg: "#166534" },
   driving: { bg: "#E0F2FE", fg: "#075985" },
   senior_tech: { bg: "#FCE7F3", fg: "#9D174D" },
+  // 11 Dec 2026: 14 more pilot categories (migration 0015)
+  catering: { bg: "#FEF3C7", fg: "#92400E" },
+  lifeguard: { bg: "#CFFAFE", fg: "#155E75" },
+  security_guard: { bg: "#E0E7FF", fg: "#3730A3" },
+  house_cleaning: { bg: "#CCFBF1", fg: "#115E59" },
+  home_cook: { bg: "#FFE4E6", fg: "#9F1239" },
+  movers_helper: { bg: "#FFEDD5", fg: "#9A3412" },
+  warehouse: { bg: "#E7E5E4", fg: "#44403C" },
+  promoter: { bg: "#FAE8FF", fg: "#86198F" },
+  retail_staff: { bg: "#ECFCCB", fg: "#3F6212" },
+  office_help: { bg: "#E0F2FE", fg: "#075985" },
+  photo_video: { bg: "#EDE9FE", fg: "#5B21B6" },
+  decoration: { bg: "#FCE7F3", fg: "#9D174D" },
+  handyman: { bg: "#F1F5F9", fg: "#334155" },
+  gardening: { bg: "#DCFCE7", fg: "#166534" },
   other: { bg: "#EEF0F5", fg: "#3F4A5E" },
 } as const;
 

@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 
 from gigssy.config import get_settings
+from tests.legal_helper import accept_terms
 
 
 def _dsn() -> str:
@@ -83,6 +84,7 @@ def _user(client: Any, name: str) -> dict[str, Any]:
     body: dict[str, Any] = client.post(
         "/v1/auth/otp/verify", json={"phone_e164": phone, "code": code, "display_name": name}
     ).json()
+    accept_terms(client, body)
     _sql(
         "update identity.users set kyc_status = 'verified' where id = $1",
         uuid.UUID(body["user_id"]),
@@ -306,3 +308,96 @@ def test_wrong_amount_never_unlocks() -> None:
         assert not client.get(f"/v1/unlocks/{order['order_id']}", headers=worker["auth"]).json()[
             "unlocked"
         ]
+        # Audit P3: the ₹1 is not kept. It is refunded in full and the order is closed, so
+        # reconciliation stops asking about it and the worker can start a fresh order.
+        refund = _refunds_of_order(order["order_id"])
+        assert [(r["amount_paise"], r["reason"], r["source"]) for r in refund] == [
+            (100, "other", "system")
+        ]
+        assert _order_status(order["order_id"]) == "failed"
+        fresh = _order(client, worker, app_id, key="after-mismatch-1").json()
+        assert fresh["order_id"] != order["order_id"] and fresh["status"] == "created"
+
+
+def _refunds_of_order(order_id: str) -> list[Any]:
+    return list(
+        _sql(
+            "select r.amount_paise, r.reason, r.source, p.gateway_payment_id "
+            "from payments.refunds r join payments.payments p on p.id = r.payment_id "
+            "where p.order_id = $1",
+            uuid.UUID(order_id),
+        )
+    )
+
+
+def _order_status(order_id: str) -> str:
+    return str(_sql("select status from payments.orders where id = $1", uuid.UUID(order_id))[0][0])
+
+
+def _expire(order_id: str) -> None:
+    _sql("update payments.orders set status = 'expired' where id = $1", uuid.UUID(order_id))
+
+
+def test_late_capture_after_another_order_was_paid_is_refunded_not_kept() -> None:
+    """Audit P2: order A expires unpaid, the worker pays order B, then A's payment lands
+    after all. The contact is bought once; A's money goes back in full."""
+    with _client() as client:
+        _, worker, _, app_id = _accepted(client)
+        a = _order(client, worker, app_id, key="late-order-a").json()
+        _expire(a["order_id"])
+        b = _order(client, worker, app_id, key="late-order-b").json()
+        assert b["order_id"] != a["order_id"]
+        assert (
+            _webhook(client, *_gateway(client).capture(b["gateway_order_id"], 2900)).json()[
+                "status"
+            ]
+            == "unlocked"
+        )
+
+        late = _webhook(client, *_gateway(client).capture(a["gateway_order_id"], 2900))
+        assert late.status_code == 200 and late.json()["status"] == "duplicate_paid"
+        assert [(r["amount_paise"], r["reason"]) for r in _refunds_of_order(a["order_id"])] == [
+            (2900, "duplicate")
+        ]
+        assert _refunds_of_order(b["order_id"]) == []  # the payment that bought it stays
+        unlocks = _sql(
+            "select count(*) from payments.unlocks where application_id = $1", uuid.UUID(app_id)
+        )[0][0]
+        assert unlocks == 1
+
+
+def test_late_capture_while_newer_order_is_unpaid_unlocks_and_closes_the_newer() -> None:
+    with _client() as client:
+        _, worker, _, app_id = _accepted(client)
+        a = _order(client, worker, app_id, key="late-order-c").json()
+        _expire(a["order_id"])
+        b = _order(client, worker, app_id, key="late-order-d").json()
+        late = _webhook(client, *_gateway(client).capture(a["gateway_order_id"], 2900))
+        assert late.json()["status"] == "unlocked"
+        assert (_order_status(a["order_id"]), _order_status(b["order_id"])) == ("paid", "expired")
+        assert _refunds_of_order(a["order_id"]) == []
+
+
+def test_no_unlock_on_a_finished_gig() -> None:
+    """Audit P4: completing a gig closes the accepted-but-unpaid application, the order is
+    refused, and money that was already on its way is refunded instead of unlocking."""
+    with _client() as client:
+        owner, worker, job_id, app_id = _accepted(client)
+        in_flight = _order(client, worker, app_id).json()
+        assert client.post(f"/v1/jobs/{job_id}/complete", headers=owner["auth"]).is_success
+        status = _sql("select status from jobs.applications where id = $1", uuid.UUID(app_id))[0][0]
+        assert status == "cancelled"
+        r = _order(client, worker, app_id, key="after-complete-1")
+        assert r.status_code == 409
+
+        # Rows from before this fix: an application left 'accepted' on a completed gig.
+        _sql("update jobs.applications set status = 'accepted' where id = $1", uuid.UUID(app_id))
+        r = _order(client, worker, app_id, key="after-complete-2")
+        assert r.status_code == 409 and r.json()["code"] == "JOB_CLOSED"
+
+        paid = _webhook(client, *_gateway(client).capture(in_flight["gateway_order_id"], 2900))
+        assert paid.json()["status"] == "refund_scheduled"
+        assert [r["amount_paise"] for r in _refunds_of_order(in_flight["order_id"])] == [2900]
+        assert not client.get(
+            f"/v1/unlocks/{in_flight['order_id']}", headers=worker["auth"]
+        ).json()["unlocked"]

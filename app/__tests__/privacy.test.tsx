@@ -27,10 +27,24 @@ jest.mock("../src/api/instance", () => ({
     delete: (...a: unknown[]) => mockDelete(...a),
   },
 }));
+const mockSignOutEverywhere = jest.fn();
+jest.mock("../src/auth/SessionContext", () => ({
+  useSession: () => ({ signOutEverywhere: mockSignOutEverywhere }),
+}));
 jest.mock("../src/api/queries", () => ({
   queryKeys: { consents: ["me", "consents"], me: ["me"] },
   useMe: () => ({ isPending: false, isError: false, data: mockMe }),
   useConsents: () => ({ isPending: false, isError: false, data: mockConsents }),
+  useMeta: () => ({
+    data: {
+      legal: {
+        version: "2026-12",
+        terms_url: "https://gigssy.com/terms",
+        privacy_url: "https://gigssy.com/privacy",
+        delete_account_url: "https://gigssy.com/delete-account",
+      },
+    },
+  }),
 }));
 
 function withClient(ui: React.ReactElement) {
@@ -47,7 +61,7 @@ const c = (purpose: string, granted_at: string, withdrawn_at: string | null = nu
 });
 
 beforeEach(() => {
-  [mockGet, mockPost, mockDelete, mockInvalidate].forEach((m) => m.mockReset());
+  [mockGet, mockPost, mockDelete, mockInvalidate, mockSignOutEverywhere].forEach((m) => m.mockReset());
   mockMe = { status: "active" };
   mockConsents = [c("location", "2026-11-01T05:00:00Z"), c("terms", "2026-11-01T04:00:00Z")];
 });
@@ -126,5 +140,25 @@ describe("privacy screen", () => {
     await render(withClient(<PrivacyScreen />));
     expect(screen.getByText("Undo: keep my account")).toBeTruthy();
     expect(screen.queryByText("Delete my account")).toBeNull();
+  });
+});
+
+describe("privacy screen: terms links and signing out everywhere (Google Play)", () => {
+  it("opens the Terms and the Privacy policy from inside the app", async () => {
+    const { Linking } = jest.requireActual("react-native");
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+    await render(withClient(<PrivacyScreen />));
+    await fireEvent.press(screen.getByRole("button", { name: "Read the Privacy policy" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Read the Terms of use" }));
+    expect(open.mock.calls.map((c) => c[0])).toEqual(["https://gigssy.com/privacy", "https://gigssy.com/terms"]);
+  });
+
+  it("signs out on all phones, and says so when it fails", async () => {
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
+    mockSignOutEverywhere.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "offline"));
+    await render(withClient(<PrivacyScreen />));
+    await fireEvent.press(screen.getByRole("button", { name: "Sign out on all phones" }));
+    expect(mockSignOutEverywhere).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(alert).toHaveBeenCalledWith("Couldn't sign out everywhere", expect.any(String)));
   });
 });

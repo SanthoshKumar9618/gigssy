@@ -1,6 +1,9 @@
 import { tokenStore as defaultTokenStore, type TokenStore } from "../auth/session";
 import type {
   AdminApplication,
+  AdminCategory,
+  CategoryCreate,
+  CategoryUpdate,
   AdminJobDetail,
   AdminJobList,
   AdminUser,
@@ -150,6 +153,12 @@ export function createApiClient(
     restoreSession: refreshOnce,
 
     // ---------------------------------------------------------------- auth
+    /** Public "delete my account" page (Google Play): phone + texted code, no sign-in. */
+    requestDeletionOnWeb: (phone_e164: string, code: string) =>
+      request<{ status: string; erase_after: string; undo_window_days: number }>(
+        "/v1/account/deletion-request",
+        { method: "POST", auth: false, body: JSON.stringify({ phone_e164, code }) }
+      ),
     requestOtp: (phone_e164: string) =>
       request<{ status: string; phone_last4: string }>("/v1/auth/otp/request", {
         method: "POST",
@@ -361,6 +370,19 @@ export function createApiClient(
         `/admin/v1/no-shows/${encodeURIComponent(strikeId)}/void`,
         { method: "POST", body: JSON.stringify({ note }) }
       ),
+
+    getCategories: () => request<AdminCategory[]>("/admin/v1/categories"),
+
+    /** Admins only, audited (`category.create`). Created together with its three prices. */
+    createCategory: (b: CategoryCreate) =>
+      request<AdminCategory>("/admin/v1/categories", { method: "POST", body: JSON.stringify(b) }),
+
+    /** Admins only, audited (`category.update`). The code never changes. */
+    updateCategory: (code: string, b: CategoryUpdate) =>
+      request<AdminCategory>(`/admin/v1/categories/${encodeURIComponent(code)}`, {
+        method: "PATCH",
+        body: JSON.stringify(b),
+      }),
 
     getPrices: () => request<PriceItem[]>("/admin/v1/prices"),
 

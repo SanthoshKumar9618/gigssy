@@ -90,6 +90,38 @@ export interface WeeklyMetrics {
   client_cohorts: Cohort[];
 }
 
+/** GET /admin/v1/categories: every category, on or off, with its prices in force now. */
+export interface AdminCategory {
+  code: string;
+  name: string;
+  requires_police_check: boolean;
+  /** off = hidden in the app, no new gigs (running gigs continue) */
+  is_active: boolean;
+  sort_order: number;
+  unlock_paise: number | null;
+  boost_urgent_paise: number | null;
+  boost_wide_paise: number | null;
+  /** gigs open, filled or in progress in this category */
+  open_jobs: number;
+}
+export interface CategoryCreate {
+  code: string;
+  name: string;
+  requires_police_check: boolean;
+  sort_order: number;
+  unlock_paise?: number;
+  boost_urgent_paise?: number;
+  boost_wide_paise?: number;
+  reason: string;
+}
+export interface CategoryUpdate {
+  name?: string;
+  requires_police_check?: boolean;
+  is_active?: boolean;
+  sort_order?: number;
+  reason: string;
+}
+
 /** GET /admin/v1/prices (Payments, B5): per kind and category, now and the next change. */
 export type PriceKind = "unlock" | "boost_urgent" | "boost_wide";
 export interface PriceEntry {

@@ -71,6 +71,7 @@ class SessionStore(Protocol):
     def rotate_session(self, old_hash: bytes, new_hash: bytes) -> tuple[uuid.UUID, uuid.UUID]: ...
     def revoke_family(self, family_id: uuid.UUID) -> None: ...
     def revoke_by_token(self, token_hash: bytes) -> None: ...
+    def revoke_all_for_user(self, user_id: uuid.UUID) -> None: ...
 
 
 class IdentityUnitOfWork(Protocol):
@@ -251,6 +252,44 @@ class Logout:
 
     def __call__(self, refresh_token: str) -> None:
         self.sessions.revoke_by_token(hash_refresh_token(refresh_token))
+
+
+@dataclass
+class LogoutEverywhere:
+    """Sign out on every phone: all refresh tokens of the account are revoked, so each
+    device is signed out when its short-lived access token runs out."""
+
+    sessions: SessionStore
+
+    def __call__(self, user_id: uuid.UUID) -> None:
+        self.sessions.revoke_all_for_user(user_id)
+
+
+@dataclass
+class RequestDeletionWithOtp:
+    """Google Play: people must be able to ask for deletion WITHOUT the app. The public web
+    page sends the phone + the OTP we texted; the OTP proves the number is theirs, then it is
+    the same 7-day request as in the app (signing in to the app inside 7 days undoes it)."""
+
+    uow: IdentityUnitOfWork
+    clock: Clock
+    pepper: bytes
+    request_deletion: Callable[[uuid.UUID], Any]  # AccountDeletion.request
+
+    def __call__(self, phone_e164: str, code: str) -> Any:
+        phone_h = hash_phone(phone_e164, self.pepper)
+        with self.uow:
+            challenge = self.uow.challenges.latest_for_phone(phone_h)
+            try:
+                challenge.verify(code, self.clock.now(), self.pepper)
+            finally:
+                self.uow.challenges.save(challenge)  # attempt counter kept even on a wrong code
+                self.uow.commit()
+        with self.uow:
+            user = self.uow.users.get_by_phone_hash(phone_h)
+        if user is None or user.status is AccountStatus.DELETED:
+            raise NotFound("account")
+        return self.request_deletion(user.id)
 
 
 @dataclass
@@ -479,6 +518,16 @@ class SetAvatar:
 
 # ---------------------------------------------------------------- consents (DPDP)
 CONSENT_PURPOSES = frozenset({"terms", "privacy", "kyc_processing", "location", "marketing"})
+# Google Play (user-generated content) + DPDP: everyone accepts the Terms of use and the
+# Privacy policy before posting or applying. Change the version when either text changes:
+# everyone is then asked again (their old acceptance stays as history).
+LEGAL_VERSION = "2026-12"
+LEGAL_PURPOSES = ("terms", "privacy")
+
+
+class TermsOutdated(DomainError):
+    http_status = 409
+    code = "TERMS_OUTDATED"
 
 
 @dataclass(frozen=True)
@@ -513,8 +562,19 @@ class ManageConsents:
             raise DomainError(f"unknown consent purpose {purpose!r}")
         return self.store.grant(user_id, purpose, version)
 
+    def accept_legal(self, user_id: uuid.UUID, version: str) -> None:
+        """Terms of use + Privacy policy together, for the version the person was shown."""
+        if version != LEGAL_VERSION:
+            raise TermsOutdated(f"the terms changed; read version {LEGAL_VERSION} and accept it")
+        for purpose in LEGAL_PURPOSES:
+            self.store.grant(user_id, purpose, version)  # same version again = no new row
+
+    def has_accepted_legal(self, user_id: uuid.UUID) -> bool:
+        current = {c.purpose for c in self.store.active(user_id) if c.version == LEGAL_VERSION}
+        return all(p in current for p in LEGAL_PURPOSES)
+
     def withdraw(self, user_id: uuid.UUID, purpose: str) -> None:
-        if purpose in {"terms", "privacy"}:
+        if purpose in LEGAL_PURPOSES:
             raise DomainError("terms and privacy can't be withdrawn; delete the account instead")
         if not self.store.withdraw(user_id, purpose):
             raise NotFound("consent")

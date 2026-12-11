@@ -286,7 +286,7 @@ def application_facts(
                 text(
                     """
                     SELECT a.id, a.job_id, a.freelancer_id, j.client_id, a.status,
-                           j.category_code, j.city_code
+                           j.category_code, j.city_code, j.status AS job_status
                     FROM jobs.applications a JOIN jobs.jobs j ON j.id = a.job_id
                     WHERE a.id = :id
                     """
@@ -306,6 +306,7 @@ def application_facts(
         r["status"],
         r["category_code"],
         r["city_code"],
+        r["job_status"],
     )
 
 
@@ -531,11 +532,12 @@ class SqlDueJobFinder:
 @dataclass
 class SqlCategoryRules:
     """``CategoryRules`` from kernel.categories (shared read-only by all modules, doc 3).
-    Cached for 5 minutes: categories change rarely, and every apply asks."""
+    Cached for 5 minutes: categories change rarely, and every apply asks. A code missing from
+    the cache triggers one refresh, so a category an admin just created works at once."""
 
     session_factory: sessionmaker[Session]
     ttl_seconds: float = 300.0
-    _cache: dict[str, bool] = field(default_factory=dict, repr=False)
+    _cache: dict[str, bool] = field(default_factory=dict, repr=False)  # active code -> police
     _loaded_at: float = 0.0
 
     def _refresh(self) -> None:
@@ -546,10 +548,32 @@ class SqlCategoryRules:
         self._cache = {code: bool(flag) for code, flag in rows}
         self._loaded_at = time.monotonic()
 
-    def requires_police_check(self, category: str) -> bool:
+    def _active(self) -> dict[str, bool]:
         if not self._cache or time.monotonic() - self._loaded_at > self.ttl_seconds:
             self._refresh()
-        return self._cache.get(category, False)
+        return self._cache
+
+    def is_active(self, category: str) -> bool:
+        """Read live on every post (posting is rare): a category an admin just turned off must
+        stop new gigs at once, on every API instance, not after the 5-minute cache."""
+        with self.session_factory() as s:
+            active = s.execute(
+                text("SELECT is_active FROM kernel.categories WHERE code = :c"), {"c": category}
+            ).scalar_one_or_none()
+        return bool(active)
+
+    def requires_police_check(self, category: str) -> bool:
+        # A gig in a category that was turned off keeps its rule: the check reads the flag
+        # whether or not the category is active (fail closed, audit C4).
+        cache = self._active()
+        if category in cache:
+            return cache[category]
+        with self.session_factory() as s:
+            flag = s.execute(
+                text("SELECT requires_police_check FROM kernel.categories WHERE code = :c"),
+                {"c": category},
+            ).scalar_one_or_none()
+        return True if flag is None else bool(flag)
 
 
 # ================================================================ read side (DTOs)

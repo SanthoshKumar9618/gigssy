@@ -115,6 +115,12 @@ class Settings:
     msg91_template_id: str = ""
     # Push (B5): Firebase Cloud Messaging HTTP v1
     fcm_project_id: str = ""
+    # Real client IP behind proxies (audit O1): how many proxies in front of the API append
+    # to X-Forwarded-For. 0 = use the socket peer (local dev); Cloud Run alone = 1;
+    # Cloudflare in front of Cloud Run = 2. Never trust more hops than really exist.
+    trusted_proxy_hops: int = 0
+    # Public website (privacy policy, terms, account deletion page): sent to the app in /v1/meta
+    public_web_url: str = "https://gigssy.com"
 
     @property
     def is_dev(self) -> bool:
@@ -159,6 +165,10 @@ class Settings:
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     _load_dotenv_if_present()
+    # Railway & co.: the Google key arrives as a variable; GCS/FCM read it from a file.
+    from gigssy.shared.google_credentials import install_google_credentials
+
+    install_google_credentials()
     raw_origins = os.getenv(
         "CORS_ORIGINS",
         "http://localhost:5173,http://localhost:8081",
@@ -184,4 +194,6 @@ def get_settings() -> Settings:
         msg91_auth_key=os.getenv("MSG91_AUTH_KEY", ""),
         msg91_template_id=os.getenv("MSG91_TEMPLATE_ID", ""),
         fcm_project_id=os.getenv("FCM_PROJECT_ID", ""),
+        trusted_proxy_hops=int(os.getenv("TRUSTED_PROXY_HOPS", "0")),
+        public_web_url=os.getenv("PUBLIC_WEB_URL", "https://gigssy.com").rstrip("/"),
     )

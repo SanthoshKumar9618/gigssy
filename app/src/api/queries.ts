@@ -55,6 +55,14 @@ export interface Category {
   unlock_paise: number;
 }
 
+/** Terms + Privacy the person accepts (Play user-content rule), and the public pages. */
+export interface LegalInfo {
+  version: string;
+  terms_url: string;
+  privacy_url: string;
+  delete_account_url: string;
+}
+
 /** Cities and categories come from the server, so a new category needs no app release. */
 export function useMeta() {
   return useQuery({
@@ -64,6 +72,7 @@ export function useMeta() {
       return {
         categories: (raw.categories ?? []) as Category[],
         cities: (raw.cities ?? []) as { code: string; name: string; is_live: boolean }[],
+        legal: (raw.legal ?? null) as LegalInfo | null,
       };
     },
     staleTime: 60 * 60 * 1000,

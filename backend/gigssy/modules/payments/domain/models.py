@@ -88,7 +88,13 @@ class PaymentGateway(Protocol):
     name: str
 
     def create_order(self, amount: Money, receipt: str) -> GatewayOrder: ...
-    def parse_webhook(self, body: bytes, signature: str) -> CapturedPayment | None: ...
+    def parse_webhook(
+        self, body: bytes, signature: str, event_id: str | None = None
+    ) -> CapturedPayment | None:
+        """Verify and read a webhook. ``event_id`` is the gateway's delivery id when it sends
+        one in a header (Razorpay: ``X-Razorpay-Event-Id``), used to drop redeliveries."""
+        ...
+
     def fetch_capture(self, gateway_order_id: str) -> CapturedPayment | None:
         """Reconciliation (doc 8, saga 3): ask the gateway directly whether this order was
         captured, for when the webhook never arrived."""
@@ -111,14 +117,24 @@ class RazorpayGateway:
 
     def create_order(self, amount: Money, receipt: str) -> GatewayOrder:
         try:
+            # payment_capture=1: capture at once, whatever the account default is. Without it
+            # a payment can stay "authorized": no payment.captured webhook, no unlock, and
+            # Razorpay auto-refunds it days later.
             raw = self.client.order.create(
-                {"amount": amount.paise, "currency": amount.currency, "receipt": receipt}
+                {
+                    "amount": amount.paise,
+                    "currency": amount.currency,
+                    "receipt": receipt,
+                    "payment_capture": 1,
+                }
             )
         except Exception as exc:  # vendor errors never leak past the adapter
             raise GatewayUnavailable(str(exc)) from exc
         return GatewayOrder(self.name, raw["id"], amount)
 
-    def parse_webhook(self, body: bytes, signature: str) -> CapturedPayment | None:
+    def parse_webhook(
+        self, body: bytes, signature: str, event_id: str | None = None
+    ) -> CapturedPayment | None:
         expected = hmac.new(self.webhook_secret, body, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, signature):
             raise InvalidSignature()
@@ -126,7 +142,10 @@ class RazorpayGateway:
         if data.get("event") != "payment.captured":
             return None
         p = data["payload"]["payment"]["entity"]
-        return CapturedPayment(self.name, data["id"], p["order_id"], p["id"], Money(p["amount"]))
+        # Razorpay's body has no event id: it comes in the X-Razorpay-Event-Id header. With no
+        # header, fall back to one id per payment, so a redelivery is still a duplicate.
+        eid = event_id or data.get("id") or f"payment.captured:{p['id']}"
+        return CapturedPayment(self.name, str(eid), p["order_id"], p["id"], Money(p["amount"]))
 
     def fetch_capture(self, gateway_order_id: str) -> CapturedPayment | None:
         try:
@@ -152,7 +171,10 @@ class RazorpayGateway:
 
 @dataclass
 class CashfreeGateway:
-    """Failover payment gateway adapter behind the identical PaymentGateway port (doc 5 & 7)."""
+    """Failover payment gateway adapter behind the identical PaymentGateway port (doc 5 & 7).
+
+    NOT wired and NOT ready (audit 11 Dec 2026, P10): Cashfree amounts are rupees, not paise,
+    and its webhook signature is base64 HMAC of timestamp + body. Fix both before use."""
 
     client: Any
     webhook_secret: bytes
@@ -171,7 +193,9 @@ class CashfreeGateway:
             raise GatewayUnavailable(str(exc)) from exc
         return GatewayOrder(self.name, raw["cf_order_id"], amount)
 
-    def parse_webhook(self, body: bytes, signature: str) -> CapturedPayment | None:
+    def parse_webhook(
+        self, body: bytes, signature: str, event_id: str | None = None
+    ) -> CapturedPayment | None:
         expected = hmac.new(self.webhook_secret, body, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, signature):
             raise InvalidSignature()

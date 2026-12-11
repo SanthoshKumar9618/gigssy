@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from gigssy.config import get_settings  # noqa: E402
 from gigssy.main import create_app  # noqa: E402
+from tests.test_categories import SEEDED  # noqa: E402
 
 GIGSSY_SCHEMAS = [
     "kernel",
@@ -129,13 +130,15 @@ def test_seed_data_and_postgis_are_present() -> None:
     rows = asyncio.run(
         _fetch(
             "select (select count(*) from kernel.cities where code = 'BLR') as blr, "
-            "(select count(*) from kernel.categories) as categories, "
-            "(select count(*) from payments.price_book where kind = 'unlock') as prices, "
-            "postgis_lib_version() as postgis"
+            "(select count(*) from kernel.categories where code = any($1)) as categories, "
+            "(select count(*) from payments.price_book where kind = 'unlock' "
+            " and category_code = any($1)) as prices, "
+            "postgis_lib_version() as postgis",
+            list(SEEDED),  # the 21 migrated categories; tests may add their own beside them
         )
     )
     row = rows[0]
     assert row["blr"] == 1
-    assert row["categories"] == 7
-    assert row["prices"] == 7
+    assert row["categories"] == len(SEEDED) == 21
+    assert row["prices"] == len(SEEDED)
     assert row["postgis"].startswith("3.")

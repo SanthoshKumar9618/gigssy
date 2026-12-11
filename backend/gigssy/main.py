@@ -18,6 +18,7 @@ from gigssy.modules.chat.api.router import router as chat_router
 from gigssy.modules.chat.infra.realtime import PgNotifyBridge
 from gigssy.modules.identity.api.admin_router import admin_router as identity_admin_router
 from gigssy.modules.identity.api.router import router as identity_router
+from gigssy.modules.identity.application.use_cases import LEGAL_VERSION
 from gigssy.modules.jobs.api.admin_router import admin_router as jobs_admin_router
 from gigssy.modules.jobs.api.router import router as jobs_router
 from gigssy.modules.media.api.router import router as media_router
@@ -118,6 +119,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db_session_factory = session_factory
     app.state.container = container
     app.state.identity = container.identity
+    app.state.trusted_proxy_hops = cfg.trusted_proxy_hops  # shared.auth.client_ip
     app.state.media = container.media
     app.state.trust = container.trust
     app.state.jobs = container.jobs
@@ -221,53 +223,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/v1/meta", tags=["kernel"])
     def meta() -> dict[str, object]:
+        """App start-up data. Categories come from the database (admins manage them in the
+        console): active ones with an unlock price in force, in the admin's order, with that
+        price, so the app always shows what the gateway will charge."""
         return {
             "min_app_version": cfg.min_app_version,
             "cities": [{"code": "BLR", "name": "Bengaluru", "is_live": True}],
-            "categories": [
-                {
-                    "code": "driving",
-                    "name": "Driving",
-                    "requires_police_check": True,
-                    "unlock_paise": 4900,
-                },
-                {
-                    "code": "tuition",
-                    "name": "Tuition",
-                    "requires_police_check": True,
-                    "unlock_paise": 4900,
-                },
-                {
-                    "code": "event_staff",
-                    "name": "Event staff",
-                    "requires_police_check": False,
-                    "unlock_paise": 2900,
-                },
-                {
-                    "code": "delivery",
-                    "name": "Delivery",
-                    "requires_police_check": False,
-                    "unlock_paise": 2900,
-                },
-                {
-                    "code": "senior_tech",
-                    "name": "Senior tech mentorship",
-                    "requires_police_check": True,
-                    "unlock_paise": 4900,
-                },
-                {
-                    "code": "dog_walking",
-                    "name": "Dog walking",
-                    "requires_police_check": False,
-                    "unlock_paise": 2900,
-                },
-                {
-                    "code": "other",
-                    "name": "Other",
-                    "requires_police_check": False,
-                    "unlock_paise": 2900,
-                },
-            ],
+            "categories": container.payments.public_categories(),
+            # Play + DPDP: the texts people accept, and the no-app deletion page.
+            "legal": {
+                "version": LEGAL_VERSION,
+                "terms_url": f"{cfg.public_web_url}/terms",
+                "privacy_url": f"{cfg.public_web_url}/privacy",
+                "delete_account_url": f"{cfg.public_web_url}/delete-account",
+            },
         }
 
     for router in (

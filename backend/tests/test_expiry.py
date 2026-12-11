@@ -20,6 +20,7 @@ from gigssy.config import get_settings
 from gigssy.modules.jobs.application.use_cases import ExpireDueJobs
 from gigssy.modules.jobs.domain.models import ApplicationStatus, Job, JobStatus
 from gigssy.shared.kernel import Money, new_id
+from tests.legal_helper import accept_terms
 
 T0 = datetime(2026, 12, 5, 9, 0, tzinfo=UTC)
 
@@ -99,6 +100,7 @@ def _user(client: Any, name: str) -> dict[str, Any]:
     body: dict[str, Any] = client.post(
         "/v1/auth/otp/verify", json={"phone_e164": phone, "code": code, "display_name": name}
     ).json()
+    accept_terms(client, body)
     _sql(
         "update identity.users set kyc_status = 'verified' where id = $1",
         uuid.UUID(body["user_id"]),

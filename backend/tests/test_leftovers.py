@@ -14,10 +14,12 @@ from typing import Any
 import pytest
 
 from gigssy.config import get_settings
+from gigssy.modules.identity.application.use_cases import LEGAL_VERSION
 from gigssy.modules.identity.infra.account_extras import mask_phone
 from gigssy.shared.db import like_contains
 from gigssy.shared.kernel import DomainEvent
 from gigssy.workers.maintenance import PartitionMaintenance, month_starts, partition_name
+from tests.legal_helper import accept_terms
 
 
 # ---------------------------------------------------------------- pure helpers
@@ -74,6 +76,7 @@ def _login(client: Any, phone: str, name: str) -> dict[str, Any]:
     body: dict[str, Any] = client.post(
         "/v1/auth/otp/verify", json={"phone_e164": phone, "code": code, "display_name": name}
     ).json()
+    accept_terms(client, body)
     body["auth"] = {"Authorization": f"Bearer {body['access_token']}"}
     body["phone"] = phone
     return body
@@ -133,7 +136,8 @@ def test_consents_grant_version_withdraw() -> None:
         active = {
             c["purpose"]: c["version"] for c in client.get("/v1/me/consents", headers=h).json()
         }
-        assert active == {"kyc_processing": "v2", "terms": "v1"}
+        # privacy comes from the terms screen at sign-up (accept_terms); terms v1 replaced it
+        assert active == {"kyc_processing": "v2", "terms": "v1", "privacy": LEGAL_VERSION}
         rows = _sql(
             "select count(*) as n from identity.consents "
             "where user_id = $1 and purpose = 'kyc_processing'",
@@ -220,7 +224,10 @@ def test_staff_user_search_and_detail() -> None:
         assert [u["user_id"] for u in by_name] == [target["user_id"]]
 
         d = client.get(f"/admin/v1/users/{target['user_id']}", headers=staff["auth"]).json()
-        assert d["skills"] == ["delivery"] and [c["purpose"] for c in d["consents"]] == ["terms"]
+        assert d["skills"] == ["delivery"] and [c["purpose"] for c in d["consents"]] == [
+            "privacy",
+            "terms",
+        ]
         assert "freelancer" in d["roles"]
         plain = client.get("/admin/v1/users", params={"q": "Findable"}, headers=target["auth"])
         assert plain.status_code == 403

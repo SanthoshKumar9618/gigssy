@@ -24,6 +24,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Categories
+         * @description Every category (on and off) with its prices now and how many gigs are running.
+         */
+        get: operations["list_categories_admin_v1_categories_get"];
+        put?: never;
+        /**
+         * Create Category
+         * @description Admin only. A new category is created WITH its unlock and boost prices, so the app
+         *     never shows a category nobody can pay in. Audited as ``category.create``.
+         *     Errors: ``CATEGORY_EXISTS`` (code or name), ``INVALID_CATEGORY``, ``INVALID_PRICE``.
+         */
+        post: operations["create_category_admin_v1_categories_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/categories/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Category
+         * @description Admin only. Rename, change the police-check rule, turn on/off, reorder. The code never
+         *     changes and a category is never deleted. Off: hidden in the app and no new gigs; running
+         *     gigs continue. ``other`` can't be turned off. Audited as ``category.update``.
+         *     A police-check change reaches the apply check within 5 minutes (cache).
+         */
+        patch: operations["update_category_admin_v1_categories__code__patch"];
+        trace?: never;
+    };
     "/admin/v1/dead-letters": {
         parameters: {
             query?: never;
@@ -738,6 +787,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/account/deletion-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Deletion On Web
+         * @description Google Play: ask for deletion WITHOUT the app (the public web page). Get a code with
+         *     /v1/auth/otp/request first. Same 7-day undo as in the app: signing in and choosing
+         *     'Undo: keep my account' cancels it. 401 wrong code, 404 no account for this number.
+         */
+        post: operations["request_deletion_on_web_v1_account_deletion_request_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/applications/{application_id}/accept": {
         parameters: {
             query?: never;
@@ -823,6 +894,26 @@ export interface paths {
         put?: never;
         /** Logout */
         post: operations["logout_v1_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/logout-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Logout All
+         * @description Sign out on every phone (e.g. a lost phone): all refresh tokens are revoked.
+         */
+        post: operations["logout_all_v1_auth_logout_all_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1607,6 +1698,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/legal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept Legal
+         * @description Accept the Terms of use and the Privacy policy (version from /v1/meta ``legal``).
+         *     409 TERMS_OUTDATED if the app showed an older version.
+         */
+        post: operations["accept_legal_v1_me_legal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/notification-prefs": {
         parameters: {
             query?: never;
@@ -1742,7 +1854,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Meta */
+        /**
+         * Meta
+         * @description App start-up data. Categories come from the database (admins manage them in the
+         *     console): active ones with an unlock price in force, in the admin's order, with that
+         *     price, so the app always shows what the gateway will charge.
+         */
         get: operations["meta_v1_meta_get"];
         put?: never;
         post?: never;
@@ -2341,6 +2458,96 @@ export interface components {
              */
             reason?: string;
         };
+        /** CategoryCreateBody */
+        CategoryCreateBody: {
+            /**
+             * Boost Urgent Paise
+             * @description Empty = ₹49
+             */
+            boost_urgent_paise?: number | null;
+            /**
+             * Boost Wide Paise
+             * @description Empty = ₹29
+             */
+            boost_wide_paise?: number | null;
+            /**
+             * Code
+             * @example lifeguard
+             */
+            code: string;
+            /**
+             * Name
+             * @example Lifeguard (swimming pools)
+             */
+            name: string;
+            /**
+             * Reason
+             * @description Kept in the audit log
+             */
+            reason: string;
+            /**
+             * Requires Police Check
+             * @default false
+             */
+            requires_police_check?: boolean;
+            /**
+             * Sort Order
+             * @description Lower shows first; Other is 99
+             * @default 100
+             */
+            sort_order?: number;
+            /**
+             * Unlock Paise
+             * @description Empty = ₹49 with police check, else ₹29
+             */
+            unlock_paise?: number | null;
+        };
+        /** CategoryOut */
+        CategoryOut: {
+            /** Boost Urgent Paise */
+            boost_urgent_paise: number | null;
+            /** Boost Wide Paise */
+            boost_wide_paise: number | null;
+            /** Code */
+            code: string;
+            /**
+             * Is Active
+             * @description Off = hidden in the app, no new gigs
+             */
+            is_active: boolean;
+            /** Name */
+            name: string;
+            /**
+             * Open Jobs
+             * @description Gigs open, filled or in progress in this category
+             */
+            open_jobs: number;
+            /** Requires Police Check */
+            requires_police_check: boolean;
+            /** Sort Order */
+            sort_order: number;
+            /**
+             * Unlock Paise
+             * @description Unlock price in force now
+             */
+            unlock_paise: number | null;
+        };
+        /** CategoryUpdateBody */
+        CategoryUpdateBody: {
+            /** Is Active */
+            is_active?: boolean | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Reason
+             * @description Kept in the audit log
+             */
+            reason: string;
+            /** Requires Police Check */
+            requires_police_check?: boolean | null;
+            /** Sort Order */
+            sort_order?: number | null;
+        };
         /** CohortOut */
         CohortOut: {
             /**
@@ -2401,6 +2608,37 @@ export interface components {
              * Format: uuid
              */
             application_id: string;
+        };
+        /** DeletionOut */
+        DeletionOut: {
+            /**
+             * Erase After
+             * Format: date-time
+             */
+            erase_after: string;
+            /**
+             * Status
+             * @default deletion_pending
+             */
+            status?: string;
+            /**
+             * Undo Window Days
+             * @default 7
+             */
+            undo_window_days?: number;
+        };
+        /**
+         * DeletionWithOtpBody
+         * @description The public 'delete my account' web page: phone + the code from /v1/auth/otp/request.
+         */
+        DeletionWithOtpBody: {
+            /** Code */
+            code: string;
+            /**
+             * Phone E164
+             * @example 9876543210
+             */
+            phone_e164: string;
         };
         /** DeviceRegisterBody */
         DeviceRegisterBody: {
@@ -2719,6 +2957,14 @@ export interface components {
             /** Unbalanced Txns */
             unbalanced_txns: number;
         };
+        /** LegalBody */
+        LegalBody: {
+            /**
+             * Version
+             * @example 2026-12
+             */
+            version: string;
+        };
         /** LiftBody */
         LiftBody: {
             /** Note */
@@ -2775,6 +3021,12 @@ export interface components {
             skills?: string[];
             /** Status */
             status: string;
+            /**
+             * Terms Accepted
+             * @description True once the current Terms of use + Privacy policy are accepted (POST /v1/me/legal). Posting gigs and applying need it.
+             * @default false
+             */
+            terms_accepted?: boolean;
             /**
              * User Id
              * Format: uuid
@@ -3852,6 +4104,94 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminApplicationOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_categories_admin_v1_categories_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryOut"][];
+                };
+            };
+        };
+    };
+    create_category_admin_v1_categories_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryCreateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_category_admin_v1_categories__code__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryUpdateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryOut"];
                 };
             };
             /** @description Validation Error */
@@ -5076,6 +5416,39 @@ export interface operations {
             };
         };
     };
+    request_deletion_on_web_v1_account_deletion_request_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeletionWithOtpBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     accept_application_v1_applications__application_id__accept_post: {
         parameters: {
             query?: never;
@@ -5230,6 +5603,24 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    logout_all_v1_auth_logout_all_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -6670,6 +7061,39 @@ export interface operations {
             };
         };
     };
+    accept_legal_v1_me_legal_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LegalBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_notification_prefs_v1_me_notification_prefs_get: {
         parameters: {
             query?: never;
@@ -7184,6 +7608,7 @@ export interface operations {
             query?: never;
             header?: {
                 "x-razorpay-signature"?: string;
+                "x-razorpay-event-id"?: string | null;
             };
             path: {
                 provider: string;

@@ -20,6 +20,7 @@ import pytest
 from gigssy.config import get_settings
 from gigssy.modules.jobs.application.use_cases import ApplicationCmd
 from gigssy.modules.jobs.domain.models import SlotsFull
+from tests.legal_helper import accept_terms
 
 
 def _dsn() -> str:
@@ -65,6 +66,7 @@ def _user(client: Any, name: str, *, kyc: bool = True, police: bool = False) -> 
     body: dict[str, Any] = client.post(
         "/v1/auth/otp/verify", json={"phone_e164": phone, "code": code, "display_name": name}
     ).json()
+    accept_terms(client, body)
     if kyc or police:  # stand-in for a reviewer's approval (tested in test_trust.py)
         _sql(
             "update identity.users set kyc_status = $2, police_status = $3 where id = $1",
@@ -142,7 +144,8 @@ def test_free_urgent_and_unknown_category_are_rejected() -> None:
         bad = client.post(
             "/v1/jobs", json=_job_body(lat, lng, category_code="space_walk"), headers=owner["auth"]
         )
-        assert bad.status_code == 422 and "unknown category" in bad.json()["detail"]
+        # an unknown code is refused like a turned-off one: not open for new gigs
+        assert bad.status_code == 422 and bad.json()["code"] == "CATEGORY_CLOSED"
 
 
 def test_area_label_that_looks_like_an_address_is_rejected() -> None:

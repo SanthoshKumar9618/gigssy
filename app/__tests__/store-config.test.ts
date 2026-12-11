@@ -79,6 +79,12 @@ describe("permissions", () => {
     expect(plugin("expo-secure-store").faceIDPermission).toBe(false);
     expect(appJson.android.blockedPermissions).toContain("android.permission.RECORD_AUDIO");
   });
+  it("blocks Android permissions the app never uses (Play review asks about each one)", () => {
+    // Photos come from the system picker (no storage permission); nothing draws over other apps.
+    for (const p of ["READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "SYSTEM_ALERT_WINDOW", "RECORD_AUDIO"]) {
+      expect(appJson.android.blockedPermissions).toContain(`android.permission.${p}`);
+    }
+  });
   it("has no generic placeholder text that review would reject", () => {
     const text = JSON.stringify(appJson);
     expect(text).not.toMatch(/Allow \$\(PRODUCT_NAME\)/);

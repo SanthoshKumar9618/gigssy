@@ -3286,6 +3286,123 @@ are radios), `police-check` (tips; preview label kept), `privacy` (card order). 
   decides, not at the top where it's skipped.
 - *Destructive actions:* red, separated, last, and gated by typing a word.
 
+## 80. Backend audit Day 1: money safety (11 Dec 2026)
+
+Source: `docs/BACKEND_AUDIT_2026-12-11.md` (items P1-P4, P6). Backend only, plus one new optional
+webhook header in the contract.
+
+**What changed**
+- **Razorpay event id (P1).** Razorpay's webhook body has no top-level `id`; the delivery id is
+  the `X-Razorpay-Event-Id` header. `POST /v1/webhooks/{provider}` now reads that header and passes
+  it to `parse_webhook(body, signature, event_id)`. With no header the id is
+  `payment.captured:<payment id>`, so a redelivery is still a duplicate. Before this, every real
+  webhook would have crashed with `KeyError` (the old test invented an `id` in the body).
+- **Automatic capture (P6).** Razorpay orders are created with `payment_capture: 1`, so a payment
+  can't sit "authorized" (no `payment.captured`, no unlock, auto-refund days later).
+- **Never keep money for nothing (P2, P3).** `_grant` now records every captured payment it can tie
+  to an order (payment row + sale ledger), then refunds THAT payment in full (new
+  `schedule_payment_refund`, by payment id) when it can't buy anything:
+  `amount_mismatch` (order set to `failed`, so reconciliation stops and a new order can be made),
+  `duplicate_paid` (late capture on an expired order after another order paid, or the contact is
+  already unlocked; refund reason `duplicate`), `paid_application_missing`, and the old
+  `refund_scheduled` (application or gig closed). Each logs `payment_refund_scheduled` as an error.
+  A late capture on an expired order while the newer order is still unpaid wins: the newer order
+  is expired. The cancel refund (BR-12) now refunds the payment of the order that bought the
+  unlock, not simply the first payment of the application.
+- **No unlock on a finished gig (P4).** `Job.complete()` now cancels pending and accepted-unpaid
+  applications. `ApplicationFacts` carries `job_status`; `POST /v1/unlocks` and
+  `/v1/unlocks/credit` return 409 `JOB_CLOSED` unless the gig is open, filled or in progress, and
+  money that lands for a closed gig is refunded.
+
+**Interview points**
+- *Why refund by payment id, not by order or application?* One order or application can hold two
+  payments (retry, late capture). Picking "the first payment" can refund the wrong one, or find it
+  already refunded and refund nothing. The payment id is the exact money to return.
+- *Why record the payment before deciding?* Money that reached the gateway is a fact. Recording it
+  (and the sale ledger) and then posting a refund keeps the ledger true and gives admins one place
+  to see it. Dropping it silently means money nobody can account for.
+- *Why read the event id from the header?* Dedupe must use the gateway's own delivery id; test
+  fixtures must match the vendor's real payload, or tests pass while production fails.
+- *Why check the job status in Payments and not only close applications?* Defence in depth: old
+  rows and in-flight payments still exist after a domain fix.
+
+**Checks:** ruff + format + mypy clean; `pytest` on the local Docker DB **403 passed, 0 skipped**;
+contract test passes after re-export; app and web `tsc` clean. If a run right after
+`docker compose up -d db` shows many skips, the DB was still starting: run it again.
+
+## 81. Categories: 21 pilot categories, managed by admins (11 Dec 2026)
+
+Owner's request: more one-day and short jobs (catering, pool lifeguards, security guards...),
+added by admins, no baby care.
+
+**What changed**
+- **Migration `0015_more_categories`:** 14 new categories (catering, lifeguard, security_guard,
+  house_cleaning, home_cook, movers_helper, warehouse, promoter, retail_staff, office_help,
+  photo_video, decoration, handyman, gardening), each with unlock + URGENT + WIDE prices.
+  Police check for lifeguard, security guard, house cleaning, home cook, handyman (they enter
+  homes or guard people/property). Unlock ₹49 with a police check, ₹29 without; boosts ₹49/₹29.
+  Baby care is left out on purpose.
+- **`GET /v1/meta` reads the database** (audit C1): active categories that have an unlock price
+  in force, in the admin's order, with that price. Before, it was a hard-coded Python list, so an
+  admin price change never reached the app's unlock screen.
+- **Admin API** (Payments' admin router, next to prices): `GET /admin/v1/categories` (staff),
+  `POST` and `PATCH /admin/v1/categories/{code}` (admins, audited `category.create` /
+  `category.update` with a reason). A new category is created WITH its three prices in one
+  transaction. The code never changes and nothing is deleted, only turned off. `other` stays on.
+- **Posting checks the category is on** (audit C3): `CATEGORY_CLOSED` (422). The category cache
+  refreshes on a miss, so a new category works at once. Police rule fails closed (audit C4).
+- **Console:** new Categories page (`/admin/categories`): list with police rule, on/off, prices,
+  running gigs; Add (code suggested from the name, empty prices = the usual ones); Edit.
+- **App:** icon and colour for every new code; an unknown code still looks like Other.
+
+**Interview points**
+- *Why do categories live with prices in Payments?* A category without a price is a trap: gigs
+  get posted and accepted, then nobody can pay to unlock. Creating both in one transaction
+  makes that state impossible instead of "checked later".
+- *Why never delete a category?* Gigs, worker skills and the price book point at its code;
+  history must stay explainable. Turning it off is reversible and keeps the past intact.
+- *Why server-driven lists?* The app reads `/v1/meta`, so a new category needs no app release;
+  only its icon waits for one (unknown codes fall back to Other).
+- *Cache trade-off:* the apply check caches categories for 5 minutes; a miss forces a refresh so
+  new categories work at once, but a police-rule change can take up to 5 minutes to apply.
+
+**Owner runs:** `alembic upgrade head` on the local DB (and later on Supabase with
+`DB_TARGET=supabase`), because the code now expects revision `0015_more_categories`.
+
+## 82. Google Play rules: terms, deletion without the app, sign out everywhere (11 Dec 2026)
+
+**Why.** Play rejects apps with user-generated content unless users accept terms that ban
+objectionable content, apps with accounts unless deletion works in the app AND on a web page,
+and apps whose privacy policy can't be opened. The checklist is in
+`docs/PLAY_STORE_READINESS_2026-12-11.md`.
+
+**What changed.**
+- Identity: `LEGAL_VERSION`, `ManageConsents.accept_legal / has_accepted_legal`, `POST
+  /v1/me/legal`, `MeResponse.terms_accepted`, `LogoutEverywhere` (`POST /v1/auth/logout-all`),
+  `RequestDeletionWithOtp` (`POST /v1/account/deletion-request`, public).
+- Jobs: `ApplicantProfile.terms_accepted`, rule `AcceptedTerms` (first apply rule) and the same
+  check in `PostJob` -> 403 `TERMS_REQUIRED`. The composition root answers it from Identity.
+- `shared/auth.client_ip`: n-th address from the right of `X-Forwarded-For`
+  (`TRUSTED_PROXY_HOPS`).
+- Web: `/terms`, `/privacy`, `/delete-account` + footer links. App: `app/terms.tsx` gate,
+  Privacy screen links and "Sign out on all phones"; `blockedPermissions`.
+
+**Interview points.**
+- *Why check terms on the server too, not only show a screen?* An old app version, a script or
+  a bug could skip the screen. The rule lives where the data is written, like KYC.
+- *Why store the version with the acceptance?* It is the proof of what the person agreed to.
+  Changing `LEGAL_VERSION` makes everyone accept again; old rows stay as history (DPDP).
+- *Why not trust the leftmost `X-Forwarded-For` entry?* The client writes it and can fake it.
+  Each proxy appends what it saw, so only the entries added by our own proxies are trusted;
+  count them from the right.
+- *How can a website delete an account safely without a login?* The texted code proves the
+  person owns the number (same attempt limits as sign-in), and it only opens the same 7-day
+  request as the app, so a mistake can be undone. It never creates an account.
+- *Deleted, but admins still see the gig?* Erasure removes who the person is (name, phone,
+  address, photos), not what happened. Gigs, applications and status history stay with
+  "Deleted user", so the other side's history, disputes and fraud checks still work. The
+  privacy policy says this.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |

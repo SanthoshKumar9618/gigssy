@@ -28,6 +28,7 @@ from gigssy.modules.identity.application.use_cases import (
     GetMe,
     InProcessIdentityGateway,
     Logout,
+    LogoutEverywhere,
     ManageConsents,
     OnKycDecidedUpdateBadge,
     OnKycSubmittedMarkInReview,
@@ -35,6 +36,7 @@ from gigssy.modules.identity.application.use_cases import (
     OnSafetyDecisionUpdateStatus,
     OtpSender,
     RequestAccountDeletion,
+    RequestDeletionWithOtp,
     RequestOtp,
     RotateRefreshToken,
     SetAvatar,
@@ -128,6 +130,12 @@ class IdentityServices:
     def logout(self) -> Logout:
         return Logout(self.sessions)
 
+    def logout_everywhere(self) -> LogoutEverywhere:
+        return LogoutEverywhere(self.sessions)
+
+    def delete_with_otp(self) -> RequestDeletionWithOtp:
+        return RequestDeletionWithOtp(self._uow(), self.clock, self.pepper, self.deletion().request)
+
     def get_me(self) -> GetMe:
         return GetMe(self._uow())
 
@@ -160,6 +168,10 @@ class IdentityServices:
         """For other modules (Trust's KYC gate): an active, not withdrawn consent of any
         version for this purpose."""
         return any(c.purpose == purpose for c in SqlConsents(self.session_factory).active(user_id))
+
+    def has_accepted_legal(self, user_id: uuid.UUID) -> bool:
+        """For Jobs' gate (Play user-content rule): current Terms + Privacy accepted."""
+        return self.consents().has_accepted_legal(user_id)
 
     def request_deletion(self) -> RequestAccountDeletion:
         return RequestAccountDeletion(self._uow(), self.clock)

@@ -67,8 +67,14 @@ describe("Visual system v2 components", () => {
 });
 
 describe("Visual system v2: category colours (V3)", () => {
-  // The seven codes in kernel.categories (backend/sql/gigssy_schema.sql).
-  const SERVER_CODES = ["driving", "tuition", "event_staff", "delivery", "senior_tech", "dog_walking", "other"];
+  // The 21 seeded codes in kernel.categories (backend/sql/gigssy_schema.sql + migration 0015).
+  // Admins can add more later; those are drawn like "Other" until the app learns them.
+  const SERVER_CODES = [
+    "driving", "tuition", "event_staff", "delivery", "senior_tech", "dog_walking", "other",
+    "catering", "lifeguard", "security_guard", "house_cleaning", "home_cook", "movers_helper",
+    "warehouse", "promoter", "retail_staff", "office_help", "photo_video", "decoration",
+    "handyman", "gardening",
+  ];
 
   it("has a colour for every category the server knows", () => {
     expect(Object.keys(categoryColors).sort()).toEqual([...SERVER_CODES].sort());

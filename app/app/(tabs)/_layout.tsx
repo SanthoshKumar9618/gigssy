@@ -26,6 +26,9 @@ export default function TabsLayout() {
   // Onboarding gate (F1): no name or city yet -> that step first. If /v1/me fails (offline),
   // the tabs still open and each screen shows its own error instead of a dead end here.
   if (me.isPending) return <LoadingState label={t("common.starting")} />;
+  // Terms gate (Google Play user-content rule): the current Terms + Privacy first. The server
+  // refuses posting and applying without them too (TERMS_REQUIRED).
+  if (me.data && me.data.terms_accepted === false) return <Redirect href="/terms" />;
   if (me.data && !me.data.profile_complete) return <Redirect href="/onboarding" />;
 
   // Four tabs that change with the side the user is on (UI redesign, Dec 2026):

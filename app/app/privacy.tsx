@@ -1,9 +1,10 @@
 import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Alert, Share, StyleSheet, View } from "react-native";
+import { Alert, Linking, Share, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../src/api/client";
 import { api } from "../src/api/instance";
-import { queryKeys, useConsents, useMe } from "../src/api/queries";
+import { queryKeys, useConsents, useMe, useMeta } from "../src/api/queries";
+import { useSession } from "../src/auth/SessionContext";
 import { failedToLoad } from "../src/api/queryState";
 import { formatUtcToIst } from "../src/lib/format";
 import {
@@ -15,8 +16,8 @@ import {
   UNDO_DAYS,
 } from "../src/lib/privacy";
 import { colors, radii, spacing } from "../src/theme/tokens";
-import { Download, FileText, Trash2 } from "../src/ui/icons";
-import { Badge, Button, Card, ErrorState, LoadingState, Screen, Text, TextField } from "../src/ui";
+import { Download, FileText, LogOut, Trash2 } from "../src/ui/icons";
+import { Badge, Button, Card, ErrorState, LoadingState, Screen, Text, TextField, TextLink } from "../src/ui";
 import { useT } from "../src/i18n";
 
 /**
@@ -46,8 +47,51 @@ export default function PrivacyScreen() {
       {/* U6: what you can take, then what you agreed to, then leaving: the design's order. */}
       <ExportCard />
       <ConsentsCard rows={consentRows(consents.data)} />
+      <LegalCard />
+      <SignOutEverywhereCard />
       <DeleteCard pending={me.data.status === "deletion_pending"} />
     </Screen>
+  );
+}
+
+/** Play: the privacy policy must be reachable inside the app, not only on the store page. */
+function LegalCard() {
+  const { t } = useT();
+  const legal = useMeta().data?.legal;
+  if (!legal) return null;
+  return (
+    <Card>
+      <CardHead icon={<FileText color={colors.tealInk} size={18} />} title={t("privacy.legalTitle")} />
+      <TextLink title={t("terms.readTerms")} onPress={() => void Linking.openURL(legal.terms_url)} />
+      <TextLink title={t("terms.readPrivacy")} onPress={() => void Linking.openURL(legal.privacy_url)} />
+    </Card>
+  );
+}
+
+function SignOutEverywhereCard() {
+  const { t } = useT();
+  const { signOutEverywhere } = useSession();
+  const [busy, setBusy] = useState(false);
+  return (
+    <Card>
+      <CardHead icon={<LogOut color={colors.tealInk} size={18} />} title={t("privacy.signOutAll")} />
+      <Text variant="caption" color="inkMuted">
+        {t("privacy.signOutAllBody")}
+      </Text>
+      <Button
+        title={t("privacy.signOutAll")}
+        variant="ghost"
+        block
+        loading={busy}
+        onPress={() => {
+          setBusy(true);
+          signOutEverywhere().catch((err: unknown) => {
+            setBusy(false);
+            Alert.alert(t("privacy.signOutAllFailed"), friendlyMessage(err));
+          });
+        }}
+      />
+    </Card>
   );
 }
 

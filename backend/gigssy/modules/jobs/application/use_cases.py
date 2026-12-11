@@ -67,6 +67,7 @@ class ApplicantProfile:
     suspended: bool
     blocked_by_client: bool
     apply_banned: bool = False  # BR-15: 2 no-shows in 30 days -> 7 days without applying
+    terms_accepted: bool = True  # Play user-content rule: current Terms + Privacy accepted
 
 
 class ApplicantDirectory(Protocol):
@@ -75,6 +76,7 @@ class ApplicantDirectory(Protocol):
 
 class CategoryRules(Protocol):
     def requires_police_check(self, category: str) -> bool: ...
+    def is_active(self, category: str) -> bool: ...
 
 
 class AddressCipher(Protocol):
@@ -101,6 +103,10 @@ class AccountSuspended(NotEligible):
     code = "ACCOUNT_SUSPENDED"
 
 
+class TermsRequired(NotEligible):
+    code = "TERMS_REQUIRED"
+
+
 class Blocked(NotEligible):
     code = "BLOCKED"
 
@@ -113,6 +119,12 @@ class EligibilityRule(Protocol):
     def check(self, who: ApplicantProfile, job: Job) -> None:
         """Raise NotEligible if the rule fails."""
         ...
+
+
+class AcceptedTerms:
+    def check(self, who: ApplicantProfile, job: Job) -> None:
+        if not who.terms_accepted:
+            raise TermsRequired("accept the Terms of use and Privacy policy first")
 
 
 class NotSuspended:
@@ -151,6 +163,7 @@ class NotBlockedByClient:
 def default_apply_rules(rules: CategoryRules) -> list[EligibilityRule]:
     """Order = cheapest and most informative first. Add a rule = add a class (OCP)."""
     return [
+        AcceptedTerms(),
         NotSuspended(),
         NotApplyBanned(),
         KycVerified(),
@@ -193,18 +206,30 @@ class PostJobCmd:
     pay_note: str | None = None
 
 
+class CategoryClosed(DomainError):
+    """Unknown category, or one an admin turned off: no new gigs in it."""
+
+    code = "CATEGORY_CLOSED"
+    http_status = 422
+
+
 @dataclass
 class PostJob:
     uow: UnitOfWork
     directory: ApplicantDirectory
     cipher: AddressCipher | None = None
+    categories: CategoryRules | None = None
 
     def __call__(self, cmd: PostJobCmd) -> Job:
         who = self.directory.profile_for(cmd.client_id, cmd.client_id)
+        if not who.terms_accepted:
+            raise TermsRequired("accept the Terms of use and Privacy policy first")
         if who.suspended:
             raise AccountSuspended()
         if not who.kyc_verified:
             raise KycRequired()
+        if self.categories is not None and not self.categories.is_active(cmd.category):
+            raise CategoryClosed("this category isn't open for new gigs; pick another one")
         if cmd.urgency is Urgency.URGENT:
             # BR-18: URGENT comes only from a paid boost (POST /boosts), never free on create.
             raise BoostRequired("URGENT requires a paid boost; post as normal or today first")

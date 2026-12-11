@@ -65,3 +65,15 @@ variable "cors_origins" {
   type    = string
   default = ""
 }
+
+variable "trusted_proxy_hops" {
+  description = "Proxies in front of the API that append to X-Forwarded-For (Cloud Run alone = 1, Cloudflare + Cloud Run = 2)"
+  type        = number
+  default     = 1
+}
+
+variable "public_web_url" {
+  description = "Public website with /terms, /privacy and /delete-account (sent to the app in /v1/meta)"
+  type        = string
+  default     = "https://gigssy.com"
+}

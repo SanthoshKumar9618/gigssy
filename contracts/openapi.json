@@ -942,6 +942,237 @@
         "title": "CancelBody",
         "type": "object"
       },
+      "CategoryCreateBody": {
+        "properties": {
+          "boost_urgent_paise": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Empty = ₹49",
+            "title": "Boost Urgent Paise"
+          },
+          "boost_wide_paise": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Empty = ₹29",
+            "title": "Boost Wide Paise"
+          },
+          "code": {
+            "examples": [
+              "lifeguard"
+            ],
+            "pattern": "^[a-z_]{2,32}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "examples": [
+              "Lifeguard (swimming pools)"
+            ],
+            "maxLength": 60,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Kept in the audit log",
+            "maxLength": 300,
+            "minLength": 5,
+            "title": "Reason",
+            "type": "string"
+          },
+          "requires_police_check": {
+            "default": false,
+            "title": "Requires Police Check",
+            "type": "boolean"
+          },
+          "sort_order": {
+            "default": 100,
+            "description": "Lower shows first; Other is 99",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Sort Order",
+            "type": "integer"
+          },
+          "unlock_paise": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Empty = ₹49 with police check, else ₹29",
+            "title": "Unlock Paise"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "reason"
+        ],
+        "title": "CategoryCreateBody",
+        "type": "object"
+      },
+      "CategoryOut": {
+        "properties": {
+          "boost_urgent_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boost Urgent Paise"
+          },
+          "boost_wide_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Boost Wide Paise"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "is_active": {
+            "description": "Off = hidden in the app, no new gigs",
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_jobs": {
+            "description": "Gigs open, filled or in progress in this category",
+            "title": "Open Jobs",
+            "type": "integer"
+          },
+          "requires_police_check": {
+            "title": "Requires Police Check",
+            "type": "boolean"
+          },
+          "sort_order": {
+            "title": "Sort Order",
+            "type": "integer"
+          },
+          "unlock_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Unlock price in force now",
+            "title": "Unlock Paise"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "requires_police_check",
+          "is_active",
+          "sort_order",
+          "unlock_paise",
+          "boost_urgent_paise",
+          "boost_wide_paise",
+          "open_jobs"
+        ],
+        "title": "CategoryOut",
+        "type": "object"
+      },
+      "CategoryUpdateBody": {
+        "properties": {
+          "is_active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Active"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 2,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "description": "Kept in the audit log",
+            "maxLength": 300,
+            "minLength": 5,
+            "title": "Reason",
+            "type": "string"
+          },
+          "requires_police_check": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requires Police Check"
+          },
+          "sort_order": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort Order"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "CategoryUpdateBody",
+        "type": "object"
+      },
       "CohortOut": {
         "properties": {
           "retention_pct": {
@@ -1073,6 +1304,54 @@
           "application_id"
         ],
         "title": "CreateUnlockBody",
+        "type": "object"
+      },
+      "DeletionOut": {
+        "properties": {
+          "erase_after": {
+            "format": "date-time",
+            "title": "Erase After",
+            "type": "string"
+          },
+          "status": {
+            "default": "deletion_pending",
+            "title": "Status",
+            "type": "string"
+          },
+          "undo_window_days": {
+            "default": 7,
+            "title": "Undo Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "erase_after"
+        ],
+        "title": "DeletionOut",
+        "type": "object"
+      },
+      "DeletionWithOtpBody": {
+        "description": "The public 'delete my account' web page: phone + the code from /v1/auth/otp/request.",
+        "properties": {
+          "code": {
+            "pattern": "^\\d{6}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "phone_e164": {
+            "examples": [
+              "9876543210"
+            ],
+            "pattern": "^(\\+91)?[6-9]\\d{9}$",
+            "title": "Phone E164",
+            "type": "string"
+          }
+        },
+        "required": [
+          "phone_e164",
+          "code"
+        ],
+        "title": "DeletionWithOtpBody",
         "type": "object"
       },
       "DeviceRegisterBody": {
@@ -1916,6 +2195,24 @@
         "title": "LedgerCheckOut",
         "type": "object"
       },
+      "LegalBody": {
+        "properties": {
+          "version": {
+            "examples": [
+              "2026-12"
+            ],
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "LegalBody",
+        "type": "object"
+      },
       "LiftBody": {
         "properties": {
           "note": {
@@ -2050,6 +2347,12 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "terms_accepted": {
+            "default": false,
+            "description": "True once the current Terms of use + Privacy policy are accepted (POST /v1/me/legal). Posting gigs and applying need it.",
+            "title": "Terms Accepted",
+            "type": "boolean"
           },
           "user_id": {
             "format": "uuid",
@@ -4399,6 +4702,140 @@
         ]
       }
     },
+    "/admin/v1/categories": {
+      "get": {
+        "description": "Every category (on and off) with its prices now and how many gigs are running.",
+        "operationId": "list_categories_admin_v1_categories_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CategoryOut"
+                  },
+                  "title": "Response List Categories Admin V1 Categories Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Categories",
+        "tags": [
+          "admin: payments"
+        ]
+      },
+      "post": {
+        "description": "Admin only. A new category is created WITH its unlock and boost prices, so the app\nnever shows a category nobody can pay in. Audited as ``category.create``.\nErrors: ``CATEGORY_EXISTS`` (code or name), ``INVALID_CATEGORY``, ``INVALID_PRICE``.",
+        "operationId": "create_category_admin_v1_categories_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryCreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Category",
+        "tags": [
+          "admin: payments"
+        ]
+      }
+    },
+    "/admin/v1/categories/{code}": {
+      "patch": {
+        "description": "Admin only. Rename, change the police-check rule, turn on/off, reorder. The code never\nchanges and a category is never deleted. Off: hidden in the app and no new gigs; running\ngigs continue. ``other`` can't be turned off. Audited as ``category.update``.\nA police-check change reaches the apply check within 5 minutes (cache).",
+        "operationId": "update_category_admin_v1_categories__code__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryUpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Category",
+        "tags": [
+          "admin: payments"
+        ]
+      }
+    },
     "/admin/v1/dead-letters": {
       "get": {
         "description": "Events a handler could not process (bad payload, bug). ``only_open`` = not replayed.",
@@ -6537,6 +6974,48 @@
         ]
       }
     },
+    "/v1/account/deletion-request": {
+      "post": {
+        "description": "Google Play: ask for deletion WITHOUT the app (the public web page). Get a code with\n/v1/auth/otp/request first. Same 7-day undo as in the app: signing in and choosing\n'Undo: keep my account' cancels it. 401 wrong code, 404 no account for this number.",
+        "operationId": "request_deletion_on_web_v1_account_deletion_request_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeletionWithOtpBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Deletion On Web",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
     "/v1/applications/{application_id}/accept": {
       "post": {
         "description": "Reserves a slot. The job row is locked, so the last slot can't be given out twice.",
@@ -6764,6 +7243,26 @@
           }
         },
         "summary": "Logout",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
+    "/v1/auth/logout-all": {
+      "post": {
+        "description": "Sign out on every phone (e.g. a lost phone): all refresh tokens are revoked.",
+        "operationId": "logout_all_v1_auth_logout_all_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Logout All",
         "tags": [
           "identity"
         ]
@@ -8967,6 +9466,53 @@
         ]
       }
     },
+    "/v1/me/legal": {
+      "post": {
+        "description": "Accept the Terms of use and the Privacy policy (version from /v1/meta ``legal``).\n409 TERMS_OUTDATED if the app showed an older version.",
+        "operationId": "accept_legal_v1_me_legal_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegalBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Accept Legal",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
     "/v1/me/notification-prefs": {
       "get": {
         "operationId": "get_notification_prefs_v1_me_notification_prefs_get",
@@ -9294,6 +9840,7 @@
     },
     "/v1/meta": {
       "get": {
+        "description": "App start-up data. Categories come from the database (admins manage them in the\nconsole): active ones with an unlock price in force, in the admin's order, with that\nprice, so the app always shows what the gateway will charge.",
         "operationId": "meta_v1_meta_get",
         "responses": {
           "200": {
@@ -9746,6 +10293,23 @@
               "default": "",
               "title": "X-Razorpay-Signature",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-razorpay-event-id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Razorpay-Event-Id"
             }
           }
         ],

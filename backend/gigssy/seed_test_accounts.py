@@ -34,7 +34,7 @@ from sqlalchemy import text
 
 from gigssy.config import get_settings
 from gigssy.create_account import LOCAL_HOSTS, PASSWORD_RULES, write_account
-from gigssy.modules.identity.application.use_cases import hash_phone
+from gigssy.modules.identity.application.use_cases import LEGAL_VERSION, hash_phone
 from gigssy.modules.identity.domain.models import check_password_policy
 from gigssy.shared.audit import AuditEntry, SqlAuditLog
 from gigssy.shared.db import create_sync_db_engine, create_sync_session_factory
@@ -241,6 +241,11 @@ def main(argv: list[str] | None = None) -> None:
                          headers=auth),
                 "consent",
             )  # fmt: skip
+            # Terms + Privacy, as the app's terms screen does (posting/applying need them)
+            _ok(
+                api.post("/v1/me/legal", json={"version": LEGAL_VERSION}, headers=auth),
+                "terms",
+            )
 
         job_ids = [
             _ok(api.post("/v1/jobs", json=gig, headers=asha), f"post '{gig['title']}'")["job_id"]

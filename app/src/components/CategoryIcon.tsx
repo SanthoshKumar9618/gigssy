@@ -1,7 +1,29 @@
 import React from "react";
 import { StyleSheet, View } from "react-native";
 import { categoryColors, type CategoryCode, radii } from "../theme/tokens";
-import { Book, Car, LayoutGrid, Mic, Monitor, PawPrint, Truck } from "../ui/icons";
+import {
+  Book,
+  Briefcase,
+  Camera,
+  Car,
+  ChefHat,
+  LayoutGrid,
+  Megaphone,
+  Mic,
+  Monitor,
+  Package,
+  PartyPopper,
+  PawPrint,
+  Shield,
+  Sparkles,
+  Sprout,
+  Store,
+  Truck,
+  Utensils,
+  Warehouse,
+  Waves,
+  Wrench,
+} from "../ui/icons";
 
 type IconComponent = typeof Mic;
 
@@ -12,6 +34,20 @@ const ICONS: Record<CategoryCode, IconComponent> = {
   dog_walking: PawPrint,
   driving: Car,
   senior_tech: Monitor,
+  catering: Utensils,
+  lifeguard: Waves,
+  security_guard: Shield,
+  house_cleaning: Sparkles,
+  home_cook: ChefHat,
+  movers_helper: Package,
+  warehouse: Warehouse,
+  promoter: Megaphone,
+  retail_staff: Store,
+  office_help: Briefcase,
+  photo_video: Camera,
+  decoration: PartyPopper,
+  handyman: Wrench,
+  gardening: Sprout,
   other: LayoutGrid,
 };
 

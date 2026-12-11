@@ -87,6 +87,7 @@ class IdentityBackedApplicantDirectory:
             blocked_by_client=user_id != client_id
             and self.safety.blocked_between(client_id, user_id),
             apply_banned=self.safety.apply_banned(user_id),
+            terms_accepted=self.identity.has_accepted_legal(user_id),
         )
 
 
@@ -98,7 +99,13 @@ def _facts_from_jobs(jobs: JobsServices) -> Callable[[uuid.UUID], ApplicationFac
         if f is None:
             return None
         return ApplicationFacts(
-            f.application_id, f.job_id, f.freelancer_id, f.status, f.category, f.city_code
+            f.application_id,
+            f.job_id,
+            f.freelancer_id,
+            f.status,
+            f.category,
+            f.city_code,
+            f.job_status,
         )
 
     return lookup

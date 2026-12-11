@@ -36,10 +36,19 @@ class Caller:
 def client_ip(request: Request) -> str | None:
     """Client IP, or None if it is not a real IP (e.g. the test client).
 
-    Behind Cloudflare and Cloud Run, run uvicorn with ``--proxy-headers`` so this is the
-    real client and not the load balancer (doc 9).
+    Behind Cloud Run (and Cloudflare) the socket peer is Google's front end, so every user
+    would share one IP and the per-IP OTP limit would block everyone (audit O1). Each proxy
+    APPENDS the address it saw to ``X-Forwarded-For``; with ``TRUSTED_PROXY_HOPS = n`` we take
+    the n-th entry from the right. Entries further left were written by the client and can
+    be faked, so they are never used.
     """
+    hops: int = getattr(request.app.state, "trusted_proxy_hops", 0)
     host = request.client.host if request.client else None
+    if hops > 0:
+        chain = [
+            p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()
+        ]
+        host = chain[-hops] if len(chain) >= hops else None
     try:
         return str(ipaddress.ip_address(host)) if host else None
     except ValueError:

@@ -87,6 +87,7 @@ function AppStack() {
       <Stack.Screen name="(auth)/forgot-password" options={{ title: t("hdr.forgot") }} />
       <Stack.Screen name="(auth)/kyc" options={{ title: t("hdr.kyc") }} />
       <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
+      <Stack.Screen name="terms" options={{ headerShown: false, gestureEnabled: false }} />
       <Stack.Screen name="edit-profile" options={{ title: t("hdr.editProfile") }} />
       <Stack.Screen name="notification-settings" options={{ title: t("hdr.notifications") }} />
       <Stack.Screen name="pano/[jobId]" options={{ title: t("hdr.pano") }} />

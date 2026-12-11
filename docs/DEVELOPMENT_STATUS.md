@@ -1,6 +1,6 @@
 # Gigssy: development status
 
-**Last updated:** 11 Dec 2026, 14:49 IST · branch `feature/marketplace`, U6 committed and pushed after `4d81a33` (see `git log`)
+**Last updated:** 11 Dec 2026, 15:55 IST · branch `feature/marketplace`, U6 committed and pushed after `4d81a33` (see `git log`)
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
@@ -8,8 +8,68 @@ of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
 
+- **Railway later (owner, 11 Dec 2026): not deploying now.** Kept one ready piece:
+  `gigssy/shared/google_credentials.py` (Google key from `GOOGLE_CREDENTIALS_JSON`, raw or
+  base64, written to a mode-600 file at start-up; does nothing when unset), called from
+  `get_settings()`; `tests/test_google_credentials.py` 8 passed. NOT done until the owner
+  decides: `railway.json` for API + worker, privacy text (Railway + Supabase Mumbai), runbook.
+
+- **Google Play rules (terms, deletion without the app, sign out everywhere): code done 11 Dec
+  2026, NOT committed (guide 82). Readiness list: `docs/PLAY_STORE_READINESS_2026-12-11.md`.**
+  Backend: `LEGAL_VERSION = "2026-12"`; `POST /v1/me/legal` stores Terms + Privacy acceptance
+  with its version; `/v1/me` has `terms_accepted`; posting and applying refuse with 403
+  `TERMS_REQUIRED` until accepted; `/v1/meta.legal` gives the document links. `POST
+  /v1/auth/logout-all`. Public `POST /v1/account/deletion-request` (phone + texted code, same
+  7-day undo; 404 if no account, never creates one). Real client IP via `TRUSTED_PROXY_HOPS`
+  (audit O1; Terraform default 1). Gigs and applications are never deleted (checked every SQL
+  DELETE); erasure keeps them without the name and admins still see them (new asserts in
+  `test_dpdp`). Web: public `/terms`, `/privacy`, `/delete-account` (texts are drafts:
+  `LEGAL_TEXT_REVIEWED = false` shows "Draft" until a lawyer checks them). App: terms screen
+  gate before the tabs, links + "Sign out on all phones" in Privacy, 4 languages; Android
+  `blockedPermissions` adds storage and "draw over apps" (production manifest checked).
+  Test helpers in 14 backend files now accept the terms (`tests/legal_helper.py`).
+  Checks: ruff + format + mypy clean; backend no-DB tests **122 passed** (incl. 9 new unit
+  tests + contract); web vitest **131 passed**, tsc + lint clean; app jest **488 passed** (46
+  suites), tsc + lint clean, Android export OK. **Backend DB tests (incl. 6 new in
+  `test_play_store_rules.py`) not run: local DB still at `0014`.** `.expo/types/router.d.ts`
+  was patched for `/terms`; `npx expo start` regenerates it the same way.
+  **Backend on the local DB (0015, migrated 11 Dec): 431 passed, 0 failed, 0 skipped (2 min 49 s).**
+  The first full run found 11 failures, fixed: a turned-off category still took gigs for up to
+  5 minutes (cache) -> `SqlCategoryRules.is_active` now reads the DB on every post; the review
+  test-account seed tool now accepts the terms; tests updated for the new rules (privacy consent
+  present, unknown category -> `CATEGORY_CLOSED`, revoked refresh -> 403 `SESSION_REVOKED`,
+  deleted client has no public name in the admin gig list).
+  **Owner:** lawyer review of the texts + a real Grievance Officer contact (privacy page says
+  privacy@gigssy.com), payments policy decision (P1), MSG91, server, Razorpay, Play account.
+
+- **Categories (21 pilot categories, admin-managed): code done 11 Dec 2026, NOT committed (guide 81).**
+  Migration `0015_more_categories` (+14, no baby care; police check for lifeguard, security
+  guard, house cleaning, home cook, handyman; prices ₹49/₹29 unlock, ₹49/₹29 boosts).
+  `/v1/meta` now reads categories + unlock price from the DB. Admin API `GET/POST/PATCH
+  /admin/v1/categories` (audited); posting in a turned-off category -> `CATEGORY_CLOSED`.
+  Console page `/admin/categories`. App icons + colours for the new codes. Contract
+  re-exported, `schema.d.ts` regenerated.
+  Checks: ruff + format + mypy clean; web vitest **126 passed**, tsc + lint clean; app jest
+  **480 passed** (45 suites), tsc + lint clean, Android export OK. Backend DB tests: see the Play rules entry (431 passed).
+  **Not done (next step, owner's request):** gigs longer than a day (weekly / monthly pay, up to
+  ~1 month) and an optional "applications close at" date and time on posting.
+
+- **Backend audit Day 1 (money safety): code done 11 Dec 2026, NOT committed (guide 80).**
+  Audit list and 7-day plan: `docs/BACKEND_AUDIT_2026-12-11.md`. Fixed P1 (Razorpay event id from
+  the `X-Razorpay-Event-Id` header), P6 (`payment_capture: 1`), P2/P3 (every captured payment
+  that can't buy anything is refunded in full by payment id and logged), P4 (completing a gig
+  closes unpaid applications; unlocks refused with `JOB_CLOSED` on a closed gig). Contract
+  re-exported (one optional header), `schema.d.ts` regenerated in app and web.
+  Checks: ruff + format + mypy clean; pytest on the local Docker DB **403 passed, 0 skipped**
+  (2 min 14 s; incl. 3 new tests in `test_unlocks.py` + `test_razorpay_adapter.py`); app + web tsc
+  clean. (A first run right after `docker compose up` skipped 68 DB tests: the DB was still
+  starting and each file's 3 s connection check gave up. Run again once the DB is ready.)
+  **Next:** owner commits Day 1; then categories (owner's new request: ~20 categories, admin
+  category management, longer gigs, optional "applications close at").
+
 - **UI redesign U6 (ID check, police check, report, privacy): done and committed 11 Dec 2026
-  (guide 79). This completes the redesign (U1-U6). Owner phone check pending for all of it.**
+  (guide 79). This completes the redesign (U1-U6). Owner reported the phone pass done and merged
+  it into `master` (`0b1da57`) on 11 Dec 2026.**
   App only, no API change. New `PhotoTile` (dashed camera box -> preview, "Added", Retake;
   gallery link except for the selfie) used by KYC and police. KYC: shield hero, icon per
   photo, privacy promise in a teal strip by the consent, status screens with a big icon,
@@ -17,7 +77,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   days". Report: tappable coral "Call 112" strip first, reasons as a radio list. Privacy:
   Download -> What you agreed to -> Delete (coral, danger button), icon headers.
   Checks: app jest **466 passed** (45 suites), tsc + lint clean, Android export OK.
-  **Next:** owner phone pass over U1-U6; then back to the release blockers (accounts).
+  **Next:** implementation is complete; what is left needs the owner's accounts (see "Next step" at the end).
 
 - **UI redesign U5 (applicants, rate, applications, chat, profile, inbox): done and committed 11 Dec
   2026 (guide 78); owner phone check pending.** App only, no API change.

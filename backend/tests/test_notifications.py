@@ -24,6 +24,7 @@ from gigssy.modules.notifications.domain.models import (
     ist_day_start,
 )
 from gigssy.shared.kernel import DomainError, DomainEvent
+from tests.legal_helper import accept_terms
 
 
 # ---------------------------------------------------------------- pure rules (no DB)
@@ -107,6 +108,7 @@ def _user(client: Any, name: str) -> dict[str, Any]:
     body: dict[str, Any] = client.post(
         "/v1/auth/otp/verify", json={"phone_e164": phone, "code": code, "display_name": name}
     ).json()
+    accept_terms(client, body)
     _sql(
         "update identity.users set kyc_status = 'verified' where id = $1",
         uuid.UUID(body["user_id"]),

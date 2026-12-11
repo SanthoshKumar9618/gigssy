@@ -123,6 +123,20 @@ def schedule_order_refund(uow: HasRefunds, order_id: uuid.UUID, reason: str) -> 
     )
 
 
+def schedule_payment_refund(uow: HasRefunds, payment_id: uuid.UUID, reason: str) -> bool:
+    """Full refund of ONE payment, picked by id (an order or application may hold more than one
+    payment, e.g. a late capture next to a newer order). Caller owns the transaction."""
+    captured = uow.refunds.captured_for_update(payment_id)
+    if captured is None:
+        return False
+    remaining = captured.amount_paise - captured.refunded_paise
+    if remaining <= 0:
+        return False
+    return uow.refunds.insert(
+        new_id(), captured.payment_id, remaining, reason, source="system", requested_by=None
+    )
+
+
 # ---------------------------------------------------------------- saga 1 (BR-12)
 @dataclass
 class RefundCancelledJob:

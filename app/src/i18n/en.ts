@@ -853,6 +853,21 @@ export const en = {
   "err.REFERRAL_TOO_LATE": "Codes can be entered only in your first 7 days, before your first finished gig.",
   "err.NO_UNLOCK_CREDIT": "You have no free unlocks left.",
   "err.PAYMENT_PENDING": "A payment for this unlock is still going through. Wait a few minutes and check again.",
+  "hdr.terms": "Terms",
+  "terms.title": "Before you start",
+  "terms.body": "Gigssy is for adults. Our Terms of use say what is not allowed: illegal, sexual, hateful, unsafe or fake gigs and messages. Breaking them can close your account. Our Privacy policy says what we collect and how you can delete it.",
+  "terms.readTerms": "Read the Terms of use",
+  "terms.readPrivacy": "Read the Privacy policy",
+  "terms.agree": "I am 18 or older and I agree to the Terms of use and the Privacy policy",
+  "terms.continue": "Agree and continue",
+  "terms.version": "Version {version}",
+  "terms.noLinks": "Can't load the terms right now. Check your internet and try again.",
+  "privacy.legalTitle": "Terms and privacy",
+  "privacy.signOutAll": "Sign out on all phones",
+  "privacy.signOutAllBody": "Use this if you lost a phone or shared your password. Every phone is signed out, this one too.",
+  "privacy.signOutAllFailed": "Couldn't sign out everywhere",
+  "err.TERMS_REQUIRED": "Accept the Terms of use and the Privacy policy first.",
+  "err.TERMS_OUTDATED": "Our terms just changed. Reopen the app to read the new version.",
 } as const;
 
 export type StringKey = keyof typeof en;

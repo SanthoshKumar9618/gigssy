@@ -74,7 +74,7 @@ class JobsServices:
         return SqlJobsUoW(self.session_factory)
 
     def post_job(self) -> PostJob:
-        return PostJob(self._uow(), self.directory, self.cipher)
+        return PostJob(self._uow(), self.directory, self.cipher, self.rules)
 
     def apply(self) -> ApplyToJob:
         return ApplyToJob(self._uow(), self.directory, default_apply_rules(self.rules))

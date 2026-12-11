@@ -17,6 +17,7 @@ from gigssy.modules.payments.application.boosts import (
     GetBoost,
     JobFactsLookup,
 )
+from gigssy.modules.payments.application.categories import ManageCategories
 from gigssy.modules.payments.application.pricing import ManagePrices
 from gigssy.modules.payments.application.referrals import (
     FinishedGigsLookup,
@@ -39,7 +40,7 @@ from gigssy.modules.payments.application.unlocks import (
 from gigssy.modules.payments.domain.models import GatewayFactory, PaymentGateway, RazorpayGateway
 from gigssy.modules.payments.infra.adapters import FakePaymentGateway
 from gigssy.modules.payments.infra.admin_read import SqlPaymentsAdminRead
-from gigssy.modules.payments.infra.postgres import SqlPaymentsUoW, SqlPriceBook
+from gigssy.modules.payments.infra.postgres import SqlCatalog, SqlPaymentsUoW, SqlPriceBook
 from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
 from gigssy.shared.observability import get_logger
 
@@ -86,6 +87,7 @@ class PaymentsServices:
     def __post_init__(self) -> None:
         self.prices = SqlPriceBook(self.session_factory)
         self.admin_read = SqlPaymentsAdminRead(self.session_factory)
+        self.catalog = SqlCatalog(self.session_factory)
 
     def _uow(self) -> SqlPaymentsUoW:
         return SqlPaymentsUoW(self.session_factory)
@@ -105,6 +107,14 @@ class PaymentsServices:
     # -- prices (B5): set by admins, never by code
     def manage_prices(self) -> ManagePrices:
         return ManagePrices(self._uow, self.clock)
+
+    # -- categories: created with their prices, so none is ever unpriced (11 Dec 2026)
+    def manage_categories(self) -> ManageCategories:
+        return ManageCategories(self._uow, self.clock)
+
+    def public_categories(self) -> list[dict[str, object]]:
+        """``GET /v1/meta``: active, priced categories with the unlock price in force now."""
+        return self.catalog.public_categories(self.clock.now())
 
     # -- boosts (B5, BR-18)
     def create_boost(self) -> CreateBoost:

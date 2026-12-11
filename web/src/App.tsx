@@ -6,9 +6,13 @@ import { AdminDashboardPage } from "./pages/AdminDashboardPage";
 import { AdminLoginPage } from "./pages/AdminLoginPage";
 import { KycQueuePage } from "./pages/KycQueuePage";
 import { LandingPage } from "./pages/LandingPage";
+import { DeleteAccountPage } from "./pages/legal/DeleteAccountPage";
+import { PrivacyPage } from "./pages/legal/PrivacyPage";
+import { TermsPage } from "./pages/legal/TermsPage";
 import { DeadLettersPage } from "./pages/DeadLettersPage";
 import { DeletionsPage } from "./pages/DeletionsPage";
 import { NoShowsPage } from "./pages/NoShowsPage";
+import { CategoriesPage } from "./pages/CategoriesPage";
 import { PricesPage } from "./pages/PricesPage";
 import { MetricsPage } from "./pages/MetricsPage";
 import { OrdersPage } from "./pages/OrdersPage";
@@ -33,6 +37,9 @@ export function App() {
           <Route element={<PublicLayout />}>
             <Route path="/" element={<LandingPage />} />
             <Route path="/safety" element={<SafetyPrivacyPage />} />
+            <Route path="/terms" element={<TermsPage />} />
+            <Route path="/privacy" element={<PrivacyPage />} />
+            <Route path="/delete-account" element={<DeleteAccountPage />} />
           </Route>
           <Route path="/admin/login" element={<AdminLoginPage />} />
           <Route path="/admin" element={<AdminLayout />}>
@@ -49,6 +56,7 @@ export function App() {
             <Route path="webhooks" element={<WebhooksPage />} />
             <Route path="dead-letters" element={<DeadLettersPage />} />
             <Route path="no-shows" element={<NoShowsPage />} />
+            <Route path="categories" element={<CategoriesPage />} />
             <Route path="prices" element={<PricesPage />} />
             <Route path="metrics" element={<MetricsPage />} />
             <Route path="deletions" element={<DeletionsPage />} />

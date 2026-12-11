@@ -37,7 +37,9 @@ class FakePaymentGateway:
     def sign(self, body: bytes) -> str:
         return hmac.new(self.webhook_secret, body, hashlib.sha256).hexdigest()
 
-    def parse_webhook(self, body: bytes, signature: str) -> CapturedPayment | None:
+    def parse_webhook(
+        self, body: bytes, signature: str, event_id: str | None = None
+    ) -> CapturedPayment | None:
         if not hmac.compare_digest(self.sign(body), signature):
             raise InvalidSignature()
         data = json.loads(body)
@@ -45,7 +47,7 @@ class FakePaymentGateway:
             return None
         return CapturedPayment(
             gateway=self.name,
-            event_id=data["event_id"],
+            event_id=event_id or data["event_id"],
             gateway_order_id=data["order_id"],
             gateway_payment_id=data["payment_id"],
             amount=Money(int(data["amount_paise"])),

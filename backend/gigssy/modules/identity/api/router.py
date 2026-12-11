@@ -15,6 +15,7 @@ from pydantic import AfterValidator, BaseModel, Field
 
 from gigssy.modules.identity.application.passwords import SignUpCmd
 from gigssy.modules.identity.application.use_cases import (
+    LEGAL_VERSION,
     RequestOtpCmd,
     TokenPairDTO,
     UpdateProfileCmd,
@@ -155,6 +156,28 @@ class MeResponse(BaseModel):
     avatar_url: str | None = Field(
         None, description="Signed link to the profile photo (valid 1 hour), or null"
     )
+    terms_accepted: bool = Field(
+        False,
+        description="True once the current Terms of use + Privacy policy are accepted "
+        "(POST /v1/me/legal). Posting gigs and applying need it.",
+    )
+
+
+class LegalBody(BaseModel):
+    version: str = Field(..., min_length=1, max_length=20, examples=[LEGAL_VERSION])
+
+
+class DeletionWithOtpBody(BaseModel):
+    """The public 'delete my account' web page: phone + the code from /v1/auth/otp/request."""
+
+    phone_e164: IndianPhone
+    code: str = Field(..., pattern=r"^\d{6}$")
+
+
+class DeletionOut(BaseModel):
+    status: str = "deletion_pending"
+    erase_after: datetime
+    undo_window_days: int = 7
 
 
 class ProfileUpdateBody(BaseModel):
@@ -198,6 +221,7 @@ class PublicProfileResponse(BaseModel):
 def _me(user: UserAccount, identity: IdentityServices) -> MeResponse:
     phone = identity.cipher.decrypt(user.phone_enc) if user.phone_enc else ""
     return MeResponse(
+        terms_accepted=identity.consents().has_accepted_legal(user.id),
         user_id=user.id,
         display_name=user.display_name,
         phone_last4=phone[-4:],
@@ -316,6 +340,21 @@ def logout(body: RefreshBody, identity: Identity) -> None:
     identity.logout()(body.refresh_token)
 
 
+@router.post("/auth/logout-all", status_code=204)
+def logout_all(user_id: CurrentUser, identity: Identity) -> None:
+    """Sign out on every phone (e.g. a lost phone): all refresh tokens are revoked."""
+    identity.logout_everywhere()(user_id)
+
+
+@router.post("/account/deletion-request", status_code=202, response_model=DeletionOut)
+def request_deletion_on_web(body: DeletionWithOtpBody, identity: Identity) -> DeletionOut:
+    """Google Play: ask for deletion WITHOUT the app (the public web page). Get a code with
+    /v1/auth/otp/request first. Same 7-day undo as in the app: signing in and choosing
+    'Undo: keep my account' cancels it. 401 wrong code, 404 no account for this number."""
+    v = identity.delete_with_otp()(body.phone_e164, body.code)
+    return DeletionOut(erase_after=v.erase_after)
+
+
 # ---------------------------------------------------------------- me
 @router.get("/me", response_model=MeResponse)
 def get_me(user_id: CurrentUser, identity: Identity) -> MeResponse:
@@ -391,6 +430,14 @@ def set_skills(body: SkillsBody, user_id: CurrentUser, identity: Identity) -> Me
 @router.get("/me/consents", response_model=list[ConsentOut])
 def list_consents(user_id: CurrentUser, identity: Identity) -> list[ConsentOut]:
     return [ConsentOut(**c.__dict__) for c in identity.consents().list(user_id)]
+
+
+@router.post("/me/legal", response_model=MeResponse)
+def accept_legal(body: LegalBody, user_id: CurrentUser, identity: Identity) -> MeResponse:
+    """Accept the Terms of use and the Privacy policy (version from /v1/meta ``legal``).
+    409 TERMS_OUTDATED if the app showed an older version."""
+    identity.consents().accept_legal(user_id, body.version)
+    return _me(identity.get_me()(user_id), identity)
 
 
 @router.post("/me/consents", response_model=ConsentOut, status_code=201)

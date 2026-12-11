@@ -35,7 +35,7 @@ Limit = Annotated[int, Query(ge=1, le=200)]
 
 def _admin(staff: Caller) -> Caller:
     if "admin" not in staff.roles:
-        raise Forbidden("only admins can move money")
+        raise Forbidden("only admins can do this (prices, categories, refunds)")
     return staff
 
 
@@ -188,6 +188,91 @@ def cancel_scheduled_price(body: PriceCancelBody, staff: CurrentStaff, payments:
     payments.manage_prices().cancel_scheduled(
         s.user_id, body.kind, body.category_code, body.reason, s.ip
     )
+
+
+# ---------------------------------------------------------------- categories (11 Dec 2026)
+class CategoryOut(BaseModel):
+    code: str
+    name: str
+    requires_police_check: bool
+    is_active: bool = Field(description="Off = hidden in the app, no new gigs")
+    sort_order: int
+    unlock_paise: int | None = Field(description="Unlock price in force now")
+    boost_urgent_paise: int | None
+    boost_wide_paise: int | None
+    open_jobs: int = Field(description="Gigs open, filled or in progress in this category")
+
+
+class CategoryCreateBody(BaseModel):
+    code: str = Field(..., pattern=r"^[a-z_]{2,32}$", examples=["lifeguard"])
+    name: str = Field(..., min_length=2, max_length=60, examples=["Lifeguard (swimming pools)"])
+    requires_police_check: bool = False
+    sort_order: int = Field(100, ge=0, le=1000, description="Lower shows first; Other is 99")
+    unlock_paise: int | None = Field(
+        None, ge=100, le=100_000, description="Empty = ₹49 with police check, else ₹29"
+    )
+    boost_urgent_paise: int | None = Field(None, ge=100, le=100_000, description="Empty = ₹49")
+    boost_wide_paise: int | None = Field(None, ge=100, le=100_000, description="Empty = ₹29")
+    reason: str = Field(..., min_length=5, max_length=300, description="Kept in the audit log")
+
+
+class CategoryUpdateBody(BaseModel):
+    name: str | None = Field(None, min_length=2, max_length=60)
+    requires_police_check: bool | None = None
+    is_active: bool | None = None
+    sort_order: int | None = Field(None, ge=0, le=1000)
+    reason: str = Field(..., min_length=5, max_length=300, description="Kept in the audit log")
+
+
+@admin_router.get("/categories", response_model=list[CategoryOut])
+def list_categories(payments: Payments) -> list[CategoryOut]:
+    """Every category (on and off) with its prices now and how many gigs are running."""
+    return [CategoryOut(**c.__dict__) for c in payments.manage_categories().list()]
+
+
+@admin_router.post("/categories", status_code=201, response_model=CategoryOut)
+def create_category(
+    body: CategoryCreateBody, staff: CurrentStaff, payments: Payments
+) -> CategoryOut:
+    """Admin only. A new category is created WITH its unlock and boost prices, so the app
+    never shows a category nobody can pay in. Audited as ``category.create``.
+    Errors: ``CATEGORY_EXISTS`` (code or name), ``INVALID_CATEGORY``, ``INVALID_PRICE``."""
+    s = _admin(staff)
+    row = payments.manage_categories().create(
+        s.user_id,
+        body.code,
+        body.name,
+        body.requires_police_check,
+        body.reason,
+        sort_order=body.sort_order,
+        unlock_paise=body.unlock_paise,
+        boost_urgent_paise=body.boost_urgent_paise,
+        boost_wide_paise=body.boost_wide_paise,
+        ip=s.ip,
+    )
+    return CategoryOut(**row.__dict__)
+
+
+@admin_router.patch("/categories/{code}", response_model=CategoryOut)
+def update_category(
+    code: str, body: CategoryUpdateBody, staff: CurrentStaff, payments: Payments
+) -> CategoryOut:
+    """Admin only. Rename, change the police-check rule, turn on/off, reorder. The code never
+    changes and a category is never deleted. Off: hidden in the app and no new gigs; running
+    gigs continue. ``other`` can't be turned off. Audited as ``category.update``.
+    A police-check change reaches the apply check within 5 minutes (cache)."""
+    s = _admin(staff)
+    row = payments.manage_categories().update(
+        s.user_id,
+        code,
+        body.reason,
+        name=body.name,
+        requires_police_check=body.requires_police_check,
+        is_active=body.is_active,
+        sort_order=body.sort_order,
+        ip=s.ip,
+    )
+    return CategoryOut(**row.__dict__)
 
 
 @admin_router.get("/webhooks")

@@ -32,6 +32,8 @@ interface SessionValue {
     newPassword: string,
   ) => Promise<void>;
   signOut: () => Promise<void>;
+  /** Lost phone: revoke every session of the account on the server, then sign out here. */
+  signOutEverywhere: () => Promise<void>;
 }
 
 export interface SignUpInput {
@@ -154,6 +156,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     setStatus("signedOut");
   }, [queryClient]);
 
+  const signOutEverywhere = useCallback(async () => {
+    await push.forgetOnSignOut();
+    await api.post("/v1/auth/logout-all"); // throws if offline: the caller shows the error
+    await api.signOut(); // this phone's own token is already revoked; this forgets it here
+    queryClient.clear();
+    setStatus("signedOut");
+  }, [queryClient]);
+
   const value = useMemo(
     () => ({
       status,
@@ -164,6 +174,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       forgotPassword,
       resetPassword,
       signOut,
+      signOutEverywhere,
     }),
     [
       status,
@@ -174,6 +185,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       forgotPassword,
       resetPassword,
       signOut,
+      signOutEverywhere,
     ],
   );
   return (

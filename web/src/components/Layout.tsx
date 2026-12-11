@@ -24,9 +24,14 @@ export function PublicLayout() {
           </nav>
         </div>
       </header>
-      <main className="container" style={{ paddingTop: "2rem", paddingBottom: "4rem" }}>
+      <main className="container" style={{ paddingTop: "2rem", paddingBottom: "2rem" }}>
         <Outlet />
       </main>
+      <footer className="container" style={{ paddingBottom: "3rem", display: "flex", gap: "1.25rem", flexWrap: "wrap" }}>
+        <Link to="/terms">Terms of use</Link>
+        <Link to="/privacy">Privacy policy</Link>
+        <Link to="/delete-account">Delete your account</Link>
+      </footer>
     </div>
   );
 }
@@ -85,6 +90,7 @@ function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; 
     { to: "/admin/deletions", label: "Deletions" },
     { to: "/admin/orders", label: "Orders" },
     { to: "/admin/payments", label: "Refunds" },
+    { to: "/admin/categories", label: "Categories" },
     { to: "/admin/prices", label: "Prices" },
     { to: "/admin/webhooks", label: "Webhook log" },
     { to: "/admin/dead-letters", label: "Dead letters" },

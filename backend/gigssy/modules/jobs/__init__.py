@@ -44,6 +44,7 @@ class ApplicationFactsDTO:
     status: str
     category: str
     city_code: str
+    job_status: str = "open"
 
 
 @dataclass(frozen=True)
