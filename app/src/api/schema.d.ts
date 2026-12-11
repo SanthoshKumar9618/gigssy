@@ -2850,6 +2850,12 @@ export interface components {
         };
         /** MyJobOut */
         MyJobOut: {
+            /**
+             * Area Label
+             * @description Public area name, never the address (BR-06)
+             * @default
+             */
+            area_label?: string;
             /** Filled Slots */
             filled_slots: number;
             /** Interested */
@@ -2859,6 +2865,12 @@ export interface components {
              * Format: uuid
              */
             job_id: string;
+            /**
+             * Pending
+             * @description Applications waiting for accept / decline
+             * @default 0
+             */
+            pending?: number;
             /** Slots */
             slots: number;
             /**
@@ -2870,6 +2882,12 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+            /**
+             * Unlocked
+             * @description Applicants whose contact was unlocked
+             * @default 0
+             */
+            unlocked?: number;
             /** Urgency */
             urgency: string;
         };

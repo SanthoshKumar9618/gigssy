@@ -360,6 +360,34 @@ def test_accept_decline_and_only_the_owner_decides() -> None:
         mine = client.get("/v1/me/jobs", headers=owner["auth"]).json()
         posted = next(m for m in mine if m["job_id"] == job_id)
         assert (posted["filled_slots"], posted["interested"]) == (1, 2)
+        # U2: one accepted, one declined -> nothing left to review, nothing unlocked yet
+        assert (posted["pending"], posted["unlocked"]) == (0, 0)
+        assert posted["area_label"] and "address" not in posted
+
+
+def test_my_jobs_counts_what_still_needs_a_decision() -> None:
+    """U2: the client's home says '2 people want ...' from `pending`, not from `interested`."""
+    lat, lng = _spot()
+    with _client() as client:
+        owner = _user(client, "Kavya Client")
+        job_id = _post(client, owner, lat, lng, slots=3)
+        apps = [
+            _apply(client, _user(client, f"Applicant {n}"), job_id).json()["application_id"]
+            for n in range(3)
+        ]
+        client.post(f"/v1/applications/{apps[0]}/accept", headers=owner["auth"])
+        mine = client.get("/v1/me/jobs", headers=owner["auth"]).json()
+        posted = next(m for m in mine if m["job_id"] == job_id)
+        assert (posted["interested"], posted["pending"], posted["filled_slots"]) == (3, 2, 1)
+        assert posted["unlocked"] == 0
+        # Marking one unlocked (as a paid unlock does) shows up in `unlocked`.
+        _sql(
+            "update jobs.applications set unlocked_at = now(), status = 'unlocked' where id = $1",
+            uuid.UUID(apps[0]),
+        )
+        mine = client.get("/v1/me/jobs", headers=owner["auth"]).json()
+        posted = next(m for m in mine if m["job_id"] == job_id)
+        assert (posted["pending"], posted["unlocked"]) == (2, 1)
 
 
 def test_apply_to_full_or_closed_job_gives_a_precise_code() -> None:

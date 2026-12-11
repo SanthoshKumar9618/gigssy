@@ -128,3 +128,25 @@ export function filterMyPosts<T extends { status: string }>(jobs: T[], filter: M
   if (filter === "all") return jobs;
   return jobs.filter((j) => ACTIVE.has(j.status) === (filter === "active"));
 }
+
+/** The bits of `GET /v1/me/jobs` the client's home uses (pending/unlocked/area added for U2). */
+export interface MyGigSummary {
+  job_id: string;
+  title: string;
+  status: string;
+  starts_at: string;
+  pending?: number;
+  interested: number;
+}
+
+/**
+ * "Needs your decision" (U2, 11 Dec 2026): open gigs with applicants still waiting for accept /
+ * decline, most waiting first, then the one that starts soonest. `top` gets the card; `more` is
+ * how many other gigs also wait. Filled or finished gigs never ask for a decision.
+ */
+export function needsDecision<T extends MyGigSummary>(jobs: T[]): { top: T | null; more: number } {
+  const waiting = jobs
+    .filter((j) => j.status === "open" && (j.pending ?? 0) > 0)
+    .sort((a, b) => (b.pending ?? 0) - (a.pending ?? 0) || a.starts_at.localeCompare(b.starts_at));
+  return { top: waiting[0] ?? null, more: Math.max(waiting.length - 1, 0) };
+}

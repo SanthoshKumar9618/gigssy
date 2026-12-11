@@ -183,6 +183,10 @@ class MyJobOut(BaseModel):
     filled_slots: int
     interested: int
     starts_at: datetime
+    # Added 11 Dec 2026 (UI redesign U2), so the client's home can show what needs a decision.
+    area_label: str = Field("", description="Public area name, never the address (BR-06)")
+    pending: int = Field(0, description="Applications waiting for accept / decline")
+    unlocked: int = Field(0, description="Applicants whose contact was unlocked")
 
 
 class MyApplicationOut(BaseModel):
@@ -291,6 +295,9 @@ def _my_job(m: MyJob) -> MyJobOut:
         filled_slots=m.filled_slots,
         interested=m.applications_count,
         starts_at=m.starts_at,
+        area_label=m.area_label,
+        pending=m.pending_count,
+        unlocked=m.unlocked_count,
     )
 
 

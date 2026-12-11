@@ -2207,6 +2207,12 @@
       },
       "MyJobOut": {
         "properties": {
+          "area_label": {
+            "default": "",
+            "description": "Public area name, never the address (BR-06)",
+            "title": "Area Label",
+            "type": "string"
+          },
           "filled_slots": {
             "title": "Filled Slots",
             "type": "integer"
@@ -2219,6 +2225,12 @@
             "format": "uuid",
             "title": "Job Id",
             "type": "string"
+          },
+          "pending": {
+            "default": 0,
+            "description": "Applications waiting for accept / decline",
+            "title": "Pending",
+            "type": "integer"
           },
           "slots": {
             "title": "Slots",
@@ -2236,6 +2248,12 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "unlocked": {
+            "default": 0,
+            "description": "Applicants whose contact was unlocked",
+            "title": "Unlocked",
+            "type": "integer"
           },
           "urgency": {
             "title": "Urgency",

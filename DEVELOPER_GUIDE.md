@@ -3064,6 +3064,55 @@ focused, blurred, and on error).
 - *Why keep the outline on a failed chat message?* In a borderless system, an outline becomes
   meaningful again; reserving it for states keeps it noticeable.
 
+## 75. UI redesign U2: the client's "My gigs" home (11 Dec 2026)
+
+Design board "Phone · My gigs (client)". Goal: when a client opens the app, the first thing
+they see is what needs them (applicants waiting), not a flat list.
+
+**Backend (additive API change)**
+- `GET /v1/me/jobs` (`modules/jobs/api/router.py` `MyJobOut`, `infra/postgres.py` `my_jobs`)
+  now also returns `area_label`, `pending` (applications with status `pending`) and `unlocked`
+  (applications with `unlocked_at` set), each via a correlated `count(*)` subquery per job.
+  New fields have defaults, so an older app ignores them and an older server just reads as 0.
+  The list is capped at 50 rows and index `applications_by_job (job_id, status)` answers the
+  `status = 'pending'` count straight from the index, so the subqueries stay cheap.
+- `interested` (= `applications_count`, everyone who ever applied) is NOT "to review":
+  accepted / declined / withdrawn applications are in it. Hence a separate `pending`.
+- Tests: `test_jobs.py` new `test_my_jobs_counts_what_still_needs_a_decision` (3 apply, 1
+  accepted -> pending 2; marking one unlocked -> unlocked 1) and two asserts in the
+  accept/decline test (pending 0 after deciding; `area_label` present, no `address`).
+- `python -m gigssy.openapi_export`, then `npm run gen:api` in `app/` and `web/`.
+
+**App (`app/(tabs)/post.tsx`)**
+- `needsDecision(jobs)` in `src/lib/postJob.ts` (pure, unit-tested): open gigs with
+  `pending > 0`, most waiting first, ties -> starts soonest. The top one gets an amber-soft
+  card "3 people want "Stage crew"" with the screen's one amber button, "Review applicants"
+  (opens the gig page, where the owner sees the applicants). "+ n more gigs have people
+  waiting" when there are others.
+- Gig cards: status pill, "time · area", then three numbers (filled x/y, to review in amber
+  when > 0, unlocked); the old sentence stays as the accessibility label. An open gig nobody
+  has applied to shows "No applicants yet" + "Boost this gig" (secondary) -> `/boost/{id}`.
+- "Post a new gig" left the top of the screen (posting is the amber dock tab since U1) and is
+  now the empty state's action for a client with no gigs. Nothing removed: same route, two
+  ways in.
+- Not drawn from the design: the applicant avatars (the list has no names; fetching every
+  gig's applicants for initials isn't worth N extra requests). 13 new strings in en/kn/hi/te.
+
+**Tests:** app `my-posts-screen.test.tsx` (decision card order + plural + "more", no card when
+nobody waits or the gig is filled, boost on a gig without applicants, gig count, the post
+button in the empty state), `post-job.test.ts` (+2 for `needsDecision`, incl. an older server
+without `pending`).
+
+**Interview points**
+- *Why add fields to the API instead of computing in the app?* The app would need every
+  gig's applicant list (N+1 requests on a phone network). The database counts in one query.
+- *Why additive and defaulted?* Mobile apps can't be force-updated; old builds must keep
+  working against the new server and the new build against an old one.
+- *"Interested" vs "pending":* naming a count after what the user must do (review) avoids a
+  card that nags about people already accepted.
+- *Prioritisation rule:* most waiting first (more people blocked), ties by start time (the
+  sooner gig is more urgent): a small, explainable rule tested in isolation.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |

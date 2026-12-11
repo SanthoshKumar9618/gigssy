@@ -1,12 +1,27 @@
 # Gigssy: development status
 
-**Last updated:** 11 Dec 2026, 07:04 IST · branch `feature/marketplace`, merged into `master` (`main` moved to the same commit)
+**Last updated:** 11 Dec 2026, 07:30 IST · branch `feature/marketplace`, U2 committed and pushed after `ba2ca79` (see `git log`)
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
 of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
+
+- **UI redesign U2 (client "My gigs" home): done and committed 11 Dec 2026 (guide 75); owner
+  phone check pending.** Backend: `GET /v1/me/jobs` gains `area_label`, `pending` (applications
+  waiting for accept/decline) and `unlocked` (contacts unlocked); additive, defaults 0, so old
+  apps are unaffected. Contract re-exported, `schema.d.ts` regenerated in app and web. App:
+  "Needs your decision" card (open gig with most people waiting, amber "Review applicants"),
+  gig cards with filled / to review / unlocked, "No applicants yet" + "Boost this gig" on an
+  open gig nobody applied to, gig count per filter; the top "Post a new gig" button moved into
+  the empty state (posting is the amber dock tab). Not drawn: applicant avatars (no names in
+  this list). Checks: backend **397 passed** (3 min, run alone), ruff + format + mypy clean;
+  app jest **434 passed** (42 suites), tsc + lint clean, Android export OK; web **117 passed**,
+  tsc + lint clean.
+  **Next:** U3 job detail with sticky CTA + unlock sheet.
+- **Committed and pushed 11 Dec 2026: `ba2ca79`** (U1 + Visual system v2 V1-V4, guide 70-74).
+  Claude ran the commit and push at the owner's request.
 
 - **Visual system v2, step V4 (inputs, headers, rows): done 11 Dec 2026, NOT committed (guide
   74); owner phone check pending. Visual system v2 is now fully applied (V1-V4).** Text fields:
