@@ -13,6 +13,11 @@ let mockMe: Record<string, unknown> | undefined;
 let mockAvatars: Record<string, string | null>;
 let mockPolice: Record<string, unknown> | undefined;
 
+// U3: the sticky action bar reads the bottom safe-area inset.
+jest.mock("react-native-safe-area-context", () => {
+  const { View } = jest.requireActual("react-native");
+  return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
+});
 jest.mock("expo-router", () => ({
   useLocalSearchParams: () => ({ id: "job-1" }),
   useRouter: () => ({ push: mockPush, replace: mockReplace, back: jest.fn() }),
@@ -99,9 +104,12 @@ describe("Job detail: what a freelancer sees", () => {
     expect(screen.getByText("Event registration desk")).toBeOnTheScreen();
     expect(screen.getByText("per day")).toBeOnTheScreen();
     expect(screen.getByText("+ lunch")).toBeOnTheScreen();
-    expect(screen.getByText(/1 of 2 slots left • 3 interested/)).toBeOnTheScreen();
+    // U3: three fact tiles; the old sentence stays as their screen-reader label.
+    expect(screen.getByLabelText("1 of 2 slots left • 3 interested")).toBeOnTheScreen();
+    expect(screen.getByText("1 of 2 left")).toBeOnTheScreen();
+    expect(screen.getByText("3 applied")).toBeOnTheScreen();
     expect(screen.getByText("Today")).toBeOnTheScreen();
-    expect(screen.getByText(/Indiranagar/)).toBeOnTheScreen();
+    expect(screen.getAllByText(/Indiranagar/).length).toBeGreaterThan(0); // fact tile + location card
     expect(screen.queryByText(/Open in Maps/i)).toBeNull(); // the exact place opens after unlock
     expect(screen.getByText("Rohan S")).toBeOnTheScreen();
     expect(screen.getByText("ID verified")).toBeOnTheScreen();
@@ -236,5 +244,27 @@ describe("Job detail: after applying", () => {
     expect(screen.getByText("Your application")).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: "Withdraw" })).toBeOnTheScreen();
     expect(screen.queryByRole("button", { name: "I'm interested" })).toBeNull();
+    expect(screen.queryByText("How this gig works")).toBeNull(); // only before applying
+  });
+});
+
+describe("Job detail: U3 layout", () => {
+  it("explains the four steps with the real unlock price before applying", async () => {
+    await show();
+    expect(screen.getByText("How this gig works")).toBeOnTheScreen();
+    expect(screen.getByText("Unlock the exact address and chat for ₹29. Only after you're accepted.")).toBeOnTheScreen();
+  });
+
+  it("keeps 'I'm interested' in the bottom bar with the address promise", async () => {
+    await show();
+    expect(screen.getByText("The exact address stays hidden until you're accepted and unlock.")).toBeOnTheScreen();
+    expect(screen.getAllByRole("button", { name: "I'm interested" })).toHaveLength(1);
+  });
+
+  it("turns the bottom bar into the unlock button once accepted", async () => {
+    mockJob = job({ my_application_id: "app-1", my_application_status: "accepted" });
+    await show();
+    await fireEvent.press(screen.getByRole("button", { name: "Unlock contact" }));
+    expect(mockPush).toHaveBeenCalledWith("/unlock/app-1?jobId=job-1");
   });
 });

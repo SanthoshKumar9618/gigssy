@@ -2,6 +2,7 @@ import React, { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Alert, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { friendlyMessage, isApiError, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
 import {
@@ -30,7 +31,9 @@ import { canMarkDone, noShowState } from "../../src/lib/finishGig";
 import { effectivePoliceStatus } from "../../src/lib/policeCheck";
 import { reportHref } from "../../src/lib/safety";
 import { formatRupeesFromPaise, payUnitLabel, formatUtcToIst } from "../../src/lib/format";
-import { colors, spacing } from "../../src/theme/tokens";
+import { colors, fonts, radii, shadows, spacing } from "../../src/theme/tokens";
+import { Lock } from "../../src/ui/icons";
+import { unlockPriceFor } from "../../src/lib/unlock";
 import { Badge, Button, Card, ErrorState, LoadingState, OfflineBanner, Text, TextField, TextLink } from "../../src/ui";
 import { translate, useT } from "../../src/i18n";
 import { applicationStatusInfo } from "../../src/lib/applicants";
@@ -198,6 +201,7 @@ export default function JobDetailScreen() {
   const job = useJob(id);
   const me = useMe();
   const meta = useMeta();
+  const insets = useSafeAreaInsets();
   // Same key for retries of one tap, so a flaky network can't apply twice.
   const applyKey = useRef(makeIdempotencyKey());
   const [note, setNote] = useState<string | null>(null);
@@ -297,6 +301,7 @@ export default function JobDetailScreen() {
   const myAppId = j.my_application_id;
   const isLive = j.status === "open" || j.status === "filled";
   const needsPolice = meta.data?.categories.find((c) => c.code === j.category)?.requires_police_check ?? false;
+  const unlockPaise = unlockPriceFor(meta.data?.categories, j.category);
   // The server's answer wins; then the gig's own state; then my badges (a courtesy check).
   const applyBlock =
     refusal ??
@@ -307,6 +312,15 @@ export default function JobDetailScreen() {
           needsPolice,
         )
       : null);
+
+  // U3: the worker's one main action sits in a bar that never scrolls away (thumb zone).
+  const sticky: { title: string; onPress: () => void; loading?: boolean; note?: string } | null = j.is_mine
+    ? null
+    : !myStatus && !applyBlock
+      ? { title: t("job.interested"), onPress: () => apply.mutate(), loading: apply.isPending, note: t("job.addressHidden") }
+      : myStatus === "accepted" && myAppId
+        ? { title: t("apps.unlockContact"), onPress: () => router.push(`/unlock/${myAppId}?jobId=${j.job_id}`) }
+        : null;
 
   function fix(action: ApplyBlock["action"]) {
     if (action?.fix === "kyc") router.push("/(auth)/kyc");
@@ -345,26 +359,31 @@ export default function JobDetailScreen() {
           {j.status !== "open" ? <Badge label={jobStatusInfo(j.status).label} tone="amber" /> : null}
         </View>
         <Text variant="title">{j.title}</Text>
-        <Text variant="money">
-          {formatRupeesFromPaise(j.pay_paise)} <Text variant="caption" color="inkMuted">{payUnitLabel(j.pay_unit)}</Text>
-        </Text>
+        {/* U3: pay is the biggest number on the page, as on the ticket. */}
+        <View style={styles.pay}>
+          <Text variant="moneyLarge">{formatRupeesFromPaise(j.pay_paise)}</Text>
+          <Text variant="caption" color="inkMuted">
+            {payUnitLabel(j.pay_unit)}
+          </Text>
+        </View>
         {j.pay_note ? (
           <Text variant="caption" color="inkMuted">
             {j.pay_note}
           </Text>
         ) : null}
 
-        <Card>
-          <Text variant="label" color="inkMuted">
-            {t("job.when")}
-          </Text>
-          <Text variant="body">
-            {formatUtcToIst(j.starts_at)} – {formatUtcToIst(j.ends_at)}
-          </Text>
-          <Text variant="caption" color="inkMuted">
-            {t("job.slotsLeft", { left, slots: j.slots, interested: j.interested })}
-          </Text>
-        </Card>
+        {/* U3: the three facts a worker decides on, side by side. */}
+        <View style={styles.facts} accessibilityLabel={t("job.slotsLeft", { left, slots: j.slots, interested: j.interested })}>
+          <Fact label={t("job.when")} value={formatUtcToIst(j.starts_at)} sub={t("job.until", { time: formatUtcToIst(j.ends_at) })} />
+          <Fact label={t("job.factWhere")} value={j.area_label} />
+          <Fact
+            label={t("job.factSpots")}
+            value={t("job.spotsLeft", { left: Math.max(left, 0), slots: j.slots })}
+            sub={t("job.appliedCount", { n: j.interested })}
+          />
+        </View>
+
+        {!j.is_mine && !myStatus ? <HowItWorks pricePaise={unlockPaise} /> : null}
 
         <Card>
           <Text variant="label" color="inkMuted">
@@ -439,13 +458,6 @@ export default function JobDetailScreen() {
                 multiline
                 hint={t("job.noteHint")}
               />
-              <Button
-                title={t("job.interested")}
-                variant="accent"
-                block
-                loading={apply.isPending}
-                onPress={() => apply.mutate()}
-              />
             </Card>
           )
         ) : (
@@ -454,9 +466,6 @@ export default function JobDetailScreen() {
               <Text variant="bodyStrong">{t("job.yourApplication")}</Text>
               <Badge label={applicationStatusInfo(myStatus).label} tone={myStatus === "pending" ? "amber" : "teal"} />
             </View>
-            {myStatus === "accepted" && myAppId ? (
-              <Button title={t("apps.unlockContact")} variant="accent" block onPress={() => router.push(`/unlock/${myAppId}?jobId=${j.job_id}`)} />
-            ) : null}
             {(myStatus === "accepted" || myStatus === "unlocked") && myAppId ? (
               <Button title={t("job.openChat")} variant="secondary" block onPress={() => void openChat(router, myAppId)} />
             ) : null}
@@ -480,13 +489,108 @@ export default function JobDetailScreen() {
           </Card>
         ) : null}
       </ScrollView>
+      {sticky ? (
+        <View style={[styles.stickyBar, { paddingBottom: Math.max(insets.bottom, spacing.sm) + spacing.sm }]}>
+          {sticky.note ? (
+            <View style={styles.stickyNote}>
+              <Lock color={colors.inkMuted} size={14} />
+              <Text variant="caption" color="inkMuted" style={styles.flex}>
+                {sticky.note}
+              </Text>
+            </View>
+          ) : null}
+          <Button title={sticky.title} variant="accent" block loading={sticky.loading} onPress={sticky.onPress} />
+        </View>
+      ) : null}
     </View>
+  );
+}
+
+/** One of the three fact tiles under the title (U3). */
+function Fact({ label, value, sub }: { label: string; value: string; sub?: string }) {
+  return (
+    <View style={styles.fact}>
+      <Text variant="label" color="inkMuted">
+        {label}
+      </Text>
+      <Text variant="bodyStrong">{value}</Text>
+      {sub ? (
+        <Text variant="caption" color="inkMuted">
+          {sub}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * The four steps, before a worker applies (U3). Step 3 names the real unlock price from
+ * /v1/meta, so nobody is surprised by the fee after being accepted.
+ */
+function HowItWorks({ pricePaise }: { pricePaise: number | null }) {
+  const { t } = useT();
+  const steps = [
+    t("job.how1"),
+    t("job.how2"),
+    pricePaise != null ? t("job.how3Price", { price: formatRupeesFromPaise(pricePaise) }) : t("job.how3"),
+    t("job.how4"),
+  ];
+  return (
+    <Card>
+      <Text variant="label" color="inkMuted">
+        {t("job.howTitle")}
+      </Text>
+      {steps.map((s, i) => (
+        <View key={i} style={styles.step}>
+          <View style={styles.stepNo}>
+            <Text variant="caption" color="tealInk" style={styles.stepNoText}>
+              {String(i + 1)}
+            </Text>
+          </View>
+          <Text variant="body" style={styles.flex}>
+            {s}
+          </Text>
+        </View>
+      ))}
+    </Card>
   );
 }
 
 const styles = StyleSheet.create({
   boostRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.xs },
   screen: { flex: 1, backgroundColor: colors.paper },
+  flex: { flex: 1 },
+  pay: { flexDirection: "row", alignItems: "baseline", gap: spacing.xs },
+  facts: { flexDirection: "row", gap: spacing.sm },
+  fact: {
+    flex: 1,
+    gap: 2,
+    padding: spacing.sm + 2,
+    backgroundColor: colors.surface,
+    borderRadius: radii.button,
+    ...shadows.card,
+  },
+  step: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm },
+  stepNo: {
+    width: 24,
+    height: 24,
+    borderRadius: radii.pill,
+    backgroundColor: colors.tealSoft,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 1,
+  },
+  stepNoText: { fontFamily: fonts.sansBold },
+  stickyBar: {
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm + 2,
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radii.card,
+    borderTopRightRadius: radii.card,
+    ...shadows.card,
+  },
+  stickyNote: { flexDirection: "row", alignItems: "center", gap: spacing.xs + 2 },
   content: { padding: spacing.lg, gap: spacing.md, paddingBottom: spacing.xl * 2 },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: spacing.sm },
   badges: { flexDirection: "row", flexWrap: "wrap", gap: spacing.xs, alignItems: "center" },

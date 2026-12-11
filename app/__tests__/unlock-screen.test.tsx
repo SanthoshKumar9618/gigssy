@@ -92,7 +92,11 @@ describe("Unlock screen", () => {
     mockJob = job();
     await render(<UnlockScreen />);
     expect(screen.getByText("Pay ₹29 to unlock")).toBeTruthy();
-    expect(screen.getByText("• Exact address and map pin")).toBeTruthy();
+    expect(screen.getByText("Exact address and map pin")).toBeTruthy();
+    // U3: good news first, the refund promise apart, the fee on its own row.
+    expect(screen.getByText("Rohan S accepted you")).toBeTruthy();
+    expect(screen.getByText("Money back automatically if the client cancels")).toBeTruthy();
+    expect(screen.getByText("One-time fee")).toBeTruthy();
   });
 
   it("refuses honestly while checkout isn't available, and charges nothing", async () => {

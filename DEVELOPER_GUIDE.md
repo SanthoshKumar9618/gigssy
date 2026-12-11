@@ -3113,6 +3113,47 @@ without `pending`).
 - *Prioritisation rule:* most waiting first (more people blocked), ties by start time (the
   sooner gig is more urgent): a small, explainable rule tested in isolation.
 
+## 76. UI redesign U3: job detail with a sticky action, and the unlock screen (11 Dec 2026)
+
+Design boards "Phone · Job detail" and "Phone · Unlock". App only; no API change.
+
+**Job page (`app/jobs/[id].tsx`)**
+- Pay in `moneyLarge` (the biggest number, same as the feed ticket), then three fact tiles
+  (When + "until", Where = area label, Spots "1 of 2 left" + "3 applied"). The old sentence
+  is kept as the tiles' accessibility label, so screen readers hear one clear line.
+- `HowItWorks`: four numbered steps, shown to a worker only before applying. Step 3 names
+  the real unlock price (`unlockPriceFor(meta.categories, category)`); without a price it
+  says the same thing without a number. No invented figure.
+- Sticky bottom bar outside the `ScrollView`, padded by `useSafeAreaInsets().bottom`. It
+  holds the one main action for the worker's state: "I'm interested" (with the lock note
+  "exact address stays hidden...") before applying; "Unlock contact" once accepted; none on
+  your own gig, when a block card explains why you can't apply, or while pending (the
+  status card's Withdraw is a secondary action and stays in the page).
+  The apply note field stays in the page; the bar's button sends it.
+- Design's "Report or block" in the top bar: not moved; it stays in the "Posted by" card.
+
+**Unlock (`app/unlock/[applicationId].tsx`)**
+- Leads with "<client> accepted you" (teal check) and "title · time. Unlock to see where to
+  go...", then a card: what you get (address, chat, entrance photo) with icons, the refund
+  promise in its own teal strip, and "One-time fee ₹29" on a ruled row above the pay button.
+  Payment logic (order key, polling, free unlock) is untouched.
+- Fix found while testing: `formatUtcToIst(undefined)` throws, so the subtitle shows the
+  time only when `starts_at` is present. A payment screen must never crash on a missing field.
+
+**Tests:** `job-detail-screen.test.tsx` (fact tiles + label, steps with ₹29, one "I'm
+interested" in the bar with the address note, unlock button once accepted, no steps after
+applying; added the safe-area mock the bar needs), `unlock-screen.test.tsx` (accepted
+header, refund line, fee row). App jest 437 passed.
+
+**Interview points**
+- *Why a sticky CTA?* On long pages the main action scrolls off; a fixed bar in the thumb
+  zone keeps one obvious next step. One state -> one primary button.
+- *Why show the fee before applying?* Price transparency: a surprise charge after being
+  accepted feels like a bait-and-switch and hurts trust in a two-sided marketplace.
+- *Safe-area insets:* the bar must clear the gesture bar / home indicator on every phone;
+  hard-coded padding breaks on some devices.
+- *Defensive rendering:* UI code should survive missing optional data instead of throwing.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |

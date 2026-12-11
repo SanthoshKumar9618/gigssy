@@ -1,12 +1,23 @@
 # Gigssy: development status
 
-**Last updated:** 11 Dec 2026, 07:30 IST · branch `feature/marketplace`, U2 committed and pushed after `ba2ca79` (see `git log`)
+**Last updated:** 11 Dec 2026, 09:40 IST · branch `feature/marketplace`, U3 committed and pushed after `cb8542c` (see `git log`)
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
 of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
+
+- **UI redesign U3 (job detail + unlock): done and committed 11 Dec 2026 (guide 76); owner
+  phone check pending.** App only, no API change. Job page: pay as the biggest number,
+  three fact tiles (when / where / spots), "How this gig works" with the real unlock price
+  from /v1/meta (shown only before applying), and a bottom bar that never scrolls away:
+  "I'm interested" + "exact address stays hidden" before applying, "Unlock contact" once
+  accepted, nothing on your own gig or while pending. Unlock screen: "<client> accepted
+  you" first, what you get with icons, the refund promise apart in teal, the one-time fee on
+  its own row. Also: unlock screen no longer crashes if a gig has no start time. Checks: app
+  jest **437 passed** (42 suites), tsc + lint clean, Android export OK. Notion row added at commit time.
+  **Next:** U4 sign-in OTP-first + onboarding + post-gig steps.
 
 - **UI redesign U2 (client "My gigs" home): done and committed 11 Dec 2026 (guide 75); owner
   phone check pending.** Backend: `GET /v1/me/jobs` gains `area_label`, `pending` (applications
@@ -19,7 +30,6 @@ of each step is in `DEVELOPER_GUIDE.md`.
   this list). Checks: backend **397 passed** (3 min, run alone), ruff + format + mypy clean;
   app jest **434 passed** (42 suites), tsc + lint clean, Android export OK; web **117 passed**,
   tsc + lint clean.
-  **Next:** U3 job detail with sticky CTA + unlock sheet.
 - **Committed and pushed 11 Dec 2026: `ba2ca79`** (U1 + Visual system v2 V1-V4, guide 70-74).
   Claude ran the commit and push at the owner's request.
 
