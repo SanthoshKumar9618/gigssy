@@ -10,6 +10,8 @@ export interface TextFieldProps extends TextInputProps {
   hint?: string;
   /** Small control inside the right edge of the box (e.g. show/hide password). */
   right?: React.ReactNode;
+  /** Fixed text inside the left edge, e.g. "+91" before a mobile number (U4). */
+  prefix?: string;
 }
 
 export function TextField({
@@ -17,6 +19,7 @@ export function TextField({
   error,
   hint,
   right,
+  prefix,
   style,
   onFocus,
   onBlur,
@@ -36,7 +39,14 @@ export function TextField({
         maxFontSizeMultiplier={2}
         accessibilityHint={hint}
         placeholderTextColor={colors.inkFaint}
-        style={[styles.input, { borderColor }, focused || error ? styles.inputStrong : null, right ? styles.withRight : null, style]}
+        style={[
+          styles.input,
+          { borderColor },
+          focused || error ? styles.inputStrong : null,
+          right ? styles.withRight : null,
+          prefix ? styles.withPrefix : null,
+          style,
+        ]}
         onFocus={(e) => {
           setFocused(true);
           onFocus?.(e);
@@ -47,6 +57,13 @@ export function TextField({
         }}
         {...rest}
       />
+      {prefix ? (
+        <View style={styles.prefix} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+          <Text variant="bodyStrong" color="inkMuted">
+            {prefix}
+          </Text>
+        </View>
+      ) : null}
       {right ? <View style={styles.right}>{right}</View> : null}
       </View>
       {error ? (
@@ -76,6 +93,17 @@ const styles = StyleSheet.create({
   // Thicker edge while focused or wrong; padding shrinks by the same 0.5 px so text doesn't jump.
   inputStrong: { borderWidth: 2, paddingHorizontal: spacing.md - 0.5 },
   withRight: { paddingRight: touch.minHeight + spacing.xs },
+  withPrefix: { paddingLeft: spacing.md + 44 },
+  prefix: {
+    position: "absolute",
+    left: spacing.md,
+    top: 0,
+    bottom: 0,
+    width: 36,
+    justifyContent: "center",
+    borderRightWidth: 1,
+    borderRightColor: colors.border,
+  },
   right: {
     position: "absolute",
     right: 0,

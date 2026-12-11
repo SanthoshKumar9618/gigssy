@@ -1,12 +1,25 @@
 # Gigssy: development status
 
-**Last updated:** 11 Dec 2026, 09:40 IST · branch `feature/marketplace`, U3 committed and pushed after `cb8542c` (see `git log`)
+**Last updated:** 11 Dec 2026, 09:54 IST · branch `feature/marketplace`, U4 committed and pushed after `0b8a1ca` (see `git log`)
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
 of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
+
+- **UI redesign U4 (sign-in, code, onboarding, post a gig): done and committed 11 Dec 2026
+  (guide 77); owner phone check pending.** App only, no API change.
+  Sign-in opens on "+91 mobile number" + Send OTP (sends the code, then opens the code step);
+  "Use password or email instead" shows the old password form unchanged. Code step: six
+  boxes on one hidden input (paste / SMS autofill work), auto-verify on the 6th digit, "Send a
+  new code in 0:30" timer, Verify in a bottom bar; opened directly it still asks for the
+  number. Onboarding: intent cards with a line each, language chips, Continue in a bottom
+  bar. Post a gig: 3 steps (what · when and where · check and post) with a progress bar,
+  a − / + people stepper, Back / Edit, Android back = previous step, per-step checks from the
+  same `validatePostJob`. Not built: the design's "Step 2 of 3" on onboarding (no real step 3
+  follows). Checks: app jest **455 passed** (44 suites), tsc + lint clean, Android export OK.
+  **Next:** U5 applicants / rate / applications / chat / profile / inbox.
 
 - **UI redesign U3 (job detail + unlock): done and committed 11 Dec 2026 (guide 76); owner
   phone check pending.** App only, no API change. Job page: pay as the biggest number,
@@ -17,7 +30,6 @@ of each step is in `DEVELOPER_GUIDE.md`.
   you" first, what you get with icons, the refund promise apart in teal, the one-time fee on
   its own row. Also: unlock screen no longer crashes if a gig has no start time. Checks: app
   jest **437 passed** (42 suites), tsc + lint clean, Android export OK. Notion row added at commit time.
-  **Next:** U4 sign-in OTP-first + onboarding + post-gig steps.
 
 - **UI redesign U2 (client "My gigs" home): done and committed 11 Dec 2026 (guide 75); owner
   phone check pending.** Backend: `GET /v1/me/jobs` gains `area_label`, `pending` (applications

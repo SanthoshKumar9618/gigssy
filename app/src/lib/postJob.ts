@@ -150,3 +150,34 @@ export function needsDecision<T extends MyGigSummary>(jobs: T[]): { top: T | nul
     .sort((a, b) => (b.pending ?? 0) - (a.pending ?? 0) || a.starts_at.localeCompare(b.starts_at));
   return { top: waiting[0] ?? null, more: Math.max(waiting.length - 1, 0) };
 }
+
+/**
+ * U4 (11 Dec 2026): the post form in three steps. Each step checks only its own fields with
+ * the same `validatePostJob` rules, so the steps can't drift from the final check. Step 3 is
+ * the review and has no fields of its own.
+ */
+export const POST_STEPS = 3;
+const STEP_FIELDS: (keyof PostJobErrors)[][] = [
+  ["category", "title", "description", "pay", "payUnit", "payNote", "slots"],
+  ["dayOffset", "startTime", "hours", "pin", "areaLabel", "address"],
+  [],
+];
+
+/** The errors that belong to one step (1-based). */
+export function stepErrors(errors: PostJobErrors, step: number): PostJobErrors {
+  const fields = STEP_FIELDS[step - 1] ?? [];
+  return Object.fromEntries(Object.entries(errors).filter(([k]) => fields.includes(k as keyof PostJobErrors)));
+}
+
+/** The first step (1-based) that has an error, or null when the whole form is fine. */
+export function firstStepWithError(errors: PostJobErrors): number | null {
+  for (let s = 1; s <= POST_STEPS; s++) if (Object.keys(stepErrors(errors, s)).length) return s;
+  return null;
+}
+
+/** People-needed stepper: whole numbers 1..MAX_SLOTS, starting again from 1 if the text is junk. */
+export function stepSlots(slots: string, by: 1 | -1): string {
+  const n = Number(slots);
+  const base = Number.isInteger(n) ? n : 1;
+  return String(Math.min(MAX_SLOTS, Math.max(1, base + by)));
+}

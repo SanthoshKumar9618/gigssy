@@ -3154,6 +3154,58 @@ header, refund line, fee row). App jest 437 passed.
   hard-coded padding breaks on some devices.
 - *Defensive rendering:* UI code should survive missing optional data instead of throwing.
 
+## 77. UI redesign U4: code-first sign-in, onboarding, post a gig in steps (11 Dec 2026)
+
+Design boards "Sign in", "OTP", "Onboarding" and "Post a gig". App only; no API change.
+
+**Sign-in (`app/(auth)/login.tsx`)**
+- Opens in `mode = "otp"`: "Mobile number" with a fixed "+91" (new `prefix` prop on
+  `TextField`) and an amber "Send OTP". It validates with `toIndianE164`, calls
+  `requestOtp`, then pushes `/(auth)/otp-login` with `{ phone, last4 }`. Errors stay on the
+  sign-in screen. "Use password or email instead" switches to the old form (same fields,
+  Forgot password, same tests), and "Sign in with OTP" switches back. Nothing removed.
+- Why code first: most pilot users sign up with a phone and never set a password.
+
+**Code step (`app/(auth)/otp-login.tsx`, new `src/components/CodeBoxes.tsx`)**
+- Six boxes drawn over ONE invisible `TextInput` (`autoComplete="sms-otp"`,
+  `textContentType="oneTimeCode"`), so paste, the keyboard's SMS suggestion and screen
+  readers (one field labelled "6-digit code") all work. It strips non-digits and verifies
+  automatically on the sixth digit; Verify also sits in a bottom bar.
+- "Send a new code in 0:30" (`RESEND_AFTER_S`) is a client-side courtesy; the real abuse
+  limit is the server's per-phone / per-IP cap (`OTP_LIMIT_PER_PHONE`), whose refusal is shown
+  as is. "Valid for 5 minutes" matches `OTP_TTL` in identity use_cases.
+- With params it starts at the code and "Change number" goes back; opened directly
+  (old links) it asks for the number first.
+
+**Onboarding (`app/onboarding.tsx`)**: the three intents are radio cards with a one-line
+meaning (amber when chosen), a language row (`LANGUAGES`, `setLang`, saved like the
+profile's switch), Continue in a bottom bar. The design's "Step 2 of 3" was left out: no real
+third step follows, and a counter that lies is worse than none.
+
+**Post a gig (`app/jobs/new.tsx`, helpers in `src/lib/postJob.ts`)**
+- Steps: 1 what (category, title, description, pay + unit + note, people), 2 when and where
+  (day, time, hours, map pin, area, address), 3 check and post (summary cards with Edit).
+- `stepErrors(errors, step)` filters the one `validatePostJob` result to a step's fields,
+  so the steps and the final check can never disagree. Publishing validates everything
+  again and jumps to `firstStepWithError` (e.g. the start time passed while reviewing).
+- `stepSlots` drives the − / + stepper (1..`MAX_SLOTS`). Android hardware back moves to the
+  previous step (`BackHandler`) instead of losing the form. Same idempotency key logic.
+
+**Tests:** `login-screen` (+4 code-first; password tests now open the password form
+first), new `otp-login-screen` (6 boxes, auto-verify with pasted junk, wrong code clears,
+resend after the timer with fake timers, change number, direct open), `onboarding-screen`
+(radio cards, languages), new `post-gig-screen` (step 1 only checks its fields, stepper,
+full walk to review + publish, Back keeps values, Edit returns), `post-job` (+3 helpers).
+App jest 455 passed.
+
+**Interview points**
+- *One hidden input vs six inputs:* six inputs break paste, OS SMS autofill and screen
+  readers; one input drawn as boxes keeps all three.
+- *Client timer vs server limit:* the timer is UX; security lives on the server.
+- *Multi-step forms:* fewer fields per screen lowers drop-off; validate per step but keep one
+  source of truth for the rules.
+- *Honest UI:* no fake progress ("Step 2 of 3") when there's no step 3.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |
