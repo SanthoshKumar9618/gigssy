@@ -3251,6 +3251,41 @@ role, avatar mock), `finish-gig`, `i18n`. App jest 461 passed.
   to the API deliberately; never fake it in the client.
 - *Accessible icon buttons:* an icon-only send button needs `accessibilityLabel`.
 
+## 79. UI redesign U6: ID check, police check, report, privacy (11 Dec 2026)
+
+Design boards "Verify your ID", "Police verification", "Report" and "Privacy and your
+data". App only; no API change. Last part of the redesign.
+
+- **`src/components/PhotoTile.tsx` (new)**: one photo slot for KYC and police. Empty: a dashed
+  box ("Take photo: <label>" button) plus "From gallery" (left out for the selfie, which must
+  be live). Filled: preview, "Added", Retake. The caller still does `pickPhoto`, so
+  permissions, EXIF stripping and upload stay where they were. `previewLabel` lets a screen
+  keep its own screen-reader name (police: "Your certificate photo").
+- **KYC (`app/(auth)/kyc.tsx`)**: shield hero; ID / selfie / proof icons per slot; the privacy
+  promise moved next to the consent checkbox in a teal strip (where the decision is made);
+  approved / in-review shown as a `StatusHero` with a big icon; Submit and the "still
+  missing" hint in a bottom bar. Upload order, consent-first rule and ID types unchanged.
+- **Police check**: status icon + pill, "How to take the photo" as three icon tips (same
+  advice as before, split up), the photo tile, and the review time ("usually within 2
+  working days", matching the existing gate copy).
+- **Report**: a coral "In danger right now? Call 112." strip first that dials 112
+  (`Linking.openURL("tel:112")`, the user still presses call); "they won't know who reported
+  them" under it; reasons as a radio list (one choice, big rows) instead of chips. Block flow
+  unchanged.
+- **Privacy**: Download my data -> What you agreed to -> Delete my account, each with an icon
+  header; delete uses the coral danger button (still needs the typed word).
+
+**Tests:** new `photo-tile.test.tsx` (empty / selfie / filled), `safety` (112 dials, reasons
+are radios), `police-check` (tips; preview label kept), `privacy` (card order). App jest 466.
+
+**Interview points**
+- *Shared component, caller owns side effects:* the tile only draws and calls back;
+  permission prompts and uploads stay in the screen, so behaviour didn't change.
+- *Safety UX:* the emergency action comes before any form; one tap reaches the dialler.
+- *Consent placement:* the privacy promise sits next to the consent checkbox, where the user
+  decides, not at the top where it's skipped.
+- *Destructive actions:* red, separated, last, and gated by typing a word.
+
 ## 10. Troubleshooting: real errors we hit
 
 | Error | Cause | Fix |

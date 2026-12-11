@@ -87,6 +87,16 @@ describe("privacy screen", () => {
     expect(mockInvalidate).toHaveBeenCalledWith({ queryKey: ["me", "consents"] });
   });
 
+  it("U6: download first, then what you agreed to, then deleting the account", async () => {
+    await render(withClient(<PrivacyScreen />));
+    // Position of each heading in the rendered tree = its order on screen.
+    const tree = JSON.stringify(screen.toJSON());
+    const order = ["Download my data", "What you agreed to", "Delete my account"].map((title) => tree.indexOf(title));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order[0]).toBeLessThan(order[1]);
+    expect(order[1]).toBeLessThan(order[2]);
+  });
+
   it("downloads my data into the share sheet", async () => {
     const share = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction", activityType: undefined });
     mockGet.mockResolvedValue({ identity: { name: "A" }, jobs: [] });

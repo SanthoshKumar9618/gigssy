@@ -14,7 +14,8 @@ import {
   exportSummary,
   UNDO_DAYS,
 } from "../src/lib/privacy";
-import { spacing } from "../src/theme/tokens";
+import { colors, radii, spacing } from "../src/theme/tokens";
+import { Download, FileText, Trash2 } from "../src/ui/icons";
 import { Badge, Button, Card, ErrorState, LoadingState, Screen, Text, TextField } from "../src/ui";
 import { useT } from "../src/i18n";
 
@@ -42,8 +43,9 @@ export default function PrivacyScreen() {
 
   return (
     <Screen scroll>
-      <ConsentsCard rows={consentRows(consents.data)} />
+      {/* U6: what you can take, then what you agreed to, then leaving: the design's order. */}
       <ExportCard />
+      <ConsentsCard rows={consentRows(consents.data)} />
       <DeleteCard pending={me.data.status === "deletion_pending"} />
     </Screen>
   );
@@ -67,7 +69,7 @@ function ConsentsCard({ rows }: { rows: ReturnType<typeof consentRows> }) {
 
   return (
     <Card>
-      <Text variant="heading">{t("privacy.agreedTitle")}</Text>
+      <CardHead icon={<FileText color={colors.tealInk} size={18} />} title={t("privacy.agreedTitle")} />
       {rows.length === 0 ? (
         <Text variant="caption" color="inkMuted">
           {t("privacy.noConsents")}
@@ -122,7 +124,7 @@ function ExportCard() {
 
   return (
     <Card>
-      <Text variant="heading">{t("privacy.download")}</Text>
+      <CardHead icon={<Download color={colors.tealInk} size={18} />} title={t("privacy.download")} />
       <Text variant="caption" color="inkMuted">
         {t("privacy.downloadBody")}
       </Text>
@@ -185,7 +187,7 @@ function DeleteCard({ pending }: { pending: boolean }) {
 
   return (
     <Card>
-      <Text variant="heading">{t("privacy.delete")}</Text>
+      <CardHead icon={<Trash2 color={colors.coralInk} size={18} />} title={t("privacy.delete")} danger />
       <Text variant="caption" color="inkMuted">
         {t("privacy.deleteBody", { days: UNDO_DAYS })}
       </Text>
@@ -203,7 +205,7 @@ function DeleteCard({ pending }: { pending: boolean }) {
       />
       <Button
         title={t("privacy.delete")}
-        variant="ghost"
+        variant="danger"
         block
         disabled={!deleteConfirmed(typed)}
         loading={request.isPending}
@@ -213,7 +215,20 @@ function DeleteCard({ pending }: { pending: boolean }) {
   );
 }
 
+/** U6: an icon tile + heading for each privacy card (coral for the irreversible one). */
+function CardHead({ icon, title, danger = false }: { icon: React.ReactNode; title: string; danger?: boolean }) {
+  return (
+    <View style={styles.row}>
+      <View style={[styles.icon, { backgroundColor: danger ? colors.coralSoft : colors.tealSoft }]}>{icon}</View>
+      <Text variant="heading" style={styles.flex}>
+        {title}
+      </Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  icon: { width: 36, height: 36, borderRadius: radii.pill, alignItems: "center", justifyContent: "center" },
   consent: { gap: 2, paddingVertical: spacing.sm },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   flex: { flex: 1 },

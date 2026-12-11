@@ -1,12 +1,23 @@
 # Gigssy: development status
 
-**Last updated:** 11 Dec 2026, 14:43 IST · branch `feature/marketplace`, U5 committed and pushed after `07aecf9` (see `git log`)
+**Last updated:** 11 Dec 2026, 14:49 IST · branch `feature/marketplace`, U6 committed and pushed after `4d81a33` (see `git log`)
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
 of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
+
+- **UI redesign U6 (ID check, police check, report, privacy): done and committed 11 Dec 2026
+  (guide 79). This completes the redesign (U1-U6). Owner phone check pending for all of it.**
+  App only, no API change. New `PhotoTile` (dashed camera box -> preview, "Added", Retake;
+  gallery link except for the selfie) used by KYC and police. KYC: shield hero, icon per
+  photo, privacy promise in a teal strip by the consent, status screens with a big icon,
+  Submit in a bottom bar. Police: status icon, three photo tips, "usually within 2 working
+  days". Report: tappable coral "Call 112" strip first, reasons as a radio list. Privacy:
+  Download -> What you agreed to -> Delete (coral, danger button), icon headers.
+  Checks: app jest **466 passed** (45 suites), tsc + lint clean, Android export OK.
+  **Next:** owner phone pass over U1-U6; then back to the release blockers (accounts).
 
 - **UI redesign U5 (applicants, rate, applications, chat, profile, inbox): done and committed 11 Dec
   2026 (guide 78); owner phone check pending.** App only, no API change.
@@ -20,7 +31,6 @@ of each step is in `DEVELOPER_GUIDE.md`.
   Not built (no API data): pay on application rows, distance on applicants, the no-shows
   count, the gig title in chat rows; "Mark all read" (opening the inbox already marks read).
   Checks: app jest **461 passed** (44 suites), tsc + lint clean, Android export OK.
-  **Next:** U6 trust and safety screens (KYC, police check, report, privacy).
 
 - **UI redesign U4 (sign-in, code, onboarding, post a gig): done and committed 11 Dec 2026
   (guide 77); owner phone check pending.** App only, no API change.
