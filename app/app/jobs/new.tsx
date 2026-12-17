@@ -2,18 +2,18 @@ import React, { useEffect, useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Stack, useRouter } from "expo-router";
-import { BackHandler, Linking, Platform, Pressable, StyleSheet, View } from "react-native";
+import { BackHandler, Pressable, StyleSheet, View } from "react-native";
 import { friendlyMessage, isApiError, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
 import { queryKeys, useMeta } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
-import { areaNameFor, preciseFix, useCurrentLocation, type Coords } from "../../src/lib/location";
-import { mapsUrl } from "../../src/lib/maps";
+import { placeFor, useCurrentLocation, type Coords } from "../../src/lib/location";
 import { formatRupeesFromPaise, payUnitLabel } from "../../src/lib/format";
 import {
   POST_STEPS,
   buildPostJobBody,
   firstStepWithError,
+  fullAddress,
   stepErrors,
   stepSlots,
   validatePostJob,
@@ -23,6 +23,9 @@ import {
 } from "../../src/lib/postJob";
 import { AppHeader } from "../../src/components/AppHeader";
 import { CategorySelect } from "../../src/components/CategorySelect";
+import { PlaceCard } from "../../src/components/PlacePicker";
+import { HoursField, TimeField } from "../../src/components/WhenFields";
+import { formatTime, suggestedStart } from "../../src/lib/time";
 import { colors, radii, shadows, spacing } from "../../src/theme/tokens";
 import { Lock, Minus, Plus } from "../../src/ui/icons";
 import { Button, Card, Chip, ErrorState, LoadingState, Screen, Text, TextField, TextLink } from "../../src/ui";
@@ -70,12 +73,14 @@ export default function PostGigScreen() {
     hours: "4",
     areaLabel: "",
     address: "",
+    mapAddress: "",
   });
-  const set = <K extends keyof PostJobForm>(key: K) => (value: PostJobForm[K]) =>
+  const set = <K extends keyof PostJobForm>(key: K) => (value: PostJobForm[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
-  // The gig's map pin: starts at the phone's position; "Pin my exact spot" takes a fresh GPS fix.
+    setFieldErrors((e) => (e[key] ? { ...e, [key]: undefined } : e)); // fixed: the red goes away
+  };
+  // The gig's map pin: starts at the phone's position; the map or a fresh GPS fix moves it.
   const [pin, setPin] = useState<Coords | null>(null);
-  const [pinning, setPinning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<PostJobErrors>({});
 
@@ -83,27 +88,25 @@ export default function PostGigScreen() {
     if (loc.status === "ready") setPin((cur) => cur ?? loc.coords);
   }, [loc]);
 
-  // Suggest the neighbourhood from the pin; the person can change it.
+  // The pin names the area (until the person types their own) and the address.
+  const areaTyped = useRef(false);
   useEffect(() => {
-    if (!pin || form.areaLabel) return;
-    void areaNameFor(pin).then((name) => name && setForm((f) => (f.areaLabel ? f : { ...f, areaLabel: name })));
-  }, [pin, form.areaLabel]);
-
-  async function repin() {
-    setPinning(true);
-    try {
-      setPin(await preciseFix());
-      setFieldErrors((e) => ({ ...e, pin: undefined }));
-    } catch {
-      setError(t("newJob.gpsFailed"));
-    } finally {
-      setPinning(false);
-    }
-  }
-
-  function openPinInMaps() {
     if (!pin) return;
-    void Linking.openURL(mapsUrl(pin.lat, pin.lng, Platform.OS));
+    let stale = false; // the pin moved again: ignore the older answer
+    void placeFor(pin).then(({ area, address }) => {
+      if (stale) return;
+      setForm((f) => ({ ...f, mapAddress: address, areaLabel: areaTyped.current ? f.areaLabel : (area ?? "") }));
+      setFieldErrors((e) => ({ ...e, address: address ? undefined : e.address, areaLabel: area ? undefined : e.areaLabel }));
+    });
+    return () => {
+      stale = true;
+    };
+  }, [pin]);
+
+  function choosePlace(at: Coords) {
+    setForm((f) => ({ ...f, mapAddress: "" })); // never keep the old pin's address
+    setFieldErrors((e) => ({ ...e, pin: undefined }));
+    setPin(at);
   }
 
   const post = useMutation({
@@ -204,10 +207,7 @@ export default function PostGigScreen() {
             <CategorySelect
               categories={meta.data.categories}
               selected={form.category ? [form.category] : []}
-              onPick={(code) => {
-                set("category")(code);
-                setFieldErrors((e) => ({ ...e, category: undefined }));
-              }}
+              onPick={set("category")}
               error={fieldErrors.category}
             />
 
@@ -272,9 +272,6 @@ export default function PostGigScreen() {
 
         {step === 2 ? (
           <>
-            <Text variant="caption" color="inkMuted">
-              {t("newJob.privacy")}
-            </Text>
             <Text variant="label" color="inkMuted">
               {t("newJob.day")}
             </Text>
@@ -283,53 +280,35 @@ export default function PostGigScreen() {
                 <Chip key={d.offset} label={t(d.label)} selected={form.dayOffset === d.offset} onPress={() => set("dayOffset")(d.offset)} />
               ))}
             </View>
-            <View style={styles.row}>
-              <View style={styles.flex}>
-                <TextField
-                  label={t("newJob.startTime")}
-                  value={form.startTime}
-                  onChangeText={set("startTime")}
-                  placeholder="09:30"
-                  keyboardType="numbers-and-punctuation"
-                  maxLength={5}
-                  error={fieldErrors.startTime}
-                />
-              </View>
-              <View style={styles.flex}>
-                <TextField label={t("newJob.hours")} value={form.hours} onChangeText={set("hours")} keyboardType="decimal-pad" error={fieldErrors.hours} />
-              </View>
-            </View>
+            <TimeField
+              value={form.startTime}
+              onChange={set("startTime")}
+              suggested={suggestedStart(form.dayOffset)}
+              error={fieldErrors.startTime}
+            />
+            <HoursField value={form.hours} onChange={set("hours")} startTime={form.startTime} error={fieldErrors.hours} />
 
-            <Card>
-              <Text variant="label" color="inkMuted">
-                {t("newJob.mapPin")}
-              </Text>
-              <Text variant="body">
-                {pin ? `${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}` : t("newJob.notPinned")}
-              </Text>
-              <Text variant="caption" color="inkMuted">
-                {t("newJob.pinHelp")}
-              </Text>
-              {fieldErrors.pin ? (
-                <Text variant="caption" color="coralInk" role="alert">
-                  {fieldErrors.pin}
-                </Text>
-              ) : null}
-              <View style={styles.row}>
-                <Button title={t("newJob.pinMe")} variant="secondary" grow loading={pinning} onPress={() => void repin()} />
-                <Button title={t("newJob.checkMaps")} variant="ghost" grow disabled={!pin} onPress={openPinInMaps} />
-              </View>
-            </Card>
+            <PlaceCard pin={pin} address={form.mapAddress} onPick={choosePlace} error={fieldErrors.pin} />
 
-            <TextField label={t("newJob.area")} value={form.areaLabel} onChangeText={set("areaLabel")} maxLength={60} error={fieldErrors.areaLabel} />
+            {/* The pin already gives the address, so only what a map can't know is asked. */}
             <TextField
-              label={t("newJob.address")}
+              label={form.mapAddress ? t("place.details") : t("newJob.address")}
               value={form.address}
               onChangeText={set("address")}
-              maxLength={300}
-              multiline
+              maxLength={150}
+              placeholder={t("place.detailsHint")}
               hint={t("newJob.addressHint")}
               error={fieldErrors.address}
+            />
+            <TextField
+              label={t("newJob.area")}
+              value={form.areaLabel}
+              onChangeText={(v) => {
+                areaTyped.current = true;
+                set("areaLabel")(v);
+              }}
+              maxLength={60}
+              error={fieldErrors.areaLabel}
             />
           </>
         ) : null}
@@ -357,9 +336,10 @@ export default function PostGigScreen() {
             </Card>
             <Card>
               <Text variant="body">
-                {t(DAYS.find((d) => d.offset === form.dayOffset)!.label)} · {form.startTime} · {t("newJob.reviewHours", { n: form.hours })}
+                {t(DAYS.find((d) => d.offset === form.dayOffset)!.label)} · {formatTime(form.startTime)} · {t("newJob.reviewHours", { n: form.hours })}
               </Text>
               <Text variant="body">{form.areaLabel.trim()}</Text>
+              <Text variant="caption">{fullAddress(form)}</Text>
               <Text variant="caption" color="inkMuted">
                 {t("newJob.addressHint")}
               </Text>
@@ -431,6 +411,5 @@ const styles = StyleSheet.create({
   },
   barNote: { flexDirection: "row", alignItems: "center", gap: spacing.xs + 2 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  row: { flexDirection: "row", gap: spacing.sm },
   flex: { flex: 1 },
 });

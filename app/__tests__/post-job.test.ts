@@ -32,6 +32,7 @@ function form(over: Partial<PostJobForm> = {}): PostJobForm {
     hours: "4",
     areaLabel: "Indiranagar",
     address: "12, 100 Feet Road, Indiranagar",
+    mapAddress: "",
     ...over,
   };
 }
@@ -66,6 +67,22 @@ describe("validatePostJob", () => {
 
   it("limits the pay note to 80 characters", () => {
     expect(validatePostJob(form({ payNote: "x".repeat(81) }), PIN, NOW).payNote).toBeDefined();
+  });
+});
+
+describe("the private address", () => {
+  it("is not asked for when the map pin has one, and joins both when typed", () => {
+    const pinned = form({ address: "", mapAddress: "100 Feet Road, Indiranagar, Bengaluru 560038" });
+    expect(validatePostJob(pinned, PIN, NOW)).toEqual({});
+    expect(buildPostJobBody(pinned, PIN, NOW).address).toBe("100 Feet Road, Indiranagar, Bengaluru 560038");
+    expect(buildPostJobBody({ ...pinned, address: " Flat 302 " }, PIN, NOW).address).toBe(
+      "Flat 302, 100 Feet Road, Indiranagar, Bengaluru 560038",
+    );
+  });
+
+  it("is needed when the phone found none, and never passes the server's 300 characters", () => {
+    expect(validatePostJob(form({ address: "", mapAddress: "" }), PIN, NOW).address).toBe("Enter the full address.");
+    expect(buildPostJobBody(form({ mapAddress: "x".repeat(400) }), PIN, NOW).address).toHaveLength(300);
   });
 });
 

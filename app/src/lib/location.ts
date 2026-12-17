@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import * as Location from "expo-location";
+import { areaLabelTooExact } from "./postJob";
 
 export interface Coords {
   lat: number;
@@ -44,14 +45,32 @@ export function useCurrentLocation() {
   return { state, retry: load };
 }
 
-/** A neighbourhood name for the public label ("Indiranagar"), or null if the phone can't tell. */
-export async function areaNameFor(coords: Coords): Promise<string | null> {
+export interface Place {
+  /** A neighbourhood for the public label ("Indiranagar"), or null. Never a street or door. */
+  area: string | null;
+  /** The address the pin stands on, or "" when the phone can't tell. */
+  address: string;
+}
+
+/** What the phone knows about a point on the map (Android and iOS look it up themselves). */
+export async function placeFor(coords: Coords): Promise<Place> {
   try {
-    const [place] = await Location.reverseGeocodeAsync({
-      latitude: coords.lat,
-      longitude: coords.lng,
-    });
-    return place?.district ?? place?.subregion ?? place?.city ?? null;
+    const [p] = await Location.reverseGeocodeAsync({ latitude: coords.lat, longitude: coords.lng });
+    if (!p) return { area: null, address: "" };
+    const area = [p.district, p.subregion, p.city].find((name) => name && !areaLabelTooExact(name)) ?? null;
+    // iPhone has no ready-made address line, so build one from its parts, each once.
+    const parts = [p.name, p.street, p.district, p.city, p.postalCode].filter((x): x is string => !!x);
+    return { area, address: p.formattedAddress ?? [...new Set(parts)].join(", ") };
+  } catch {
+    return { area: null, address: "" };
+  }
+}
+
+/** The point for a typed address in India, or null when nothing was found. */
+export async function findAddress(text: string): Promise<Coords | null> {
+  try {
+    const [hit] = await Location.geocodeAsync(/\bindia\b/i.test(text) ? text : `${text}, India`);
+    return hit ? { lat: hit.latitude, lng: hit.longitude } : null;
   } catch {
     return null;
   }

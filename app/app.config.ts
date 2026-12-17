@@ -47,6 +47,9 @@ function googleServicesFile(projectRoot: string): string | undefined {
   return fs.existsSync(local) ? "./google-services.json" : undefined;
 }
 
+/** "Maps SDK for Android" key, set on EAS (`eas env:create`), never in git. */
+const GOOGLE_MAPS_API_KEY = process.env.GOOGLE_MAPS_API_KEY || undefined;
+
 const VARIANT = {
   development: { name: "Gigssy Dev", id: "com.gigssy.app.dev", scheme: "gigssy-dev" },
   preview: { name: "Gigssy Staging", id: "com.gigssy.app.staging", scheme: "gigssy-staging" },
@@ -79,8 +82,17 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
           fallbackToCacheTimeout: 0,
         }
       : { enabled: false },
+    // Only builds need this key; Expo Go draws maps with its own. Without it the app hides the
+    // map (src/lib/mapSupport.ts) and offers GPS and address search.
+    plugins: [
+      ...(config.plugins ?? []),
+      ...(GOOGLE_MAPS_API_KEY
+        ? [["react-native-maps", { androidGoogleMapsApiKey: GOOGLE_MAPS_API_KEY }] as [string, object]]
+        : []),
+    ],
     extra: {
       ...config.extra,
+      googleMaps: !!GOOGLE_MAPS_API_KEY,
       appEnv: APP_ENV,
       ...(EAS_PROJECT_ID ? { eas: { projectId: EAS_PROJECT_ID } } : {}),
     },

@@ -5,6 +5,8 @@ import PostGigScreen from "../app/jobs/new";
 const mockMutate = jest.fn();
 const mockReplace = jest.fn();
 const mockBack = jest.fn();
+const mockPlaceFor = jest.fn();
+const mockFindAddress = jest.fn();
 
 jest.mock("expo-router", () => ({
   useRouter: () => ({ replace: mockReplace, push: jest.fn(), back: mockBack }),
@@ -30,11 +32,29 @@ jest.mock("../src/api/queries", () => ({
 }));
 jest.mock("../src/lib/location", () => ({
   useCurrentLocation: () => ({ state: { status: "ready", coords: { lat: 12.9784, lng: 77.6408 } }, retry: jest.fn() }),
-  areaNameFor: () => Promise.resolve("Indiranagar"),
+  placeFor: (at: { lat: number; lng: number }) => mockPlaceFor(at),
+  findAddress: (text: string) => mockFindAddress(text),
   preciseFix: jest.fn(),
 }));
 
-beforeEach(() => jest.clearAllMocks());
+jest.mock("../src/lib/mapSupport", () => ({ MAP_AVAILABLE: true }));
+jest.mock("react-native-maps", () => {
+  const { View } = jest.requireActual("react-native");
+  return { __esModule: true, default: View, Marker: View };
+});
+
+const ROAD = "100 Feet Road, Indiranagar, Bengaluru 560038";
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockPlaceFor.mockResolvedValue({ area: "Indiranagar", address: ROAD });
+});
+
+async function toStepTwo() {
+  await render(<PostGigScreen />);
+  await fillStepOne();
+  await fireEvent.press(screen.getByRole("button", { name: "Next: when and where" }));
+}
+
 
 async function fillStepOne() {
   await fireEvent.changeText(screen.getByLabelText("Search or pick a category"), "staff");
@@ -50,7 +70,7 @@ describe("Post a gig in three steps (U4)", () => {
     expect(screen.getByText("What kind of gig?")).toBeOnTheScreen();
     expect(screen.getByText("1 of 3")).toBeOnTheScreen();
     expect(screen.getByText("Only the area name is public. The exact address stays private.")).toBeOnTheScreen();
-    expect(screen.queryByLabelText("Start time")).toBeNull(); // step 2's fields wait
+    expect(screen.queryByLabelText(/^Start time/)).toBeNull(); // step 2's fields wait
   });
 
   it("checks only step 1's fields before moving on", async () => {
@@ -83,20 +103,72 @@ describe("Post a gig in three steps (U4)", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Next: when and where" }));
 
     await fireEvent.press(screen.getByRole("button", { name: "Tomorrow" }));
-    await fireEvent.changeText(screen.getByLabelText("Start time"), "10:00");
-    await fireEvent.changeText(screen.getByLabelText("Area (shown publicly)"), "Indiranagar");
-    await fireEvent.changeText(screen.getByLabelText("Exact address (private)"), "12 CMH Road, 2nd floor");
+    await fireEvent.press(screen.getByRole("button", { name: "Start time: Choose a time" }));
+    await fireEvent.press(screen.getByRole("button", { name: "10 o'clock" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+    // Area and address come from the pin: nothing to type.
     await fireEvent.press(screen.getByRole("button", { name: "Next: check and post" }));
 
     expect(screen.getByText("Check and post")).toBeOnTheScreen();
     expect(screen.getByText("Stage crew for a fest")).toBeOnTheScreen();
     expect(screen.getByText("₹1200")).toBeOnTheScreen();
-    expect(screen.getByText(/Tomorrow · 10:00/)).toBeOnTheScreen();
+    expect(screen.getByText(/Tomorrow · 10:00 AM/)).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByRole("button", { name: "Publish gig" }));
     expect(mockMutate).toHaveBeenCalledTimes(1);
 
     await fireEvent.press(screen.getAllByRole("button", { name: "Edit" })[0]);
     expect(screen.getByText("What kind of gig?")).toBeOnTheScreen();
+  });
+});
+
+describe("When and where without typing (17 Dec 2026)", () => {
+  it("picks AM / PM, shows the end time, and clears the red as soon as it is fixed", async () => {
+    await toStepTwo();
+    await fireEvent.press(screen.getByRole("button", { name: "Next: check and post" }));
+    expect(screen.getByText("Choose a start time.")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Start time: Choose a time" }));
+    await fireEvent.press(screen.getByRole("button", { name: "9 o'clock" }));
+    await fireEvent.press(screen.getByRole("button", { name: "30 minutes" }));
+    await fireEvent.press(screen.getByRole("button", { name: "PM" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByRole("button", { name: "Start time: 9:30 PM" })).toBeOnTheScreen();
+    expect(screen.queryByText("Choose a start time.")).toBeNull();
+    expect(screen.getByText("Ends at 1:30 AM the next day")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Fewer hours" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Fewer hours" }));
+    expect(screen.getByText("Ends at 11:30 PM")).toBeOnTheScreen();
+  });
+
+  it("shows the pin's address and asks only for what the map can't know", async () => {
+    await toStepTwo();
+    expect(await screen.findByText(ROAD)).toBeOnTheScreen();
+    expect(screen.getByLabelText("House / flat no., floor, landmark (optional)")).toBeOnTheScreen();
+    expect(screen.getByLabelText("Area (shown publicly)")).toHaveProp("value", "Indiranagar");
+  });
+
+  it("moves the pin on the map or by search, and updates the address", async () => {
+    await toStepTwo();
+    mockPlaceFor.mockResolvedValue({ area: "Koramangala", address: "80 Feet Road, Koramangala" });
+    await fireEvent.press(screen.getByRole("button", { name: "Choose on map" }));
+    await fireEvent(screen.getByTestId("place-map"), "regionChangeComplete", { latitude: 12.93, longitude: 77.62 }, { isGesture: true });
+    await fireEvent.press(screen.getByRole("button", { name: "Use this place" }));
+    expect(mockPlaceFor).toHaveBeenLastCalledWith({ lat: 12.93, lng: 77.62 });
+    expect(await screen.findByText("80 Feet Road, Koramangala")).toBeOnTheScreen();
+    expect(screen.getByLabelText("Area (shown publicly)")).toHaveProp("value", "Koramangala");
+
+    await fireEvent.press(screen.getByRole("button", { name: "Choose on map" }));
+    mockFindAddress.mockResolvedValueOnce(null);
+    await fireEvent.changeText(screen.getByLabelText("Search an address"), "nowhere");
+    await fireEvent.press(screen.getByRole("button", { name: "Find" }));
+    expect(await screen.findByText(/Couldn't find that place/)).toBeOnTheScreen();
+  });
+
+  it("asks for the address when the phone can't name the pin", async () => {
+    mockPlaceFor.mockResolvedValue({ area: null, address: "" });
+    await toStepTwo();
+    await fireEvent.press(screen.getByRole("button", { name: "Next: check and post" }));
+    expect(screen.getByLabelText("Exact address (private)")).toBeOnTheScreen();
+    expect(screen.getByText("Enter the full address.")).toBeOnTheScreen();
   });
 });

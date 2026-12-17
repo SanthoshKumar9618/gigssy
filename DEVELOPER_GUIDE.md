@@ -3621,6 +3621,42 @@ both the page and the bar added the bottom inset, which left an empty strip.
   only prints warnings. `require()` inside a function delays it until push can really work; a test
   checks that Expo Go never loads it.
 
+## 92. Four tabs, search everything, one category box (17 Dec 2026)
+
+**What changed.** The bottom bar is Find work, Need help, Chat, Profile. Pressing one of the first two also
+sets the side (`RoleContext`), so the switch at the top and in Profile went away. `GET /v1/jobs?q=` searches
+title, description, area and category name; every word must match. `GigSearch` is the bar on Find work,
+`CategorySelect` the box in forms, and both share `CategoryList`. `TabHeader` gives Chat and Profile a back.
+
+**Interview points**
+- *Why search on the server?* The phone only holds the pages it has loaded; filtering those would say
+  "no gigs" while page 2 has one. The keyset cursor still works because the filter runs before paging.
+- *Why `ILIKE '%word%'` without an index?* `ST_DWithin` uses the GiST index first, so only the gigs of one
+  area are scanned. If one area ever holds many thousands: `pg_trgm` GIN index or `tsvector`.
+- *Injection?* Words are bound parameters, and `%`, `_`, `\` are escaped so they are not wildcards.
+- *Why wait 400 ms after typing (debounce)?* One request per word, not per letter. TanStack Query puts the
+  words in the cache key, so a late answer for old words can't replace the new list.
+- *How did the six-tab bug pass its test?* The test gave the dock a made-up `hidden` flag. A fake is only as
+  good as its match with the real thing; `tabs-layout.test.tsx` now runs the real Expo Router tabs.
+
+## 93. Post a gig: choose the time and the place (17 Dec 2026)
+
+**What changed.** `WhenFields.tsx` (time sheet, hours stepper) and `PlacePicker.tsx` (map card, full-screen
+picker) replace typing. `placeFor(pin)` asks the phone for the area and the address; `fullAddress()` joins
+"Flat 302" with it and that is what the API encrypts. The API contract did not change.
+
+**Interview points**
+- *Why still send an address when there is a pin?* A pin is a few metres wide. It can't say flat, floor or
+  gate, so those stay as an optional field.
+- *Fixed pin, moving map?* The finger never covers the pin, and only the final centre is looked up, not
+  every frame (the phone's geocoder is rate limited).
+- *Race condition:* the pin can move while the old address is loading. The effect's cleanup marks the old
+  answer stale, so it can't overwrite the new one.
+- *Why `googleMaps` in `extra`?* On Android a map without an API key closes the app. The config only says
+  whether a key exists, and the screen falls back to GPS and search.
+- *Is the Maps key a secret?* It ships inside the app, so it can be read. Restrict it to our package name
+  and SHA-1 in Google Cloud; still keep it out of git.
+
 ## 10. Troubleshooting: real errors we hit
 
 **`npx expo install --fix` exits with code 1: "Cannot automatically write to dynamic config" (17 Dec 2026).**

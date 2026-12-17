@@ -1,6 +1,6 @@
 # Gigssy: development status
 
-**Last updated:** 17 Dec 2026, 11:06 IST · branch `feature/marketplace`, worker plan + email codes + console redesign + sign-up flow NOT committed (last commit `25dab4a`)
+**Last updated:** 17 Dec 2026, 11:54 IST · branch `feature/marketplace`, last commit `fac079f`; only post-a-gig step 2 (guide 93) NOT committed
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
@@ -8,8 +8,29 @@ of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
 
+- **Post a gig, step 2 without typing: code done 17 Dec 2026, NOT committed (guide 93). Time and map selection
+  checked by the owner on the phone: works.** App only, no API change. Start time: tap hour, minutes, AM / PM. Hours: − / + and 2, 4, 8, 12,
+  with the end time. Place: `react-native-maps` (new package, 1.29.11) shows the pin; "Choose on map" moves
+  it or searches an address. The address comes from the pin; only flat, floor or landmark is asked,
+  optional. If the phone finds no address, it is asked for. **Bug fixed:** red errors stayed after the
+  field was corrected. **Owner, before a store / dev build:** a Google "Maps SDK for Android" key in EAS
+  as `GOOGLE_MAPS_API_KEY`. Expo Go needs none. Without it the build hides the map and offers GPS + search.
+  Checks: app jest **560 passed** (56 suites), tsc + lint clean, Android export OK, `expo install --check` clean.
+
+- **Four-tab bar, one search for gigs, one category box, back arrows: code done 17 Dec 2026, committed in `fac079f`
+  (guide 92). Not checked on a phone. Restart the API** (`GET /v1/jobs` has a new `q`; no migration).
+  Bar: Find work, Need help, Chat, Profile. **Bug fixed:** the dock looked for `options.hidden`, but Expo
+  Router turns `href: null` into `tabBarItemStyle.display = "none"`, so all six tabs were drawn.
+  Removed as duplicates (owner asked): the top Find work / Need help switch, Profile's "Active mode" card,
+  the Post a gig tab. Applications is now a page (`/applications`) opened from Find work; "Post a new gig"
+  is a button on Need help. Find work search covers title, details, area and category name on the server.
+  Post a gig, profile step and edit profile use `CategorySelect` (type or open the list).
+  Back: arrow and phone button on Chat / Profile return to your side; on Post a gig they go one step back.
+  Checks: app jest **545 passed** (55 suites), tsc + lint clean, Android export OK; backend **548 passed**
+  (local DB), ruff + mypy clean; web **173 passed**, tsc clean.
+
 - **App moved to Visual system v3 (light, peach, pill buttons, logo on every page) + Expo warnings fixed:
-  code done 17 Dec 2026, NOT committed (guide 91). Not checked on a phone.** App only, no API change.
+  code done 17 Dec 2026, committed in `fac079f` (guide 91). Not checked on a phone.** App only, no API change.
   New `AppHeader` (back, title, Gigssy icon; adds the status-bar height) replaces the native headers;
   `HomeHeader` (full logo, alerts, role switch) on Jobs and My gigs; full logo on sign-in, terms and
   profile step. **Bug fixed:** "Before you start" was drawn under the clock (it had no header and no top
@@ -27,7 +48,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   tables: list updated; (2) real bug: after paying with free days left, `in_free_period` stayed true, so
   the app and console showed "Free". `paid_cover` now also counts a paid month booked to start later.
 
-- **All-India launch, home city from the phone's location: code done 17 Dec 2026, NOT committed
+- **All-India launch, home city from the phone's location: code done 17 Dec 2026, committed in `fac079f`
   (guide 90).** Migration `0019_all_india_cities`: `lat`/`lng` on `kernel.cities` + 136 cities in all
   36 states and UTs, all live. `/v1/meta.cities` now reads the DB (was hard-coded to Bengaluru). A gig's
   `city_code` is the open city nearest its pin (every gig used to be saved as `BLR`). App: new
@@ -40,7 +61,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   passed** (52 suites), tsc + lint clean, Android export OK; web vitest **173 passed**, tsc + lint clean.
   0019's SQL was run up and down on the local DB in a transaction and rolled back. **Not checked on a phone.**
 
-- **Photo upload fixed + optional address: code done 17 Dec 2026, NOT committed (guide 87).**
+- **Photo upload fixed + optional address: code done 17 Dec 2026, committed in `fac079f` (guide 87).**
   **Bug (owner's phone):** `POST /v1/media/{id}/complete` gave 422 for every photo. Found by reading
   the installed Expo code: its `fetch("file://...")` doesn't decode the Expo Go cache path and
   resolves with a 404 whose body is "File not found"; the app uploaded that text as the photo.
@@ -56,7 +77,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   **527 passed** (51 suites), tsc + lint clean, Android export OK; web tsc clean. DB tests not run
   (local DB at `0015`). Photo fix not yet confirmed on the phone.
 
-- **Sign-up and forgot-password flow audited and completed: code done 17 Dec 2026, NOT committed
+- **Sign-up and forgot-password flow audited and completed: code done 17 Dec 2026, committed in `fac079f`
   (guide 86).** Flow: name, email, mobile, password, confirm password -> emailed code -> terms ->
   profile step (photo required, name, city, role, skills) -> ID check -> app. The ID check can be
   left with "Do this later" (the server still refuses posting / applying without a verified ID);
@@ -82,7 +103,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   Ctrl K search opens pages and searches Users / Jobs. Checks: web vitest **173 passed**
   (23 files), tsc + lint clean, production build OK.
 
-- **Side-by-side KYC and Reports review: code done 17 Dec 2026, NOT committed (guide 88).** Web
+- **Side-by-side KYC and Reports review: code done 17 Dec 2026, committed in `fac079f` (guide 88).** Web
   only, no API change. Queue on the left, one person on the right. KYC keys: J next, K previous,
   O show images, A approve, R reject. J / K never open images (each opening logs `pii.view`).
   **New rule in the console:** Approve works only after all four checks are ticked (console only;
@@ -100,7 +121,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   Not built from the design: the bell, charts on Weekly metrics,
   Jobs extra filters / CSV.
 
-- **Email codes through MSG91 (SMS waits for DLT): code done 12 Dec 2026, NOT committed (guide 84).**
+- **Email codes through MSG91 (SMS waits for DLT): code done 12 Dec 2026, since committed (guide 84).**
   `OTP_CHANNEL=email` (default): sign-up proves the EMAIL with a 6-digit code
   (`POST /v1/auth/email/code`), the typed mobile is stored encrypted + hashed but unchecked
   (`users.phone_verified = false`) and can't be used by a second account (409 `PHONE_TAKEN` /
@@ -125,7 +146,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   `OTP_CHANNEL=sms` + decide who keeps a number typed by an email-signup account.
 
 - **Worker plan (₹49 + 18% GST a month, admin-changeable; free month; referral month): code
-  done 12 Dec 2026, NOT committed (guide 83).** Owner decisions: the plan replaces the unlock
+  done 12 Dec 2026, since committed (guide 83).** Owner decisions: the plan replaces the unlock
   fee (browsing/applying free; plan active -> contact unlocks free; no plan -> 402
   `PLAN_REQUIRED`; boosts unchanged); both pay-once 30-day pass and auto-pay (Razorpay
   Subscriptions); nothing is asked during free days (paying opens in the last 5 days, auto-pay's
@@ -159,7 +180,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   decides: `railway.json` for API + worker, privacy text (Railway + Supabase Mumbai), runbook.
 
 - **Google Play rules (terms, deletion without the app, sign out everywhere): code done 11 Dec
-  2026, NOT committed (guide 82). Readiness list: `docs/PLAY_STORE_READINESS_2026-12-11.md`.**
+  2026, since committed (guide 82). Readiness list: `docs/PLAY_STORE_READINESS_2026-12-11.md`.**
   Backend: `LEGAL_VERSION = "2026-12"`; `POST /v1/me/legal` stores Terms + Privacy acceptance
   with its version; `/v1/me` has `terms_accepted`; posting and applying refuse with 403
   `TERMS_REQUIRED` until accepted; `/v1/meta.legal` gives the document links. `POST
@@ -186,7 +207,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   **Owner:** lawyer review of the texts + a real Grievance Officer contact (privacy page says
   privacy@gigssy.com), payments policy decision (P1), MSG91, server, Razorpay, Play account.
 
-- **Categories (21 pilot categories, admin-managed): code done 11 Dec 2026, NOT committed (guide 81).**
+- **Categories (21 pilot categories, admin-managed): code done 11 Dec 2026, since committed (guide 81).**
   Migration `0015_more_categories` (+14, no baby care; police check for lifeguard, security
   guard, house cleaning, home cook, handyman; prices ₹49/₹29 unlock, ₹49/₹29 boosts).
   `/v1/meta` now reads categories + unlock price from the DB. Admin API `GET/POST/PATCH
@@ -198,7 +219,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   **Not done (next step, owner's request):** gigs longer than a day (weekly / monthly pay, up to
   ~1 month) and an optional "applications close at" date and time on posting.
 
-- **Backend audit Day 1 (money safety): code done 11 Dec 2026, NOT committed (guide 80).**
+- **Backend audit Day 1 (money safety): code done 11 Dec 2026, since committed (guide 80).**
   Audit list and 7-day plan: `docs/BACKEND_AUDIT_2026-12-11.md`. Fixed P1 (Razorpay event id from
   the `X-Razorpay-Event-Id` header), P6 (`payment_capture: 1`), P2/P3 (every captured payment
   that can't buy anything is refunded in full by payment id and logged), P4 (completing a gig
@@ -272,7 +293,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
 - **Committed and pushed 11 Dec 2026: `ba2ca79`** (U1 + Visual system v2 V1-V4, guide 70-74).
   Claude ran the commit and push at the owner's request.
 
-- **Visual system v2, step V4 (inputs, headers, rows): done 11 Dec 2026, NOT committed (guide
+- **Visual system v2, step V4 (inputs, headers, rows): done 11 Dec 2026, since committed (guide
   74); owner phone check pending. Visual system v2 is now fully applied (V1-V4).** Text fields:
   52 px, radius 14, soft grey outline, 2 px teal while typing, coral on error. Stack headers:
   Space Grotesk titles. Bordered boxes became shadow cards: Profile link rows, Edit profile photo
@@ -282,7 +303,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   suites), tsc + lint clean, Android export OK.
   **Next:** owner phone check of U1 + V1-V4 together, commit, then U2 (client My gigs home).
 
-- **Visual system v2, step V3 (coloured category icons): done 11 Dec 2026, NOT committed
+- **Visual system v2, step V3 (coloured category icons): done 11 Dec 2026, since committed
   (guide 73); owner phone check pending.** `categoryColors` in `tokens.ts` (one soft tile + dark
   icon colour per `kernel.categories` code, unknown codes look like Other), new
   `src/components/CategoryIcon.tsx` (Mic, Truck, Book, PawPrint, Car, Monitor, LayoutGrid),
@@ -290,7 +311,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   detail badges. Checks: app jest **424 passed** (41 suites), tsc + lint clean, Android export OK.
   **Next:** V4 (screen headers, inputs, bordered rows in Profile / inbox), then U2 client home.
 
-- **Visual system v2, step V2 (floating navy tab dock): done 11 Dec 2026, NOT committed
+- **Visual system v2, step V2 (floating navy tab dock): done 11 Dec 2026, since committed
   (guide 72); owner phone check pending.** New `src/components/FloatingDock.tsx`, used as the
   `tabBar` in `app/(tabs)/_layout.tsx`: rounded navy bar inset from the edges, active tab amber
   with navy text, others light grey-blue, unread counts as amber badges; hidden tabs skipped,
@@ -298,7 +319,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   (6). Checks: app jest **413 passed** (41 suites), tsc + lint clean, Android export OK.
   **Next:** V3 coloured category icons, then V4 (headers, inputs, bordered rows).
 
-- **Visual system v2, step V1 (colours + UI kit): done 11 Dec 2026, NOT committed (guide 71);
+- **Visual system v2, step V1 (colours + UI kit): done 11 Dec 2026, since committed (guide 71);
   owner phone check pending.** Source: board "Visual system v2" on the design canvas. Page
   background is now cool light grey `#F3F4F8` with white cards (radius 20, soft shadow, no
   border); `accent` buttons are amber with navy text (the one "move the gig forward" action),
@@ -1006,7 +1027,7 @@ Test commands are in `CLAUDE.md`.
 - **15 Dec 2026: red error in Expo Go on Android after sign-in** (`addPushTokenListener ... removed
   from Expo Go`). `push.ts` detected Expo Go with `Constants.executionEnvironment`, which let it
   through on SDK 58; it now uses `isRunningInExpoGo()` from `expo`, the check expo-notifications
-  itself uses. Test `app/__tests__/push-expo-go.test.tsx` (fails with the old check). NOT committed;
+  itself uses. Test `app/__tests__/push-expo-go.test.tsx` (fails with the old check). since committed;
   owner still to reload on the phone.
 - **15 Dec 2026: `alembic` WinError 1225 and API 500 `connection timeout` on port 5434:** Docker
   Desktop was off while the window used the local DB. Start Docker, or for manual testing set

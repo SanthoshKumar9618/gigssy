@@ -42,7 +42,10 @@ export interface PostJobForm {
   startTime: string;
   hours: string;
   areaLabel: string;
+  /** Typed by the client: house or flat number, floor, landmark. Optional when the pin has an address. */
   address: string;
+  /** Looked up from the map pin; "" when the phone couldn't. */
+  mapAddress: string;
 }
 
 export type PostJobErrors = Partial<Record<keyof PostJobForm | "pin", string>>;
@@ -51,6 +54,13 @@ export type PostJobErrors = Partial<Record<keyof PostJobForm | "pin", string>>;
 export const MIN_PAY_RUPEES = 50;
 export const MAX_PAY_RUPEES = 100_000;
 export const MAX_SLOTS = 20;
+const MIN_ADDRESS = 5;
+const MAX_ADDRESS = 300;
+
+/** The private address: what the client typed, then the address of the map pin. */
+export function fullAddress(form: Pick<PostJobForm, "address" | "mapAddress">): string {
+  return [form.address.trim(), form.mapAddress.trim()].filter(Boolean).join(", ").slice(0, MAX_ADDRESS);
+}
 
 function startIso(form: PostJobForm, now: Date): string | null {
   const start = parseHhMm(form.startTime);
@@ -76,7 +86,7 @@ export function validatePostJob(form: PostJobForm, pin: Coords | null, now: Date
   if (!form.hours.trim() || !Number.isFinite(h) || h <= 0 || h > 24) e.hours = translate("v.hours");
   if (form.areaLabel.trim().length < 2) e.areaLabel = translate("v.area");
   else if (areaLabelTooExact(form.areaLabel)) e.areaLabel = translate("v.areaExact");
-  if (form.address.trim().length < 5) e.address = translate("v.address");
+  if (fullAddress(form).length < MIN_ADDRESS) e.address = translate("v.address");
   if (!pin) e.pin = translate("v.pin");
   return e;
 }
@@ -100,7 +110,7 @@ export function buildPostJobBody(form: PostJobForm, pin: Coords, now: Date = new
     lat: pin.lat,
     lng: pin.lng,
     area_label: form.areaLabel.trim(),
-    address: form.address.trim(),
+    address: fullAddress(form),
   };
 }
 
