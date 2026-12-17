@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Search } from "lucide-react";
+import { Briefcase, Search } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { JOB_STATUSES, isJobStatus, jobTone, totalCount } from "./jobs/logic";
 import { label, when } from "./users/logic";
@@ -22,6 +23,7 @@ export function JobsPage() {
   const status = isJobStatus(params.get("status")) ? params.get("status")! : "";
   const q = params.get("q") ?? "";
   const [draft, setDraft] = useState(q);
+  useEffect(() => setDraft(q), [q]); // Back, or the search bar on top, changed the address
 
   const jobs = useInfiniteQuery({
     queryKey: ["admin", "jobs", status, q],
@@ -50,18 +52,15 @@ export function JobsPage() {
 
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
-      <div>
-        <h1 style={{ marginBottom: "0.25rem" }}>Jobs</h1>
-        <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-          Every gig posted in the pilot. Filter by status or search a title or area.
-        </p>
-      </div>
+      <PageTitle icon={Briefcase} title="Jobs">
+        Every gig posted in the pilot. Filter by status or search a title or area.
+      </PageTitle>
 
       <div className="card" style={{ display: "grid", gap: "0.75rem" }}>
-        <div role="group" aria-label="Status" style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+        <div className="tabs" role="group" aria-label="Status">
           <button
             type="button"
-            className={`btn ${status === "" ? "btn-primary" : "btn-outline"}`}
+            className="tab"
             aria-pressed={status === ""}
             onClick={() => setFilter({ status: "" })}
           >
@@ -71,7 +70,7 @@ export function JobsPage() {
             <button
               key={s}
               type="button"
-              className={`btn ${status === s ? "btn-primary" : "btn-outline"}`}
+              className="tab"
               aria-pressed={status === s}
               onClick={() => setFilter({ status: s })}
             >

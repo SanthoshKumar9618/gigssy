@@ -58,6 +58,7 @@ export function weeklyCsv(m: WeeklyMetrics): string {
     "no_show_rate_pct",
     "unlock_revenue_inr",
     "boost_revenue_inr",
+    "plan_revenue_inr",
   ];
   const rows = [...m.weeks].reverse().map((w) => [
     w.week_start,
@@ -75,6 +76,7 @@ export function weeklyCsv(m: WeeklyMetrics): string {
     w.no_show_rate_pct,
     rupees(w.unlock_paid_paise),
     rupees(w.boost_paid_paise),
+    rupees(w.plan_paid_paise),
   ]);
   return toCsv(header, rows);
 }

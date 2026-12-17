@@ -27,13 +27,21 @@ export const ID_TYPE_LABEL: Record<IdType, string> = {
 };
 
 export const REJECT_REASONS: Array<{ value: KycRejectReason; label: string }> = [
-  { value: "blurry", label: "Photo blurry or unreadable" },
-  { value: "mismatch_face", label: "Selfie doesn't match the ID photo" },
-  { value: "mismatch_name", label: "Name doesn't match the profile" },
-  { value: "expired_id", label: "ID has expired" },
-  { value: "tampered", label: "ID looks edited or tampered" },
+  { value: "blurry", label: "Blurry" },
+  { value: "mismatch_face", label: "Face mismatch" },
+  { value: "mismatch_name", label: "Name mismatch" },
+  { value: "expired_id", label: "Expired" },
+  { value: "tampered", label: "Tampered" },
   { value: "other", label: "Other (add a note)" },
 ];
+
+/** What a reviewer confirms before approving: all of them, so one stray key can't approve an ID. */
+export const APPROVE_CHECKS = [
+  "The name on the ID matches the profile name above",
+  "The selfie is the same person as the ID photo",
+  "All text is readable and the ID is in date",
+  "No signs of editing or tampering",
+] as const;
 
 /** Image slots in the order a reviewer compares them. */
 export const SLOT_ORDER = ["front", "back", "selfie", "business_proof"] as const;

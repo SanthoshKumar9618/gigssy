@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, UserX } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
 import type { NoShowItem } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Notice, type NoticeValue } from "../components/Notice";
+import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { shortId } from "./kyc/logic";
 import { NO_SHOW_TABS, parseNoShowStatus, strikeLabel, voidedMessage } from "./ops/logic";
@@ -54,24 +55,21 @@ export function NoShowsPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ marginBottom: "0.25rem" }}>No-shows</h1>
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            Two counted no-shows in 30 days pause applying for 7 days; three go to the reports queue (BR-15). If a
-            worker disputes one and you agree, void it: it stops counting and a ban it caused ends.
-          </p>
-        </div>
+        <PageTitle icon={UserX} title="No-shows">
+          Two counted no-shows in 30 days pause applying for 7 days; three go to the reports queue (BR-15). If a
+          worker disputes one and you agree, void it: it stops counting and a ban it caused ends.
+        </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void list.refetch()} disabled={list.isFetching}>
           <RefreshCw size={16} /> Refresh
         </button>
       </div>
 
-      <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+      <div className="tabs">
         {NO_SHOW_TABS.map((t) => (
           <button
             key={t.value}
             type="button"
-            className={t.value === status ? "btn btn-primary" : "btn btn-outline"}
+            className="tab"
             aria-pressed={t.value === status}
             onClick={() => show(t.value, userId)}
           >

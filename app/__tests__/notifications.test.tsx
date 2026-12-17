@@ -39,10 +39,10 @@ describe("inboxTarget", () => {
     expect(inboxTarget({ type: "kyc_decided", data: {} })).toBe("/(auth)/kyc");
     expect(inboxTarget({ type: "police_decided", data: {} })).toBe("/police-check");
     expect(inboxTarget({ type: "account_warning", data: {} })).toBe("/(tabs)/profile");
-    expect(inboxTarget({ type: "apply_banned", data: {} })).toBe("/(tabs)/applications");
+    expect(inboxTarget({ type: "apply_banned", data: {} })).toBe("/applications");
     // F4.7: a voided no-show opens the gig it was about, else the Applications tab.
     expect(inboxTarget({ type: "no_show_voided", data: { job_id: "j1" } })).toBe("/jobs/j1");
-    expect(inboxTarget({ type: "no_show_voided", data: {} })).toBe("/(tabs)/applications");
+    expect(inboxTarget({ type: "no_show_voided", data: {} })).toBe("/applications");
     expect(inboxTarget({ type: "anything", data: { conversation_id: "c1" } })).toBe("/chat/c1");
   });
 

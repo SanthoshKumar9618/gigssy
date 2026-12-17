@@ -1,14 +1,14 @@
 import React, { useState } from "react";
 import { Redirect, useRouter } from "expo-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Linking, StyleSheet, View } from "react-native";
+import { Linking, Pressable, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../src/api/client";
 import { api } from "../src/api/instance";
 import { queryKeys, useMeta } from "../src/api/queries";
 import { useSession } from "../src/auth/SessionContext";
-import { colors, spacing } from "../src/theme/tokens";
-import { FileText, ShieldCheck } from "../src/ui/icons";
-import { Button, Card, Checkbox, ErrorState, LoadingState, Screen, Text, TextLink } from "../src/ui";
+import { colors, radii, spacing, touch } from "../src/theme/tokens";
+import { ChevronRight, FileText } from "../src/ui/icons";
+import { Button, Card, Checkbox, ErrorState, LoadingState, Logo, Screen, Text } from "../src/ui";
 import { useT } from "../src/i18n";
 
 /**
@@ -43,17 +43,17 @@ export default function TermsScreen() {
   if (!legal) return <ErrorState message={t("terms.noLinks")} onRetry={() => void meta.refetch()} />;
 
   return (
-    <Screen scroll>
-      <View style={styles.head}>
-        <ShieldCheck color={colors.tealInk} size={28} />
-        <Text variant="title">{t("terms.title")}</Text>
-      </View>
+    // No header bar on this page, so it keeps clear of the status bar itself.
+    <Screen scroll edges={["top", "bottom"]}>
+      <Logo size={44} />
+      <Text variant="display" style={styles.title}>
+        {t("terms.title")}
+      </Text>
       <Card>
         <Text variant="body">{t("terms.body")}</Text>
-        <TextLink title={t("terms.readTerms")} onPress={() => void Linking.openURL(legal.terms_url)} />
-        <TextLink title={t("terms.readPrivacy")} onPress={() => void Linking.openURL(legal.privacy_url)} />
+        <DocLink title={t("terms.readTerms")} url={legal.terms_url} />
+        <DocLink title={t("terms.readPrivacy")} url={legal.privacy_url} />
         <View style={styles.version}>
-          <FileText color={colors.inkMuted} size={14} />
           <Text variant="caption" color="inkMuted">
             {t("terms.version", { version: legal.version })}
           </Text>
@@ -81,7 +81,36 @@ export default function TermsScreen() {
   );
 }
 
+/** A full-width row that opens the document in the browser. */
+function DocLink({ title, url }: { title: string; url: string }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      onPress={() => void Linking.openURL(url)}
+      style={({ pressed }) => [styles.doc, pressed && styles.docPressed]}
+    >
+      <FileText color={colors.tealInk} size={20} />
+      <Text variant="bodyStrong" color="tealInk" style={styles.docTitle}>
+        {title}
+      </Text>
+      <ChevronRight color={colors.tealInk} size={20} />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
-  head: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.sm },
+  title: { marginTop: spacing.sm },
+  doc: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    minHeight: touch.minHeight + 4,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.button,
+    backgroundColor: colors.tealSoft,
+  },
+  docPressed: { opacity: 0.7 },
+  docTitle: { flex: 1 },
   version: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
 });

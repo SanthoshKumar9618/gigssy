@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { DeletionRequestItem } from "../../api/types";
+import type { DeletionRequestItem, OpsKpiSnapshot } from "../../api/types";
 import {
   deletionMatches,
   deletionStage,
   formatAge,
+  greeting,
   kpiTone,
   missingSteps,
+  needsAttention,
   parseDeletionFilter,
   parseNoShowStatus,
   strikeLabel,
@@ -73,5 +75,33 @@ describe("deletion tracker", () => {
     expect(deletionStage(req({ status: "in_progress", steps: { identity: "t" } }), now).label).toBe("erasing: 1/7");
     expect(deletionStage(req({ status: "in_progress", stuck: true }), now)).toEqual({ label: "stuck", tone: "coral" });
     expect(deletionStage(req({ status: "completed" }), now).label).toBe("erased");
+  });
+});
+
+describe("dashboard attention list", () => {
+  const kpis = (over: Partial<OpsKpiSnapshot>) => over as OpsKpiSnapshot;
+
+  it("splits waiting from clear and counts in plain words", () => {
+    const { waiting, clear } = needsAttention(kpis({ refunds_waiting: 1, oldest_refund_minutes: 20 }));
+    expect(waiting).toMatchObject([{ title: "1 refund waiting", minutes: 20, tone: "amber", to: "/admin/payments" }]);
+    expect(clear).toHaveLength(7);
+    expect(clear).not.toContain("Refunds");
+  });
+
+  it("puts late queues before longer but still on-time waits", () => {
+    const { waiting } = needsAttention(
+      kpis({ kyc_queue_depth: 2, oldest_kyc_minutes: 130, police_checks_waiting: 1, oldest_police_minutes: 2000 })
+    );
+    expect(waiting.map((w) => [w.key, w.tone])).toEqual([
+      ["kyc_queue_depth", "coral"],
+      ["police_checks_waiting", "amber"],
+    ]);
+  });
+
+  it("greets by India time", () => {
+    expect(greeting(new Date("2026-12-15T04:00:00Z"))).toBe("Good morning"); // 9:30 IST
+    expect(greeting(new Date("2026-12-15T07:00:00Z"))).toBe("Good afternoon"); // 12:30 IST
+    expect(greeting(new Date("2026-12-15T18:45:00Z"))).toBe("Good morning"); // 00:15 IST
+    expect(greeting(new Date("2026-12-15T13:00:00Z"))).toBe("Good evening"); // 18:30 IST
   });
 });

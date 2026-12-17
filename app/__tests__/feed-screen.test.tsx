@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import FeedScreen from "../app/(tabs)/feed";
 import { feedItemToTicket } from "../src/components/JobTicketCard";
 import type { Schemas } from "../src/api/types";
@@ -13,19 +13,17 @@ let mockLocation: unknown;
 let mockFeed: Record<string, unknown>;
 let mockAvatars: Record<string, string | null>;
 
-const mockReplace = jest.fn();
-const mockSetMode = jest.fn();
 let mockMode: "freelancer" | "client" = "freelancer";
 let mockInboxItems: { read: boolean }[] = [];
 jest.mock("expo-router", () => ({
-  useRouter: () => ({ push: mockPush, replace: mockReplace }),
+  useRouter: () => ({ push: mockPush, replace: jest.fn() }),
   Redirect: ({ href }: { href: string }) => {
     const { Text } = jest.requireActual("react-native");
     return <Text>{`redirect:${href}`}</Text>;
   },
 }));
 jest.mock("../src/state/RoleContext", () => ({
-  useRoleMode: () => ({ mode: mockMode, setMode: mockSetMode, toggleMode: jest.fn() }),
+  useRoleMode: () => ({ mode: mockMode, setMode: jest.fn() }),
 }));
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
@@ -166,15 +164,38 @@ describe("Feed: tickets", () => {
 describe("Feed: filters", () => {
   it("asks the API for the chosen category and distance", async () => {
     await render(<FeedScreen />);
-    expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, null, 10);
+    expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, null, 10, null);
+    await fireEvent.press(screen.getByRole("button", { name: "Open the category list" }));
     await fireEvent.press(screen.getByRole("button", { name: "Delivery" }));
-    expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, "delivery", 10);
+    expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, "delivery", 10, null);
     // Distance moved out of a second chip row into the location button's sheet.
     await fireEvent.press(screen.getByRole("button", { name: /Gigs within 10 km of you\. Change distance/ }));
     expect(screen.getByText("How far will you go?")).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: "Within 5 km" }));
-    expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, "delivery", 5);
+    expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, "delivery", 5, null);
     expect(screen.getByText("5 km of you")).toBeOnTheScreen();
+  });
+});
+
+describe("Feed: search everything", () => {
+  it("sends the words to the server after a pause, next to the category, and clears them", async () => {
+    await render(<FeedScreen />);
+    const box = screen.getByLabelText("Search gigs, area or category");
+    await fireEvent.changeText(box, " desk indiranagar ");
+    await waitFor(() => expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, null, 10, "desk indiranagar"));
+    await fireEvent.press(screen.getByRole("button", { name: "Open the category list" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Delivery" }));
+    expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, "delivery", 10, "desk indiranagar");
+    await fireEvent.press(screen.getByRole("button", { name: "Remove Delivery" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Clear search" }));
+    await waitFor(() => expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, null, 10, null));
+  });
+
+  it("says which words found nothing", async () => {
+    mockFeed = feedWith([[]]);
+    await render(<FeedScreen />);
+    await fireEvent.changeText(screen.getByLabelText("Search gigs, area or category"), "plumber");
+    expect(await screen.findByText("No gigs match “plumber”")).toBeOnTheScreen();
   });
 });
 
@@ -186,9 +207,11 @@ describe("Feed: redesigned header (Dec 2026)", () => {
     expect(screen.getByText("2 open")).toBeOnTheScreen();
   });
 
-  it("puts a coloured category tile on each category chip and on the ticket (V3)", async () => {
+  it("keeps the categories closed until asked, then shows a coloured tile on each (V3)", async () => {
     await render(<FeedScreen />);
-    // chips: Delivery + Event staff; ticket: event_staff
+    expect(screen.queryByRole("button", { name: "Delivery" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Open the category list" }));
+    // list: Delivery + Event staff; ticket: event_staff
     expect(screen.getAllByTestId("category-icon-delivery", { includeHiddenElements: true })).toHaveLength(1);
     expect(screen.getAllByTestId("category-icon-event_staff", { includeHiddenElements: true })).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Delivery" })).toBeOnTheScreen();
@@ -208,19 +231,11 @@ describe("Feed: redesigned header (Dec 2026)", () => {
     expect(screen.getByTestId("spots-meter").props.children.props.style).toContainEqual({ width: "33%" });
   });
 
-  it("switches to the client side and its home tab from the role control", async () => {
+  it("opens my applications, and has no second Find work / Need help switch on top", async () => {
     await render(<FeedScreen />);
-    expect(screen.getByRole("radio", { name: "Find work" })).toBeSelected();
-    await fireEvent.press(screen.getByRole("radio", { name: "Need help" }));
-    expect(mockSetMode).toHaveBeenCalledWith("client");
-    expect(mockReplace).toHaveBeenCalledWith("/(tabs)/post");
-  });
-
-  it("does nothing when the side already chosen is tapped again", async () => {
-    await render(<FeedScreen />);
-    await fireEvent.press(screen.getByRole("radio", { name: "Find work" }));
-    expect(mockSetMode).not.toHaveBeenCalled();
-    expect(mockReplace).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Applications" }));
+    expect(mockPush).toHaveBeenCalledWith("/applications");
+    expect(screen.queryByRole("radio")).toBeNull();
   });
 
   it("sends a client to My gigs instead of the worker feed", async () => {
@@ -287,15 +302,16 @@ describe("Feed: empty and error states", () => {
     expect(screen.getByText("No gigs near you yet")).toBeOnTheScreen();
     expect(screen.getByText(/Nobody within 10 km/)).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: "Look within 25 km" }));
-    expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, null, 25);
+    expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, null, 25, null);
   });
 
   it("offers all categories when a category is empty", async () => {
     mockFeed = feedWith([[]]);
     await render(<FeedScreen />);
+    await fireEvent.press(screen.getByRole("button", { name: "Open the category list" }));
     await fireEvent.press(screen.getByRole("button", { name: "Delivery" }));
     await fireEvent.press(screen.getByRole("button", { name: "Show all categories" }));
-    expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, null, 10);
+    expect(mockUseFeed).toHaveBeenLastCalledWith(READY.coords, null, 10, null);
   });
 
   it("shows the real error and retries when the first load fails", async () => {

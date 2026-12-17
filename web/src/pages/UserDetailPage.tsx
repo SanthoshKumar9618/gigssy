@@ -3,9 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { initials } from "../components/initials";
 import { StatusBadge } from "../components/StatusBadge";
 import { applicationTone, jobTone, totalCount } from "./jobs/logic";
 import { orderTone } from "./payments/logic";
+import { UserPlanSection } from "./plan/UserPlanSection";
 import { AccountActions } from "./safety/AccountActions";
 import { accountTone, badgeTone, isActiveSuspension, label, when } from "./users/logic";
 
@@ -86,15 +88,20 @@ export function UserDetailPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       {back}
-      <div>
-        <h1 style={{ marginBottom: "0.35rem" }}>{u.display_name}</h1>
-        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
-          <StatusBadge label={label(u.status)} tone={accountTone(u.status)} />
-          <StatusBadge label={`KYC ${label(u.kyc_status)}`} tone={badgeTone(u.kyc_status)} />
-          <StatusBadge label={`Police ${label(u.police_status)}`} tone={badgeTone(u.police_status)} />
-          <span className="mono" style={{ color: "var(--color-ink-muted)" }} title={u.user_id}>
-            {u.user_id}
-          </span>
+      <div style={{ display: "flex", gap: "1rem", alignItems: "center", flexWrap: "wrap" }}>
+        <span className="avatar lg" aria-hidden>
+          {initials(u.display_name)}
+        </span>
+        <div style={{ flex: "1 1 300px", minWidth: 0 }}>
+          <h1 style={{ marginBottom: "0.35rem" }}>{u.display_name}</h1>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+            <StatusBadge label={label(u.status)} tone={accountTone(u.status)} />
+            <StatusBadge label={`KYC ${label(u.kyc_status)}`} tone={badgeTone(u.kyc_status)} />
+            <StatusBadge label={`Police ${label(u.police_status)}`} tone={badgeTone(u.police_status)} />
+            <span className="mono" style={{ color: "var(--color-ink-muted)" }} title={u.user_id}>
+              {u.user_id}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -277,6 +284,8 @@ export function UserDetailPage() {
           </>
         )}
       </Section>
+
+      <UserPlanSection userId={userId} isAdmin={isAdmin} />
 
       <Section title="Applications (as a worker)">
         {applications.isError ? (

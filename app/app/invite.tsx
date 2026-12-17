@@ -31,14 +31,40 @@ export default function InviteScreen() {
   return (
     <Screen scroll>
       <MyCodeCard r={r} />
-      <CreditsCard r={r} />
+      {planDays(r) > 0 ? <PlanDaysCard r={r} /> : null}
+      {planDays(r) === 0 || r.credits_available > 0 ? <CreditsCard r={r} /> : null}
       {r.can_enter_code ? <EnterCodeCard until={r.enter_code_until} /> : null}
       {r.referred_by_code ? (
         <Text variant="caption" color="inkMuted">
-          {t("invite.usedCode", { code: displayCode(r.referred_by_code) })}
+          {planDays(r) > 0
+            ? t("invite.usedCodePlan", { code: displayCode(r.referred_by_code), days: planDays(r) })
+            : t("invite.usedCode", { code: displayCode(r.referred_by_code) })}
         </Text>
       ) : null}
     </Screen>
+  );
+}
+
+/** Worker plan on: a referral gives each person this many plan days (else 0: a free unlock). */
+const planDays = (r: Referral) => (r.reward === "plan_days" ? r.reward_days : 0);
+
+function PlanDaysCard({ r }: { r: Referral }) {
+  const { t } = useT();
+  return (
+    <Card>
+      <View style={styles.row}>
+        <Text variant="heading" style={styles.flex}>
+          {t("invite.planDays")}
+        </Text>
+        <Badge label={String(r.plan_days_earned)} tone={r.plan_days_earned > 0 ? "teal" : undefined} />
+      </View>
+      <Text variant="caption" color="inkMuted">
+        {r.plan_days_earned > 0 ? t("invite.planDaysAdded") : t("invite.planDaysNone", { days: planDays(r) })}
+      </Text>
+      <Text variant="caption" color="inkMuted">
+        {t("invite.statsPlan", { invited: r.invited, qualified: r.qualified })}
+      </Text>
+    </Card>
   );
 }
 
@@ -53,13 +79,13 @@ function MyCodeCard({ r }: { r: Referral }) {
         {displayCode(r.code)}
       </Text>
       <Text variant="caption" color="inkMuted">
-        {t("invite.how")}
+        {planDays(r) > 0 ? t("invite.howPlan", { days: planDays(r) }) : t("invite.how")}
       </Text>
       <Button
         title={t("invite.share")}
         variant="accent"
         block
-        onPress={() => void Share.share({ message: shareMessage(r.code) })}
+        onPress={() => void Share.share({ message: shareMessage(r.code, planDays(r)) })}
       />
     </Card>
   );

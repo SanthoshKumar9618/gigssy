@@ -342,6 +342,34 @@ def refund_issued_handler(store: NotifyStore, push: PushSender, clock: Clock) ->
     )
 
 
+def plan_ending_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Payments PlanEndingSoon -> the worker (no auto-pay): renew before contacts lock again."""
+
+    def _when(p: dict[str, object]) -> str:
+        try:
+            ends = datetime.fromisoformat(str(p.get("access_until")))
+        except ValueError:
+            return "soon"
+        return "on " + ends.astimezone(IST).strftime("%d %b")
+
+    def _price(p: dict[str, object]) -> str:
+        paise = int(str(p.get("total_paise") or 0))
+        return f"₹{paise // 100}" if paise % 100 == 0 else f"₹{paise / 100:.2f}"
+
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.PLAN_ENDING,
+        title=lambda p: f"Your Gigssy plan ends {_when(p)}",
+        body=lambda p: (
+            f"Renew for {_price(p)} (GST included) to keep unlocking client contacts, "
+            "or turn on auto-pay."
+        ),
+    )
+
+
 def kyc_decided_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
     """Trust KycDecided -> the person. The text never says why it was refused: lock screens
     are public. The app's KYC screen shows the reason."""

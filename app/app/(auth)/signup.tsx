@@ -1,31 +1,48 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Redirect, useRouter } from "expo-router";
 import { friendlyMessage, isApiError } from "../../src/api/client";
+import { useCodeChannel } from "../../src/api/queries";
 import { useSession } from "../../src/auth/SessionContext";
+import { countdown, RESEND_AFTER_S } from "../../src/components/CodeBoxes";
 import { passwordError, toEmail } from "../../src/lib/identifier";
 import { toIndianE164 } from "../../src/lib/phone";
 import { Button, PasswordField, Screen, Text, TextField } from "../../src/ui";
 import { useT } from "../../src/i18n";
 
 type Errors = Partial<
-  Record<"name" | "phone" | "email" | "password" | "code" | "form", string>
+  Record<"name" | "phone" | "email" | "password" | "confirm" | "code" | "form", string>
 >;
 
-/** New account: name, mobile, email, password -> SMS code proves the number. */
+/**
+ * New account: name, email, mobile, password twice, then a code. With email codes (12 Dec 2026,
+ * until SMS DLT is approved) the code goes to the email and proves it; the mobile number is
+ * stored without a check. With SMS codes it is texted and proves the number.
+ * Afterwards the tabs send a new account through terms -> /onboarding (photo, city) -> KYC.
+ */
 export default function SignUpScreen() {
   const router = useRouter();
   const { t } = useT();
-  const { status, requestOtp, signUp } = useSession();
+  const { status, requestOtp, requestEmailCode, signUp } = useSession();
+  const channel = useCodeChannel();
+  const byEmail = channel === "email";
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"details" | "code">("details");
   const [sentTo, setSentTo] = useState("");
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [exists, setExists] = useState(false);
+  const [wait, setWait] = useState(0);
+
+  useEffect(() => {
+    if (step !== "code" || wait <= 0) return;
+    const timer = setTimeout(() => setWait((w) => w - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [step, wait]);
 
   if (status === "signedIn") return <Redirect href="/(tabs)/feed" />;
 
@@ -42,19 +59,31 @@ export default function SignUpScreen() {
       next.email = t("auth.emailBad");
     const pwError = passwordError(password, e164, cleanEmail);
     if (pwError) next.password = pwError;
+    if (!confirm) next.confirm = t("auth.confirmMissing");
+    else if (confirm !== password) next.confirm = t("auth.confirmMismatch");
     setErrors(next);
     return Object.keys(next).length === 0;
   }
 
   async function sendCode() {
-    if (!check() || !e164) return;
+    if (!check() || !e164 || !cleanEmail) return;
     setBusy(true);
     try {
-      const res = await requestOtp(e164);
-      setSentTo(res.phone_last4);
+      if (byEmail) {
+        const res = await requestEmailCode(cleanEmail);
+        setSentTo(res.email_masked);
+      } else {
+        const res = await requestOtp(e164);
+        setSentTo(res.phone_last4);
+      }
+      setCode("");
+      setErrors({});
+      setWait(RESEND_AFTER_S);
       setStep("code");
     } catch (err) {
-      setErrors({ phone: friendlyMessage(err) });
+      // "Send a new code" failed: say it here, next to the code field.
+      if (step === "code") setErrors({ code: friendlyMessage(err) });
+      else setErrors(byEmail ? { email: friendlyMessage(err) } : { phone: friendlyMessage(err) });
     } finally {
       setBusy(false);
     }
@@ -86,6 +115,10 @@ export default function SignUpScreen() {
       ) {
         setStep("details");
         setErrors({ email: message });
+      } else if (isApiError(err, "PHONE_TAKEN")) {
+        // Checked before the code is used up: fix the number, the same code still works.
+        setStep("details");
+        setErrors({ phone: message });
       } else if (isApiError(err, "ACCOUNT_EXISTS")) {
         setExists(true);
         setErrors({ form: message });
@@ -101,18 +134,22 @@ export default function SignUpScreen() {
   if (step === "code") {
     return (
       <Screen scroll>
-        <Text variant="title">{t("auth.confirmNumber")}</Text>
+        <Text variant="title">{t(byEmail ? "auth.confirmEmail" : "auth.confirmNumber")}</Text>
         <TextField
           label="OTP"
           value={code}
           onChangeText={(v) => setCode(v.replace(/\D/g, ""))}
           keyboardType="number-pad"
-          autoComplete="sms-otp"
+          autoComplete={byEmail ? "one-time-code" : "sms-otp"}
           textContentType="oneTimeCode"
           placeholder={t("auth.codePlaceholder")}
           maxLength={6}
           autoFocus
-          hint={t("auth.sentTo", { last4: sentTo })}
+          hint={
+            byEmail
+              ? `${t("auth.sentToEmail", { email: sentTo })} ${t("auth.emailFill")}`
+              : t("auth.sentTo", { last4: sentTo })
+          }
           error={errors.code ?? errors.form}
         />
         {exists ? (
@@ -128,6 +165,15 @@ export default function SignUpScreen() {
             loading={busy}
             disabled={code.length !== 6}
             onPress={() => void create()}
+          />
+        )}
+        {exists ? null : (
+          <Button
+            title={wait > 0 ? t("auth.resendIn", { time: countdown(wait) }) : t("auth.resend")}
+            variant="secondary"
+            block
+            disabled={wait > 0 || busy}
+            onPress={() => void sendCode()}
           />
         )}
         <Button
@@ -150,7 +196,7 @@ export default function SignUpScreen() {
     <Screen scroll>
       <Text variant="title">{t("auth.signupTitle")}</Text>
       <Text variant="body" color="inkMuted">
-        {t("auth.signupIntro")}
+        {t(byEmail ? "auth.signupIntroEmail" : "auth.signupIntro")}
       </Text>
       <TextField
         label={t("auth.yourName")}
@@ -161,18 +207,6 @@ export default function SignUpScreen() {
         placeholder="Asha Verma"
         editable={!busy}
         error={errors.name}
-      />
-      <TextField
-        label={t("auth.mobile")}
-        value={phone}
-        onChangeText={setPhone}
-        keyboardType="phone-pad"
-        autoComplete="tel"
-        textContentType="telephoneNumber"
-        placeholder="98765 43210"
-        editable={!busy}
-        error={errors.phone}
-        hint="10 digits. +91 is optional."
       />
       <TextField
         label={t("auth.email")}
@@ -186,7 +220,19 @@ export default function SignUpScreen() {
         placeholder="you@example.com"
         editable={!busy}
         error={errors.email}
-        hint={t("auth.emailHint")}
+        hint={t(byEmail ? "auth.emailHintCode" : "auth.emailHint")}
+      />
+      <TextField
+        label={t("auth.mobile")}
+        value={phone}
+        onChangeText={setPhone}
+        keyboardType="phone-pad"
+        autoComplete="tel"
+        textContentType="telephoneNumber"
+        placeholder="98765 43210"
+        editable={!busy}
+        error={errors.phone}
+        hint={byEmail ? t("auth.phoneHintUnchecked") : "10 digits. +91 is optional."}
       />
       <PasswordField
         label={t("auth.password")}
@@ -197,6 +243,15 @@ export default function SignUpScreen() {
         editable={!busy}
         error={errors.password}
         hint={t("auth.passwordHint")}
+      />
+      <PasswordField
+        label={t("auth.confirmPassword")}
+        value={confirm}
+        onChangeText={setConfirm}
+        autoComplete="new-password"
+        textContentType="newPassword"
+        editable={!busy}
+        error={errors.confirm}
         onSubmitEditing={() => void sendCode()}
       />
       <Button

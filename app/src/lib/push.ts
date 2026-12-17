@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { Platform } from "react-native";
 import { router } from "expo-router";
-import Constants, { ExecutionEnvironment } from "expo-constants";
-import * as Notifications from "expo-notifications";
+import { isRunningInExpoGo } from "expo";
+import Constants from "expo-constants";
 import { api } from "../api/instance";
 import type { StringKey } from "../i18n";
 
@@ -146,23 +146,34 @@ export function pushStateKey(state: PushState): StringKey {
 }
 
 const CHANNEL_ID = "default";
-const IS_EXPO_GO = Constants.executionEnvironment === ExecutionEnvironment.StoreClient;
+// The same check expo-notifications uses before it throws in Expo Go. Constants.executionEnvironment
+// let Expo Go through on SDK 58 (the push listener then crashed the app after sign-in).
+const IS_EXPO_GO = isRunningInExpoGo();
+
+/**
+ * Loaded on first use, not with the file: just importing expo-notifications prints two warnings
+ * in Expo Go, where push can't work anyway. Every caller below runs only after pushSupport().
+ */
+function notifications(): typeof import("expo-notifications") {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- must stay out of start-up
+  return require("expo-notifications");
+}
 
 /** The app's one push instance, wired to expo-notifications and the API. */
 export const push = createPush({
   platform: Platform.OS,
   isExpoGo: IS_EXPO_GO,
   appVersion: Constants.expoConfig?.version ?? null,
-  getPermission: () => Notifications.getPermissionsAsync(),
-  requestPermission: () => Notifications.requestPermissionsAsync(),
+  getPermission: () => notifications().getPermissionsAsync(),
+  requestPermission: () => notifications().requestPermissionsAsync(),
   ensureChannel: async () => {
     // Android 8+ shows nothing without a channel; FCM messages with no channel id use this.
-    await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
+    await notifications().setNotificationChannelAsync(CHANNEL_ID, {
       name: "Gigssy alerts",
-      importance: Notifications.AndroidImportance.DEFAULT,
+      importance: notifications().AndroidImportance.DEFAULT,
     });
   },
-  getToken: async () => (await Notifications.getDevicePushTokenAsync()).data as string,
+  getToken: async () => (await notifications().getDevicePushTokenAsync()).data as string,
   register: async (body) => {
     await api.post("/v1/me/devices", { body });
   },
@@ -181,7 +192,7 @@ export function usePushRegistration(signedIn: boolean): void {
     if (!signedIn || pushSupport(Platform.OS, IS_EXPO_GO)) return;
     // With the app open, still show the banner: the alert may be about this gig. On Android
     // the drop-down banner only shows when sound is allowed (expo-notifications docs).
-    Notifications.setNotificationHandler({
+    notifications().setNotificationHandler({
       handleNotification: async () => ({
         shouldShowBanner: true,
         shouldShowList: true,
@@ -190,15 +201,15 @@ export function usePushRegistration(signedIn: boolean): void {
       }),
     });
     void push.enable({ ask: false });
-    const tokenSub = Notifications.addPushTokenListener((t) => {
+    const tokenSub = notifications().addPushTokenListener((t) => {
       if (typeof t.data === "string") void push.tokenChanged(t.data).catch(() => undefined);
     });
-    const tapSub = Notifications.addNotificationResponseReceivedListener(() => router.push("/inbox"));
+    const tapSub = notifications().addNotificationResponseReceivedListener(() => router.push("/inbox"));
     // Opened from a push while the app was closed.
-    void Notifications.getLastNotificationResponseAsync().then((r) => {
+    void notifications().getLastNotificationResponseAsync().then((r) => {
       if (r) {
         router.push("/inbox");
-        void Notifications.clearLastNotificationResponseAsync();
+        void notifications().clearLastNotificationResponseAsync();
       }
     });
     return () => {

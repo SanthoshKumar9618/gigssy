@@ -2,25 +2,33 @@ import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
-import { friendlyMessage } from "../../src/api/client";
-import { api } from "../../src/api/instance";
-import { queryKeys, useMyApplications } from "../../src/api/queries";
-import { failedToLoad } from "../../src/api/queryState";
-import { RefreshNote } from "../../src/components/RefreshNote";
-import { formatUtcToIst } from "../../src/lib/format";
-import { trackerView } from "../../src/lib/myApplications";
-import { colors, radii, spacing } from "../../src/theme/tokens";
-import { Badge, Button, Card, Chip, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
-import { useT } from "../../src/i18n";
+import { friendlyMessage } from "../src/api/client";
+import { api } from "../src/api/instance";
+import { queryKeys, useMyApplications } from "../src/api/queries";
+import { failedToLoad } from "../src/api/queryState";
+import { RefreshNote } from "../src/components/RefreshNote";
+import { formatUtcToIst } from "../src/lib/format";
+import { trackerView } from "../src/lib/myApplications";
+import { useRoleMode } from "../src/state/RoleContext";
+import { colors, radii, spacing } from "../src/theme/tokens";
+import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, Screen, Segmented, Text } from "../src/ui";
+import { useT } from "../src/i18n";
 
 type Filter = "active" | "past";
 
 export default function ApplicationsScreen() {
   const router = useRouter();
   const { t } = useT();
+  const { setMode } = useRoleMode();
   const queryClient = useQueryClient();
   const apps = useMyApplications();
   const [filter, setFilter] = useState<Filter>("active");
+
+  /** Back to the gigs, on the worker's side even when this page was opened from an alert. */
+  function findGigs() {
+    setMode("freelancer");
+    router.dismissTo("/(tabs)/feed");
+  }
 
   const withdraw = useMutation({
     mutationFn: (applicationId: string) =>
@@ -56,19 +64,15 @@ export default function ApplicationsScreen() {
   return (
     <Screen edges={[]}>
       <RefreshNote query={apps} />
-      <View style={styles.filters}>
-        {/* U5: each filter says how many it holds. */}
-        <Chip
-          label={t("apps.activeCount", { n: activeCount })}
-          selected={filter === "active"}
-          onPress={() => setFilter("active")}
-        />
-        <Chip
-          label={t("apps.pastCount", { n: apps.data.length - activeCount })}
-          selected={filter === "past"}
-          onPress={() => setFilter("past")}
-        />
-      </View>
+      {/* U5: each filter says how many it holds. */}
+      <Segmented<Filter>
+        options={[
+          { code: "active", label: t("apps.activeCount", { n: activeCount }) },
+          { code: "past", label: t("apps.pastCount", { n: apps.data.length - activeCount }) },
+        ]}
+        value={filter}
+        onChange={setFilter}
+      />
       <FlatList
         data={shown}
         keyExtractor={(a) => a.application_id}
@@ -82,14 +86,14 @@ export default function ApplicationsScreen() {
               title={t("apps.emptyTitle")}
               message={t("apps.emptyBody")}
               actionTitle={t("apps.findGigs")}
-              onAction={() => router.push("/(tabs)/feed")}
+              onAction={findGigs}
             />
           ) : filter === "active" ? (
             <EmptyState
               title={t("apps.noneActiveTitle")}
               message={t("apps.noneActiveBody")}
               actionTitle={t("apps.findGigs")}
-              onAction={() => router.push("/(tabs)/feed")}
+              onAction={findGigs}
             />
           ) : (
             <EmptyState title={t("apps.nonePastTitle")} message={t("apps.nonePastBody")} />
@@ -162,7 +166,6 @@ export default function ApplicationsScreen() {
 }
 
 const styles = StyleSheet.create({
-  filters: { flexDirection: "row", gap: spacing.sm, paddingTop: spacing.md },
   list: { gap: spacing.md, paddingVertical: spacing.md, flexGrow: 1 },
   info: { gap: spacing.sm },
   pressed: { opacity: 0.7 },

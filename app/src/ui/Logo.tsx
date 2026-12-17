@@ -20,7 +20,7 @@ export interface LogoProps {
 export function Logo({ size = 56, tagline = true, onDark = false }: LogoProps) {
   const wordHeight = size * 0.62;
   return (
-    <View style={styles.row} accessible accessibilityRole="image" accessibilityLabel="Gigssy">
+    <View style={[styles.row, { gap: Math.round(size * 0.25) }]} accessible accessibilityRole="image" accessibilityLabel="Gigssy">
       <Image source={MARK} style={{ width: size, height: size }} />
       <View style={styles.text}>
         <Image
@@ -34,7 +34,7 @@ export function Logo({ size = 56, tagline = true, onDark = false }: LogoProps) {
           resizeMode="contain"
         />
         {tagline ? (
-          <Text variant="label" color={onDark ? "amber" : "inkMuted"} style={styles.tagline}>
+          <Text variant="label" color={onDark ? "star" : "amberInk"} style={styles.tagline}>
             Local gigs · Verified people
           </Text>
         ) : null}
@@ -44,7 +44,7 @@ export function Logo({ size = 56, tagline = true, onDark = false }: LogoProps) {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  row: { flexDirection: "row", alignItems: "center" },
   text: { gap: spacing.xs },
   tagline: { fontFamily: fonts.mono, letterSpacing: 1.2 },
 });

@@ -1,11 +1,15 @@
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
-import OtpLoginScreen, { RESEND_AFTER_S } from "../app/(auth)/otp-login";
+import OtpLoginScreen from "../app/(auth)/otp-login";
+import { RESEND_AFTER_S } from "../src/components/CodeBoxes";
 
 const mockReplace = jest.fn();
 const mockBack = jest.fn();
 const mockRequestOtp = jest.fn();
 const mockVerifyOtp = jest.fn();
+const mockRequestEmailCode = jest.fn();
+const mockVerifyEmailCode = jest.fn();
+let mockChannel: "sms" | "email" = "sms";
 let mockParams: Record<string, string> = {};
 
 jest.mock("expo-router", () => ({
@@ -18,11 +22,19 @@ jest.mock("react-native-safe-area-context", () => {
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
 });
 jest.mock("../src/auth/SessionContext", () => ({
-  useSession: () => ({ status: "signedOut", requestOtp: mockRequestOtp, verifyOtp: mockVerifyOtp }),
+  useSession: () => ({
+    status: "signedOut",
+    requestOtp: mockRequestOtp,
+    verifyOtp: mockVerifyOtp,
+    requestEmailCode: mockRequestEmailCode,
+    verifyEmailCode: mockVerifyEmailCode,
+  }),
 }));
+jest.mock("../src/api/queries", () => ({ useCodeChannel: () => mockChannel }));
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockChannel = "sms";
   mockParams = { phone: "+919876543210", last4: "3210" };
 });
 afterEach(() => jest.useRealTimers());
@@ -77,5 +89,33 @@ describe("Code step (U4)", () => {
     await render(<OtpLoginScreen />);
     expect(screen.getByLabelText("Mobile number")).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: "Send OTP" })).toBeOnTheScreen();
+  });
+});
+
+describe("Code step by email (12 Dec 2026)", () => {
+  beforeEach(() => {
+    mockParams = { email: "asha@example.com", sentTo: "a***@example.com" };
+  });
+
+  it("says where the email went and verifies the code against the email", async () => {
+    mockVerifyEmailCode.mockResolvedValueOnce(undefined);
+    await render(<OtpLoginScreen />);
+    expect(screen.getByText(/Sent to a\*\*\*@example\.com/)).toBeOnTheScreen();
+    expect(screen.getByText(/spam folder/)).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText("6-digit code"), "482917");
+    expect(mockVerifyEmailCode).toHaveBeenCalledWith("asha@example.com", "482917");
+    expect(mockVerifyOtp).not.toHaveBeenCalled();
+    expect(mockReplace).toHaveBeenCalledWith("/(tabs)/feed");
+  });
+
+  it("opened directly while codes go by email, it asks for the email first", async () => {
+    mockParams = {};
+    mockChannel = "email";
+    mockRequestEmailCode.mockResolvedValueOnce({ email_masked: "a***@example.com" });
+    await render(<OtpLoginScreen />);
+    await fireEvent.changeText(screen.getByLabelText("Email"), "asha@example.com");
+    await fireEvent.press(screen.getByRole("button", { name: "Send OTP" }));
+    expect(mockRequestEmailCode).toHaveBeenCalledWith("asha@example.com");
+    expect(await screen.findByText(/Sent to a\*\*\*@example\.com/)).toBeOnTheScreen();
   });
 });

@@ -12,7 +12,7 @@ export function TermsPage() {
       <h2>1. Who can use Gigssy</h2>
       <p>
         Gigssy connects people who need short local work done (clients) with people who do it (workers) in
-        Bengaluru. You must be <strong>18 or older</strong> and use your own phone number. One person, one account.
+        India. You must be <strong>18 or older</strong> and use your own phone number. One person, one account.
       </p>
 
       <h2>2. Your account</h2>

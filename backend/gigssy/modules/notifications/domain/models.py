@@ -35,6 +35,7 @@ class InboxType:
     NO_SHOW_VOIDED = "no_show_voided"
     KYC_DECIDED = "kyc_decided"
     POLICE_DECIDED = "police_decided"
+    PLAN_ENDING = "plan_ending"
 
 
 def ist_day_start(now: datetime) -> datetime:

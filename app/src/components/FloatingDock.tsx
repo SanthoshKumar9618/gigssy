@@ -5,18 +5,18 @@ import { colors, fonts, radii, spacing } from "../theme/tokens";
 import { Text } from "../ui";
 
 /**
- * Bottom navigation as a floating navy dock (Visual system v2, step V2, 11 Dec 2026):
- * rounded navy bar inset from the screen edges, the active tab filled amber with navy text,
- * inactive tabs light grey-blue, unread counts as amber badges.
+ * Bottom navigation as a floating white bar (Visual system v3): inset from the screen edges,
+ * the active tab's icon on a soft peach pill with a bold label, unread counts as red badges.
  *
  * Behaves like the stock tab bar: it emits `tabPress` first (so a screen's listener can
- * cancel it, as the client's "Post a gig" tab does to open /jobs/new on the stack) and only
- * then switches tabs. Hidden tabs (`href: null` -> `options.hidden`) are not drawn.
+ * react first, as Find work / Need help do to pick the side, or cancel it) and only then
+ * switches tabs. A tab hidden with `href: null` is not drawn: Expo Router turns that into
+ * `tabBarItemStyle.display = "none"`, not into a `hidden` option (that mix-up once drew every tab).
  */
 export function FloatingDock({ state, descriptors, emitter, navigateToTab, insets }: BottomTabBarProps) {
   const visible = state.routes
     .map((route, index) => ({ route, index, options: descriptors[route.key].options }))
-    .filter((r) => !r.options.hidden);
+    .filter((r) => StyleSheet.flatten(r.options.tabBarItemStyle)?.display !== "none");
 
   return (
     <View style={[styles.outer, { paddingBottom: Math.max(insets.bottom, spacing.sm) + spacing.xs }]}>
@@ -25,7 +25,7 @@ export function FloatingDock({ state, descriptors, emitter, navigateToTab, inset
           const focused = index === state.index;
           const label = typeof options.tabBarLabel === "string" ? options.tabBarLabel : (options.title ?? route.name);
           const badge = options.tabBarBadge;
-          const color = focused ? colors.navy : colors.onDarkMuted;
+          const color = focused ? colors.amberInk : colors.inkMuted;
 
           const onPress = () => {
             const event = emitter.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
@@ -44,13 +44,14 @@ export function FloatingDock({ state, descriptors, emitter, navigateToTab, inset
               testID={options.tabBarButtonTestID ?? `tab-${route.name}`}
               onPress={onPress}
               onLongPress={onLongPress}
-              style={({ pressed }) => [styles.item, focused && styles.itemActive, pressed && !focused && styles.pressed]}
+              style={({ pressed }) => [styles.item, pressed && !focused && styles.pressed]}
             >
-              <View>
+              {/* New key on focus: Android can drop the rounded corners when only the colour changes. */}
+              <View key={focused ? "on" : "off"} style={[styles.icon, focused && styles.iconActive]}>
                 {options.tabBarIcon?.({ focused, color, size: 22 })}
                 {badge != null ? (
                   <View style={styles.badge} testID={`tab-badge-${route.name}`}>
-                    <Text style={styles.badgeText} color="navy">
+                    <Text style={styles.badgeText} color="onDark">
                       {String(badge)}
                     </Text>
                   </View>
@@ -59,7 +60,7 @@ export function FloatingDock({ state, descriptors, emitter, navigateToTab, inset
               <Text
                 numberOfLines={1}
                 style={[styles.label, focused && styles.labelActive]}
-                color={focused ? "navy" : "onDarkMuted"}
+                color={focused ? "amberInk" : "inkMuted"}
                 maxFontSizeMultiplier={1.3}
               >
                 {label}
@@ -79,13 +80,13 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: spacing.xs,
     padding: 6,
-    backgroundColor: colors.navy,
-    borderRadius: 26,
+    backgroundColor: colors.surface,
+    borderRadius: radii.xl,
     shadowColor: colors.navy,
-    shadowOpacity: 0.28,
+    shadowOpacity: 0.12,
     shadowRadius: 16,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 10,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 8,
   },
   item: {
     flex: 1,
@@ -96,21 +97,22 @@ const styles = StyleSheet.create({
     gap: 3,
     paddingHorizontal: 2,
   },
-  itemActive: { backgroundColor: colors.amber },
-  pressed: { backgroundColor: colors.dockPressed },
+  icon: { width: 56, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  iconActive: { backgroundColor: colors.amberSoft },
+  pressed: { backgroundColor: colors.surfaceMuted },
   label: { fontFamily: fonts.sansSemi, fontSize: 11, lineHeight: 14 },
   labelActive: { fontFamily: fonts.sansBold },
   badge: {
     position: "absolute",
-    top: -5,
-    right: -10,
+    top: -3,
+    right: 2,
     minWidth: 18,
     height: 18,
     paddingHorizontal: 4,
     borderRadius: radii.pill,
-    backgroundColor: colors.amber,
+    backgroundColor: colors.coralInk,
     borderWidth: 2,
-    borderColor: colors.navy,
+    borderColor: colors.surface,
     alignItems: "center",
     justifyContent: "center",
   },

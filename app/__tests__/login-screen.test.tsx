@@ -6,6 +6,8 @@ const mockPush = jest.fn();
 const mockReplace = jest.fn();
 const mockSignIn = jest.fn();
 const mockRequestOtp = jest.fn();
+const mockRequestEmailCode = jest.fn();
+let mockChannel: "sms" | "email" = "sms";
 
 jest.mock("expo-router", () => ({
   Redirect: () => null,
@@ -16,10 +18,19 @@ jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 jest.mock("../src/auth/SessionContext", () => ({
-  useSession: () => ({ status: "signedOut", signInWithPassword: mockSignIn, requestOtp: mockRequestOtp }),
+  useSession: () => ({
+    status: "signedOut",
+    signInWithPassword: mockSignIn,
+    requestOtp: mockRequestOtp,
+    requestEmailCode: mockRequestEmailCode,
+  }),
 }));
+jest.mock("../src/api/queries", () => ({ useCodeChannel: () => mockChannel }));
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockChannel = "sms";
+});
 
 /** U4: the screen opens on the mobile-code form; the password form is one tap away. */
 async function showPasswordForm() {
@@ -112,5 +123,44 @@ describe("Sign-in screen", () => {
       pathname: "/(auth)/forgot-password",
       params: { identifier: "asha@example.com" },
     });
+  });
+});
+
+describe("Sign-in screen while codes go by email (12 Dec 2026)", () => {
+  beforeEach(() => {
+    mockChannel = "email";
+  });
+
+  it("asks for the email, not the mobile, on the code card", async () => {
+    await render(<LoginScreen />);
+    expect(screen.getByLabelText("Email")).toBeOnTheScreen();
+    expect(screen.queryByLabelText("Mobile number")).toBeNull();
+    expect(screen.getByRole("button", { name: "Send code" })).toBeOnTheScreen();
+  });
+
+  it("checks the email before asking the server", async () => {
+    await render(<LoginScreen />);
+    await fireEvent.changeText(screen.getByLabelText("Email"), "asha@");
+    await fireEvent.press(screen.getByRole("button", { name: "Send code" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/doesn't look right/);
+    expect(mockRequestEmailCode).not.toHaveBeenCalled();
+  });
+
+  it("emails the code and opens the code step with the masked address", async () => {
+    mockRequestEmailCode.mockResolvedValueOnce({ email_masked: "a***@example.com" });
+    await render(<LoginScreen />);
+    await fireEvent.changeText(screen.getByLabelText("Email"), " Asha@Example.com ");
+    await fireEvent.press(screen.getByRole("button", { name: "Send code" }));
+    expect(mockRequestEmailCode).toHaveBeenCalledWith("asha@example.com");
+    expect(mockRequestOtp).not.toHaveBeenCalled();
+    expect(mockPush).toHaveBeenCalledWith({
+      pathname: "/(auth)/otp-login",
+      params: { email: "asha@example.com", sentTo: "a***@example.com" },
+    });
+  });
+
+  it("names the email code on the way back from the password form", async () => {
+    await showPasswordForm();
+    expect(screen.getByRole("button", { name: "Sign in with an email code" })).toBeOnTheScreen();
   });
 });

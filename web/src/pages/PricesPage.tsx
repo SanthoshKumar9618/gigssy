@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Tag } from "lucide-react";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
 import type { PriceKind } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Notice, type NoticeValue } from "../components/Notice";
+import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import {
   PRICE_KINDS,
@@ -65,26 +66,23 @@ export function PricesPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ marginBottom: "0.25rem" }}>Prices</h1>
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            What people pay to unlock a contact or boost a gig. A change starts now or on a date you pick (up to 90
-            days ahead). Orders already made keep the price they were charged.
-          </p>
-        </div>
+        <PageTitle icon={Tag} title="Prices">
+          What people pay to unlock a contact or boost a gig. A change starts now or on a date you pick (up to 90
+          days ahead). Orders already made keep the price they were charged.
+        </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void prices.refetch()} disabled={prices.isFetching}>
           <RefreshCw size={16} /> Refresh
         </button>
       </div>
 
-      <div role="tablist" aria-label="Price kind" style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+      <div className="tabs" role="tablist" aria-label="Price kind">
         {PRICE_KINDS.map((k) => (
           <button
             key={k.value}
             type="button"
             role="tab"
             aria-selected={k.value === kind}
-            className={k.value === kind ? "btn btn-primary" : "btn btn-outline"}
+            className="tab"
             onClick={() => {
               setKind(k.value);
               setEditing(null);

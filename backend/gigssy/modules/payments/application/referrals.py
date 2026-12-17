@@ -9,6 +9,10 @@
 * A credit pays for one contact unlock instead of the gateway: an order with gateway
   ``'credit'`` that is paid at once. No money moves, so there is no payment row and no ledger
   line. If the gig is then cancelled (BR-12), the credit comes back instead of a refund.
+* Worker plan (owner, 12 Dec 2026): while the admin has the ``plan`` model on, the reward is
+  ``referral_days`` (30) of plan access for BOTH people instead of a credit. Same trigger
+  (the friend's first finished gig), same one-time rule (unique per person and friend).
+  Credits already earned stay usable.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
+from gigssy.modules.payments.application.plan import AccessBook
 from gigssy.modules.payments.application.unlocks import (
     JOB_LIVE,
     AlreadyUnlocked,
@@ -99,6 +104,12 @@ class ReferralUnitOfWork(Protocol):
     def payments(self) -> Any: ...
     @property
     def outbox(self) -> Any: ...
+    @property
+    def plan(self) -> Any: ...
+    @property
+    def refunds(self) -> Any: ...
+    @property
+    def audit(self) -> Any: ...
     def __enter__(self) -> ReferralUnitOfWork: ...
     def __exit__(self, *exc: object) -> None: ...
     def commit(self) -> None: ...
@@ -132,6 +143,9 @@ class ReferralSummary:
     referred_by_code: str | None  # the code I entered, if any
     can_enter_code: bool
     enter_code_until: datetime | None
+    reward: str = "unlock_credit"  # what a referral gives now: unlock_credit | plan_days
+    reward_days: int = 0  # plan days per referral, for each person (when reward = plan_days)
+    plan_days_earned: int = 0  # plan days I got from referrals so far
 
 
 @dataclass
@@ -141,6 +155,14 @@ class Referrals:
     finished_gigs: FinishedGigsLookup
     clock: Clock
     make_code: Callable[[], str] = new_code
+    plan: AccessBook | None = None  # worker plan: rewards are plan days while it is on
+
+    def _plan_reward_days(self, uow: ReferralUnitOfWork) -> int:
+        """Plan days per referral now, or 0 when the reward is an unlock credit."""
+        if self.plan is None:
+            return 0
+        settings = uow.plan.settings()
+        return settings.referral_days if settings.plan_on else 0
 
     def _ensure_code(self, uow: ReferralUnitOfWork, user_id: uuid.UUID) -> str:
         code = uow.referrals.code_of(user_id)
@@ -158,6 +180,7 @@ class Referrals:
         mine = uow.referrals.referral_of(user_id)
         joined = self.joined_at(user_id)
         until = enter_code_until(joined)
+        reward_days = self._plan_reward_days(uow)
         can = (
             mine is None
             and until is not None
@@ -173,6 +196,9 @@ class Referrals:
             referred_by_code=mine.code if mine is not None else None,
             can_enter_code=can,
             enter_code_until=until if mine is None else None,
+            reward="plan_days" if reward_days else "unlock_credit",
+            reward_days=reward_days,
+            plan_days_earned=uow.plan.referral_days_earned(user_id) if self.plan else 0,
         )
 
     def summary(self, user_id: uuid.UUID) -> ReferralSummary:
@@ -211,6 +237,7 @@ class Referrals:
         granted = 0
         now = self.clock.now()
         with self.uow_factory() as uow:
+            days = self._plan_reward_days(uow)
             for raw in people:
                 if not raw:
                     continue
@@ -218,8 +245,19 @@ class Referrals:
                 referrer = uow.referrals.qualify(referee, now)
                 if referrer is None:
                     continue  # not referred, or already counted (a redelivered event)
-                granted += uow.referrals.grant_credit(referrer, referee, now)
-                granted += uow.referrals.grant_credit(referee, referee, now)
+                for person in (referrer, referee):
+                    if days and self.plan is not None:
+                        granted += self.plan.extend(
+                            uow,
+                            uow.plan.settings(),
+                            person,
+                            days,
+                            "referral",
+                            now,
+                            referee_id=referee,
+                        )
+                    else:
+                        granted += uow.referrals.grant_credit(person, referee, now)
             uow.commit()
         return granted
 

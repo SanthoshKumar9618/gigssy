@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, Field
 
 from gigssy.modules.payments.application.boosts import BoostOrderResult
+from gigssy.modules.payments.application.plan import PlanOrderResult, PlanStatus
 from gigssy.modules.payments.application.unlocks import UnlockOrderResult
 from gigssy.modules.payments.infra.wiring import PaymentsServices
 from gigssy.shared.auth import CurrentUser
@@ -61,7 +62,12 @@ def create_unlock_order(
     payments: Payments,
     idempotency_key: Annotated[str | None, Header(min_length=8, max_length=80)] = None,
 ) -> UnlockOut:
-    """Accepted freelancer only. Same Idempotency-Key (or a second tap) -> the same order."""
+    """Accepted freelancer only. Same Idempotency-Key (or a second tap) -> the same order.
+
+    Worker plan on (``/v1/meta`` ``plan.unlock_model`` = ``plan``): no checkout. With plan
+    access the contact is unlocked at once (``gateway`` 'plan', ``amount_paise`` 0,
+    ``unlocked`` true); without it 402 ``PLAN_REQUIRED`` (send the person to the plan).
+    Plan off (``per_unlock``): an order to pay at the gateway, as before."""
     key = idempotency_key or str(new_id())
     return UnlockOut.of(payments.create_unlock()(user_id, body.application_id, key))
 
@@ -89,12 +95,17 @@ def unlock_with_credit(
 class ReferralOut(BaseModel):
     code: str = Field(description="My code to share")
     invited: int = Field(description="People who entered my code")
-    qualified: int = Field(description="... of whom finished a first gig (each gave me a credit)")
+    qualified: int = Field(description="... of whom finished a first gig (each gave a reward)")
     credits_available: int = Field(description="Free unlocks I can use now")
     credits_used: int
     referred_by_code: str | None = Field(description="The code I entered, if any")
     can_enter_code: bool
     enter_code_until: datetime | None = Field(description="Last moment to enter a code")
+    reward: str = Field(
+        description="What a referral gives each person now: plan_days | unlock_credit"
+    )
+    reward_days: int = Field(description="Plan days per referral, for each person (plan_days)")
+    plan_days_earned: int = Field(description="Plan days I got from referrals so far")
 
 
 class EnterReferralBody(BaseModel):
@@ -112,10 +123,98 @@ def enter_referral_code(
     body: EnterReferralBody, user_id: CurrentUser, payments: Payments
 ) -> ReferralOut:
     """Enter a friend's code: once, within 7 days of joining, before the first finished gig.
-    Both people get a free unlock when this person finishes their first gig (worker or
-    client). Errors: ``REFERRAL_CODE_UNKNOWN``, ``REFERRAL_OWN_CODE``, ``REFERRAL_ALREADY_SET``,
+    When this person finishes their first gig (worker or client) both people get the reward:
+    ``reward_days`` of plan access while the plan is on, else a free unlock. Errors:
+    ``REFERRAL_CODE_UNKNOWN``, ``REFERRAL_OWN_CODE``, ``REFERRAL_ALREADY_SET``,
     ``REFERRAL_TOO_LATE``."""
     return ReferralOut(**payments.referrals().enter_code(user_id, body.code).__dict__)
+
+
+# ---------------------------------------------------------------- worker plan (12 Dec 2026)
+class PlanOut(BaseModel):
+    unlock_model: str = Field(description="plan | per_unlock (the admin's choice)")
+    active: bool = Field(description="Contacts unlock free right now")
+    access_until: datetime
+    days_left: int = Field(description="Whole days left, rounded up; 0 = ended")
+    in_free_period: bool = Field(description="Only free days left; false once a month is paid")
+    base_paise: int = Field(description="Plan price before GST")
+    gst_paise: int = Field(description="GST added on top")
+    total_paise: int = Field(description="What is charged: base + GST")
+    gst_bps: int = Field(description="GST rate in basis points (1800 = 18%)")
+    period_days: int = Field(description="Days one payment buys")
+    welcome_days: int
+    referral_days: int
+    can_pay_now: bool = Field(description="A one-off payment can be made now")
+    pay_opens_at: datetime | None = Field(description="When paying opens, if not yet")
+    autopay_status: str = Field(description="none | pending | active | halted | cancelled")
+    autopay_url: str | None = Field(description="Approve the mandate here (pending only)")
+    autopay_amount_paise: int | None = Field(description="What auto-pay charges (active)")
+    autopay_next_charge_at: datetime | None = Field(description="Next auto-pay charge (active)")
+    pending_order_id: uuid.UUID | None = Field(description="An unpaid checkout to resume")
+
+    @classmethod
+    def of(cls, p: PlanStatus) -> PlanOut:
+        return cls(**p.__dict__)
+
+
+class PlanOrderOut(BaseModel):
+    order_id: uuid.UUID
+    gateway: str
+    gateway_order_id: str = Field(description="Pass to the gateway checkout")
+    amount_paise: int = Field(description="Total charged, GST included")
+    tax_paise: int = Field(description="The GST inside amount_paise")
+    currency: str
+    period_days: int
+    status: str = Field(description="created | paid | failed | expired | refunded")
+    access_until: datetime | None = Field(description="Set once paid: access now runs to here")
+
+    @classmethod
+    def of(cls, r: PlanOrderResult) -> PlanOrderOut:
+        return cls(**r.__dict__)
+
+
+@router.get("/me/plan", response_model=PlanOut)
+def my_plan(user_id: CurrentUser, payments: Payments) -> PlanOut:
+    """My plan: free days left, price with GST, whether I can pay now, auto-pay state. The
+    first call after sign-up opens the welcome days."""
+    return PlanOut.of(payments.get_plan()(user_id))
+
+
+@router.post("/plan/orders", status_code=201, response_model=PlanOrderOut)
+def buy_plan(
+    user_id: CurrentUser,
+    payments: Payments,
+    idempotency_key: Annotated[str | None, Header(min_length=8, max_length=80)] = None,
+) -> PlanOrderOut:
+    """Pay once for ``period_days`` (added after the days left). Opens in the last 5 days or
+    after access ended: 409 ``RENEW_TOO_EARLY`` before, ``AUTOPAY_ACTIVE`` with auto-pay on,
+    ``PLAN_OFF`` when the admin switched the plan off. An unpaid order is handed back. Days are
+    granted only by the signed webhook: poll ``GET /v1/plan/orders/{order_id}``."""
+    key = idempotency_key or str(new_id())
+    return PlanOrderOut.of(payments.buy_plan()(user_id, key))
+
+
+@router.get("/plan/orders/{order_id}", response_model=PlanOrderOut)
+def plan_order_status(
+    order_id: uuid.UUID, user_id: CurrentUser, payments: Payments
+) -> PlanOrderOut:
+    """Poll after checkout: ``status`` 'paid' + ``access_until`` once the webhook granted it."""
+    return PlanOrderOut.of(payments.get_plan_order()(user_id, order_id))
+
+
+@router.post("/plan/autopay", response_model=PlanOut)
+def setup_autopay(user_id: CurrentUser, payments: Payments) -> PlanOut:
+    """Turn on auto-pay. The first charge is booked for when the current access (free or
+    paid) ends, so nothing is charged during free days. Open ``autopay_url`` to approve the
+    mandate; it turns ``active`` on the gateway's signed webhook. A second call while pending
+    returns the same link. 503 ``AUTOPAY_UNAVAILABLE`` if the gateway can't do auto-pay."""
+    return PlanOut.of(payments.setup_autopay()(user_id))
+
+
+@router.delete("/plan/autopay", response_model=PlanOut)
+def cancel_autopay(user_id: CurrentUser, payments: Payments) -> PlanOut:
+    """Stop auto-pay. Days already paid for stay. 409 ``AUTOPAY_NOT_SET_UP`` if it isn't on."""
+    return PlanOut.of(payments.cancel_autopay()(user_id))
 
 
 class BoostOut(BaseModel):

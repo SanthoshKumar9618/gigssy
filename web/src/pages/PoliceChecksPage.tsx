@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Shield } from "lucide-react";
 import { Link } from "react-router";
 import { ApiError, gigssyWebApi, storageUrl } from "../api/client";
 import type { PoliceCheckDetail } from "../api/types";
 import { Notice, type NoticeValue } from "../components/Notice";
+import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { secondsLeft, shortId } from "./kyc/logic";
 import { clearProblem, formatWait, istToday, minutesSince, waitTone } from "./police/logic";
@@ -53,13 +54,10 @@ export function PoliceChecksPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ marginBottom: "0.25rem" }}>Police checks</h1>
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            Oldest first. Opening a certificate shows it for 60 seconds and records a{" "}
-            <span className="mono">pii.view</span> in the audit log.
-          </p>
-        </div>
+        <PageTitle icon={Shield} title="Police checks">
+          Oldest first. Opening a certificate shows it for 60 seconds and records a{" "}
+          <span className="mono">pii.view</span> in the audit log.
+        </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void queue.refetch()} disabled={queue.isFetching}>
           <RefreshCw size={16} /> Refresh
         </button>

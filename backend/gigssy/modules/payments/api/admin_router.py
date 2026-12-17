@@ -35,7 +35,7 @@ Limit = Annotated[int, Query(ge=1, le=200)]
 
 def _admin(staff: Caller) -> Caller:
     if "admin" not in staff.roles:
-        raise Forbidden("only admins can do this (prices, categories, refunds)")
+        raise Forbidden("only admins can do this (prices, categories, plan, refunds)")
     return staff
 
 
@@ -295,3 +295,105 @@ def ledger_check(payments: Payments) -> LedgerCheckOut:
         examples=bad[:10],
         account_net_paise=payments.admin_read.ledger_totals(),
     )
+
+
+# ---------------------------------------------------------------- worker plan (12 Dec 2026)
+class PlanSettingsOut(BaseModel):
+    unlock_model: str = Field(description="plan (₹/month) | per_unlock (fee per contact)")
+    base_paise: int = Field(description="Plan price before GST")
+    gst_bps: int = Field(description="GST rate, basis points (1800 = 18%), added on top")
+    gst_paise: int
+    total_paise: int = Field(description="What a worker pays: base + GST")
+    period_days: int
+    welcome_days: int = Field(description="Free days for a new account")
+    referral_days: int = Field(description="Free days for each person when a referral counts")
+    updated_at: datetime | None
+    stats: dict[str, int] = Field(
+        description="with_access, paying, autopay_active, autopay_halted, paid_30d, "
+        "revenue_30d_paise, referral_grants_30d"
+    )
+
+
+class PlanSettingsBody(BaseModel):
+    unlock_model: str | None = Field(None, pattern=r"^(plan|per_unlock)$")
+    base_paise: int | None = Field(None, ge=100, le=100_000)
+    gst_bps: int | None = Field(None, ge=0, le=2_800)
+    period_days: int | None = Field(None, ge=7, le=366)
+    welcome_days: int | None = Field(None, ge=0, le=366)
+    referral_days: int | None = Field(None, ge=0, le=366)
+    reason: str = Field(..., min_length=5, max_length=300, description="Kept in the audit log")
+
+
+class PlanGrantBody(BaseModel):
+    days: int = Field(..., ge=1, le=90)
+    reason: str = Field(..., min_length=5, max_length=300, description="Kept in the audit log")
+
+
+class UserPlanOut(BaseModel):
+    user_id: uuid.UUID
+    active: bool
+    access_until: datetime
+    days_left: int
+    in_free_period: bool
+    autopay_status: str
+    autopay_next_charge_at: datetime | None
+    grants: list[dict[str, Any]] = Field(description="Newest first: source, days, starts/ends")
+
+
+def _plan_settings_out(payments: PaymentsServices) -> PlanSettingsOut:
+    v = payments.manage_plan().view()
+    return PlanSettingsOut(
+        **{k: getattr(v.settings, k) for k in v.settings.__dataclass_fields__},
+        gst_paise=v.gst_paise,
+        total_paise=v.total_paise,
+        stats=v.stats,
+    )
+
+
+def _user_plan_out(user_id: uuid.UUID, status: Any, grants: list[dict[str, Any]]) -> UserPlanOut:
+    return UserPlanOut(
+        user_id=user_id,
+        active=status.active,
+        access_until=status.access_until,
+        days_left=status.days_left,
+        in_free_period=status.in_free_period,
+        autopay_status=status.autopay_status,
+        autopay_next_charge_at=status.autopay_next_charge_at,
+        grants=grants,
+    )
+
+
+@admin_router.get("/plan", response_model=PlanSettingsOut)
+def get_plan_settings(payments: Payments) -> PlanSettingsOut:
+    """The worker plan's settings and live numbers (any staff member)."""
+    return _plan_settings_out(payments)
+
+
+@admin_router.patch("/plan", response_model=PlanSettingsOut)
+def change_plan_settings(
+    body: PlanSettingsBody, staff: CurrentStaff, payments: Payments
+) -> PlanSettingsOut:
+    """Admin only, audited with before/after. Applies to new orders and new free days; a
+    running auto-pay keeps the amount it was set up with. ``per_unlock`` switches back to a
+    fee per contact (unlock prices from ``/admin/v1/prices``)."""
+    s = _admin(staff)
+    changes = body.model_dump(exclude_none=True, exclude={"reason"})
+    payments.manage_plan().change(s.user_id, changes, body.reason, s.ip)
+    return _plan_settings_out(payments)
+
+
+@admin_router.get("/users/{user_id}/plan", response_model=UserPlanOut)
+def get_user_plan(user_id: uuid.UUID, payments: Payments) -> UserPlanOut:
+    """User detail page: access left, auto-pay, and why each day was given."""
+    status, grants = payments.manage_plan().user(user_id)
+    return _user_plan_out(user_id, status, grants)
+
+
+@admin_router.post("/users/{user_id}/plan/grant", response_model=UserPlanOut)
+def grant_plan_days(
+    user_id: uuid.UUID, body: PlanGrantBody, staff: CurrentStaff, payments: Payments
+) -> UserPlanOut:
+    """Admin only, audited: give free days (support, a payment problem)."""
+    s = _admin(staff)
+    status, grants = payments.manage_plan().grant(s.user_id, user_id, body.days, body.reason, s.ip)
+    return _user_plan_out(user_id, status, grants)

@@ -45,9 +45,9 @@ export function LocationBlock({
         <>
           <Text variant="body">{exactAddress}</Text>
           <View style={styles.actions}>
-            <Button title={t("loc.openMaps")} variant="accent" onPress={openMaps} />
+            <Button title={t("loc.openMaps")} variant="secondary" grow onPress={openMaps} />
             {hasPano && onOpenPano ? (
-              <Button title={t("loc.pano")} variant="secondary" onPress={onOpenPano} />
+              <Button title={t("loc.pano")} variant="secondary" grow onPress={onOpenPano} />
             ) : null}
           </View>
         </>

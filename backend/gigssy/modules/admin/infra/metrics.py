@@ -101,10 +101,12 @@ strikes AS (
 paid AS (
   SELECT {_WK.format(col="o.paid_at")} AS wk,
          COALESCE(sum(o.amount_paise) FILTER (WHERE o.kind = 'unlock'), 0) AS unlock_paid_paise,
-         COALESCE(sum(o.amount_paise) FILTER (WHERE o.kind = 'boost'), 0) AS boost_paid_paise
+         COALESCE(sum(o.amount_paise) FILTER (WHERE o.kind = 'boost'), 0) AS boost_paid_paise,
+         COALESCE(sum(o.amount_paise) FILTER (WHERE o.kind = 'subscription'), 0)
+           AS plan_paid_paise
   FROM payments.orders o, win
   WHERE o.paid_at >= win.lo AND o.paid_at < win.hi
-    AND o.gateway <> 'credit'  -- free referral unlocks bring no money
+    AND o.gateway NOT IN ('credit', 'plan')  -- free unlocks (referral credit, plan) bring no money
   GROUP BY 1
 )
 SELECT
@@ -121,7 +123,8 @@ SELECT
   COALESCE(ended.finished, 0) AS finished,
   COALESCE(strikes.no_shows, 0) AS no_shows,
   COALESCE(paid.unlock_paid_paise, 0) AS unlock_paid_paise,
-  COALESCE(paid.boost_paid_paise, 0) AS boost_paid_paise
+  COALESCE(paid.boost_paid_paise, 0) AS boost_paid_paise,
+  COALESCE(paid.plan_paid_paise, 0) AS plan_paid_paise
 FROM weeks w
 LEFT JOIN roles ON roles.wk = w.week_start
 LEFT JOIN posted ON posted.wk = w.week_start
@@ -206,6 +209,7 @@ class WeekMetrics:
     no_show_rate_pct: float | None
     unlock_paid_paise: int
     boost_paid_paise: int
+    plan_paid_paise: int = 0  # worker plan months (12 Dec 2026), GST included
 
 
 @dataclass(frozen=True)
@@ -240,6 +244,7 @@ def read_weekly(session_factory: sessionmaker[Session], weeks: int) -> list[Week
                 no_show_rate_pct=_pct(int(r["no_shows"]), int(r["finished"])),
                 unlock_paid_paise=int(r["unlock_paid_paise"]),
                 boost_paid_paise=int(r["boost_paid_paise"]),
+                plan_paid_paise=int(r["plan_paid_paise"]),
             )
         )
     return out

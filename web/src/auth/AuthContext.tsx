@@ -16,8 +16,9 @@ type AuthState =
 
 interface AuthContextValue {
   state: AuthState;
-  requestOtp(phone: string): Promise<void>;
-  login(phone: string, code: string): Promise<Me>;
+  /** A code to an email (has "@") or a mobile number (E.164); returns where it went. */
+  requestOtp(target: string): Promise<string>;
+  login(target: string, code: string): Promise<Me>;
   /** Mobile number (E.164) or email + password. */
   loginWithPassword(identifier: string, password: string): Promise<Me>;
   logout(): Promise<void>;
@@ -52,12 +53,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => onSessionExpired(() => setState({ status: "anonymous" })), []);
 
-  const requestOtp = useCallback(async (phone: string) => {
-    await gigssyWebApi.requestOtp(phone);
+  const requestOtp = useCallback(async (target: string) => {
+    if (target.includes("@")) return (await gigssyWebApi.requestEmailCode(target)).email_masked;
+    return `…${(await gigssyWebApi.requestOtp(target)).phone_last4}`;
   }, []);
 
-  const login = useCallback(async (phone: string, code: string) => {
-    await gigssyWebApi.verifyOtp(phone, code);
+  const login = useCallback(async (target: string, code: string) => {
+    if (target.includes("@")) await gigssyWebApi.verifyEmailCode(target, code);
+    else await gigssyWebApi.verifyOtp(target, code);
     const me = await gigssyWebApi.getMe();
     setState({ status: "authenticated", me });
     return me;

@@ -5,7 +5,7 @@ import { categoryColors, colors } from "../src/theme/tokens";
 import { CategoryIcon, categoryStyle } from "../src/components/CategoryIcon";
 import { Badge, Button, TextField } from "../src/ui";
 
-// Visual system v2 (design canvas, 11 Dec 2026). These pairs are the ones the app draws text
+// Visual system v3 (design canvas, applied 17 Dec 2026). These pairs are the ones the app draws text
 // with; if a token change drops one below WCAG AA (4.5:1), this fails and names the pair.
 function luminance(hex: string): number {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
@@ -26,7 +26,8 @@ const TEXT_PAIRS: [keyof typeof colors, keyof typeof colors][] = [
   ["navy", "amber"],
   ["onDark", "ink"],
   ["onDark", "teal"],
-  ["onDarkMuted", "navy"],
+  ["inkMuted", "track"],
+  ["onDark", "coralInk"],
   ["amberInk", "amberSoft"],
   ["tealInk", "tealSoft"],
   ["coralInk", "coralSoft"],
@@ -34,29 +35,30 @@ const TEXT_PAIRS: [keyof typeof colors, keyof typeof colors][] = [
   ["inkMuted", "surfaceMuted"],
 ];
 
-describe("Visual system v2 tokens", () => {
+describe("Visual system v3 tokens", () => {
   it.each(TEXT_PAIRS)("%s text on %s is at least 4.5:1", (fg, bg) => {
     expect(contrast(colors[fg], colors[bg])).toBeGreaterThanOrEqual(4.5);
   });
 
-  it("uses a light grey page with white cards on it", () => {
-    expect(colors.paper).toBe("#F3F4F8");
+  it("uses a warm light page with white cards on it", () => {
+    expect(colors.paper).toBe("#F6F4EF");
     expect(colors.surface).toBe("#FFFFFF");
   });
 });
 
-describe("Visual system v2 components", () => {
-  it("draws the accent button in amber with navy text", async () => {
+describe("Visual system v3 components", () => {
+  it("draws the accent button in the action colour with navy text", async () => {
     await render(<Button title="Accept" variant="accent" onPress={jest.fn()} />);
     const style = StyleSheet.flatten(screen.getByRole("button", { name: "Accept" }).props.style);
     expect(style.backgroundColor).toBe(colors.amber);
     expect(StyleSheet.flatten(screen.getByText("Accept").props.style).color).toBe(colors.navy);
   });
 
-  it("keeps the default button dark navy", async () => {
-    await render(<Button title="Continue" onPress={jest.fn()} />);
+  it("draws a button that is off in plain grey with readable text", async () => {
+    await render(<Button title="Continue" disabled onPress={jest.fn()} />);
     const style = StyleSheet.flatten(screen.getByRole("button", { name: "Continue" }).props.style);
-    expect(style.backgroundColor).toBe(colors.ink);
+    expect(style.backgroundColor).toBe(colors.track);
+    expect(StyleSheet.flatten(screen.getByText("Continue").props.style).color).toBe(colors.inkMuted);
   });
 
   it("gives a status pill a dot in its text colour and keeps the word", async () => {

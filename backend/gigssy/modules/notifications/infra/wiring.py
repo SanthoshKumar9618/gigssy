@@ -30,6 +30,7 @@ from gigssy.modules.notifications.application.use_cases import (
     kyc_decided_handler,
     no_show_handler,
     no_show_voided_handler,
+    plan_ending_handler,
     police_decided_handler,
     rate_gig_handler,
     refund_issued_handler,
@@ -171,6 +172,10 @@ class NotificationsServices:
 
     def on_refund_issued(self, event: DomainEvent) -> None:
         handler: NotifyOneUser = refund_issued_handler(self.store, self.push, self.clock)
+        handler(event)
+
+    def on_plan_ending_soon(self, event: DomainEvent) -> None:
+        handler: NotifyOneUser = plan_ending_handler(self.store, self.push, self.clock)
         handler(event)
 
     # -- DPDP (Phase 4d)

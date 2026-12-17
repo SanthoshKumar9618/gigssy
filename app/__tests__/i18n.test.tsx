@@ -23,11 +23,12 @@ jest.mock("react-native-safe-area-context", () => {
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
 });
 jest.mock("../src/auth/SessionContext", () => ({ useSession: () => ({ status: "signedIn", signOut: jest.fn() }) }));
-jest.mock("../src/state/RoleContext", () => ({ useRoleMode: () => ({ mode: "freelancer", setMode: jest.fn(), toggleMode: jest.fn() }) }));
+jest.mock("../src/state/RoleContext", () => ({ useRoleMode: () => ({ mode: "freelancer", setMode: jest.fn() }) }));
 jest.mock("../src/lib/location", () => ({
   useCurrentLocation: () => ({ state: { status: "ready", coords: { lat: 12.97, lng: 77.6 } }, retry: jest.fn() }),
 }));
 jest.mock("../src/api/queries", () => ({
+  usePlan: () => ({ isPending: false, data: undefined }),
   FEED_RADII_KM: [2, 5, 10, 25],
   DEFAULT_FEED_RADIUS_KM: 10,
   useMe: () => ({

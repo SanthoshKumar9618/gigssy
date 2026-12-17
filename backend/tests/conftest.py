@@ -7,11 +7,18 @@ or a Supabase ``DATABASE_URL``) must never run them. This runs before any test m
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from urllib.parse import urlsplit
 
 import pytest
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "db"}
+
+# Most tests drive sign-up and sign-in with texted codes (ConsoleOtpSender). Pin that channel
+# for the whole run, whatever backend/.env says; the email-code tests (tests/test_email_codes.py)
+# switch to OTP_CHANNEL=email for their own app. Set before any Settings object is made.
+os.environ["OTP_CHANNEL"] = "sms"
+os.environ["EMAIL_PROVIDER"] = "console"
 
 
 def _refuse_remote_database() -> None:
@@ -65,3 +72,45 @@ def _refuse_old_schema() -> None:
 
 _refuse_remote_database()
 _refuse_old_schema()
+
+
+def _plan_model(model: str | None = None) -> str | None:
+    """Read (and, given ``model``, set) payments.plan_settings.unlock_model on the local DB.
+    None when the DB or the table isn't there (the DB tests then skip themselves)."""
+    import asyncio
+
+    from gigssy.config import get_settings
+
+    async def run() -> str | None:
+        import asyncpg
+
+        dsn = get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://")
+        conn = await asyncpg.connect(dsn, timeout=3)
+        try:
+            if await conn.fetchval("SELECT to_regclass('payments.plan_settings')") is None:
+                return None
+            if model is not None:
+                await conn.execute("UPDATE payments.plan_settings SET unlock_model = $1", model)
+            value = await conn.fetchval("SELECT unlock_model FROM payments.plan_settings")
+            return None if value is None else str(value)
+        finally:
+            await conn.close()
+
+    try:
+        return asyncio.run(run())
+    except Exception:
+        return None
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _pay_per_unlock_by_default() -> Iterator[None]:
+    """The worker plan (0016) makes unlocks free for plan holders. Most payment tests cover
+    the pay-per-unlock model, which the admin can still switch back to, so the suite runs in
+    that model; ``tests/test_plan.py`` switches the plan on for its own tests. The setting
+    found at the start is put back at the end."""
+    before = _plan_model()
+    if before is not None:
+        _plan_model("per_unlock")
+    yield
+    if before is not None:
+        _plan_model(before)

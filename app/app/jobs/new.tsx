@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
+import { Stack, useRouter } from "expo-router";
 import { BackHandler, Linking, Platform, Pressable, StyleSheet, View } from "react-native";
 import { friendlyMessage, isApiError, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
@@ -21,6 +21,8 @@ import {
   type PostJobErrors,
   type PostJobForm,
 } from "../../src/lib/postJob";
+import { AppHeader } from "../../src/components/AppHeader";
+import { CategorySelect } from "../../src/components/CategorySelect";
 import { colors, radii, shadows, spacing } from "../../src/theme/tokens";
 import { Lock, Minus, Plus } from "../../src/ui/icons";
 import { Button, Card, Chip, ErrorState, LoadingState, Screen, Text, TextField, TextLink } from "../../src/ui";
@@ -164,7 +166,18 @@ export default function PostGigScreen() {
 
   return (
     <View style={styles.fill}>
-      <Screen scroll>
+      {/* One back for this page: the arrow goes to the previous step, and leaves only from step 1. */}
+      <Stack.Screen
+        options={{
+          header: () => (
+            <AppHeader
+              title={t("hdr.newJob")}
+              onBack={() => (step > 1 ? !post.isPending && setStep(step - 1) : router.back())}
+            />
+          ),
+        }}
+      />
+      <Screen scroll edges={[]}>
         <View style={styles.progressHead}>
           <Text variant="heading" accessibilityRole="header">
             {t(STEP_TITLE[step - 1])}
@@ -188,16 +201,15 @@ export default function PostGigScreen() {
             <Text variant="label" color="inkMuted">
               {t("newJob.category")}
             </Text>
-            <View style={styles.chips}>
-              {meta.data.categories.map((c) => (
-                <Chip key={c.code} label={c.name} selected={form.category === c.code} onPress={() => set("category")(c.code)} />
-              ))}
-            </View>
-            {fieldErrors.category ? (
-              <Text variant="caption" color="coralInk" role="alert">
-                {fieldErrors.category}
-              </Text>
-            ) : null}
+            <CategorySelect
+              categories={meta.data.categories}
+              selected={form.category ? [form.category] : []}
+              onPick={(code) => {
+                set("category")(code);
+                setFieldErrors((e) => ({ ...e, category: undefined }));
+              }}
+              error={fieldErrors.category}
+            />
 
             <TextField label={t("newJob.title")} value={form.title} onChangeText={set("title")} maxLength={120} placeholder={t("newJob.titlePlaceholder")} error={fieldErrors.title} />
             <TextField
@@ -304,12 +316,8 @@ export default function PostGigScreen() {
                 </Text>
               ) : null}
               <View style={styles.row}>
-                <View style={styles.flex}>
-                  <Button title={t("newJob.pinMe")} variant="secondary" loading={pinning} onPress={() => void repin()} />
-                </View>
-                <View style={styles.flex}>
-                  <Button title={t("newJob.checkMaps")} variant="ghost" disabled={!pin} onPress={openPinInMaps} />
-                </View>
+                <Button title={t("newJob.pinMe")} variant="secondary" grow loading={pinning} onPress={() => void repin()} />
+                <Button title={t("newJob.checkMaps")} variant="ghost" grow disabled={!pin} onPress={openPinInMaps} />
               </View>
             </Card>
 
@@ -376,14 +384,7 @@ export default function PostGigScreen() {
             {t("newJob.privacyShort")}
           </Text>
         </View>
-        <View style={styles.row}>
-          {step > 1 ? (
-            <Button title={t("newJob.back")} variant="secondary" disabled={post.isPending} onPress={() => setStep(step - 1)} />
-          ) : null}
-          <View style={styles.flex}>
-            <Button title={t(NEXT_LABEL[step - 1])} variant="accent" block loading={post.isPending} onPress={next} />
-          </View>
-        </View>
+        <Button title={t(NEXT_LABEL[step - 1])} variant="accent" block loading={post.isPending} onPress={next} />
       </View>
     </View>
   );
@@ -403,11 +404,11 @@ const styles = StyleSheet.create({
   progressHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" },
   progress: { flexDirection: "row", gap: spacing.xs },
   segment: { flex: 1, height: 5, borderRadius: radii.pill, backgroundColor: colors.surfaceMuted },
-  segmentOn: { backgroundColor: colors.amber },
+  segmentOn: { backgroundColor: colors.amberDeep },
   stepperRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   stepBtn: {
-    width: 44,
-    height: 44,
+    width: 48,
+    height: 48,
     borderRadius: radii.pill,
     borderWidth: 1.5,
     borderColor: colors.borderStrong,

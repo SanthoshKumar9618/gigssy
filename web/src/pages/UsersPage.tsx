@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Search } from "lucide-react";
+import { Search, Users } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { accountTone, badgeTone, describeQuery, label, when } from "./users/logic";
 
@@ -20,6 +21,7 @@ export function UsersPage() {
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const [draft, setDraft] = useState(q);
+  useEffect(() => setDraft(q), [q]); // Back, or the search bar on top, changed the address
   const check = describeQuery(draft);
 
   const results = useQuery({
@@ -37,13 +39,10 @@ export function UsersPage() {
 
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
-      <div>
-        <h1 style={{ marginBottom: "0.25rem" }}>Users</h1>
-        <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-          Find an account by its full mobile number or part of the name. Numbers are only ever
-          shown masked.
-        </p>
-      </div>
+      <PageTitle icon={Users} title="Users">
+        Find an account by its full mobile number or part of the name. Numbers are only ever
+        shown masked.
+      </PageTitle>
 
       <form className="card" onSubmit={submit} style={{ display: "grid", gap: "0.5rem" }}>
         <label htmlFor="user-search" style={{ fontWeight: 600 }}>

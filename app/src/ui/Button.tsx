@@ -11,7 +11,7 @@ import {
 import { colors, fonts, radii, shadows, spacing, touch, type ColorName } from "../theme/tokens";
 import { Text } from "./Text";
 
-export type ButtonVariant = "primary" | "accent" | "secondary" | "ghost" | "danger";
+export type ButtonVariant = "accent" | "secondary" | "ghost" | "danger";
 
 export interface ButtonProps extends Omit<PressableProps, "children" | "style"> {
   title: string;
@@ -20,16 +20,17 @@ export interface ButtonProps extends Omit<PressableProps, "children" | "style"> 
   loading?: boolean;
   /** Stretch to the parent's width. */
   block?: boolean;
+  /** Side by side with other buttons: share the row equally; a lone one fills it. */
+  grow?: boolean;
   icon?: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }
 
 /**
- * Visual system v2: `accent` is the amber button, the ONE action per screen that moves a gig
- * forward (post, accept, unlock, send rating). `primary` is the dark navy button.
+ * Visual system v3: pill buttons. `accent` is the peach one, the ONE action per screen that moves
+ * things forward (sign in, post, accept, unlock); the rest are white, text-only or danger.
  */
 const look: Record<ButtonVariant, { bg: string; border: string; text: ColorName }> = {
-  primary: { bg: colors.ink, border: colors.ink, text: "onDark" },
   accent: { bg: colors.amber, border: colors.amber, text: "navy" },
   secondary: { bg: colors.surface, border: colors.borderStrong, text: "ink" },
   ghost: { bg: "transparent", border: "transparent", text: "tealInk" },
@@ -38,16 +39,19 @@ const look: Record<ButtonVariant, { bg: string; border: string; text: ColorName 
 
 export function Button({
   title,
-  variant = "primary",
+  variant = "accent",
   loading = false,
   disabled = false,
   block = false,
+  grow = false,
   icon,
   style,
   ...rest
 }: ButtonProps) {
   const v = look[variant];
   const inactive = disabled || loading;
+  const off = disabled && !loading; // can't be pressed yet: plain grey, still readable
+  const textColor: ColorName = off ? "inkMuted" : v.text;
   return (
     <Pressable
       accessibilityRole="button"
@@ -59,8 +63,9 @@ export function Button({
         { backgroundColor: v.bg, borderColor: v.border },
         variant === "accent" && !inactive && styles.accent,
         block && styles.block,
+        grow && styles.grow,
         pressed && styles.pressed,
-        disabled && !loading && styles.disabled,
+        off && variant !== "ghost" && styles.disabled,
         style,
       ]}
       {...rest}
@@ -70,7 +75,7 @@ export function Button({
       ) : (
         <View style={styles.row}>
           {icon}
-          <Text variant="bodyStrong" color={v.text} style={[styles.title, variant === "accent" && styles.accentTitle]}>
+          <Text variant="bodyStrong" color={textColor} style={[styles.title, variant === "accent" && styles.accentTitle]}>
             {title}
           </Text>
         </View>
@@ -85,7 +90,7 @@ const styles = StyleSheet.create({
     maxWidth: "100%",
     paddingVertical: spacing.xs,
     paddingHorizontal: spacing.lg,
-    borderRadius: radii.button,
+    borderRadius: radii.pill,
     borderWidth: 1.5,
     alignItems: "center",
     justifyContent: "center",
@@ -93,9 +98,10 @@ const styles = StyleSheet.create({
   },
   title: { flexShrink: 1, textAlign: "center" }, // wraps at large font sizes
   block: { alignSelf: "stretch" },
+  grow: { flexGrow: 1, flexShrink: 1, flexBasis: 130, alignSelf: "stretch" },
   accent: { minHeight: touch.minHeight + 6, ...shadows.accent },
   accentTitle: { fontFamily: fonts.sansBold, fontSize: 16 },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   pressed: { opacity: 0.85 },
-  disabled: { opacity: 0.45 },
+  disabled: { backgroundColor: colors.track, borderColor: colors.track },
 });

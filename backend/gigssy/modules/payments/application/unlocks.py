@@ -8,6 +8,11 @@
 4. ``GetUnlock``: the app polls every 2 s for up to 30 s (doc 3).
 5. ``Reconcile`` (every 15 min): orders still 'created' after 15 minutes are checked with the
    gateway; a capture goes through the very same ``_grant``. After 24 h unpaid -> expired.
+
+Worker plan (12 Dec 2026, ``plan.py``): while the admin has the ``plan`` model on, step 1
+does not charge: a worker with plan access gets the contact at once (a ₹0 ``plan`` order),
+one without gets ``PLAN_REQUIRED``. The same webhook and reconciliation also grant paid plan
+months (orders of kind ``subscription``) and auto-pay events.
 """
 
 from __future__ import annotations
@@ -19,6 +24,12 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 from gigssy.modules.payments.application.boosts import JobFactsLookup, grant_boost
+from gigssy.modules.payments.application.plan import (
+    AccessBook,
+    apply_subscription_event,
+    grant_plan_order,
+    unlock_with_plan,
+)
 from gigssy.modules.payments.application.refunds import (
     RefundsStore,
     schedule_order_refund,
@@ -30,6 +41,7 @@ from gigssy.modules.payments.domain.models import (
     GatewayUnavailable,
     InvalidSignature,
     LedgerLine,
+    SubscriptionEvent,
     build_sale_ledger,
     is_ledger_balanced,
 )
@@ -166,6 +178,10 @@ class PaymentsUnitOfWork(Protocol):
     def refunds(self) -> RefundsStore: ...
     @property
     def outbox(self) -> Outbox: ...
+    @property
+    def plan(self) -> Any: ...
+    @property
+    def audit(self) -> Any: ...
     def __enter__(self) -> PaymentsUnitOfWork: ...
     def __exit__(self, *exc: object) -> None: ...
     def commit(self) -> None: ...
@@ -205,6 +221,7 @@ class CreateUnlock:
     gateways: GatewayFactory
     facts: ApplicationFactsLookup
     clock: Clock
+    plan: AccessBook | None = None  # the worker plan (None: pay per unlock only)
 
     def __call__(
         self, user_id: uuid.UUID, application_id: uuid.UUID, idempotency_key: str
@@ -230,6 +247,14 @@ class CreateUnlock:
                 return _result(live, False)
             if live is not None:
                 raise AlreadyUnlocked("contact already unlocked")
+            if self.plan is not None and uow.plan.settings().plan_on:
+                # Covered by the plan: no checkout. PLAN_REQUIRED when access has run out.
+                now = self.clock.now()
+                order_id = unlock_with_plan(
+                    uow, self.plan, user_id, application_id, facts.job_id, idempotency_key, now
+                )
+                uow.commit()
+                return _result(uow.payments.order(order_id), True)
 
         now = self.clock.now()
         price = self.prices.current("unlock", facts.category, now)
@@ -289,8 +314,9 @@ def _grant(
     facts: ApplicationFactsLookup,
     now: datetime,
     jobs: JobFactsLookup | None = None,
+    plan: AccessBook | None = None,
 ) -> str:
-    """Apply one captured payment (unlock or boost). Caller owns the transaction.
+    """Apply one captured payment (unlock, boost or plan month). Caller owns the transaction.
     Returns an outcome label.
 
     Every captured payment we can tie to an order is recorded (payment row + sale ledger).
@@ -305,8 +331,9 @@ def _grant(
         payment_id, order.id, captured.gateway_payment_id, captured.amount.paise, now
     ):
         return "duplicate"  # same payment already applied (webhook vs reconciliation)
-    revenue = "revenue_boost" if order.kind == "boost" else "revenue_unlock"
-    lines = build_sale_ledger(new_id(), order.id, captured.amount.paise, revenue)
+    if order.kind not in _REVENUE:  # a new order kind must get its own branch below
+        raise DomainError(f"no grant rule for order kind {order.kind!r}")
+    lines = build_sale_ledger(new_id(), order.id, captured.amount.paise, _REVENUE[order.kind])
     if not is_ledger_balanced(lines):  # can't happen; a money bug must stop here, loudly
         raise DomainError("unbalanced ledger lines")
     ids = {"order_id": str(order.id), "gateway_payment_id": captured.gateway_payment_id}
@@ -317,6 +344,18 @@ def _grant(
         uow.payments.add_ledger(lines)
         uow.payments.mark_failed(order.id)
         return _surplus(uow, payment_id, "amount_mismatch", **ids)
+
+    if order.kind == "subscription":
+        if plan is None:
+            raise DomainError("plan orders need the plan wired (PaymentsServices.plan_book)")
+        return grant_plan_order(
+            uow,
+            plan,
+            order,
+            payment_id,
+            now,
+            lambda outcome: _surplus(uow, payment_id, outcome, **ids),
+        )
 
     if order.kind == "boost":
         uow.payments.mark_paid(order.id, now)
@@ -367,7 +406,23 @@ def _grant(
     return "unlocked"
 
 
-GRANTED = frozenset({"unlocked", "boosted", "duplicate"})
+_REVENUE = {
+    "unlock": "revenue_unlock",
+    "boost": "revenue_boost",
+    "subscription": "revenue_subscription",
+}
+GRANTED = frozenset(
+    {
+        "unlocked",
+        "boosted",
+        "duplicate",
+        "plan_paid",
+        "autopay_active",
+        "autopay_halted",
+        "autopay_cancelled",
+        "ignored",
+    }
+)
 
 
 @dataclass
@@ -377,6 +432,7 @@ class HandleWebhook:
     facts: ApplicationFactsLookup
     clock: Clock
     jobs: JobFactsLookup | None = None
+    plan: AccessBook | None = None
 
     def __call__(
         self, provider: str, body: bytes, signature: str, event_id: str | None = None
@@ -405,6 +461,8 @@ class HandleWebhook:
             raise
         if captured is None:
             return "ignored"  # an event type we don't act on (e.g. payment.authorized)
+        if isinstance(captured, SubscriptionEvent):
+            return self._subscription(captured)
 
         with self.uow_factory() as uow:
             fresh = uow.payments.record_webhook(
@@ -421,9 +479,37 @@ class HandleWebhook:
             )
             if not fresh:
                 return "duplicate"
-            outcome = _grant(uow, captured, self.facts, self.clock.now(), self.jobs)
+            outcome = _grant(uow, captured, self.facts, self.clock.now(), self.jobs, self.plan)
             if outcome not in GRANTED:
                 uow.payments.note_webhook_error(captured.gateway, captured.event_id, outcome)
+            uow.commit()
+            return outcome
+
+    def _subscription(self, ev: SubscriptionEvent) -> str:
+        """Auto-pay: mandate approved, a month charged, charges halted, or cancelled."""
+        if self.plan is None:
+            raise DomainError("auto-pay webhooks need the plan wired")
+        plan = self.plan
+        with self.uow_factory() as uow:
+            payload: dict[str, Any] = {"subscription_id": ev.subscription_id, "kind": ev.kind}
+            if ev.payment is not None:
+                payload |= {
+                    "payment_id": ev.payment.gateway_payment_id,
+                    "amount_paise": ev.payment.amount.paise,
+                }
+            if not uow.payments.record_webhook(
+                new_id(), ev.gateway, ev.event_id, f"subscription.{ev.kind}", True, payload
+            ):
+                return "duplicate"
+            outcome = apply_subscription_event(
+                uow,
+                plan,
+                ev,
+                self.clock.now(),
+                lambda payment_id: schedule_payment_refund(uow, payment_id, "other"),
+            )
+            if outcome not in GRANTED:
+                uow.payments.note_webhook_error(ev.gateway, ev.event_id, outcome)
             uow.commit()
             return outcome
 
@@ -436,12 +522,13 @@ class Reconcile:
     clock: Clock
     batch: int = 100
     jobs: JobFactsLookup | None = None
+    plan: AccessBook | None = None
 
     def __call__(self) -> dict[str, int]:
         now = self.clock.now()
         with self.uow_factory() as uow:
             stale = uow.payments.stale_created_orders(now - RECONCILE_AFTER, self.batch)
-        counts = {"unlocked": 0, "boosted": 0, "expired": 0, "still_pending": 0}
+        counts = {"unlocked": 0, "boosted": 0, "plan_paid": 0, "expired": 0, "still_pending": 0}
         for order in stale:
             try:
                 captured = self.gateways.get(order.gateway).fetch_capture(order.gateway_order_id)
@@ -450,7 +537,7 @@ class Reconcile:
                 continue  # try again in 15 minutes
             with self.uow_factory() as uow:
                 if captured is not None:
-                    outcome = _grant(uow, captured, self.facts, now, self.jobs)
+                    outcome = _grant(uow, captured, self.facts, now, self.jobs, self.plan)
                     if outcome in counts:
                         counts[outcome] += 1
                 elif now - order.created_at > EXPIRE_UNPAID_AFTER:

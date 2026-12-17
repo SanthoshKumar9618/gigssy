@@ -7,12 +7,15 @@ import { useSaveProfile } from "../src/api/profile";
 import { useMe, useMeta } from "../src/api/queries";
 import { failedToLoad } from "../src/api/queryState";
 import { useSession } from "../src/auth/SessionContext";
-import { CityPicker, SkillPicker } from "../src/components/ProfilePickers";
-import { editableName, nameProblem, rolesFor, startModeFor, tidyName, type Intent } from "../src/lib/profile";
+import { AddressFields } from "../src/components/AddressFields";
+import { CityPicker } from "../src/components/CityPicker";
+import { SkillPicker } from "../src/components/ProfilePickers";
+import { ProfilePhotoEditor } from "../src/components/ProfilePhotoEditor";
+import { type Address, editableName, EMPTY_ADDRESS, nameProblem, pincodeProblem, rolesFor, startModeFor, tidyName, type Intent } from "../src/lib/profile";
 import { useRoleMode } from "../src/state/RoleContext";
 import { colors, radii, shadows, spacing } from "../src/theme/tokens";
 import { Briefcase, ClipboardList, LayoutGrid } from "../src/ui/icons";
-import { Button, Chip, ErrorState, LoadingState, Screen, Text, TextField } from "../src/ui";
+import { Button, Chip, ErrorState, LoadingState, Logo, Screen, Text, TextField } from "../src/ui";
 import { LANGUAGES, type StringKey, useT } from "../src/i18n";
 
 /** U4: each choice is a card with what it means, not a bare chip. */
@@ -38,8 +41,9 @@ const INTENTS: {
 ];
 
 /**
- * F1 first-run step: name, home city, and which side of Gigssy the person wants. The tabs
- * send every account here until `/v1/me` says `profile_complete` (a real name + a city).
+ * F1 first-run step: photo (required), name, home city, and which side of Gigssy the person
+ * wants. The tabs send every account here until `/v1/me` says `profile_complete` (a real name +
+ * a city). Then the ID check, unless one was already sent.
  */
 export default function OnboardingScreen() {
   const router = useRouter();
@@ -55,6 +59,8 @@ export default function OnboardingScreen() {
   const [city, setCity] = useState<string | null>(null);
   const [intent, setIntent] = useState<Intent>("freelancer");
   const [skills, setSkills] = useState<string[]>([]);
+  const [address, setAddress] = useState<Address | null>(null);
+  const [photoMissing, setPhotoMissing] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -77,14 +83,24 @@ export default function OnboardingScreen() {
   const nameValue = name ?? editableName(me.data.display_name);
   const cityValue = city ?? me.data.home_city_code ?? null;
   const findsWork = intent !== "client";
+  const photoUrl = me.data.avatar_url;
+  const photoProblem = photoMissing && !photoUrl ? t("onb.photoMissing") : null;
+  const needsKyc = me.data.kyc_status === "none";
 
   const submit = () => {
     setError(null);
     const problem = nameProblem(nameValue);
     setNameError(problem);
+    setPhotoMissing(!photoUrl);
     if (problem) return;
+    if (!photoUrl) return;
     if (!cityValue) {
       setError(t("onb.cityMissing"));
+      return;
+    }
+    const pinProblem = address && pincodeProblem(address.pincode);
+    if (pinProblem) {
+      setError(pinProblem);
       return;
     }
     save.mutate(
@@ -93,11 +109,13 @@ export default function OnboardingScreen() {
         cityCode: cityValue,
         roles: rolesFor(intent),
         skills: findsWork ? skills : undefined,
+        address: address ?? undefined, // only when typed
       },
       {
         onSuccess: () => {
           setMode(startModeFor(intent));
-          router.replace("/(tabs)/feed");
+          if (needsKyc) router.replace({ pathname: "/(auth)/kyc", params: { first: "1" } });
+          else router.replace("/(tabs)/feed");
         },
         onError: (err) => setError(friendlyMessage(err)),
       },
@@ -107,10 +125,17 @@ export default function OnboardingScreen() {
   return (
     <View style={styles.fill}>
       <Screen scroll edges={["top"]}>
+        <Logo size={44} />
         <Text variant="display">{t("onb.title")}</Text>
         <Text variant="body" color="inkMuted">
           {t("onb.intro")}
         </Text>
+
+        <ProfilePhotoEditor
+          name={nameValue || me.data.display_name}
+          url={photoUrl}
+          problem={photoProblem}
+        />
 
         <TextField
           label={t("auth.yourName")}
@@ -125,7 +150,8 @@ export default function OnboardingScreen() {
           maxLength={80}
         />
 
-        <CityPicker cities={meta.data.cities} value={cityValue} onChange={setCity} />
+        <CityPicker cities={meta.data.cities} value={cityValue} onChange={setCity} autoLocate />
+        <AddressFields value={address ?? { ...EMPTY_ADDRESS, ...me.data.address }} onChange={setAddress} />
 
         <View style={styles.group}>
           <Text variant="label" color="inkMuted">
@@ -172,9 +198,10 @@ export default function OnboardingScreen() {
 
         {findsWork ? <SkillPicker categories={meta.data.categories} value={skills} onChange={setSkills} /> : null}
 
-        {error ? (
+        {/* The photo message again here: the photo box may be scrolled out of sight. */}
+        {(error ?? photoProblem) ? (
           <Text variant="caption" color="coralInk" accessibilityRole="alert">
-            {error}
+            {error ?? photoProblem}
           </Text>
         ) : null}
         <Button title={t("profile.signOut")} variant="ghost" block onPress={() => void signOut()} />
@@ -202,7 +229,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     ...shadows.card,
   },
-  intentOn: { borderColor: colors.amber, backgroundColor: colors.amberSoft },
+  intentOn: { borderColor: colors.amberDeep, backgroundColor: colors.amberSoft },
   intentIcon: {
     width: 40,
     height: 40,

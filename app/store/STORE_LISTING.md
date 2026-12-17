@@ -45,7 +45,7 @@ setup): `RELEASE_RUNBOOK.md` (F5.6).
 
 | Permission | Android | iOS | Used for | Asked when |
 |---|---|---|---|---|
-| Location (while using) | `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | When In Use | Gigs near you; the place of a gig you post; where job alerts are measured from | First time you open the feed or post a gig |
+| Location (while using) | `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | When In Use | Gigs near you; your home city; the place of a gig you post; where job alerts are measured from | The profile step of sign-up (home city), or the first time you open the feed or post a gig |
 | Camera | via the system picker | Camera | ID + selfie (KYC), profile photo, police certificate, 360° photo of a gig site | When you tap "Take photo" |
 | Photos | system photo picker (no storage permission) | Photo Library | The same photos, chosen from the gallery | When you tap "Choose photo" |
 

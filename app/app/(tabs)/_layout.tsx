@@ -1,19 +1,18 @@
 import React from "react";
-import { StyleSheet, View } from "react-native";
-import { Redirect, Tabs, useRouter } from "expo-router";
+import { Redirect, Tabs } from "expo-router";
 import { useConversations, useMe } from "../../src/api/queries";
 import { unreadBadge } from "../../src/lib/chatOutbox";
 import { useSession } from "../../src/auth/SessionContext";
-import { Briefcase, CircleUser, ClipboardList, MessageCircle, Plus, SquarePen } from "../../src/ui/icons";
+import { Briefcase, CircleUser, MessageCircle, SquarePen } from "../../src/ui/icons";
 import { useRoleMode } from "../../src/state/RoleContext";
-import { colors, fonts, radii } from "../../src/theme/tokens";
+import { colors } from "../../src/theme/tokens";
 import { LoadingState } from "../../src/ui";
 import { useT } from "../../src/i18n";
 import { FloatingDock } from "../../src/components/FloatingDock";
+import { TabHeader } from "../../src/components/TabHeader";
 
 export default function TabsLayout() {
-  const { mode } = useRoleMode();
-  const router = useRouter();
+  const { mode, setMode } = useRoleMode();
   const client = mode === "client";
   const { t } = useT();
   const { status } = useSession();
@@ -31,65 +30,39 @@ export default function TabsLayout() {
   if (me.data && me.data.terms_accepted === false) return <Redirect href="/terms" />;
   if (me.data && !me.data.profile_complete) return <Redirect href="/onboarding" />;
 
-  // Four tabs that change with the side the user is on (UI redesign, Dec 2026):
-  //   worker: Jobs, Applications, Chat, Profile
-  //   client: My gigs, Post a gig, Chat, Profile
-  // `href: null` hides a tab from the bar; its screen still opens from a link.
+  // Four tabs, the same for everyone (17 Dec 2026). "Find work" and "Need help" are the two sides
+  // of the app, so pressing one also picks the side; there is no second switch at the top.
+  // Applications opens from Find work, and Post a gig from Need help.
   return (
     <Tabs
-      // Floating navy dock (Visual system v2, step V2): see src/components/FloatingDock.tsx.
+      // Floating white bar (Visual system v3): see src/components/FloatingDock.tsx.
       tabBar={(props) => <FloatingDock {...props} />}
+      // Back on Chat and Profile is handled by TabHeader; on the two home tabs it leaves the app.
+      backBehavior="none"
       screenOptions={{
-        headerStyle: { backgroundColor: colors.paper },
-        headerTitleStyle: { fontFamily: fonts.display, fontSize: 20 },
-        headerShadowVisible: false,
-        headerTintColor: colors.ink,
+        header: ({ options, route, navigation }) => (
+          <TabHeader title={options.title ?? route.name} onHome={() => navigation.navigate(client ? "post" : "feed")} />
+        ),
+        sceneStyle: { backgroundColor: colors.paper },
       }}
     >
       <Tabs.Screen
         name="feed"
         options={{
-          href: client ? null : undefined,
-          headerShown: false, // the screen draws its own header (location, alerts, role switch)
-          tabBarLabel: t("tabs.jobs"),
+          headerShown: false, // the screen draws its own header (logo, alerts, distance)
+          tabBarLabel: t("onb.findWork"),
           tabBarIcon: ({ color, size }) => <Briefcase color={color} size={size} />,
         }}
+        listeners={{ tabPress: () => setMode("freelancer") }}
       />
       <Tabs.Screen
         name="post"
         options={{
-          href: client ? undefined : null,
           headerShown: false,
-          tabBarLabel: t("tabs.myGigs"),
+          tabBarLabel: t("onb.needHelp"),
           tabBarIcon: ({ color, size }) => <SquarePen color={color} size={size} />,
         }}
-      />
-      <Tabs.Screen
-        name="post-gig"
-        options={{
-          href: client ? undefined : null,
-          tabBarLabel: t("tabs.postGig"),
-          tabBarIcon: () => (
-            <View style={styles.postIcon}>
-              <Plus color={colors.ink} size={22} />
-            </View>
-          ),
-        }}
-        // The form is a full stack screen (with its own back button), not a tab.
-        listeners={{
-          tabPress: (e) => {
-            e.preventDefault();
-            router.push("/jobs/new");
-          },
-        }}
-      />
-      <Tabs.Screen
-        name="applications"
-        options={{
-          href: client ? null : undefined,
-          title: t("tabs.applications"),
-          tabBarIcon: ({ color, size }) => <ClipboardList color={color} size={size} />,
-        }}
+        listeners={{ tabPress: () => setMode("client") }}
       />
       <Tabs.Screen
         name="chat"
@@ -109,14 +82,3 @@ export default function TabsLayout() {
     </Tabs>
   );
 }
-
-const styles = StyleSheet.create({
-  postIcon: {
-    width: 48,
-    height: 32,
-    borderRadius: radii.md,
-    backgroundColor: colors.amber,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-});

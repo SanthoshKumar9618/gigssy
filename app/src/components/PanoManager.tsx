@@ -73,6 +73,7 @@ export function PanoManager({ jobId, hasPano, onView }: Props) {
         <Button
           title={hasPano ? t("pano.replace") : t("pano.add")}
           variant="secondary"
+          grow
           loading={upload.isPending}
           disabled={busy}
           onPress={() => {
@@ -80,9 +81,9 @@ export function PanoManager({ jobId, hasPano, onView }: Props) {
             upload.mutate();
           }}
         />
-        {hasPano ? <Button title={t("pano.view")} variant="ghost" disabled={busy} onPress={onView} /> : null}
+        {hasPano ? <Button title={t("pano.view")} variant="ghost" grow disabled={busy} onPress={onView} /> : null}
         {hasPano ? (
-          <Button title={t("pano.remove")} variant="ghost" loading={remove.isPending} disabled={busy} onPress={confirmRemove} />
+          <Button title={t("pano.remove")} variant="ghost" grow loading={remove.isPending} disabled={busy} onPress={confirmRemove} />
         ) : null}
       </View>
     </Card>

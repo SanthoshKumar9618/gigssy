@@ -13,7 +13,7 @@ jest.mock("react-native-safe-area-context", () => {
 jest.mock("../src/api/client", () => ({ friendlyMessage: (e: Error) => e.message }));
 jest.mock("../src/api/queries", () => ({ useMyJobs: () => mockJobs, useInbox: () => ({ data: { items: [] } }) }));
 jest.mock("../src/state/RoleContext", () => ({
-  useRoleMode: () => ({ mode: "client", setMode: jest.fn(), toggleMode: jest.fn() }),
+  useRoleMode: () => ({ mode: "client", setMode: jest.fn() }),
 }));
 
 const job = (job_id: string, title: string, status: string, over: Record<string, unknown> = {}) => ({
@@ -37,11 +37,12 @@ function loaded(data: unknown[]) {
 
 beforeEach(() => mockPush.mockReset());
 
-it("has the My gigs header with the role switch on the client side", async () => {
+it("has the logo header, one Post a new gig button and no filters before the first gig", async () => {
   mockJobs = loaded([]);
   await render(<MyGigsScreen />);
   expect(screen.getByText("My gigs")).toBeTruthy();
-  expect(screen.getByRole("radio", { name: "Need help" })).toBeSelected();
+  expect(screen.getAllByRole("button", { name: "Post a new gig" })).toHaveLength(1);
+  expect(screen.queryByText("Past")).toBeNull();
   expect(screen.getByRole("button", { name: "Alerts" })).toBeTruthy();
 });
 
@@ -61,16 +62,11 @@ it("shows active posts first and past ones behind the Past filter", async () => 
   expect(screen.queryByText("Desk staff")).toBeNull();
 });
 
-it("opens a post; posting lives in the dock, and in the empty state for a new client", async () => {
+it("opens a post, and posts a new one from the button at the top", async () => {
   mockJobs = loaded([job("a", "Desk staff", "open")]);
-  const { unmount } = await render(<MyGigsScreen />);
+  await render(<MyGigsScreen />);
   await fireEvent.press(screen.getByText("Desk staff"));
   expect(mockPush).toHaveBeenCalledWith("/jobs/a");
-  expect(screen.queryByText("Post a new gig")).toBeNull();
-  await unmount();
-
-  mockJobs = loaded([]);
-  await render(<MyGigsScreen />);
   await fireEvent.press(screen.getByRole("button", { name: "Post a new gig" }));
   expect(mockPush).toHaveBeenCalledWith("/jobs/new");
 });

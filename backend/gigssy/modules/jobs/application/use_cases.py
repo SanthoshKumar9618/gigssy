@@ -191,7 +191,7 @@ class UrgentFirstFeedRanker:
 class PostJobCmd:
     client_id: uuid.UUID
     category: str
-    city_code: str
+    city_code: str | None  # None = the open city nearest to ``location``
     title: str
     pay: Money
     slots: int
@@ -219,6 +219,15 @@ class PostJob:
     directory: ApplicantDirectory
     cipher: AddressCipher | None = None
     categories: CategoryRules | None = None
+    nearest_city: Callable[[float, float], str | None] | None = None
+
+    def _city(self, cmd: PostJobCmd) -> str:
+        code = cmd.city_code
+        if code is None and cmd.location is not None and self.nearest_city is not None:
+            code = self.nearest_city(cmd.location.lat, cmd.location.lng)
+        if code is None:
+            raise DomainError("could not tell which city this gig is in; set its map pin")
+        return code
 
     def __call__(self, cmd: PostJobCmd) -> Job:
         who = self.directory.profile_for(cmd.client_id, cmd.client_id)
@@ -244,7 +253,7 @@ class PostJob:
             slots=cmd.slots,
             starts_at=cmd.starts_at,
             ends_at=cmd.ends_at,
-            city_code=cmd.city_code,
+            city_code=self._city(cmd),
             title=cmd.title,
             area_label=cmd.area_label,
             urgency=cmd.urgency,

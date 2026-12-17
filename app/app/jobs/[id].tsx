@@ -34,6 +34,7 @@ import { formatRupeesFromPaise, payUnitLabel, formatUtcToIst } from "../../src/l
 import { colors, fonts, radii, shadows, spacing } from "../../src/theme/tokens";
 import { Lock } from "../../src/ui/icons";
 import { unlockPriceFor } from "../../src/lib/unlock";
+import { planIsOn } from "../../src/lib/plan";
 import { Badge, Button, Card, ErrorState, LoadingState, OfflineBanner, Text, TextField, TextLink } from "../../src/ui";
 import { translate, useT } from "../../src/i18n";
 import { applicationStatusInfo } from "../../src/lib/applicants";
@@ -383,7 +384,7 @@ export default function JobDetailScreen() {
           />
         </View>
 
-        {!j.is_mine && !myStatus ? <HowItWorks pricePaise={unlockPaise} /> : null}
+        {!j.is_mine && !myStatus ? <HowItWorks pricePaise={unlockPaise} planOn={planIsOn(meta.data?.plan)} /> : null}
 
         <Card>
           <Text variant="label" color="inkMuted">
@@ -426,7 +427,7 @@ export default function JobDetailScreen() {
             <Text variant="caption" color="inkMuted">
               {j.is_mine ? (toRate === 1 ? t("job.rateWorker") : t("job.rateWorkers", { count: toRate })) : t("job.rateClient")}
             </Text>
-            <Button title={t("job.rateGig")} variant="accent" onPress={() => router.push(`/rate/${j.job_id}`)} />
+            <Button title={t("job.rateGig")} variant="accent" block onPress={() => router.push(`/rate/${j.job_id}`)} />
           </Card>
         ) : null}
 
@@ -527,12 +528,16 @@ function Fact({ label, value, sub }: { label: string; value: string; sub?: strin
  * The four steps, before a worker applies (U3). Step 3 names the real unlock price from
  * /v1/meta, so nobody is surprised by the fee after being accepted.
  */
-function HowItWorks({ pricePaise }: { pricePaise: number | null }) {
+function HowItWorks({ pricePaise, planOn }: { pricePaise: number | null; planOn: boolean }) {
   const { t } = useT();
   const steps = [
     t("job.how1"),
     t("job.how2"),
-    pricePaise != null ? t("job.how3Price", { price: formatRupeesFromPaise(pricePaise) }) : t("job.how3"),
+    planOn
+      ? t("job.how3Plan")
+      : pricePaise != null
+        ? t("job.how3Price", { price: formatRupeesFromPaise(pricePaise) })
+        : t("job.how3"),
     t("job.how4"),
   ];
   return (

@@ -4,6 +4,13 @@ import KycScreen from "../app/(auth)/kyc";
 
 let mockStatus: Record<string, unknown> = { status: "none" };
 const mockRefetch = jest.fn();
+const mockReplace = jest.fn();
+let mockParams: { first?: string } = {};
+
+jest.mock("expo-router", () => ({
+  useRouter: () => ({ replace: mockReplace }),
+  useLocalSearchParams: () => mockParams,
+}));
 
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
@@ -33,6 +40,29 @@ jest.mock("../src/media/upload", () => ({
 beforeEach(() => {
   jest.clearAllMocks();
   mockStatus = { status: "none" };
+  mockParams = {};
+});
+
+describe("KYC as the last sign-up step (17 Dec 2026)", () => {
+  it("can be left for later and opens the app", async () => {
+    mockParams = { first: "1" };
+    await render(<KycScreen />);
+    await fireEvent.press(screen.getByRole("button", { name: "Do this later" }));
+    expect(mockReplace).toHaveBeenCalledWith("/(tabs)/feed");
+  });
+
+  it("after sending, opens the app while the team checks", async () => {
+    mockParams = { first: "1" };
+    mockStatus = { status: "in_review", submitted_at: null };
+    await render(<KycScreen />);
+    await fireEvent.press(screen.getByRole("button", { name: "Open Gigssy" }));
+    expect(mockReplace).toHaveBeenCalledWith("/(tabs)/feed");
+  });
+
+  it("opened from Profile it has neither button", async () => {
+    await render(<KycScreen />);
+    expect(screen.queryByRole("button", { name: "Do this later" })).toBeNull();
+  });
 });
 
 describe("KYC screen", () => {

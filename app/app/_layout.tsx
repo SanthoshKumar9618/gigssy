@@ -14,12 +14,13 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { connectOnline } from "../src/api/online";
 import { connectAppFocus, makeQueryClient } from "../src/api/queryClient";
+import { AppHeader } from "../src/components/AppHeader";
 import { SessionProvider, useSession } from "../src/auth/SessionContext";
 import { usePushRegistration } from "../src/lib/push";
 import { ChatSocketProvider } from "../src/realtime/ChatSocketProvider";
 import { RoleProvider } from "../src/state/RoleContext";
 import { LanguageProvider, useT } from "../src/i18n";
-import { colors, fonts } from "../src/theme/tokens";
+import { colors } from "../src/theme/tokens";
 
 // Keep the splash up until the brand fonts are ready, so text never flashes in the
 // system font and then jumps.
@@ -72,11 +73,13 @@ function AppStack() {
   return (
     <Stack
       screenOptions={{
-        headerStyle: { backgroundColor: colors.paper },
-        headerTintColor: colors.ink,
-        // Visual system v2: Space Grotesk titles on the grey page, no divider line.
-        headerTitleStyle: { fontFamily: fonts.display, fontSize: 19 },
-        headerShadowVisible: false,
+        // Visual system v3: one header for every page (back, title, Gigssy icon).
+        header: ({ back, navigation, options, route }) => (
+          <AppHeader
+            title={options.title ?? route.name}
+            onBack={back && options.headerBackVisible !== false ? () => navigation.goBack() : undefined}
+          />
+        ),
         contentStyle: { backgroundColor: colors.paper },
       }}
     >
@@ -94,10 +97,12 @@ function AppStack() {
       <Stack.Screen name="rate/[jobId]" options={{ title: t("hdr.rate") }} />
       <Stack.Screen name="report/[userId]" options={{ title: t("hdr.report") }} />
       <Stack.Screen name="invite" options={{ title: t("hdr.invite") }} />
+      <Stack.Screen name="plan" options={{ title: t("hdr.plan") }} />
       <Stack.Screen name="blocked" options={{ title: t("hdr.blocked") }} />
       <Stack.Screen name="police-check" options={{ title: t("hdr.police") }} />
       <Stack.Screen name="privacy" options={{ title: t("hdr.privacy") }} />
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="applications" options={{ title: t("tabs.applications") }} />
       <Stack.Screen name="jobs/new" options={{ title: t("hdr.newJob") }} />
       <Stack.Screen name="jobs/posted" options={{ title: t("hdr.posted"), headerBackVisible: false, gestureEnabled: false }} />
       <Stack.Screen name="jobs/[id]" options={{ title: t("hdr.job") }} />

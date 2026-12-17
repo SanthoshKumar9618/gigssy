@@ -60,6 +60,9 @@ ADDED_BY_MIGRATIONS = {
     "0014_referral_credits": {
         "payments.referral_codes", "payments.referrals", "payments.unlock_credits"
     },
+    "0016_worker_plan": {
+        "payments.plan_settings", "payments.plan_access", "payments.plan_grants"
+    },
 }  # fmt: skip
 
 

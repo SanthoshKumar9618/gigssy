@@ -1,8 +1,9 @@
 import { Fragment, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, ShoppingBag } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
+import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../auth/AuthContext";
 import { canRequestRefund, isOrderStatus, isUuid, ORDER_STATUSES, orderKind, orderTone, paidTotalPaise } from "./payments/logic";
@@ -59,24 +60,21 @@ export function OrdersPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ marginBottom: "0.25rem" }}>Orders</h1>
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            Every checkout, newest first. An order turns paid only from a signed gateway webhook,
-            never from the app.
-          </p>
-        </div>
+        <PageTitle icon={ShoppingBag} title="Orders">
+          Every checkout, newest first. An order turns paid only from a signed gateway webhook,
+          never from the app.
+        </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void orders.refetch()}>
           <RefreshCw size={16} /> Refresh
         </button>
       </div>
 
-      <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }} role="group" aria-label="Filter by status">
+      <div className="tabs" role="group" aria-label="Filter by status">
         {[undefined, ...ORDER_STATUSES].map((s) => (
           <button
             key={s ?? "all"}
             type="button"
-            className={status === s ? "btn btn-primary" : "btn btn-outline"}
+            className="tab"
             aria-pressed={status === s}
             onClick={() => setParam("status", s)}
           >

@@ -1,13 +1,17 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { gigssyWebApi } from "../../api/client";
-import { deletionErrorMessage, normalisePhone } from "./logic";
+import { deletionErrorMessage, normaliseTarget } from "./logic";
 
-type Step = { kind: "phone" } | { kind: "code"; phone: string } | { kind: "done"; eraseAfter: string };
+type Step =
+  | { kind: "phone" }
+  | { kind: "code"; target: string; sentTo: string }
+  | { kind: "done"; eraseAfter: string };
 
 /**
- * Google Play: people must be able to ask for account deletion WITHOUT the app. The texted
- * code proves the number is theirs; then it is the same 7-day request as in the app.
+ * Google Play: people must be able to ask for account deletion WITHOUT the app. A code sent
+ * to the account's email (or, once SMS is on, its mobile) proves it is theirs; then it is the
+ * same 7-day request as in the app.
  */
 export function DeleteAccountPage() {
   const [step, setStep] = useState<Step>({ kind: "phone" });
@@ -19,16 +23,18 @@ export function DeleteAccountPage() {
 
   async function sendCode(e: FormEvent) {
     e.preventDefault();
-    const phone = normalisePhone(phoneInput);
-    if (!phone) {
-      setError("Enter your 10-digit mobile number.");
+    const target = normaliseTarget(phoneInput);
+    if (!target) {
+      setError("Enter the email address of your account (or its 10-digit mobile number).");
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      await gigssyWebApi.requestOtp(phone);
-      setStep({ kind: "code", phone });
+      const sentTo = target.includes("@")
+        ? (await gigssyWebApi.requestEmailCode(target)).email_masked
+        : `••••${(await gigssyWebApi.requestOtp(target)).phone_last4}`;
+      setStep({ kind: "code", target, sentTo });
     } catch (err) {
       setError(deletionErrorMessage(err));
     } finally {
@@ -40,13 +46,13 @@ export function DeleteAccountPage() {
     e.preventDefault();
     if (step.kind !== "code") return;
     if (!/^\d{6}$/.test(code)) {
-      setError("Enter the 6-digit code we texted you.");
+      setError("Enter the 6-digit code we sent you.");
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const res = await gigssyWebApi.requestDeletionOnWeb(step.phone, code);
+      const res = await gigssyWebApi.requestDeletionOnWeb(step.target, code);
       setStep({ kind: "done", eraseAfter: res.erase_after });
     } catch (err) {
       setError(deletionErrorMessage(err));
@@ -74,24 +80,25 @@ export function DeleteAccountPage() {
 
       {step.kind === "phone" && (
         <form onSubmit={sendCode} style={{ display: "grid", gap: "0.6rem" }} noValidate>
-          <label htmlFor="del-phone">Mobile number of the account</label>
+          <label htmlFor="del-phone">Email of the account (or its mobile number)</label>
           <input
             id="del-phone"
-            inputMode="tel"
-            autoComplete="tel"
-            placeholder="98765 43210"
+            inputMode="email"
+            autoComplete="email"
+            autoCapitalize="none"
+            placeholder="you@example.com"
             value={phoneInput}
             onChange={(e) => setPhoneInput(e.target.value)}
           />
           <button type="submit" className="btn btn-primary" disabled={busy}>
-            {busy ? "Sending…" : "Text me a code"}
+            {busy ? "Sending…" : "Send me a code"}
           </button>
         </form>
       )}
 
       {step.kind === "code" && (
         <form onSubmit={confirm} style={{ display: "grid", gap: "0.6rem" }} noValidate>
-          <label htmlFor="del-code">6-digit code sent to ••••{step.phone.slice(-4)}</label>
+          <label htmlFor="del-code">6-digit code sent to {step.sentTo}</label>
           <input
             id="del-code"
             inputMode="numeric"
@@ -116,7 +123,7 @@ export function DeleteAccountPage() {
               setError(null);
             }}
           >
-            Use another number
+            Use another email or number
           </button>
         </form>
       )}

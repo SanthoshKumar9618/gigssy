@@ -38,11 +38,12 @@ export function CancelGigCard({ acceptedCount, loading, onConfirm }: Props) {
         <Button
           title={t("cancelCard.confirm")}
           variant="danger"
+          grow
           disabled={!reason}
           loading={loading}
           onPress={() => reason && onConfirm(reason)}
         />
-        <Button title={t("cancelCard.keep")} variant="ghost" disabled={loading} onPress={() => setOpen(false)} />
+        <Button title={t("cancelCard.keep")} variant="ghost" grow disabled={loading} onPress={() => setOpen(false)} />
       </View>
     </Card>
   );

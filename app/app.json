@@ -64,6 +64,7 @@
       "expo-router",
       "expo-updates",
       "expo-font",
+      "expo-status-bar",
       [
         "expo-notifications",
         {
@@ -89,7 +90,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Gigssy uses your location to show gigs near you and to pin the place of a gig you post. Only while you use the app.",
+          "locationWhenInUsePermission": "Gigssy uses your location to show gigs near you, find your home city and pin the place of a gig you post. Only while you use the app.",
           "locationAlwaysAndWhenInUsePermission": false,
           "locationAlwaysPermission": false,
           "isIosBackgroundLocationEnabled": false,

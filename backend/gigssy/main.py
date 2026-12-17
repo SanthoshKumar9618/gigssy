@@ -31,6 +31,7 @@ from gigssy.modules.safety.api.router import admin_router as safety_admin_router
 from gigssy.modules.safety.api.router import router as safety_router
 from gigssy.modules.trust.api.router import admin_router as trust_admin_router
 from gigssy.modules.trust.api.router import router as trust_router
+from gigssy.shared.cities import SqlCities
 from gigssy.shared.db import (
     check_db_ready,
     create_async_db_engine,
@@ -221,6 +222,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             content={"status": "ready", "checks": {"database": "ok", "schema": "ok"}}
         )
 
+    cities = SqlCities(container.identity.session_factory)
+
     @app.get("/v1/meta", tags=["kernel"])
     def meta() -> dict[str, object]:
         """App start-up data. Categories come from the database (admins manage them in the
@@ -228,8 +231,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         price, so the app always shows what the gateway will charge."""
         return {
             "min_app_version": cfg.min_app_version,
-            "cities": [{"code": "BLR", "name": "Bengaluru", "is_live": True}],
+            "cities": cities.public_list(),
             "categories": container.payments.public_categories(),
+            # Worker plan (12 Dec 2026): which unlock model is on, and the plan price.
+            "plan": container.payments.public_plan(),
+            # Where sign-up / sign-in / reset codes go: "email" until SMS (DLT) is approved.
+            "auth": {"code_channel": cfg.otp_channel},
             # Play + DPDP: the texts people accept, and the no-app deletion page.
             "legal": {
                 "version": LEGAL_VERSION,

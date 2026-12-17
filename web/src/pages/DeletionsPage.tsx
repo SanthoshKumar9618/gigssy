@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { Eraser, RefreshCw } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { shortId } from "./kyc/logic";
 import { DELETION_TABS, deletionMatches, deletionStage, missingSteps, parseDeletionFilter } from "./ops/logic";
@@ -35,24 +36,21 @@ export function DeletionsPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ marginBottom: "0.25rem" }}>Account deletions</h1>
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            DPDP: a person can undo for 7 days; then the worker erases them module by module. Payments, ratings and
-            the audit log are kept without their name.
-          </p>
-        </div>
+        <PageTitle icon={Eraser} title="Account deletions">
+          DPDP: a person can undo for 7 days; then the worker erases them module by module. Payments, ratings and
+          the audit log are kept without their name.
+        </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void list.refetch()} disabled={list.isFetching}>
           <RefreshCw size={16} /> Refresh
         </button>
       </div>
 
-      <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+      <div className="tabs">
         {DELETION_TABS.map((t) => (
           <button
             key={t.value}
             type="button"
-            className={t.value === filter ? "btn btn-primary" : "btn btn-outline"}
+            className="tab"
             aria-pressed={t.value === filter}
             onClick={() => setParams(t.value === "open" ? {} : { show: t.value })}
           >

@@ -9,9 +9,12 @@ const mockPost = jest.fn();
 const mockGet = jest.fn();
 let mockJob: Record<string, unknown>;
 let mockCredits = 0;
+let mockPlanMeta: Record<string, unknown> | null = null; // null: fee per unlock (an older server)
+let mockPlan: Record<string, unknown> | undefined;
+const mockPush = jest.fn();
 
 jest.mock("expo-router", () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useRouter: () => ({ push: mockPush, replace: jest.fn() }),
   useLocalSearchParams: () => ({ applicationId: "app-1", jobId: "job-1" }),
 }));
 jest.mock("react-native-safe-area-context", () => {
@@ -28,11 +31,21 @@ jest.mock("../src/components/LocationBlock", () => {
   return { LocationBlock: ({ exactAddress }: { exactAddress?: string }) => <Text>{exactAddress}</Text> };
 });
 jest.mock("../src/api/queries", () => ({
-  queryKeys: { myApplications: ["me", "applications"], job: (id: string) => ["job", id], referral: ["me", "referral"] },
+  queryKeys: {
+    myApplications: ["me", "applications"],
+    job: (id: string) => ["job", id],
+    referral: ["me", "referral"],
+    plan: ["me", "plan"],
+    meta: ["meta"],
+  },
   useReferral: () => ({ data: { credits_available: mockCredits } }),
+  usePlan: () => ({ data: mockPlan }),
   useJob: () => mockJob,
   useMeta: () => ({
-    data: { categories: [{ code: "event_staff", name: "Event staff", requires_police_check: false, unlock_paise: 2900 }] },
+    data: {
+      categories: [{ code: "event_staff", name: "Event staff", requires_police_check: false, unlock_paise: 2900 }],
+      plan: mockPlanMeta,
+    },
   }),
 }));
 
@@ -63,6 +76,9 @@ beforeEach(() => {
   mockPost.mockReset();
   mockGet.mockReset();
   mockCredits = 0;
+  mockPlanMeta = null;
+  mockPlan = undefined;
+  mockPush.mockReset();
 });
 
 describe("unlock helpers", () => {
@@ -167,5 +183,52 @@ describe("unlock screen without the gig", () => {
     expect(screen.queryByText(/to unlock/)).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
     expect(refetch).toHaveBeenCalled();
+  });
+});
+
+describe("worker plan (12 Dec 2026)", () => {
+  const PLAN_META = { unlock_model: "plan", base_paise: 4900, gst_paise: 882, total_paise: 5782, gst_bps: 1800, period_days: 30 };
+  const plan = (over: Record<string, unknown> = {}) => ({
+    ...PLAN_META,
+    active: true,
+    in_free_period: true,
+    access_until: "2027-01-11T10:00:00Z",
+    ...over,
+  });
+
+  it("shows the unlock as included and unlocks without any checkout", async () => {
+    mockJob = job();
+    mockPlanMeta = PLAN_META;
+    mockPlan = plan();
+    mockPost.mockResolvedValue({ order_id: "o5", gateway: "plan", amount_paise: 0, status: "paid", unlocked: true });
+    await render(<UnlockScreen />);
+    expect(screen.getByText("Included in your plan")).toBeTruthy();
+    expect(screen.getByText(/Your plan is active until 11 Jan 2027/)).toBeTruthy();
+    expect(screen.queryByText(/Pay/)).toBeNull();
+    expect(screen.queryByText("Money back automatically if the client cancels")).toBeNull(); // no money
+    await fireEvent.press(screen.getByText("Unlock contact"));
+    expect(mockPost).toHaveBeenCalledWith("/v1/unlocks", expect.objectContaining({ body: { application_id: "app-1" } }));
+    expect(await screen.findByText("Unlocked")).toBeTruthy();
+    expect(mockGet).not.toHaveBeenCalled(); // nothing to poll: no bank involved
+  });
+
+  it("sends the worker to the plan when the server says the days ran out", async () => {
+    mockJob = job();
+    mockPlanMeta = PLAN_META;
+    mockPost.mockRejectedValue(apiError(402, "PLAN_REQUIRED"));
+    await render(<UnlockScreen />);
+    await fireEvent.press(screen.getByText("Unlock contact"));
+    expect(await screen.findByText(/Your plan days have ended/)).toBeTruthy();
+    await fireEvent.press(screen.getByText("See my plan"));
+    expect(mockPush).toHaveBeenCalledWith("/plan");
+  });
+
+  it("an ended plan shows the price with GST and no unlock button", async () => {
+    mockJob = job();
+    mockPlanMeta = PLAN_META;
+    mockPlan = plan({ active: false });
+    await render(<UnlockScreen />);
+    expect(screen.getByText(/₹49 \+ ₹8.82 GST = ₹57.82 for 30 days/)).toBeTruthy();
+    expect(screen.queryByText("Unlock contact")).toBeNull();
   });
 });

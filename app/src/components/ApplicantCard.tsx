@@ -82,9 +82,9 @@ export function ApplicantCard({
         </View>
       ) : a.status === "accepted" || a.status === "unlocked" ? (
         <View style={styles.badges}>
-          <Button title={t("job.openChat")} variant="secondary" onPress={onChat} />
+          <Button title={t("job.openChat")} variant="secondary" grow onPress={onChat} />
           {noShow?.kind === "allowed" && onNoShow ? (
-            <Button title={t("applicant.noShowButton")} variant="ghost" loading={noShowBusy} disabled={disabled} onPress={onNoShow} />
+            <Button title={t("applicant.noShowButton")} variant="ghost" grow loading={noShowBusy} disabled={disabled} onPress={onNoShow} />
           ) : null}
         </View>
       ) : null}

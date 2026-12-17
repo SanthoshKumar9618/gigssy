@@ -4,12 +4,13 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { Alert, StyleSheet, View } from "react-native";
 import { friendlyMessage, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
-import { queryKeys, useJob, useMeta, useReferral } from "../../src/api/queries";
+import { queryKeys, useJob, useMeta, usePlan, useReferral } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { LocationBlock } from "../../src/components/LocationBlock";
 import { PosterAvatar } from "../../src/components/PosterAvatar";
 import { formatRupeesFromPaise, formatUtcToIst } from "../../src/lib/format";
 import { alreadyUnlocked, unlockErrorMessage, unlockPriceFor } from "../../src/lib/unlock";
+import { formatIstDate, needsPlan, planIsOn, priceLine } from "../../src/lib/plan";
 import { openCheckout, type UnlockOrder } from "../../src/payments/checkout";
 import { colors, radii, spacing } from "../../src/theme/tokens";
 import { Camera, CircleCheck, MapPin, MessageCircle, ShieldCheck } from "../../src/ui/icons";
@@ -36,6 +37,9 @@ export default function UnlockScreen() {
   const job = useJob(jobId);
   const meta = useMeta();
   const referral = useReferral(); // F5.5: free unlocks earned by inviting friends
+  const planOn = planIsOn(meta.data?.plan); // worker plan: unlocks are included, no checkout
+  const plan = usePlan(planOn);
+  const [planNeeded, setPlanNeeded] = useState(false);
   const orderKey = useRef(makeIdempotencyKey()); // one order per visit, even if "Pay" is retried
   const [order, setOrder] = useState<UnlockOrder | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -87,10 +91,21 @@ export default function UnlockScreen() {
         markUnlocked();
         return;
       }
+      if (planOn) {
+        // The plan model never opens a checkout here; a server switched back meanwhile.
+        void queryClient.invalidateQueries({ queryKey: queryKeys.meta });
+      }
       setPhase("checkout");
       await openCheckout(o);
       await confirm(o.order_id);
     } catch (err) {
+      if (needsPlan(err)) {
+        // The free (or paid) days ran out: the plan screen is where to renew.
+        setPhase("idle");
+        setPlanNeeded(true);
+        void queryClient.invalidateQueries({ queryKey: queryKeys.plan });
+        return;
+      }
       const known = unlockErrorMessage(err);
       if (known === null) {
         markUnlocked();
@@ -147,6 +162,7 @@ export default function UnlockScreen() {
   const unlocked = phase === "unlocked" || alreadyUnlocked(j);
   const price = order?.amount_paise ?? unlockPriceFor(meta.data?.categories, j?.category);
   const credits = referral.data?.credits_available ?? 0;
+  const planEnded = planNeeded || (planOn && plan.data?.active === false);
 
   if (unlocked) {
     return (
@@ -222,21 +238,54 @@ export default function UnlockScreen() {
             </Text>
           </View>
         ))}
-        <View style={styles.refund}>
-          <ShieldCheck color={colors.tealInk} size={16} />
-          <Text variant="caption" color="tealInk" style={styles.flex}>
-            {t("unlock.refund")}
+        {planOn ? (
+          <View style={styles.feeRow}>
+            <Text variant="body" color="inkMuted">
+              {t("unlock.fee")}
+            </Text>
+            <Text variant="body" color="tealInk">
+              {t("unlock.includedInPlan")}
+            </Text>
+          </View>
+        ) : (
+          <>
+            <View style={styles.refund}>
+              <ShieldCheck color={colors.tealInk} size={16} />
+              <Text variant="caption" color="tealInk" style={styles.flex}>
+                {t("unlock.refund")}
+              </Text>
+            </View>
+            <View style={styles.feeRow}>
+              <Text variant="body" color="inkMuted">
+                {t("unlock.fee")}
+              </Text>
+              <Text variant="money">{price != null ? formatRupeesFromPaise(price) : t("unlock.atCheckout")}</Text>
+            </View>
+          </>
+        )}
+        {planOn && plan.data?.active ? (
+          <Text variant="caption" color="inkMuted">
+            {t("unlock.planUntil", { date: formatIstDate(plan.data.access_until) })}
           </Text>
-        </View>
-        <View style={styles.feeRow}>
-          <Text variant="body" color="inkMuted">
-            {t("unlock.fee")}
-          </Text>
-          <Text variant="money">{price != null ? formatRupeesFromPaise(price) : t("unlock.atCheckout")}</Text>
-        </View>
+        ) : null}
       </Card>
 
-      {phase === "pending" ? (
+      {planEnded ? (
+        <Card>
+          <Text variant="body">
+            {plan.data ? t("unlock.planNeeded", { price: priceLine(plan.data) }) : t("unlock.planNeededShort")}
+          </Text>
+          <Button title={t("unlock.seePlan")} variant="accent" block onPress={() => router.push("/plan")} />
+        </Card>
+      ) : planOn ? (
+        <Button
+          title={t("unlock.unlockFree")}
+          variant="accent"
+          block
+          loading={phase === "creating"}
+          onPress={() => void pay()}
+        />
+      ) : phase === "pending" ? (
         <Card>
           <Text variant="body">
             {t("unlock.pending")}
@@ -258,7 +307,7 @@ export default function UnlockScreen() {
           onPress={() => void pay()}
         />
       )}
-      {credits > 0 && !order && phase !== "pending" && phase !== "confirming" ? (
+      {credits > 0 && !order && phase !== "pending" && phase !== "confirming" && (!planOn || planEnded) ? (
         <Button
           title={t("unlock.useFree", { n: credits })}
           variant="secondary"

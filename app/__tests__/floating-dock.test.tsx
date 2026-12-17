@@ -34,7 +34,8 @@ function setup(focusedIndex: number, opts: Record<string, Opts>, prevent = false
 
 const WORKER = {
   feed: { tabBarLabel: "Jobs" },
-  post: { tabBarLabel: "My gigs", hidden: true },
+  // exactly what Expo Router makes of `href: null`
+  post: { tabBarLabel: "My gigs", tabBarItemStyle: { display: "none" } },
   applications: { title: "Applications" },
   chat: { title: "Chat", tabBarBadge: "3" },
   profile: { title: "Profile" },
@@ -48,13 +49,13 @@ describe("FloatingDock (Visual system v2, V2)", () => {
     expect(screen.queryByText("My gigs")).toBeNull();
   });
 
-  it("marks the active tab and draws its icon navy on amber", async () => {
+  it("marks the active tab and draws its icon in the action colour", async () => {
     const { props } = setup(0, WORKER);
     await render(<FloatingDock {...props} />);
     expect(screen.getByRole("tab", { name: "Jobs" })).toBeSelected();
     expect(screen.getByRole("tab", { name: "Profile" })).not.toBeSelected();
-    expect(screen.getByTestId("icon-feed")).toHaveTextContent(colors.navy);
-    expect(screen.getByTestId("icon-profile")).toHaveTextContent(colors.onDarkMuted);
+    expect(screen.getByTestId("icon-feed")).toHaveTextContent(colors.amberInk);
+    expect(screen.getByTestId("icon-profile")).toHaveTextContent(colors.inkMuted);
   });
 
   it("shows the unread count as a badge and says it to screen readers", async () => {
@@ -72,7 +73,7 @@ describe("FloatingDock (Visual system v2, V2)", () => {
     expect(navigateToTab).toHaveBeenCalledWith("profile-key");
   });
 
-  it("does not switch when a listener cancels the press (the Post a gig tab)", async () => {
+  it("does not switch when a listener cancels the press ", async () => {
     const { props, navigateToTab, emit } = setup(0, { post: { tabBarLabel: "My gigs" }, "post-gig": { tabBarLabel: "Post a gig" } }, true);
     await render(<FloatingDock {...props} />);
     await fireEvent.press(screen.getByRole("tab", { name: "Post a gig" }));

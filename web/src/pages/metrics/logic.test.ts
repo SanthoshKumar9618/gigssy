@@ -18,6 +18,7 @@ const week = (over: Partial<WeekMetrics> = {}): WeekMetrics => ({
   no_show_rate_pct: 25,
   unlock_paid_paise: 9800,
   boost_paid_paise: 4900,
+  plan_paid_paise: 5782,
   ...over,
 });
 
@@ -61,7 +62,7 @@ describe("CSV", () => {
   it("weekly CSV is oldest first, money in rupees, partial week marked", () => {
     const lines = weeklyCsv(METRICS).trim().split("\r\n");
     expect(lines[0]).toMatch(/^week_start_ist,complete_week,/);
-    expect(lines[1]).toBe("2026-11-30,true,3,2,5,9,4,2,50,42.5,4,1,25,98.00,49.00");
+    expect(lines[1]).toBe("2026-11-30,true,3,2,5,9,4,2,50,42.5,4,1,25,98.00,49.00,57.82");
     expect(lines[2].startsWith("2026-12-07,false,")).toBe(true);
     expect(lines).toHaveLength(3);
   });

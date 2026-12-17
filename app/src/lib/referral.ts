@@ -17,8 +17,11 @@ export function displayCode(code: string): string {
 }
 
 /** The text the share sheet sends (WhatsApp, SMS...). */
-export function shareMessage(code: string): string {
-  return tr("invite.shareText", { code: displayCode(code) });
+/** ``planDays`` > 0: the worker plan is on and a referral gives each person that many free days. */
+export function shareMessage(code: string, planDays = 0): string {
+  return planDays > 0
+    ? tr("invite.shareTextPlan", { code: displayCode(code), days: planDays })
+    : tr("invite.shareText", { code: displayCode(code) });
 }
 
 /** Problem with what was typed before sending, or null. */

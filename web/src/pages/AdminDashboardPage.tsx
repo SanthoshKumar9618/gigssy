@@ -1,14 +1,33 @@
 import { useQuery } from "@tanstack/react-query";
+import {
+  Briefcase,
+  Check,
+  CircleCheck,
+  ClipboardList,
+  Eraser,
+  Flag,
+  IdCard,
+  Inbox,
+  LockKeyhole,
+  RotateCcw,
+  Shield,
+  ShoppingBag,
+  TriangleAlert,
+  UserX,
+  type LucideIcon,
+} from "lucide-react";
 import { Link } from "react-router";
 import { gigssyWebApi } from "../api/client";
 import type { OpsKpiSnapshot } from "../api/types";
+import { useAuth } from "../auth/AuthContext";
 import { StatusBadge } from "../components/StatusBadge";
-import { formatAge, kpiTone, type Tone } from "./ops/logic";
+import { formatAge, greeting, kpiTone, needsAttention, type Tone } from "./ops/logic";
 
 type Key = keyof OpsKpiSnapshot;
 interface Metric {
   key: Key;
   label: string;
+  icon: LucideIcon;
   format?: (v: number | undefined) => string;
   to?: string;
   /** An age is meaningless for an empty queue: show "none waiting" when this count is 0. */
@@ -21,21 +40,21 @@ const GROUPS: Array<{ title: string; metrics: Metric[] }> = [
   {
     title: "Marketplace",
     metrics: [
-      { key: "open_jobs", label: "Open jobs", to: "/admin/jobs?status=open" },
-      { key: "applications_today", label: "Applications today (IST)" },
-      { key: "unlocks_today", label: "Unlocks today (IST)", to: "/admin/orders" },
-      { key: "unlock_to_hire_pct", label: "Unlock → completed (30 days)", format: pct },
+      { key: "open_jobs", label: "Open jobs", icon: Briefcase, to: "/admin/jobs?status=open" },
+      { key: "applications_today", label: "Applications today (IST)", icon: ClipboardList },
+      { key: "unlocks_today", label: "Unlocks today (IST)", icon: LockKeyhole, to: "/admin/orders" },
+      { key: "unlock_to_hire_pct", label: "Unlock → completed (30 days)", icon: CircleCheck, format: pct },
     ],
   },
   {
     title: "Trust queues",
     metrics: [
-      { key: "kyc_queue_depth", label: "KYC waiting", to: "/admin/kyc" },
-      { key: "oldest_kyc_minutes", label: "Oldest KYC wait (target < 2 h)", format: formatAge, to: "/admin/kyc", emptyWhen: "kyc_queue_depth" },
-      { key: "police_checks_waiting", label: "Police checks waiting", to: "/admin/police-checks" },
+      { key: "kyc_queue_depth", label: "KYC waiting", icon: IdCard, to: "/admin/kyc" },
+      { key: "oldest_kyc_minutes", label: "Oldest KYC wait (target < 2 h)", icon: IdCard, format: formatAge, to: "/admin/kyc", emptyWhen: "kyc_queue_depth" },
+      { key: "police_checks_waiting", label: "Police checks waiting", icon: Shield, to: "/admin/police-checks" },
       {
         key: "oldest_police_minutes",
-        label: "Oldest police check",
+        label: "Oldest police check", icon: Shield,
         format: formatAge,
         to: "/admin/police-checks",
         emptyWhen: "police_checks_waiting",
@@ -45,51 +64,54 @@ const GROUPS: Array<{ title: string; metrics: Metric[] }> = [
   {
     title: "Safety",
     metrics: [
-      { key: "open_reports", label: "Open reports", to: "/admin/reports" },
+      { key: "open_reports", label: "Open reports", icon: Flag, to: "/admin/reports" },
       {
         key: "oldest_report_minutes",
-        label: "Oldest open report",
+        label: "Oldest open report", icon: Flag,
         format: formatAge,
         to: "/admin/reports",
         emptyWhen: "open_reports",
       },
-      { key: "no_shows_7d", label: "No-shows (7 days)", to: "/admin/no-shows" },
-      { key: "apply_bans_active", label: "People who can't apply now", to: "/admin/no-shows" },
+      { key: "no_shows_7d", label: "No-shows (7 days)", icon: UserX, to: "/admin/no-shows" },
+      { key: "apply_bans_active", label: "People who can't apply now", icon: UserX, to: "/admin/no-shows" },
     ],
   },
   {
     title: "Money",
     metrics: [
-      { key: "refunds_waiting", label: "Refunds waiting", to: "/admin/payments" },
+      { key: "refunds_waiting", label: "Refunds waiting", icon: RotateCcw, to: "/admin/payments" },
       {
         key: "oldest_refund_minutes",
-        label: "Oldest refund waiting",
+        label: "Oldest refund waiting", icon: RotateCcw,
         format: formatAge,
         to: "/admin/payments",
         emptyWhen: "refunds_waiting",
       },
-      { key: "refunds_failed", label: "Refunds failed (target 0)", to: "/admin/payments" },
-      { key: "stuck_unlocks", label: "Paid, not unlocked > 10 min (target 0)", to: "/admin/orders" },
+      { key: "refunds_failed", label: "Refunds failed (target 0)", icon: RotateCcw, to: "/admin/payments" },
+      { key: "stuck_unlocks", label: "Paid, not unlocked > 10 min (target 0)", icon: ShoppingBag, to: "/admin/orders" },
     ],
   },
   {
     title: "Privacy and system",
     metrics: [
-      { key: "deletions_pending", label: "Deletions waiting or running", to: "/admin/deletions" },
-      { key: "deletions_stuck", label: "Deletions stuck (target 0)", to: "/admin/deletions?show=stuck" },
-      { key: "dead_letters_count", label: "Dead letters (target 0)", to: "/admin/dead-letters" },
+      { key: "deletions_pending", label: "Deletions waiting or running", icon: Eraser, to: "/admin/deletions" },
+      { key: "deletions_stuck", label: "Deletions stuck (target 0)", icon: Eraser, to: "/admin/deletions?show=stuck" },
+      { key: "dead_letters_count", label: "Dead letters (target 0)", icon: Inbox, to: "/admin/dead-letters" },
     ],
   },
 ];
 
+const ICONS = Object.fromEntries(GROUPS.flatMap((g) => g.metrics.map((m) => [m.key, m.icon]))) as Record<Key, LucideIcon>;
+
 const BORDER: Record<Tone, string> = {
-  teal: "var(--color-border)",
-  ink: "var(--color-border)",
+  teal: "transparent",
+  ink: "transparent",
   amber: "var(--color-amber)",
   coral: "var(--color-coral)",
 };
 
 export function AdminDashboardPage() {
+  const { state } = useAuth();
   const { data, isLoading, isError } = useQuery({
     queryKey: ["admin-kpis"],
     queryFn: gigssyWebApi.getAdminKpis,
@@ -100,14 +122,23 @@ export function AdminDashboardPage() {
   // No data = a dash, never a made-up 0: a zero must mean "the database says zero".
   const show = (v: number | undefined) => (v === undefined ? "—" : String(v));
 
+  const firstName = state.status === "authenticated" ? state.me.display_name.trim().split(/\s+/)[0] : "";
+  const attention = data ? needsAttention(data) : null;
+  const n = attention?.waiting.length ?? 0;
+  const summary = attention
+    ? n === 0
+      ? "Nothing needs a person right now. Everything is running."
+      : `${n} ${n === 1 ? "queue needs" : "queues need"} a person right now.`
+    : isError
+      ? "The live numbers can't be loaded. Trying again every minute."
+      : "Loading the live numbers…";
+
   return (
-    <div style={{ display: "grid", gap: "1.5rem" }}>
+    <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
         <div>
-          <h1>Operations KPIs</h1>
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            Live, every minute. An amber or red edge means a queue needs someone; click a number to open it.
-          </p>
+          <h1 style={{ marginBottom: "0.25rem" }}>{firstName ? `${greeting()}, ${firstName}` : greeting()}</h1>
+          <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--color-ink-muted)" }}>{summary}</p>
         </div>
         <StatusBadge
           label={isError ? "Can't load KPIs" : isLoading ? "Loading…" : "Live from database"}
@@ -115,36 +146,97 @@ export function AdminDashboardPage() {
         />
       </div>
 
+      {attention && (
+        <section className="attention" aria-label="Needs attention">
+          <div className={n === 0 ? "attention-head clear" : "attention-head"}>
+            {n === 0 ? (
+              <CircleCheck size={20} color="var(--color-teal-ink)" aria-hidden />
+            ) : (
+              <TriangleAlert size={20} color="var(--color-amber-ink)" aria-hidden />
+            )}
+            <h2>{n === 0 ? "Nothing waiting" : "Needs attention"}</h2>
+            {n > 0 && (
+              <>
+                <span className="nav-count" style={{ marginLeft: 0 }}>
+                  {n}
+                </span>
+                <span style={{ marginLeft: "auto", fontSize: "0.8125rem", color: "var(--color-ink-muted)" }}>
+                  most urgent first
+                </span>
+              </>
+            )}
+          </div>
+          {n > 0 && (
+            <ul className="attention-list">
+              {attention.waiting.map((item) => {
+                const Icon = ICONS[item.key];
+                return (
+                  <li key={item.key} className="attention-row">
+                    <span className={`icon-tile lg ${item.tone}`} aria-hidden>
+                      <Icon size={22} />
+                    </span>
+                    <div className="attention-text">
+                      <strong>{item.title}</strong>
+                      <span style={{ fontSize: "0.8125rem", color: "var(--color-ink-muted)" }}>{item.detail}</span>
+                    </div>
+                    {item.minutes !== undefined && (
+                      <div className="attention-wait">
+                        <div className="mono" style={{ fontWeight: 600 }}>
+                          {formatAge(item.minutes)}
+                        </div>
+                        <div style={{ fontSize: "0.75rem", color: "var(--color-ink-muted)" }}>oldest wait</div>
+                      </div>
+                    )}
+                    <Link to={item.to} className="btn btn-primary" aria-label={`Review ${item.title}`}>
+                      Review
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {attention.clear.length > 0 && (
+            <div className="all-clear">
+              <span style={{ color: "var(--color-ink-muted)" }}>All clear:</span>
+              {attention.clear.map((name) => (
+                <span key={name} className="clear-pill">
+                  <Check size={14} strokeWidth={2.6} aria-hidden />
+                  {name}
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {GROUPS.map((g) => (
-        <section key={g.title} aria-label={g.title} style={{ display: "grid", gap: "0.6rem" }}>
+        <section key={g.title} aria-label={g.title} style={{ display: "grid", gap: "0.75rem" }}>
           <h2 style={{ margin: 0, fontSize: "1rem" }}>{g.title}</h2>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "1rem" }}>
+          <div className="kpi-grid">
             {g.metrics.map((m) => {
               const v = data?.[m.key];
               const empty = m.emptyWhen !== undefined && data?.[m.emptyWhen] === 0;
               const tone = empty ? "teal" : kpiTone(m.key, v);
               const text = empty ? "none waiting" : (m.format ?? show)(v);
+              const Icon = m.icon;
               const body = (
                 <>
-                  <div style={{ fontSize: "0.78rem", color: "var(--color-ink-muted)" }}>{m.label}</div>
-                  <div className="mono" style={{ fontSize: "1.65rem", fontWeight: 700, marginTop: "0.35rem" }}>
-                    {text}
+                  <div className="kpi-tile-head">
+                    {m.label}
+                    <span className={tone === "ink" ? "icon-tile" : `icon-tile ${tone}`} aria-hidden>
+                      <Icon size={18} />
+                    </span>
                   </div>
+                  <div className={empty ? "kpi-value quiet" : "kpi-value"}>{text}</div>
                 </>
               );
-              const style = { borderColor: BORDER[tone], borderWidth: tone === "amber" || tone === "coral" ? 2 : 1 };
+              const style = { borderColor: BORDER[tone] };
               return m.to ? (
-                <Link
-                  key={m.key}
-                  to={m.to}
-                  className="card"
-                  style={{ ...style, color: "inherit", textDecoration: "none" }}
-                  aria-label={`${m.label}: ${text}`}
-                >
+                <Link key={m.key} to={m.to} className="kpi-tile" style={style} aria-label={`${m.label}: ${text}`}>
                   {body}
                 </Link>
               ) : (
-                <div key={m.key} className="card" style={style}>
+                <div key={m.key} className="kpi-tile" style={style}>
                   {body}
                 </div>
               );

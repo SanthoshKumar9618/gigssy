@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { AppRole } from "../lib/profile";
+import type { Address, AppRole } from "../lib/profile";
 import { uploadPhoto } from "../media/upload";
 import { api } from "./instance";
 import { queryKeys } from "./queries";
@@ -9,6 +9,8 @@ export interface ProfileChanges {
   cityCode?: string;
   /** "" clears the bio. */
   bio?: string;
+  /** Every part empty clears it. */
+  address?: Address;
   /** Only sent when given; [] means "alert me about every category". */
   skills?: string[];
   roles?: AppRole[];
@@ -28,6 +30,7 @@ export function useSaveProfile() {
           display_name: changes.displayName ?? null,
           home_city_code: changes.cityCode ?? null,
           bio: changes.bio ?? null,
+          address: changes.address ?? null,
         },
       });
       if (changes.skills) {

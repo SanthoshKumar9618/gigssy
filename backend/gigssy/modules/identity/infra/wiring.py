@@ -16,11 +16,15 @@ from typing import TYPE_CHECKING
 
 from gigssy.modules.identity.application.deletion import AccountDeletion
 from gigssy.modules.identity.application.passwords import (
+    EmailCodeSender,
     ForgotPassword,
     PasswordHasher,
     PasswordLogin,
+    RequestEmailCode,
     ResetPassword,
+    SignInWithEmailCode,
     SignUp,
+    hash_email,
 )
 from gigssy.modules.identity.application.use_cases import (
     AVATAR_URL_TTL_SECONDS,
@@ -45,6 +49,7 @@ from gigssy.modules.identity.application.use_cases import (
     UpdateProfile,
     VerifyOtp,
 )
+from gigssy.modules.identity.domain.models import OtpChannel, normalise_email
 from gigssy.modules.identity.infra.account_extras import (
     SqlConsents,
     SqlDevices,
@@ -53,11 +58,14 @@ from gigssy.modules.identity.infra.account_extras import (
     SqlLiveCities,
 )
 from gigssy.modules.identity.infra.adapters import (
+    AesGcmAddressCipher,
     AesGcmEmailCipher,
     AesGcmPhoneCipher,
     Argon2Passwords,
+    ConsoleEmailCodeSender,
     ConsoleOtpSender,
     JwtAccessTokens,
+    Msg91EmailCodeSender,
     Msg91OtpSender,
 )
 from gigssy.modules.identity.infra.postgres import (
@@ -82,8 +90,14 @@ class IdentityServices:
     tokens: JwtAccessTokens
     sender: OtpSender
     email_cipher: AesGcmEmailCipher
+    address_cipher: AesGcmAddressCipher
     hasher: PasswordHasher = field(default_factory=Argon2Passwords)
     clock: Clock = field(default_factory=SystemClock)
+    # Where one-time codes go (OTP_CHANNEL); email codes are sent by ``email_sender``.
+    otp_channel: OtpChannel = OtpChannel.SMS
+    email_sender: EmailCodeSender = field(
+        default_factory=lambda: ConsoleEmailCodeSender(echo=False)
+    )
     # Media's gateway for the profile photo; set by the composition root after build_media.
     avatar_files: AvatarFiles | None = None
 
@@ -97,7 +111,16 @@ class IdentityServices:
 
     # -- use cases, one fresh instance per request
     def request_otp(self) -> RequestOtp:
-        return RequestOtp(self._uow(), self.sender, self.clock, self.pepper)
+        return RequestOtp(
+            self._uow(), self.sender, self.clock, self.pepper,
+            sms_on=self.otp_channel is OtpChannel.SMS,
+        )  # fmt: skip
+
+    def request_email_code(self) -> RequestEmailCode:
+        return RequestEmailCode(self._uow(), self.email_sender, self.clock, self.pepper)
+
+    def sign_in_with_email_code(self) -> SignInWithEmailCode:
+        return SignInWithEmailCode(self._uow(), self.sessions, self.clock, self.pepper, self.tokens)
 
     def verify_otp(self) -> VerifyOtp:
         return VerifyOtp(
@@ -107,7 +130,7 @@ class IdentityServices:
     def sign_up(self) -> SignUp:
         return SignUp(
             self._uow(), self.sessions, self.clock, self.pepper, self.cipher, self.tokens,
-            self.hasher, self.email_cipher,
+            self.hasher, self.email_cipher, self.otp_channel,
         )  # fmt: skip
 
     def password_login(self) -> PasswordLogin:
@@ -116,12 +139,15 @@ class IdentityServices:
         )
 
     def forgot_password(self) -> ForgotPassword:
-        return ForgotPassword(self._uow(), self.pepper, self.cipher, self.request_otp())
+        return ForgotPassword(
+            self._uow(), self.pepper, self.cipher, self.request_otp(), self.otp_channel,
+            self.request_email_code(), self.email_cipher,
+        )  # fmt: skip
 
     def reset_password(self) -> ResetPassword:
         return ResetPassword(
             self._uow(), self.sessions, self.clock, self.pepper, self.tokens, self.hasher,
-            self.cipher, self.email_cipher,
+            self.cipher, self.email_cipher, self.otp_channel,
         )  # fmt: skip
 
     def rotate_refresh(self) -> RotateRefreshToken:
@@ -134,7 +160,17 @@ class IdentityServices:
         return LogoutEverywhere(self.sessions)
 
     def delete_with_otp(self) -> RequestDeletionWithOtp:
-        return RequestDeletionWithOtp(self._uow(), self.clock, self.pepper, self.deletion().request)
+        return RequestDeletionWithOtp(
+            self._uow(), self.clock, self.pepper, self.deletion().request,
+            user_for_email=self._user_for_email, email_hash=self._email_hash,
+        )  # fmt: skip
+
+    def _email_hash(self, raw_email: str) -> bytes:
+        return hash_email(normalise_email(raw_email), self.pepper)
+
+    def _user_for_email(self, raw_email: str) -> uuid.UUID | None:
+        with self._uow() as uow:
+            return uow.credentials.user_for_email(self._email_hash(raw_email))
 
     def get_me(self) -> GetMe:
         return GetMe(self._uow())
@@ -146,7 +182,7 @@ class IdentityServices:
         return SetSkills(self._uow(), SqlKnownCategories(self.session_factory))
 
     def update_profile(self) -> UpdateProfile:
-        return UpdateProfile(self._uow(), SqlLiveCities(self.session_factory))
+        return UpdateProfile(self._uow(), SqlLiveCities(self.session_factory), self.address_cipher)
 
     def set_avatar(self) -> SetAvatar:
         assert self.avatar_files is not None, "composition wires identity.avatar_files"
@@ -245,6 +281,20 @@ def _build_sender(settings: Settings) -> OtpSender:
     raise RuntimeError(f"unknown SMS_PROVIDER={settings.sms_provider!r}")
 
 
+def _build_email_sender(settings: Settings) -> EmailCodeSender:
+    if settings.email_provider == "console":
+        return ConsoleEmailCodeSender(echo=settings.app_env != "test")
+    if settings.email_provider == "msg91":
+        return Msg91EmailCodeSender(
+            settings.msg91_auth_key,
+            settings.msg91_email_domain,
+            settings.msg91_email_from,
+            settings.msg91_email_template_id,
+            settings.msg91_email_from_name,
+        )
+    raise RuntimeError(f"unknown EMAIL_PROVIDER={settings.email_provider!r}")
+
+
 def build_identity(settings: Settings, session_factory: sessionmaker[Session]) -> IdentityServices:
     clock = SystemClock()
     return IdentityServices(
@@ -254,7 +304,10 @@ def build_identity(settings: Settings, session_factory: sessionmaker[Session]) -
         tokens=JwtAccessTokens(settings.jwt_secret, clock),
         sender=_build_sender(settings),
         email_cipher=AesGcmEmailCipher(settings.pii_key_b64),
+        address_cipher=AesGcmAddressCipher(settings.pii_key_b64),
         # Tests create thousands of accounts: cheap settings there, real cost everywhere else.
         hasher=Argon2Passwords(1, 1024, 1) if settings.app_env == "test" else Argon2Passwords(),
         clock=clock,
+        otp_channel=OtpChannel(settings.otp_channel),
+        email_sender=_build_email_sender(settings),
     )

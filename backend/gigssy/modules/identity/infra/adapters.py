@@ -19,6 +19,7 @@ from gigssy.modules.identity.domain.models import (
     RefreshTokenReused,
     SessionInvalid,
     UserAccount,
+    mask_email,
 )
 from gigssy.shared.crypto import AesGcmCipher
 from gigssy.shared.kernel import Clock, DomainError, NotFound, SystemClock, Unauthorized, new_id
@@ -124,6 +125,121 @@ class Msg91OtpSender:
             raise SmsUnavailable("could not send the code; try again shortly") from exc
 
 
+# ---------------------------------------------------------------- email codes
+class ConsoleEmailCodeSender:
+    """Dev-only (EMAIL_PROVIDER=console): prints the code with a masked address to stderr,
+    never to the structured log. Refused outside local/test when OTP_CHANNEL=email."""
+
+    def __init__(self, echo: bool = True) -> None:
+        self.sent: list[tuple[str, str]] = []
+        self._echo = echo
+
+    def send(self, email: str, code: str) -> None:
+        self.sent.append((email, code))
+        if self._echo:
+            print(f"[DEV OTP] email {mask_email(email)} -> code {code}", file=sys.stderr)
+
+
+class EmailUnavailable(DomainError):
+    """MSG91 did not take the email. The code exists; the user taps "resend"."""
+
+    code = "EMAIL_UNAVAILABLE"
+    http_status = 503
+
+
+MSG91_EMAIL_URL = "https://control.msg91.com/api/v5/email/send"
+
+
+@dataclass
+class Msg91EmailCodeSender:
+    """MSG91 Email (EMAIL_PROVIDER=msg91), API checked 12 Dec 2026: POST /api/v5/email/send
+    with the ``authkey`` header; the template (made in the MSG91 panel) holds the text and an
+    ``{{otp}}`` variable, we send only the template id and the code. Success is
+    ``{"status": "success", "hasError": false}``.
+
+    Same retry policy as the SMS sender: short timeouts, one quick retry on 5xx/timeouts.
+    The address and the code are never logged (only the domain part, for support).
+    """
+
+    auth_key: str
+    domain: str
+    from_email: str
+    template_id: str
+    from_name: str = "Gigssy"
+    http: object | None = None
+    url: str = MSG91_EMAIL_URL
+
+    def __post_init__(self) -> None:
+        missing = [
+            name
+            for name, value in (
+                ("MSG91_AUTH_KEY", self.auth_key),
+                ("MSG91_EMAIL_DOMAIN", self.domain),
+                ("MSG91_EMAIL_FROM", self.from_email),
+                ("MSG91_EMAIL_TEMPLATE_ID", self.template_id),
+            )
+            if not value
+        ]
+        if missing:
+            raise ValueError(f"EMAIL_PROVIDER=msg91 needs {', '.join(missing)}")
+        if self.http is None:
+            import httpx
+
+            self.http = httpx.Client(timeout=httpx.Timeout(5.0, connect=3.0))
+
+    def send(self, email: str, code: str) -> None:
+        import httpx
+
+        from gigssy.shared.resilience import TransientError, retry
+
+        client = self.http
+        assert isinstance(client, httpx.Client)
+        payload = {
+            "recipients": [{"to": [{"email": email}], "variables": {"otp": code}}],
+            "from": {"email": self.from_email, "name": self.from_name},
+            "domain": self.domain,
+            "template_id": self.template_id,
+        }
+        domain = email.partition("@")[2]
+
+        def once() -> None:
+            try:
+                resp = client.post(
+                    self.url,
+                    json=payload,
+                    headers={
+                        "authkey": self.auth_key,
+                        "accept": "application/json",
+                        "content-type": "application/json",
+                    },
+                )
+            except httpx.TransportError as exc:
+                raise TransientError("msg91 email network error") from exc
+            if resp.status_code == 429 or resp.status_code >= 500:
+                raise TransientError(f"msg91 email {resp.status_code}")
+            try:
+                body = resp.json() if resp.content else {}
+            except ValueError:
+                body = {}
+            failed = (
+                resp.status_code >= 400
+                or body.get("hasError") is True
+                or body.get("status") not in (None, "success")
+            )
+            if failed:
+                # Bad key, unverified domain, unknown template: retrying won't help.
+                logger.error(
+                    "email_rejected", extra={"status": resp.status_code, "to_domain": domain}
+                )
+                raise EmailUnavailable("could not send the code by email; try again shortly")
+
+        try:
+            retry(once, attempts=2, base=0.3)
+        except TransientError as exc:
+            logger.warning("email_unavailable", extra={"to_domain": domain})
+            raise EmailUnavailable("could not send the code by email; try again shortly") from exc
+
+
 # ---------------------------------------------------------------- PII encryption
 class AesGcmPhoneCipher(AesGcmCipher):
     """AES-256-GCM for ``users.phone_enc`` (doc 4), bound to the purpose ``phone``."""
@@ -138,6 +254,13 @@ class AesGcmEmailCipher(AesGcmCipher):
 
     def __init__(self, key_b64: str) -> None:
         super().__init__(key_b64, purpose="email")
+
+
+class AesGcmAddressCipher(AesGcmCipher):
+    """AES-256-GCM for ``users.address_enc`` (the optional home address)."""
+
+    def __init__(self, key_b64: str) -> None:
+        super().__init__(key_b64, purpose="profile_address")
 
 
 # ---------------------------------------------------------------- passwords

@@ -8,7 +8,8 @@ import json
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from datetime import datetime
+from typing import Any, Protocol, runtime_checkable
 
 from gigssy.shared.kernel import DomainError, DomainEvent, Money, new_id
 
@@ -84,13 +85,37 @@ class CapturedPayment:
     amount: Money
 
 
+@dataclass(frozen=True)
+class SubscriptionEvent:
+    """A signed auto-pay (gateway subscription) webhook, reduced to what we act on.
+
+    ``kind``: ``active`` (mandate authorised / resumed), ``charged`` (a month was paid;
+    ``payment`` is set), ``halted`` (charges keep failing or paused), ``cancelled``
+    (cancelled or completed)."""
+
+    gateway: str
+    event_id: str
+    kind: str
+    subscription_id: str
+    payment: CapturedPayment | None = None
+
+
+@dataclass(frozen=True)
+class GatewaySubscription:
+    subscription_id: str
+    auth_url: str | None  # where the person approves the mandate (UPI / card / bank)
+
+
+WebhookEvent = CapturedPayment | SubscriptionEvent
+
+
 class PaymentGateway(Protocol):
     name: str
 
     def create_order(self, amount: Money, receipt: str) -> GatewayOrder: ...
     def parse_webhook(
         self, body: bytes, signature: str, event_id: str | None = None
-    ) -> CapturedPayment | None:
+    ) -> WebhookEvent | None:
         """Verify and read a webhook. ``event_id`` is the gateway's delivery id when it sends
         one in a header (Razorpay: ``X-Razorpay-Event-Id``), used to drop redeliveries."""
         ...
@@ -105,6 +130,23 @@ class PaymentGateway(Protocol):
         our refund id: the gateway dedupes on it, so a retry after a crash can't refund twice.
         Any vendor failure surfaces as ``GatewayUnavailable``."""
         ...
+
+
+@runtime_checkable
+class AutopayGateway(Protocol):
+    """A gateway that can also charge a fixed amount every N days from a mandate (worker plan
+    auto-pay). Separate from ``PaymentGateway`` so a gateway without it (Cashfree here) is
+    still a full payment gateway (ISP)."""
+
+    name: str
+
+    def create_subscription(
+        self, amount: Money, period_days: int, start_at: datetime, receipt: str
+    ) -> GatewaySubscription:
+        """The first charge happens at ``start_at``, never before: free days are never charged."""
+        ...
+
+    def cancel_subscription(self, subscription_id: str) -> None: ...
 
 
 @dataclass
@@ -134,18 +176,79 @@ class RazorpayGateway:
 
     def parse_webhook(
         self, body: bytes, signature: str, event_id: str | None = None
-    ) -> CapturedPayment | None:
+    ) -> WebhookEvent | None:
         expected = hmac.new(self.webhook_secret, body, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected, signature):
             raise InvalidSignature()
         data = json.loads(body)
-        if data.get("event") != "payment.captured":
+        event = str(data.get("event") or "")
+        if event.startswith("subscription."):
+            return self._subscription_event(data, event, event_id)
+        if event != "payment.captured":
             return None
         p = data["payload"]["payment"]["entity"]
+        if p.get("invoice_id"):
+            # An auto-pay month: Razorpay also sends subscription.charged for it, which is the
+            # one we act on. Its order id is Razorpay's own, unknown to us.
+            return None
         # Razorpay's body has no event id: it comes in the X-Razorpay-Event-Id header. With no
         # header, fall back to one id per payment, so a redelivery is still a duplicate.
         eid = event_id or data.get("id") or f"payment.captured:{p['id']}"
         return CapturedPayment(self.name, str(eid), p["order_id"], p["id"], Money(p["amount"]))
+
+    def _subscription_event(
+        self, data: dict[str, Any], event: str, event_id: str | None
+    ) -> SubscriptionEvent | None:
+        kind = _RAZORPAY_SUBSCRIPTION_EVENTS.get(event)
+        if kind is None:
+            return None  # e.g. subscription.pending: Razorpay retries the charge itself
+        sub = data["payload"]["subscription"]["entity"]
+        payment: CapturedPayment | None = None
+        if kind == "charged":
+            p = data["payload"]["payment"]["entity"]
+            payment = CapturedPayment(
+                self.name,
+                f"charged:{p['id']}",
+                str(p.get("order_id") or ""),
+                p["id"],
+                Money(p["amount"]),
+            )
+        eid = event_id or f"{event}:{sub['id']}:{payment.gateway_payment_id if payment else ''}"
+        return SubscriptionEvent(self.name, str(eid), kind, str(sub["id"]), payment)
+
+    def create_subscription(
+        self, amount: Money, period_days: int, start_at: datetime, receipt: str
+    ) -> GatewaySubscription:
+        try:
+            plan = self.client.plan.create(
+                {
+                    "period": "daily",
+                    "interval": period_days,
+                    "item": {
+                        "name": "Gigssy worker plan",
+                        "amount": amount.paise,
+                        "currency": amount.currency,
+                    },
+                }
+            )
+            raw = self.client.subscription.create(
+                {
+                    "plan_id": plan["id"],
+                    "total_count": AUTOPAY_MAX_CHARGES,
+                    "start_at": int(start_at.timestamp()),
+                    "customer_notify": 1,
+                    "notes": {"receipt": receipt},
+                }
+            )
+        except Exception as exc:
+            raise GatewayUnavailable(str(exc)) from exc
+        return GatewaySubscription(str(raw["id"]), raw.get("short_url"))
+
+    def cancel_subscription(self, subscription_id: str) -> None:
+        try:
+            self.client.subscription.cancel(subscription_id, {"cancel_at_cycle_end": 0})
+        except Exception as exc:
+            raise GatewayUnavailable(str(exc)) from exc
 
     def fetch_capture(self, gateway_order_id: str) -> CapturedPayment | None:
         try:
@@ -167,6 +270,20 @@ class RazorpayGateway:
         except Exception as exc:
             raise GatewayUnavailable(str(exc)) from exc
         return str(raw["id"])
+
+
+# Razorpay subscription webhooks -> what they mean for us. Anything else is ignored.
+_RAZORPAY_SUBSCRIPTION_EVENTS = {
+    "subscription.authenticated": "active",
+    "subscription.activated": "active",
+    "subscription.resumed": "active",
+    "subscription.charged": "charged",
+    "subscription.halted": "halted",
+    "subscription.paused": "halted",
+    "subscription.cancelled": "cancelled",
+    "subscription.completed": "cancelled",
+}
+AUTOPAY_MAX_CHARGES = 60  # Razorpay needs a count; 60 months, then the person sets it up again
 
 
 @dataclass
@@ -277,12 +394,24 @@ class LedgerLine:
 
 
 def build_sale_ledger(
-    txn_id: uuid.UUID, order_id: uuid.UUID, total_paise: int, revenue_account: str
+    txn_id: uuid.UUID,
+    order_id: uuid.UUID,
+    total_paise: int,
+    revenue_account: str,
+    tax_paise: int | None = None,
 ) -> list[LedgerLine]:
-    """Balanced double-entry lines for a captured sale (18% GST inclusive):
-    D gateway_clearing / C revenue_<kind> + C gst_payable."""
-    net_revenue = round(total_paise * 100 / 118)
-    gst_paise = total_paise - net_revenue
+    """Balanced double-entry lines for a captured sale:
+    D gateway_clearing / C revenue_<kind> + C gst_payable.
+
+    ``tax_paise`` is the exact GST inside ``total_paise`` when the order stored it (the worker
+    plan: price + GST on top). Without it the price is GST-inclusive at 18% (unlock fees and
+    boosts), and the GST is worked back out of the total."""
+    if tax_paise is None:
+        tax_paise = total_paise - round(total_paise * 100 / 118)
+    if not 0 <= tax_paise < total_paise:
+        raise DomainError("GST must be less than the amount paid")
+    net_revenue = total_paise - tax_paise
+    gst_paise = tax_paise
     lines = [
         LedgerLine(txn_id, order_id, "gateway_clearing", "D", total_paise),
         LedgerLine(txn_id, order_id, revenue_account, "C", net_revenue),
@@ -369,7 +498,7 @@ class HandlePaymentWebhook:
 
     def __call__(self, body: bytes, signature: str) -> str:
         captured = self.gateway.parse_webhook(body, signature)  # verify first
-        if captured is None:
+        if not isinstance(captured, CapturedPayment):
             return "ignored"
         key = (captured.gateway, captured.event_id)
         if key in self.store.webhook_ids or captured.gateway_payment_id in self.store.payment_ids:

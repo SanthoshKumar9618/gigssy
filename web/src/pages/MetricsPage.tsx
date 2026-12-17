@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Download, RefreshCw } from "lucide-react";
+import { ChartColumn, Download, RefreshCw } from "lucide-react";
 import { ApiError, gigssyWebApi } from "../api/client";
 import type { Cohort, WeeklyMetrics } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import {
   WEEK_CHOICES,
@@ -64,13 +65,10 @@ export function MetricsPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ marginBottom: "0.25rem" }}>Weekly metrics</h1>
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            Pilot numbers per week (Monday to Sunday, India time). Counts only, no personal data, so the CSV is safe to
-            share in an investor update.
-          </p>
-        </div>
+        <PageTitle icon={ChartColumn} title="Weekly metrics">
+          Pilot numbers per week (Monday to Sunday, India time). Counts only, no personal data, so the CSV is safe to
+          share in an investor update.
+        </PageTitle>
         <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
           <label>
             Weeks{" "}
@@ -159,7 +157,7 @@ function WeeksTable({ m }: { m: WeeklyMetrics }) {
             <th>Unlock → completed</th>
             <th>Median response</th>
             <th>No-show rate</th>
-            <th>Revenue (unlock + boost)</th>
+            <th>Revenue (unlock + boost + plan)</th>
           </tr>
         </thead>
         <tbody>
@@ -180,7 +178,7 @@ function WeeksTable({ m }: { m: WeeklyMetrics }) {
                 {pctText(w.no_show_rate_pct)}
               </td>
               <td className="mono">
-                {moneyText(w.unlock_paid_paise)} + {moneyText(w.boost_paid_paise)}
+                {moneyText(w.unlock_paid_paise)} + {moneyText(w.boost_paid_paise)} + {moneyText(w.plan_paid_paise)}
               </td>
             </tr>
           ))}

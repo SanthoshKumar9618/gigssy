@@ -18,6 +18,16 @@ from gigssy.modules.payments.application.boosts import (
     JobFactsLookup,
 )
 from gigssy.modules.payments.application.categories import ManageCategories
+from gigssy.modules.payments.application.plan import (
+    AccessBook,
+    BuyPlan,
+    CancelAutopay,
+    GetPlan,
+    GetPlanOrder,
+    ManagePlan,
+    PlanReminders,
+    SetupAutopay,
+)
 from gigssy.modules.payments.application.pricing import ManagePrices
 from gigssy.modules.payments.application.referrals import (
     FinishedGigsLookup,
@@ -92,17 +102,71 @@ class PaymentsServices:
     def _uow(self) -> SqlPaymentsUoW:
         return SqlPaymentsUoW(self.session_factory)
 
+    def _book(self) -> AccessBook | None:
+        """The worker plan needs Identity's sign-up time (welcome days): composition root.
+        Not wired -> pay per unlock only, as before the plan."""
+        return AccessBook(self.joined_at) if self.joined_at is not None else None
+
+    def plan_book(self) -> AccessBook:
+        book = self._book()
+        assert book is not None, "wire payments.joined_at (composition root)"
+        return book
+
     def create_unlock(self) -> CreateUnlock:
-        return CreateUnlock(self._uow, self.prices, self.gateways, self.facts, self.clock)
+        return CreateUnlock(
+            self._uow, self.prices, self.gateways, self.facts, self.clock, plan=self._book()
+        )
 
     def get_unlock(self) -> GetUnlock:
         return GetUnlock(self._uow)
 
     def handle_webhook(self) -> HandleWebhook:
-        return HandleWebhook(self._uow, self.gateways, self.facts, self.clock, self.jobs)
+        return HandleWebhook(
+            self._uow, self.gateways, self.facts, self.clock, self.jobs, plan=self._book()
+        )
 
     def reconcile(self) -> Reconcile:
-        return Reconcile(self._uow, self.gateways, self.facts, self.clock, jobs=self.jobs)
+        return Reconcile(
+            self._uow, self.gateways, self.facts, self.clock, jobs=self.jobs, plan=self._book()
+        )
+
+    # -- worker plan: ₹49 + GST a month instead of a fee per unlock (12 Dec 2026)
+    def get_plan(self) -> GetPlan:
+        return GetPlan(self._uow, self.plan_book(), self.clock)
+
+    def buy_plan(self) -> BuyPlan:
+        return BuyPlan(self._uow, self.plan_book(), self.gateways, self.clock)
+
+    def get_plan_order(self) -> GetPlanOrder:
+        return GetPlanOrder(self._uow)
+
+    def setup_autopay(self) -> SetupAutopay:
+        return SetupAutopay(self._uow, self.plan_book(), self.gateways, self.clock)
+
+    def cancel_autopay(self) -> CancelAutopay:
+        return CancelAutopay(self._uow, self.plan_book(), self.gateways, self.clock)
+
+    def manage_plan(self) -> ManagePlan:
+        return ManagePlan(self._uow, self.plan_book(), self.clock)
+
+    def plan_reminders(self) -> PlanReminders:
+        """Worker, hourly: "your plan ends in 3 days" (no auto-pay)."""
+        return PlanReminders(self._uow, self.clock)
+
+    def public_plan(self) -> dict[str, object]:
+        """``GET /v1/meta``: which unlock model is on and what the plan costs."""
+        with self._uow() as uow:
+            s = uow.plan.settings()
+        return {
+            "unlock_model": s.unlock_model,
+            "base_paise": s.base_paise,
+            "gst_paise": s.gst_paise,
+            "total_paise": s.total_paise,
+            "gst_bps": s.gst_bps,
+            "period_days": s.period_days,
+            "welcome_days": s.welcome_days,
+            "referral_days": s.referral_days,
+        }
 
     # -- prices (B5): set by admins, never by code
     def manage_prices(self) -> ManagePrices:
@@ -131,7 +195,9 @@ class PaymentsServices:
     # -- referral codes and free unlocks (F5.5)
     def referrals(self) -> Referrals:
         assert self.joined_at is not None and self.finished_gigs is not None, "wire F5.5 ports"
-        return Referrals(self._uow, self.joined_at, self.finished_gigs, self.clock)
+        return Referrals(
+            self._uow, self.joined_at, self.finished_gigs, self.clock, plan=self._book()
+        )
 
     def unlock_with_credit(self) -> UnlockWithCredit:
         return UnlockWithCredit(self._uow, self.prices, self.facts, self.clock)
@@ -188,6 +254,14 @@ class PaymentsServices:
                 "unlock_credits": q(
                     "SELECT granted_at, used_at FROM payments.unlock_credits "
                     "WHERE user_id = :u ORDER BY granted_at"
+                ),
+                "plan_access": q(
+                    "SELECT access_until, autopay_status, created_at "
+                    "FROM payments.plan_access WHERE user_id = :u"
+                ),
+                "plan_grants": q(
+                    "SELECT source, days, starts_at, ends_at, created_at "
+                    "FROM payments.plan_grants WHERE user_id = :u ORDER BY created_at"
                 ),
                 "refunds": q(
                     "SELECT r.amount_paise, r.reason, r.status, r.created_at, r.processed_at "

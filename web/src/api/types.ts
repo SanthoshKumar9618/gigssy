@@ -1,3 +1,5 @@
+import type { components } from "./schema";
+
 export type JobStatus =
   | "open"
   | "filled"
@@ -75,6 +77,7 @@ export interface WeekMetrics {
   no_show_rate_pct: number | null;
   unlock_paid_paise: number;
   boost_paid_paise: number;
+  plan_paid_paise: number;
 }
 export interface Cohort {
   week_start: string;
@@ -374,4 +377,20 @@ export interface SuspensionRecord {
   lifted_at: string | null;
   created_by: string | null;
   lifted_by: string | null;
+}
+
+
+// ---------------------------------------------------------------- worker plan (12 Dec 2026)
+// Taken from the generated contract, so the console can't drift from the API.
+export type PlanSettings = components["schemas"]["PlanSettingsOut"];
+export type UserPlan = components["schemas"]["UserPlanOut"];
+export type UnlockModel = "plan" | "per_unlock";
+export interface PlanSettingsChange {
+  unlock_model?: UnlockModel;
+  base_paise?: number;
+  gst_bps?: number;
+  period_days?: number;
+  welcome_days?: number;
+  referral_days?: number;
+  reason: string;
 }

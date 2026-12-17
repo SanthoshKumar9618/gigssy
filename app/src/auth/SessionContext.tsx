@@ -19,12 +19,17 @@ interface SessionValue {
   requestOtp: (phoneE164: string) => Promise<Schemas["OtpRequestResponse"]>;
   /** Step 2: checks the code, creates the account on first login, stores the tokens. */
   verifyOtp: (phoneE164: string, code: string) => Promise<void>;
+  /** Emails a 6-digit code (sign-up, code sign-in). Returns the masked address. */
+  requestEmailCode: (email: string) => Promise<Schemas["EmailCodeResponse"]>;
+  /** Code sign-in by email (existing accounts only). */
+  verifyEmailCode: (email: string, code: string) => Promise<void>;
   /** Phone (E.164) or email + password. */
   signInWithPassword: (identifier: string, password: string) => Promise<void>;
-  /** New account: the code from requestOtp proves the phone. */
+  /** New account: the code proves the email (email codes) or the phone (SMS codes). */
   signUp: (input: SignUpInput) => Promise<void>;
-  /** Texts a reset code to the account's phone. Resolves even if no account exists. */
-  forgotPassword: (identifier: string) => Promise<void>;
+  /** Sends a reset code to the account's email or phone. Resolves even if no account
+   * exists; says where codes go ("email" | "sms"). */
+  forgotPassword: (identifier: string) => Promise<string>;
   /** Code + new password; signs out other devices and signs this one in. */
   resetPassword: (
     identifier: string,
@@ -92,6 +97,23 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [queryClient],
   );
 
+  const requestEmailCode = useCallback(
+    (email: string) =>
+      api.post("/v1/auth/email/code", { anonymous: true, body: { email } }),
+    [],
+  );
+
+  const verifyEmailCode = useCallback(
+    async (email: string, code: string) =>
+      finish(
+        await api.post("/v1/auth/email/verify", {
+          anonymous: true,
+          body: { email, code },
+        }),
+      ),
+    [finish],
+  );
+
   const verifyOtp = useCallback(
     async (phoneE164: string, code: string) =>
       finish(
@@ -132,10 +154,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   );
 
   const forgotPassword = useCallback(async (identifier: string) => {
-    await api.post("/v1/auth/password/forgot", {
+    const res = await api.post("/v1/auth/password/forgot", {
       anonymous: true,
       body: { identifier },
     });
+    return res.channel ?? "sms";
   }, []);
 
   const resetPassword = useCallback(
@@ -169,6 +192,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       status,
       requestOtp,
       verifyOtp,
+      requestEmailCode,
+      verifyEmailCode,
       signInWithPassword,
       signUp,
       forgotPassword,
@@ -180,6 +205,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       status,
       requestOtp,
       verifyOtp,
+      requestEmailCode,
+      verifyEmailCode,
       signInWithPassword,
       signUp,
       forgotPassword,

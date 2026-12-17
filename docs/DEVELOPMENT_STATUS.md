@@ -1,12 +1,156 @@
 # Gigssy: development status
 
-**Last updated:** 11 Dec 2026, 15:55 IST · branch `feature/marketplace`, U6 committed and pushed after `4d81a33` (see `git log`)
+**Last updated:** 17 Dec 2026, 11:06 IST · branch `feature/marketplace`, worker plan + email codes + console redesign + sign-up flow NOT committed (last commit `25dab4a`)
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
 of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
+
+- **App moved to Visual system v3 (light, peach, pill buttons, logo on every page) + Expo warnings fixed:
+  code done 17 Dec 2026, NOT committed (guide 91). Not checked on a phone.** App only, no API change.
+  New `AppHeader` (back, title, Gigssy icon; adds the status-bar height) replaces the native headers;
+  `HomeHeader` (full logo, alerts, role switch) on Jobs and My gigs; full logo on sign-in, terms and
+  profile step. **Bug fixed:** "Before you start" was drawn under the clock (it had no header and no top
+  inset). Buttons: pills, readable grey when off, centred on empty pages, `grow` shares a row. Empty gap
+  above the bottom bar on ID check / code / post a gig removed (inset was added twice). White tab bar.
+  Expo SDK patch updates (expo 58.1.4, react-native 0.88.2, expo-router 58.1.1 and others); `expo-status-bar` added
+  to plugins; `expo-notifications` is loaded on first use, so Expo Go no longer prints its two warnings.
+  Checks: app jest **538 passed** (53 suites), tsc + lint clean, Android export OK, `expo install --check` clean.
+  **Not built from the v3 canvas:** Anek heading font, Nearby map button, gig search and filters, the
+  performance screens, round category tiles, two-column ID photos.
+
+- **Full backend suite on the local DB at `0019`: 547 passed, 0 failed, 0 skipped (17 Dec 2026, 4 min 12 s).**
+  This covers the DB tests that older entries below call "not run" (plan, email codes, address, cities).
+  The first run had 2 failures: (1) `test_schema_matches_doc_4` did not list the three `0016` plan
+  tables: list updated; (2) real bug: after paying with free days left, `in_free_period` stayed true, so
+  the app and console showed "Free". `paid_cover` now also counts a paid month booked to start later.
+
+- **All-India launch, home city from the phone's location: code done 17 Dec 2026, NOT committed
+  (guide 90).** Migration `0019_all_india_cities`: `lat`/`lng` on `kernel.cities` + 136 cities in all
+  36 states and UTs, all live. `/v1/meta.cities` now reads the DB (was hard-coded to Bengaluru). A gig's
+  `city_code` is the open city nearest its pin (every gig used to be saved as `BLR`). App: new
+  `CityPicker` picks the nearest city from the location (worked out on the phone), or by search (old
+  names work too); Profile shows the city name. Privacy, terms, store and console texts updated.
+  Supabase and the local DB are both migrated to `0019` (checked 17 Dec 2026).
+  Google Maps: city, feed and pins need no key (phone GPS). A key is only needed for a map drawn inside
+  the app: not built, `react-native-maps` is not installed.
+  Checks: ruff + format + mypy clean; backend no-DB tests **372 passed**, 175 skipped; app jest **533
+  passed** (52 suites), tsc + lint clean, Android export OK; web vitest **173 passed**, tsc + lint clean.
+  0019's SQL was run up and down on the local DB in a transaction and rolled back. **Not checked on a phone.**
+
+- **Photo upload fixed + optional address: code done 17 Dec 2026, NOT committed (guide 87).**
+  **Bug (owner's phone):** `POST /v1/media/{id}/complete` gave 422 for every photo. Found by reading
+  the installed Expo code: its `fetch("file://...")` doesn't decode the Expo Go cache path and
+  resolves with a 404 whose body is "File not found"; the app uploaded that text as the photo.
+  `uploadPhoto` now takes the bytes from the resizer's base64 (covers avatar, KYC, police, 360°).
+  Address: line, city, state, PIN, all optional, any place in India, in the profile step and Edit
+  profile; AES-GCM in `identity.users.address_enc`, only its owner sees it, in the data export,
+  cleared on erasure. **Migration `0018_profile_address`: run it BEFORE restarting the API**, or every
+  account read fails.
+  **Email code still not arriving because the saved `backend/.env` has `EMAIL_PROVIDER=console`**, and
+  `MSG91_EMAIL_FROM` is not on `MSG91_EMAIL_DOMAIN`.
+  Storage: no S3 code or settings exist; photos go to `backend/.local-storage` (local) or GCS.
+  Checks: ruff + format + mypy clean; backend no-DB tests **362 passed**, 174 skipped; app jest
+  **527 passed** (51 suites), tsc + lint clean, Android export OK; web tsc clean. DB tests not run
+  (local DB at `0015`). Photo fix not yet confirmed on the phone.
+
+- **Sign-up and forgot-password flow audited and completed: code done 17 Dec 2026, NOT committed
+  (guide 86).** Flow: name, email, mobile, password, confirm password -> emailed code -> terms ->
+  profile step (photo required, name, city, role, skills) -> ID check -> app. The ID check can be
+  left with "Do this later" (the server still refuses posting / applying without a verified ID);
+  staff review it later. **Bug fixed:** `/v1/auth/signup` saved the default city `BLR`, so
+  `profile_complete` was true at once and new accounts never saw the profile step. `city_code` is
+  now optional with no default (no migration). Accounts made before this are not asked again.
+  Also: resend with a 30 s countdown on sign-up; forgot password asks the new password twice, has
+  the countdown, "Change details" for a mistyped email, and resend errors next to the code; the
+  wrong-code text no longer says "SMS" (4 languages). New `ProfilePhotoEditor` (shared with Edit
+  profile). Contract re-exported, `schema.d.ts` regenerated.
+  Checks: ruff + format + mypy clean; backend no-DB tests **356 passed**, 174 skipped; app jest
+  **524 passed** (50 suites), tsc + lint clean, Android export OK; web vitest **152 passed**, tsc clean.
+  **DB tests not run: local DB is at `0015`, the code needs `0018`.** Not checked on a phone.
+  **Owner, for real Gmail codes:** `backend/.env` still has `EMAIL_PROVIDER=console` (the code prints
+  in the API terminal). Set `msg91`, and check `MSG91_EMAIL_FROM`: it is on the parent domain, not on
+  `MSG91_EMAIL_DOMAIN`. It should be an address on the verified domain. No real email sent yet.
+
+- **Console shell: scrolling, page width, small sidebar, search bar: code done 17 Dec 2026, NOT
+  committed (guide 89).** Web only, no API change. All 18 pages share one content width and none is
+  wider than the window (measured at 1920, 1280, 1024 and 375 px with a fake API, **not real data**;
+  the fake API has no worker-plan answer, so that page was seen only in its error state). Tables
+  scroll inside their card with pinned headings; sidebar shrinks to icons (saved per computer);
+  Ctrl K search opens pages and searches Users / Jobs. Checks: web vitest **173 passed**
+  (23 files), tsc + lint clean, production build OK.
+
+- **Side-by-side KYC and Reports review: code done 17 Dec 2026, NOT committed (guide 88).** Web
+  only, no API change. Queue on the left, one person on the right. KYC keys: J next, K previous,
+  O show images, A approve, R reject. J / K never open images (each opening logs `pii.view`).
+  **New rule in the console:** Approve works only after all four checks are ticked (console only;
+  the API does not enforce it). Reports: Skip, next report after a decision, reviewers read only.
+  First page tests for both pages (15 new). Checks: web vitest **167 passed** (23 files), tsc + lint
+  clean; looked at in the browser at 1440 px and 375 px with a temporary fake API, **not with real data**.
+
+- **Staff console redesign (look of the "Staff console" design page): code done 15 Dec 2026, NOT
+  committed (guide 85).** Web only, no API change. New `web/src/styles/staff.css`, scoped to
+  `.staff-theme`, so the public site is unchanged. Light sidebar in 5 groups with live counts,
+  Overview with a "Needs attention" list (late queues first) above all 19 KPI tiles, new sign-in
+  page, and one heading / tab / table / button / badge style on every console page.
+  Checks: web vitest **152 passed** (21 files), tsc + lint clean, production build OK; looked at in
+  the browser at 1440 px and 375 px with a temporary fake API (Docker was off), **not with real data**.
+  Not built from the design: the bell, charts on Weekly metrics,
+  Jobs extra filters / CSV.
+
+- **Email codes through MSG91 (SMS waits for DLT): code done 12 Dec 2026, NOT committed (guide 84).**
+  `OTP_CHANNEL=email` (default): sign-up proves the EMAIL with a 6-digit code
+  (`POST /v1/auth/email/code`), the typed mobile is stored encrypted + hashed but unchecked
+  (`users.phone_verified = false`) and can't be used by a second account (409 `PHONE_TAKEN` /
+  `ACCOUNT_EXISTS`); code sign-in `POST /v1/auth/email/verify`; "forgot password" emails the
+  account's address (`channel: "email"` in the reply); the web deletion page takes email + code;
+  `/auth/otp/request` answers 503 `SMS_CODES_OFF`; `/v1/meta.auth.code_channel` tells the app.
+  A texted code never opens an account whose phone was only typed. Same limits as SMS (3 per
+  target / 10 min, 10 per IP / hour, 5 tries, 5 min, only an HMAC of the code stored).
+  Migration `0017_email_codes` (users.phone_verified, credentials.email_verified_at,
+  otp_challenges.channel). Adapter `Msg91EmailCodeSender` (API checked on docs.msg91.com:
+  `POST /api/v5/email/send`, template variable `otp`); `EMAIL_PROVIDER=console` prints
+  `[DEV OTP] email a***@...`; production refuses console email when the channel is email.
+  App: sign-up, sign-in code card, code screen and forgot password follow the channel (4
+  languages). Console: staff code sign-in and `/delete-account` take an email.
+  Checks: ruff + format + mypy clean; backend no-DB tests **355 passed** (29 new email-code +
+  27 new JWT/role tests); web vitest **145 passed**, tsc + lint clean; app jest **511 passed**
+  (48 suites), tsc + lint clean, Android export OK. **DB tests (incl. 3 new email API tests and
+  `test_plan.py`) not run: the local Docker DB was not running.**
+  **Owner (MSG91 -> Email):** verify a sending domain (DNS), make a template with `{{otp}}`,
+  then set in `backend/.env`: `EMAIL_PROVIDER=msg91`, `MSG91_EMAIL_DOMAIN`, `MSG91_EMAIL_FROM`,
+  `MSG91_EMAIL_TEMPLATE_ID` (the `MSG91_AUTH_KEY` is the same). Later, after DLT:
+  `OTP_CHANNEL=sms` + decide who keeps a number typed by an email-signup account.
+
+- **Worker plan (₹49 + 18% GST a month, admin-changeable; free month; referral month): code
+  done 12 Dec 2026, NOT committed (guide 83).** Owner decisions: the plan replaces the unlock
+  fee (browsing/applying free; plan active -> contact unlocks free; no plan -> 402
+  `PLAN_REQUIRED`; boosts unchanged); both pay-once 30-day pass and auto-pay (Razorpay
+  Subscriptions); nothing is asked during free days (paying opens in the last 5 days, auto-pay's
+  first charge is booked for when the free days end); both friends get +30 days when the friend
+  finishes a first gig; free month for new users (from sign-up) and existing users (from the
+  migration). Migration `0016_worker_plan`: `payments.plan_settings` (one row, admin edits),
+  `plan_access` (access_until + auto-pay state), `plan_grants` (every day added, with source),
+  orders kind `subscription` + `tax_paise`/`period_days`, ledger `revenue_subscription`.
+  API: `GET /v1/me/plan`, `POST /v1/plan/orders`, `GET /v1/plan/orders/{id}`, `POST/DELETE
+  /v1/plan/autopay`; admin `GET/PATCH /admin/v1/plan`, `GET /admin/v1/users/{id}/plan`, `POST
+  .../plan/grant` (audited). Worker: hourly "plan ending" reminder (inbox, 3 days before).
+  Console: "Worker plan" page + plan box on user detail; metrics revenue "+ plan". App: My plan
+  screen, unlock screen in plan mode, profile link, invite texts, 52 strings x 4 languages.
+  Audit fixes in the same step: exact GST in the ledger (was an 18% guess from the total);
+  order grant dispatches on kind and refuses unknown kinds; auto-pay `payment.captured` with an
+  invoice is skipped (the subscription event handles it).
+  Checks: ruff + format + mypy clean; backend no-DB tests **299 passed** (30 new plan unit
+  tests); web vitest **140 passed**, tsc + lint clean; app jest **500 passed** (47 suites), tsc
+  + lint clean, Android export OK. The first app run had 12 failures (i18n + unlock-screen
+  mocks lacked `usePlan`), fixed. **Backend DB tests (incl. `tests/test_plan.py`) not run: the
+  local DB is still at `0015`; owner runs `alembic upgrade head`, then pytest.**
+  Not done / known gaps: refunding a plan payment in the console does not take the days back;
+  old dead code (`payments/application/use_cases.py`, `ProSubscriberUnlockRule`,
+  `PricingEngine`) kept until the owner approves deleting it; auto-pay needs Razorpay keys.
+  Tests run the suite in `per_unlock` mode by default (`conftest._pay_per_unlock_by_default`).
 
 - **Railway later (owner, 11 Dec 2026): not deploying now.** Kept one ready piece:
   `gigssy/shared/google_credentials.py` (Google key from `GOOGLE_CREDENTIALS_JSON`, raw or
@@ -574,12 +718,17 @@ of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Next steps (owner runs these by hand, in order)
 
-1. Start Docker Desktop, then `docker compose up -d db` and run the backend tests (command in
-   `CLAUDE.md`). Expect about 268 passed, 0 skipped. If any fail, paste the output in a chat.
-2. Commit everything (F0 + F1 parts 1-3, both signed off; F2.1 after its phone check, or
-   in the same commit if you prefer one). `docs/` stays ignored apart
-   from the three files `.gitignore` lets through. No new migration in F1, so Supabase
-   needs nothing for it.
+0. Design check on the phone: stop Expo (Ctrl+C), then
+   `cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\app; npx expo start -c`, and look at every page.
+1. Start Docker Desktop, then `docker compose up -d db` (in `D:\Gigssy_Architecture_Bundle\gigssy_bundle`).
+   With `backend/.env` pointing at the local DB (port 5434, never Supabase) and nothing in
+   `$env:DATABASE_URL`, run `alembic upgrade head` (applies `0016_worker_plan`,
+   `0017_email_codes` and `0018_profile_address`), then the backend tests (command in `CLAUDE.md`). Expect 0 failed, 0 skipped.
+2. Commit the worker plan + email codes on `feature/marketplace`. Supabase: `alembic upgrade
+   head` for `0017` and `0018` too (it already has `0016`).
+3. MSG91 Email set-up (see the email codes entry), restart the API, then phone check: sign up
+   with an email code, sign in with an email code, forgot password by email; My plan screen;
+   console "Worker plan" page and staff sign-in by email code.
 
 **Phone check (owner), after restarting the API (both steps changed the backend):**
 
@@ -854,6 +1003,15 @@ Test commands are in `CLAUDE.md`.
 
 ## Known issues and debugging notes
 
+- **15 Dec 2026: red error in Expo Go on Android after sign-in** (`addPushTokenListener ... removed
+  from Expo Go`). `push.ts` detected Expo Go with `Constants.executionEnvironment`, which let it
+  through on SDK 58; it now uses `isRunningInExpoGo()` from `expo`, the check expo-notifications
+  itself uses. Test `app/__tests__/push-expo-go.test.tsx` (fails with the old check). NOT committed;
+  owner still to reload on the phone.
+- **15 Dec 2026: `alembic` WinError 1225 and API 500 `connection timeout` on port 5434:** Docker
+  Desktop was off while the window used the local DB. Start Docker, or for manual testing set
+  `$env:DB_TARGET = "supabase"` in that window (no Docker needed).
+
 - **4 Dec 2026, ~15:30: every phone/admin sign-in gave 401.** The API ran on the local DB
   (fresh window) while the accounts (`gigssy@gmail.com`, the seed accounts) were made in
   Supabase. The API and worker now print `[gigssy] database: <host> (LOCAL Docker|Supabase)`
@@ -884,8 +1042,7 @@ Test commands are in `CLAUDE.md`.
   rewrites `app/.expo/types/router.d.ts` (git-ignored; CI doesn't have it).
 - **Expo Go shows its own icon**; the real icon and splash appear only in an EAS build.
 - **A stale PowerShell PATH can hide git**; open a new tab or reload `$env:Path`.
-- Emails are not verified yet (someone can take an email first; reset still goes to the
-  phone). `LOGIN_LOCKED` reveals that an account exists. Both accepted for now (guide 32.6).
+- While `OTP_CHANNEL=email` the mobile number is not verified. `LOGIN_LOCKED` reveals that an account exists. Both accepted for now (guide 32.6).
 - Supabase database password was once exposed in chat: rotate it.
 
 ## Architecture decisions log

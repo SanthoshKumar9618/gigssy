@@ -177,7 +177,7 @@ function ExportCard() {
           {info}
         </Text>
       ) : null}
-      <Button title={t("privacy.download")} variant="secondary" loading={download.isPending} onPress={() => download.mutate()} />
+      <Button title={t("privacy.download")} variant="secondary" block loading={download.isPending} onPress={() => download.mutate()} />
     </Card>
   );
 }

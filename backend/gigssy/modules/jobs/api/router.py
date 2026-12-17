@@ -41,7 +41,11 @@ Jobs = Annotated[JobsServices, Depends(get_jobs)]
 # ---------------------------------------------------------------- schemas
 class PostJobBody(BaseModel):
     category_code: str = Field(..., pattern=r"^[a-z_]{2,32}$", examples=["event_staff"])
-    city_code: str = Field(default="BLR", pattern=r"^[A-Z]{3}$")
+    city_code: str | None = Field(
+        None,
+        pattern=r"^[A-Z]{3}$",
+        description="Leave out: the server uses the open city nearest to lat/lng",
+    )
     title: str = Field(..., min_length=5, max_length=120, examples=["Registration desk staff"])
     description: str = Field(..., min_length=10, max_length=2000)
     pay_amount_paise: int = Field(..., ge=5000, le=10_000_000, examples=[80000])
@@ -323,12 +327,22 @@ def list_nearby_jobs(
     lng: Annotated[float, Query(ge=-180, le=180)] = BENGALURU[1],
     radius_km: Annotated[float, Query(ge=1.0, le=50.0)] = 10.0,
     category: Annotated[str | None, Query(pattern=r"^[a-z_]{2,32}$")] = None,
+    q: Annotated[str | None, Query(max_length=80)] = None,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> FeedOut:
-    """Nearby open jobs as tickets: URGENT, then TODAY, then nearest. Area only, no address."""
+    """Nearby open jobs as tickets: URGENT, then TODAY, then nearest. Area only, no address.
+
+    ``q`` searches the title, description, area and category name; every word must match.
+    """
     page = jobs.read.nearby_feed(
-        GeoPoint(lat, lng), radius_km, category, limit, cursor, hidden=jobs.hidden(user_id)
+        GeoPoint(lat, lng),
+        radius_km,
+        category,
+        limit,
+        cursor,
+        hidden=jobs.hidden(user_id),
+        search=q,
     )
     return FeedOut(
         items=[_feed_item(i) for i in page.items], next_cursor=page.next_cursor, radius_km=radius_km

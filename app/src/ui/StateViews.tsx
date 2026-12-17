@@ -44,7 +44,7 @@ export function EmptyState({ title, message, actionTitle, onAction }: EmptyState
         </Text>
       ) : null}
       {actionTitle && onAction ? (
-        <Button title={actionTitle} variant="secondary" onPress={onAction} />
+        <Button title={actionTitle} variant="secondary" style={styles.action} onPress={onAction} />
       ) : null}
     </View>
   );
@@ -70,7 +70,7 @@ export function ErrorState({ title: given, message, onRetry, retrying = false }:
         {message}
       </Text>
       {onRetry ? (
-        <Button title={t("common.tryAgain")} variant="secondary" onPress={onRetry} loading={retrying} />
+        <Button title={t("common.tryAgain")} variant="secondary" style={styles.action} onPress={onRetry} loading={retrying} />
       ) : null}
     </View>
   );
@@ -84,5 +84,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.xl,
   },
+  // Buttons sit on the left by default; here everything is centred.
+  action: { alignSelf: "center", marginTop: spacing.sm, minWidth: 180 },
   centerText: { textAlign: "center" },
 });

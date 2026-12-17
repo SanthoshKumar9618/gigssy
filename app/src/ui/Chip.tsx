@@ -24,7 +24,7 @@ export function Chip({ label, selected = false, onPress, accessibilityLabel, ico
       style={[styles.chip, icon ? styles.withIcon : null, selected && styles.selected]}
     >
       {icon}
-      <Text variant="caption" color={selected ? "onDark" : "ink"} style={styles.text}>
+      <Text variant="caption" color={selected ? "navy" : "ink"} style={styles.text}>
         {label}
       </Text>
     </Pressable>
@@ -43,6 +43,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   withIcon: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingLeft: spacing.sm },
-  selected: { backgroundColor: colors.ink, borderColor: colors.ink },
+  selected: { backgroundColor: colors.amber, borderColor: colors.amber },
   text: { textTransform: "capitalize" },
 });

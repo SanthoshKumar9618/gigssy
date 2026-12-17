@@ -175,7 +175,7 @@ const styles = StyleSheet.create({
   spots: { alignItems: "flex-end", gap: spacing.xs + 2, flexShrink: 1 },
   spotsText: { fontFamily: fonts.sansSemi, textAlign: "right" },
   meter: { width: 96, height: 6, borderRadius: radii.pill, backgroundColor: colors.surfaceMuted, overflow: "hidden" },
-  meterFill: { height: "100%", backgroundColor: colors.amber },
+  meterFill: { height: "100%", backgroundColor: colors.amberDeep },
   name: { flexShrink: 1 },
   strong: { fontFamily: fonts.sansSemi },
   client: { flexDirection: "row", alignItems: "center", gap: spacing.sm },

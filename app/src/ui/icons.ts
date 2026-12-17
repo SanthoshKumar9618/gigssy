@@ -3,6 +3,7 @@
  * the package root would put all ~1,600 Lucide icons into the app bundle (Metro does not
  * tree-shake). To use a new icon, add one line here (file name = kebab-case icon name).
  */
+export { default as ArrowLeft } from "lucide-react-native/icons/arrow-left";
 export { default as BadgeCheck } from "lucide-react-native/icons/badge-check";
 export { default as Bell } from "lucide-react-native/icons/bell";
 export { default as BellRing } from "lucide-react-native/icons/bell-ring";
@@ -30,6 +31,7 @@ export { default as KeyRound } from "lucide-react-native/icons/key-round";
 export { default as LayoutGrid } from "lucide-react-native/icons/layout-grid";
 export { default as Lock } from "lucide-react-native/icons/lock";
 export { default as LogOut } from "lucide-react-native/icons/log-out";
+export { default as Mail } from "lucide-react-native/icons/mail";
 export { default as MapPin } from "lucide-react-native/icons/map-pin";
 export { default as Megaphone } from "lucide-react-native/icons/megaphone";
 export { default as MessageCircle } from "lucide-react-native/icons/message-circle";
@@ -42,6 +44,7 @@ export { default as PawPrint } from "lucide-react-native/icons/paw-print";
 export { default as Phone } from "lucide-react-native/icons/phone";
 export { default as Plus } from "lucide-react-native/icons/plus";
 export { default as ScanFace } from "lucide-react-native/icons/scan-face";
+export { default as Search } from "lucide-react-native/icons/search";
 export { default as SendHorizontal } from "lucide-react-native/icons/send-horizontal";
 export { default as Shield } from "lucide-react-native/icons/shield";
 export { default as ShieldCheck } from "lucide-react-native/icons/shield-check";
@@ -61,5 +64,7 @@ export { default as Truck } from "lucide-react-native/icons/truck";
 export { default as UserRoundCheck } from "lucide-react-native/icons/user-round-check";
 export { default as Utensils } from "lucide-react-native/icons/utensils";
 export { default as Warehouse } from "lucide-react-native/icons/warehouse";
+export { default as Wallet } from "lucide-react-native/icons/wallet";
 export { default as Waves } from "lucide-react-native/icons/waves";
+export { default as X } from "lucide-react-native/icons/x";
 export { default as Wrench } from "lucide-react-native/icons/wrench";

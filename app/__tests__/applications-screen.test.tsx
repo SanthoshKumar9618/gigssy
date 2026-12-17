@@ -1,15 +1,18 @@
 import React from "react";
 import { Alert } from "react-native";
 import { fireEvent, render, screen, within } from "@testing-library/react-native";
-import ApplicationsScreen from "../app/(tabs)/applications";
+import ApplicationsScreen from "../app/applications";
 import { ApiError } from "../src/api/errors";
 import { trackerView } from "../src/lib/myApplications";
 
 const mockPush = jest.fn();
 const mockMutate = jest.fn();
+const mockDismissTo = jest.fn();
+const mockSetMode = jest.fn();
 let mockApps: Record<string, unknown>;
 
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush, replace: jest.fn() }) }));
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush, dismissTo: mockDismissTo, replace: jest.fn() }) }));
+jest.mock("../src/state/RoleContext", () => ({ useRoleMode: () => ({ mode: "client", setMode: mockSetMode }) }));
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
@@ -110,7 +113,8 @@ describe("Applications screen", () => {
     mockApps = loaded([]);
     await render(<ApplicationsScreen />);
     await fireEvent.press(screen.getByText("Find gigs"));
-    expect(mockPush).toHaveBeenCalledWith("/(tabs)/feed");
+    expect(mockSetMode).toHaveBeenCalledWith("freelancer"); // even when opened from the client side
+    expect(mockDismissTo).toHaveBeenCalledWith("/(tabs)/feed");
   });
 });
 

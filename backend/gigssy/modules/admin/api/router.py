@@ -52,6 +52,7 @@ class WeekMetricsOut(BaseModel):
     no_show_rate_pct: float | None
     unlock_paid_paise: int = Field(description="Gross, by payment time")
     boost_paid_paise: int
+    plan_paid_paise: int = Field(description="Worker plan months paid (GST included)")
 
 
 class CohortOut(BaseModel):

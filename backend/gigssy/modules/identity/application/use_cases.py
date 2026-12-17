@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import secrets
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
@@ -18,9 +19,14 @@ from gigssy.modules.identity.domain.models import (
     OTP_LIMIT_PER_PHONE,
     OTP_PHONE_WINDOW,
     AccountStatus,
+    InvalidOtp,
     OtpChallenge,
+    OtpChannel,
     OtpRateLimited,
+    PhoneTaken,
+    ProfileAddress,
     RefreshTokenReused,
+    SmsCodesOff,
     UserAccount,
     UserRole,
 )
@@ -112,7 +118,7 @@ class VerifyOtpCmd:
     phone_e164: str
     code: str
     display_name: str = "Gigssy User"
-    city_code: str = "BLR"
+    city_code: str | None = None  # None = not asked yet; the app's profile step asks
 
 
 @dataclass(frozen=True)
@@ -134,42 +140,87 @@ def _issue_pair(
     )
 
 
+# ---------------------------------------------------------------- one-time codes
+def issue_code(
+    uow: IdentityUnitOfWork,
+    clock: Clock,
+    pepper: bytes,
+    target_hash: bytes,
+    request_ip: str | None,
+    channel: OtpChannel,
+) -> tuple[OtpChallenge, str]:
+    """Create and store a 6-digit code for one target (a phone or an email hash) and return
+    it for sending. Doc 3 abuse limits are checked in the same transaction as the insert:
+    3 codes per target per 10 minutes, 10 per IP per hour (both channels count)."""
+    now = clock.now()
+    code = f"{secrets.randbelow(900000) + 100000}"
+    challenge = OtpChallenge(
+        id=new_id(),
+        phone_hash=target_hash,
+        code_hash=hmac.new(pepper, code.encode("utf-8"), hashlib.sha256).digest(),
+        expires_at=now + OTP_TTL,
+        requested_at=now,
+        request_ip=request_ip,
+        channel=channel,
+    )
+    with uow:
+        if (
+            uow.challenges.count_for_phone_since(target_hash, now - OTP_PHONE_WINDOW)
+            >= OTP_LIMIT_PER_PHONE
+        ):
+            raise OtpRateLimited("too many codes asked for; try again in 10 minutes")
+        if (
+            request_ip is not None
+            and uow.challenges.count_for_ip_since(request_ip, now - OTP_IP_WINDOW)
+            >= OTP_LIMIT_PER_IP
+        ):
+            raise OtpRateLimited("too many codes asked for from this network; try later")
+        uow.challenges.save(challenge)
+        uow.commit()
+    return challenge, code
+
+
+def consume_code(
+    uow: IdentityUnitOfWork, clock: Clock, pepper: bytes, target_hash: bytes, code: str
+) -> None:
+    """Check the latest code for this target and use it up, in its own transaction. The
+    attempt counter is saved even when the code is wrong (5 tries, then a new code). No code
+    ever sent = the same 401 as a wrong code, so nothing is revealed."""
+    with uow:
+        try:
+            challenge = uow.challenges.latest_for_phone(target_hash)
+        except NotFound:
+            raise InvalidOtp("wrong or expired code") from None
+        try:
+            challenge.verify(code, clock.now(), pepper)
+        finally:
+            uow.challenges.save(challenge)
+            uow.commit()
+
+
 # ---------------------------------------------------------------- use cases
 @dataclass
 class RequestOtp:
+    """Text a code to a phone. ``sms_on`` is False while OTP_CHANNEL=email (DLT not
+    approved yet): then it refuses with 503 SMS_CODES_OFF instead of pretending to send."""
+
     uow: IdentityUnitOfWork
     sender: OtpSender
     clock: Clock
     pepper: bytes
+    sms_on: bool = True
 
     def __call__(self, cmd: RequestOtpCmd) -> uuid.UUID:
-        now = self.clock.now()
-        code = f"{secrets.randbelow(900000) + 100000}"
-        phone_h = hash_phone(cmd.phone_e164, self.pepper)
-        code_h = hmac.new(self.pepper, code.encode("utf-8"), hashlib.sha256).digest()
-        challenge = OtpChallenge(
-            id=new_id(),
-            phone_hash=phone_h,
-            code_hash=code_h,
-            expires_at=now + OTP_TTL,
-            requested_at=now,
-            request_ip=cmd.request_ip,
+        if not self.sms_on:
+            raise SmsCodesOff("codes by text message are switched off for now; use your email")
+        challenge, code = issue_code(
+            self.uow,
+            self.clock,
+            self.pepper,
+            hash_phone(cmd.phone_e164, self.pepper),
+            cmd.request_ip,
+            OtpChannel.SMS,
         )
-        with self.uow:
-            # Doc 3 abuse limits, checked inside the same transaction as the insert.
-            if (
-                self.uow.challenges.count_for_phone_since(phone_h, now - OTP_PHONE_WINDOW)
-                >= OTP_LIMIT_PER_PHONE
-            ):
-                raise OtpRateLimited("too many OTP requests for this phone; try in 10 minutes")
-            if (
-                cmd.request_ip is not None
-                and self.uow.challenges.count_for_ip_since(cmd.request_ip, now - OTP_IP_WINDOW)
-                >= OTP_LIMIT_PER_IP
-            ):
-                raise OtpRateLimited("too many OTP requests from this network; try later")
-            self.uow.challenges.save(challenge)
-            self.uow.commit()
         # Sent after commit: never call a vendor inside a DB transaction (doc 4).
         self.sender.send(cmd.phone_e164, code)
         return challenge.id
@@ -197,6 +248,11 @@ class VerifyOtp:
 
         with self.uow:
             user = self.uow.users.get_by_phone_hash(phone_h)
+            if user is not None and not user.phone_verified:
+                # Made by email sign-up with this number typed, never proved. A texted code
+                # must not open someone else's account; who keeps the number is decided when
+                # phone checks are switched on (see docs: "phone verification later").
+                raise PhoneTaken("this mobile number is used by an account that uses email")
             if user is None:
                 user = UserAccount(
                     id=new_id(),
@@ -268,25 +324,30 @@ class LogoutEverywhere:
 @dataclass
 class RequestDeletionWithOtp:
     """Google Play: people must be able to ask for deletion WITHOUT the app. The public web
-    page sends the phone + the OTP we texted; the OTP proves the number is theirs, then it is
-    the same 7-day request as in the app (signing in to the app inside 7 days undoes it)."""
+    page sends the phone or email + the code we sent there; the code proves it is theirs, then
+    it is the same 7-day request as in the app (signing in inside 7 days undoes it)."""
 
     uow: IdentityUnitOfWork
     clock: Clock
     pepper: bytes
     request_deletion: Callable[[uuid.UUID], Any]  # AccountDeletion.request
+    # email -> account id (identity.credentials); wired with the email lookup
+    user_for_email: Callable[[str], uuid.UUID | None] | None = None
+    email_hash: Callable[[str], bytes] | None = None
 
-    def __call__(self, phone_e164: str, code: str) -> Any:
-        phone_h = hash_phone(phone_e164, self.pepper)
-        with self.uow:
-            challenge = self.uow.challenges.latest_for_phone(phone_h)
-            try:
-                challenge.verify(code, self.clock.now(), self.pepper)
-            finally:
-                self.uow.challenges.save(challenge)  # attempt counter kept even on a wrong code
-                self.uow.commit()
-        with self.uow:
-            user = self.uow.users.get_by_phone_hash(phone_h)
+    def __call__(self, target: str, code: str) -> Any:
+        """``target`` is a phone in E.164 or an email (has '@')."""
+        if "@" in target:
+            assert self.email_hash is not None and self.user_for_email is not None
+            consume_code(self.uow, self.clock, self.pepper, self.email_hash(target), code)
+            user_id = self.user_for_email(target)
+            with self.uow:
+                user = None if user_id is None else self.uow.users.get(user_id)
+        else:
+            phone_h = hash_phone(target, self.pepper)
+            consume_code(self.uow, self.clock, self.pepper, phone_h, code)
+            with self.uow:
+                user = self.uow.users.get_by_phone_hash(phone_h)
         if user is None or user.status is AccountStatus.DELETED:
             raise NotFound("account")
         return self.request_deletion(user.id)
@@ -452,20 +513,34 @@ class UpdateProfileCmd:
     display_name: str | None = None
     home_city_code: str | None = None
     bio: str | None = None
+    address: ProfileAddress | None = None  # None keeps it; all parts empty clears it
+
+
+def encrypt_address(cipher: PhoneCipher, address: ProfileAddress) -> bytes | None:
+    return None if address.is_empty else cipher.encrypt(json.dumps(asdict(address)))
+
+
+def decrypt_address(cipher: PhoneCipher, address_enc: bytes | None) -> ProfileAddress | None:
+    return (
+        None if address_enc is None else ProfileAddress(**json.loads(cipher.decrypt(address_enc)))
+    )
 
 
 @dataclass
 class UpdateProfile:
-    """PATCH /me: name, home city, bio. ``live_cities`` reads kernel.cities (is_live)."""
+    """PATCH /me: name, home city, bio, address. ``live_cities`` reads kernel.cities (is_live)."""
 
     uow: IdentityUnitOfWork
     live_cities: Callable[[], set[str]]
+    address_cipher: PhoneCipher
 
     def __call__(self, user_id: uuid.UUID, cmd: UpdateProfileCmd) -> UserAccount:
         live = self.live_cities() if cmd.home_city_code is not None else set()
         with self.uow:
             user = self.uow.users.get(user_id)
             user.update_profile(live, cmd.display_name, cmd.home_city_code, cmd.bio)
+            if cmd.address is not None:
+                user.address_enc = encrypt_address(self.address_cipher, cmd.address.cleaned())
             self.uow.users.save(user)
             self.uow.commit()
             return user

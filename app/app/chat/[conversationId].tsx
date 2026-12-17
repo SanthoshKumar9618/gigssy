@@ -157,6 +157,7 @@ export default function ChatThreadScreen() {
               <Button
                 title={t("apps.unlockContact")}
                 variant="secondary"
+                block
                 onPress={() => router.push(`/unlock/${chat.application_id}?jobId=${chat.job_id}`)}
               />
             ) : null}

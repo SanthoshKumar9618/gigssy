@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { Inbox, RefreshCw } from "lucide-react";
 import { useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
 import type { DeadLetter } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Notice, type NoticeValue } from "../components/Notice";
+import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { deadLetterEvent } from "./payments/logic";
 import { when } from "./users/logic";
@@ -59,18 +60,15 @@ export function DeadLettersPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ marginBottom: "0.25rem" }}>Dead letters</h1>
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            Background events that failed after all retries. Fix the cause, then replay.
-          </p>
-        </div>
+        <PageTitle icon={Inbox} title="Dead letters">
+          Background events that failed after all retries. Fix the cause, then replay.
+        </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void list.refetch()}>
           <RefreshCw size={16} /> Refresh
         </button>
       </div>
 
-      <div style={{ display: "flex", gap: "0.5rem" }} role="group" aria-label="Filter dead letters">
+      <div className="tabs" role="group" aria-label="Filter dead letters">
         {[
           { v: true, l: "Open" },
           { v: false, l: "All (incl. replayed)" },
@@ -78,7 +76,7 @@ export function DeadLettersPage() {
           <button
             key={f.l}
             type="button"
-            className={onlyOpen === f.v ? "btn btn-primary" : "btn btn-outline"}
+            className="tab"
             aria-pressed={onlyOpen === f.v}
             onClick={() => setParams(f.v ? {} : { all: "1" })}
           >

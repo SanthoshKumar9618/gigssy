@@ -1,10 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { Eye, IdCard, RefreshCw } from "lucide-react";
+import { Link } from "react-router";
 import { ApiError, gigssyWebApi, storageUrl } from "../api/client";
-import type { KycQueueItem, KycRejectReason, KycSubmissionDetail } from "../api/types";
+import type { KycDecision, KycQueueItem, KycQueueResponse, KycRejectReason, KycSubmissionDetail } from "../api/types";
+import { Notice, type NoticeValue } from "../components/Notice";
+import { PageTitle } from "../components/PageTitle";
+import { neighbour, shortcutKey } from "../components/shortcuts";
 import { StatusBadge } from "../components/StatusBadge";
 import {
+  APPROVE_CHECKS,
   ID_TYPE_LABEL,
   KYC_SLO_MINUTES,
   REJECT_REASONS,
@@ -16,8 +21,17 @@ import {
   secondsLeft,
   shortId,
 } from "./kyc/logic";
+import { when } from "./users/logic";
 
 const QUEUE_KEY = ["admin", "kyc-queue"] as const;
+const KEYS = [
+  ["J", "next"],
+  ["K", "previous"],
+  ["O", "show images"],
+  ["A", "approve"],
+  ["R", "reject"],
+] as const;
+const submissionId = (item: KycQueueItem) => item.submission_id;
 
 function describeError(err: unknown): string {
   if (err instanceof ApiError) {
@@ -28,10 +42,21 @@ function describeError(err: unknown): string {
   return "Can't reach the Gigssy API.";
 }
 
+/** An opened submission and the moment its images must disappear (0 = hidden by hand). */
+interface Opened {
+  detail: KycSubmissionDetail;
+  hideAt: number;
+}
+
+/**
+ * KYC review: the queue on the left, one submission on the right.
+ * Keys: J next, K previous, O show the images, A approve, R reject.
+ */
 export function KycQueuePage() {
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState<KycSubmissionDetail | null>(null);
-  const [notice, setNotice] = useState<{ tone: "teal" | "coral"; text: string } | null>(null);
+  const [selected, setSelected] = useState<KycQueueItem | null>(null);
+  const [opened, setOpened] = useState<Opened | null>(null); // always of `selected`
+  const [notice, setNotice] = useState<NoticeValue | null>(null);
 
   // The queue holds no images or PII beyond ids, so polling it is safe (no audit rows).
   const queue = useQuery({
@@ -39,57 +64,112 @@ export function KycQueuePage() {
     queryFn: () => gigssyWebApi.getKycQueue(100),
     refetchInterval: 30_000,
   });
-
-  // Opening writes a pii.view audit row on the server, so it is a deliberate click
-  // (a mutation), never a query that could re-run on window focus or re-mount.
-  const openSubmission = useMutation({
-    mutationFn: (id: string) => gigssyWebApi.openKycSubmission(id),
-    onSuccess: (detail) => {
-      setNotice(null);
-      setOpen(detail);
-    },
-    onError: (err) => setNotice({ tone: "coral", text: describeError(err) }),
-  });
-
-  function onDecided(text: string) {
-    setOpen(null);
-    setNotice({ tone: "teal", text });
-    void queryClient.invalidateQueries({ queryKey: QUEUE_KEY });
-  }
-
-  function onDecisionError(err: unknown) {
-    setNotice({ tone: "coral", text: describeError(err) });
-    if (err instanceof ApiError && err.status === 409) {
-      setOpen(null);
-      void queryClient.invalidateQueries({ queryKey: QUEUE_KEY });
-    }
-  }
-
   const items = queue.data?.items ?? [];
   const oldest = queue.data?.oldest_age_minutes ?? 0;
 
+  // A poll may drop the one being reviewed (someone else decided it). Never swap another person
+  // in under the reviewer's hands: keep it, and the server answers 409 if they decide it.
+  const listed = selected && items.find((i) => i.submission_id === selected.submission_id);
+  const current = listed ?? (opened ? selected : null) ?? items[0] ?? null;
+
+  // The last submission asked for. A slow answer for another one is dropped.
+  const wanted = useRef<string | null>(null);
+
+  // Opening writes a pii.view audit row on the server, so it is a deliberate click or key
+  // (a mutation), never a query that could re-run on window focus, and never part of J / K.
+  const openSubmission = useMutation({
+    mutationFn: (item: KycQueueItem) => gigssyWebApi.openKycSubmission(item.submission_id),
+    onSuccess: (detail, item) => {
+      if (wanted.current !== item.submission_id) return;
+      setOpened({ detail, hideAt: Date.now() + detail.urls_expire_in_seconds * 1000 });
+    },
+    onError: (err, item) => {
+      if (wanted.current === item.submission_id) setNotice({ tone: "coral", text: describeError(err) });
+    },
+  });
+  const opening = openSubmission.isPending && openSubmission.variables.submission_id === current?.submission_id;
+
+  /** Takes a decided submission off the list at once and moves to the one after it. */
+  function leave(id: string) {
+    wanted.current = null;
+    setSelected(neighbour(items, id, submissionId));
+    setOpened(null);
+    queryClient.setQueryData<KycQueueResponse>(
+      QUEUE_KEY,
+      (old) => old && { ...old, items: old.items.filter((i) => i.submission_id !== id) }
+    );
+    void queryClient.invalidateQueries({ queryKey: QUEUE_KEY });
+    void queryClient.invalidateQueries({ queryKey: ["admin-kpis"] }); // the count in the menu
+  }
+
+  const decide = useMutation({
+    mutationFn: (v: { id: string; decision: KycDecision }) => gigssyWebApi.decideKyc(v.id, v.decision),
+    onSuccess: (result, v) => {
+      setNotice({
+        tone: "teal",
+        text:
+          result.status === "approved"
+            ? `Approved …${shortId(v.id)}. The user's badge turns "verified" within seconds.`
+            : `Rejected …${shortId(v.id)} (${result.reject_reason}). The user sees the reason and can resubmit.`,
+      });
+      leave(v.id);
+    },
+    onError: (err, v) => {
+      setNotice({ tone: "coral", text: describeError(err) });
+      if (err instanceof ApiError && err.status === 409) leave(v.id);
+    },
+  });
+
+  function select(item: KycQueueItem) {
+    if (decide.isPending || item.submission_id === current?.submission_id) return;
+    wanted.current = null;
+    setSelected(item);
+    setOpened(null);
+  }
+
+  function open() {
+    if (!current || decide.isPending || opening) return;
+    wanted.current = current.submission_id;
+    setSelected(current);
+    setNotice(null);
+    openSubmission.mutate(current);
+  }
+
+  // No dependency list: the handler always sees the newest queue and selection.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const key = shortcutKey(e);
+      if (key === "o") {
+        // While the images show, another press would only add a second audit row.
+        if (!opened || secondsLeft(opened.hideAt, Date.now()) === 0) open();
+      } else if (key === "j" || key === "k") {
+        const i = items.findIndex((x) => x.submission_id === current?.submission_id);
+        const next = items[key === "j" ? i + 1 : i - 1];
+        if (next) select(next);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "1rem", flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ marginBottom: "0.25rem" }}>KYC review queue</h1>
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            Oldest first. Opening a submission shows the ID images for 60 seconds and records a{" "}
-            <span className="mono">pii.view</span> in the audit log.
-          </p>
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
+        <PageTitle icon={IdCard} title="KYC review">
+          Oldest first. Opening a submission shows the ID images for 60 seconds and records a{" "}
+          <span className="mono">pii.view</span> in the audit log.
+        </PageTitle>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
           <StatusBadge label={`${items.length} waiting`} tone="ink" />
-          <StatusBadge label={`oldest ${formatAge(oldest)}`} tone={ageTone(oldest)} />
+          <StatusBadge label={`oldest ${formatAge(oldest)} · target 2h`} tone={ageTone(oldest)} />
           <button
             type="button"
             className="btn btn-outline"
             onClick={() => void queue.refetch()}
             disabled={queue.isFetching}
             title="Refresh queue"
-            style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}
           >
-            <RefreshCw size={14} /> {queue.isFetching ? "Refreshing" : "Refresh"}
+            <RefreshCw size={16} /> {queue.isFetching ? "Refreshing" : "Refresh"}
           </button>
         </div>
       </div>
@@ -100,223 +180,287 @@ export function KycQueuePage() {
         </div>
       )}
 
-      {notice && (
-        <div
-          role="status"
-          className="card"
-          style={{
-            borderColor: notice.tone === "teal" ? "var(--color-teal)" : "var(--color-coral)",
-            background: notice.tone === "teal" ? "var(--color-teal-soft)" : "var(--color-coral-soft)",
-          }}
-        >
-          {notice.text}
+      {notice && <Notice value={notice} onClose={() => setNotice(null)} />}
+
+      {queue.isError && (
+        <p role="alert" className="card" style={{ margin: 0 }}>
+          Couldn't load the queue: {describeError(queue.error)}
+        </p>
+      )}
+
+      {queue.isLoading ? (
+        <p className="card" style={{ margin: 0 }}>
+          Loading…
+        </p>
+      ) : current ? (
+        <div className="split">
+          <section className="split-list" aria-label="Queue">
+            <div className="split-rows">
+              {items.map((item) => (
+                <QueueRow
+                  key={item.submission_id}
+                  item={item}
+                  current={item.submission_id === current.submission_id}
+                  disabled={decide.isPending}
+                  onSelect={() => select(item)}
+                />
+              ))}
+            </div>
+            <p className="split-keys">
+              {KEYS.map(([key, does]) => (
+                <span key={key}>
+                  <kbd>{key}</kbd> {does}
+                </span>
+              ))}
+            </p>
+          </section>
+          <ReviewPanel
+            key={current.submission_id}
+            item={current}
+            opened={opened}
+            opening={opening}
+            deciding={decide.isPending}
+            onOpen={open}
+            onHide={() => setOpened(opened && { ...opened, hideAt: 0 })}
+            onDecide={(decision) => decide.mutate({ id: current.submission_id, decision })}
+          />
         </div>
-      )}
-
-      {open && (
-        <ReviewPanel
-          key={open.submission_id}
-          detail={open}
-          onClose={() => setOpen(null)}
-          onReopen={() => openSubmission.mutate(open.submission_id)}
-          onDecided={onDecided}
-          onError={onDecisionError}
-        />
-      )}
-
-      <div className="card" style={{ overflowX: "auto" }}>
-        {queue.isError ? (
-          <p style={{ margin: 0, color: "#9f1239" }}>Couldn't load the queue: {describeError(queue.error)}</p>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Waiting</th>
-                <th>ID type</th>
-                <th>Applicant</th>
-                <th>Submitted</th>
-                <th aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {queue.isLoading ? (
-                <tr>
-                  <td colSpan={5} style={{ textAlign: "center", color: "var(--color-ink-muted)" }}>
-                    Loading…
-                  </td>
-                </tr>
-              ) : items.length === 0 ? (
-                <tr>
-                  <td colSpan={5} style={{ textAlign: "center", color: "var(--color-ink-muted)" }}>
-                    Queue clear: nothing to review.
-                  </td>
-                </tr>
-              ) : (
-                items.map((item) => (
-                  <QueueRow
-                    key={item.submission_id}
-                    item={item}
-                    isOpen={open?.submission_id === item.submission_id}
-                    opening={openSubmission.isPending && openSubmission.variables === item.submission_id}
-                    onOpen={() => openSubmission.mutate(item.submission_id)}
-                  />
-                ))
-              )}
-            </tbody>
-          </table>
-        )}
-      </div>
+      ) : queue.data ? (
+        <p className="card" style={{ margin: 0, color: "var(--color-ink-muted)" }}>
+          Queue clear: nothing to review.
+        </p>
+      ) : null}
     </div>
   );
 }
 
 function QueueRow({
   item,
-  isOpen,
-  opening,
-  onOpen,
+  current,
+  disabled,
+  onSelect,
 }: {
   item: KycQueueItem;
-  isOpen: boolean;
-  opening: boolean;
-  onOpen: () => void;
+  current: boolean;
+  disabled: boolean;
+  onSelect: () => void;
 }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (current) ref.current?.scrollIntoView?.({ block: "nearest" }); // J / K past the visible part
+  }, [current]);
   return (
-    <tr style={isOpen ? { background: "var(--color-teal-soft)" } : undefined}>
-      <td>
-        <StatusBadge label={formatAge(item.age_minutes)} tone={ageTone(item.age_minutes)} />
-      </td>
-      <td>{ID_TYPE_LABEL[item.id_type]}</td>
-      <td className="mono" title={item.user_id}>
-        …{shortId(item.user_id)}
-      </td>
-      <td className="mono">{item.submitted_at ? new Date(item.submitted_at).toLocaleString() : "—"}</td>
-      <td style={{ textAlign: "right" }}>
-        <button type="button" className="btn btn-teal" onClick={onOpen} disabled={opening}>
-          {opening ? "Opening…" : isOpen ? "Open again" : "Review"}
-        </button>
-      </td>
-    </tr>
+    <button
+      ref={ref}
+      type="button"
+      className="split-row"
+      aria-current={current ? "true" : undefined}
+      disabled={disabled}
+      onClick={onSelect}
+    >
+      <span className="split-row-top">
+        <strong>{ID_TYPE_LABEL[item.id_type]}</strong>
+        <span className="mono" style={{ color: `var(--color-${ageTone(item.age_minutes)}-ink)` }}>
+          {formatAge(item.age_minutes)}
+        </span>
+      </span>
+      <span className="split-row-sub">
+        <span className="mono" title={item.user_id}>
+          …{shortId(item.user_id)}
+        </span>{" "}
+        · {when(item.submitted_at)}
+      </span>
+    </button>
   );
 }
 
 function ReviewPanel({
-  detail,
-  onClose,
-  onReopen,
-  onDecided,
-  onError,
+  item,
+  opened,
+  opening,
+  deciding,
+  onOpen,
+  onHide,
+  onDecide,
 }: {
-  detail: KycSubmissionDetail;
-  onClose: () => void;
-  onReopen: () => void;
-  onDecided: (text: string) => void;
-  onError: (err: unknown) => void;
+  item: KycQueueItem;
+  opened: Opened | null;
+  opening: boolean;
+  deciding: boolean;
+  onOpen: () => void;
+  onHide: () => void;
+  onDecide: (decision: KycDecision) => void;
 }) {
-  const [expiresAt] = useState(() => Date.now() + detail.urls_expire_in_seconds * 1000);
   const [now, setNow] = useState(() => Date.now());
+  const [checks, setChecks] = useState<boolean[]>(() => APPROVE_CHECKS.map(() => false));
   const [reason, setReason] = useState<KycRejectReason | "">("");
   const [note, setNote] = useState("");
+  const reasonsRef = useRef<HTMLFieldSetElement>(null);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
+    if (!opened) return;
+    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, []);
-  const remaining = secondsLeft(expiresAt, now);
+  }, [opened]);
+  const remaining = opened ? secondsLeft(opened.hideAt, now) : 0;
 
   // Name to compare against the ID (reject reason "mismatch_name"). Public, no PII.
   const profile = useQuery({
-    queryKey: ["public-profile", detail.user_id],
-    queryFn: () => gigssyWebApi.getPublicProfile(detail.user_id),
+    queryKey: ["public-profile", item.user_id],
+    queryFn: () => gigssyWebApi.getPublicProfile(item.user_id),
     retry: false,
   });
 
-  const decide = useMutation({
-    mutationFn: (approve: boolean) =>
-      gigssyWebApi.decideKyc(detail.submission_id, approve ? { approve: true } : { approve: false, reject_reason: reason || undefined, note: note.trim() || undefined }),
-    onSuccess: (result) =>
-      onDecided(
-        result.status === "approved"
-          ? `Approved …${shortId(detail.submission_id)}. The user's badge turns "verified" within seconds.`
-          : `Rejected …${shortId(detail.submission_id)} (${result.reject_reason}). The user sees the reason and can resubmit.`
-      ),
-    onError,
+  // No decision before the images were opened once; afterwards it stays, even when they hide.
+  const ready = opened !== null && !deciding;
+  const allChecked = checks.every(Boolean);
+  const canApprove = ready && allChecked;
+  const canReject = ready && rejectionIsValid(reason, note);
+
+  function approve() {
+    if (canApprove) onDecide({ approve: true });
+  }
+
+  function reject() {
+    if (canReject) onDecide({ approve: false, reject_reason: reason || undefined, note: note.trim() || undefined });
+  }
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (!ready) return;
+      const key = shortcutKey(e);
+      if (key === "a") approve();
+      if (key !== "r") return;
+      if (canReject) {
+        reject();
+        return;
+      }
+      // Not ready to reject: go to what is missing. preventDefault keeps the "r" out of the note.
+      e.preventDefault();
+      if (reason) noteRef.current?.focus();
+      else reasonsRef.current?.querySelector("input")?.focus();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   });
 
   return (
-    <section className="card" aria-label="Review submission" style={{ display: "grid", gap: "1rem", borderColor: "var(--color-teal)" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
+    <section className="split-detail" aria-label="Review submission">
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: "1.1rem" }}>{profile.data?.display_name ?? "Applicant"}</h2>
-          <div style={{ color: "var(--color-ink-muted)", fontSize: "0.85rem" }}>
-            {ID_TYPE_LABEL[detail.id_type]} ending <span className="mono">{detail.id_last4}</span> · submission{" "}
-            <span className="mono">…{shortId(detail.submission_id)}</span>
+          <h2 style={{ margin: 0, fontSize: "1.25rem" }}>{profile.data?.display_name ?? "Applicant"}</h2>
+          <div style={{ color: "var(--color-ink-muted)", fontSize: "0.8125rem" }}>
+            {ID_TYPE_LABEL[item.id_type]}
+            {opened && (
+              <>
+                {" "}
+                ending <span className="mono">{opened.detail.id_last4}</span>
+              </>
+            )}{" "}
+            · submission <span className="mono">…{shortId(item.submission_id)}</span> ·{" "}
+            <Link to={`/admin/users/${item.user_id}`}>Open user</Link>
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-          <StatusBadge label={remaining > 0 ? `images expire in ${remaining}s` : "images expired"} tone={remaining > 15 ? "teal" : remaining > 0 ? "amber" : "coral"} />
-          <button type="button" className="btn btn-outline" onClick={onClose}>
-            Close
-          </button>
-        </div>
+        {opened && (
+          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <StatusBadge
+              label={remaining > 0 ? `images hide in ${remaining} s` : "images hidden"}
+              tone={remaining > 15 ? "teal" : remaining > 0 ? "amber" : "coral"}
+            />
+            {remaining > 0 && (
+              <button type="button" className="btn btn-outline" onClick={onHide}>
+                Hide now
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {remaining > 0 ? (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "0.75rem" }}>
-          {orderedSlots(detail.image_urls).map(([slot, url]) => (
+      {opened && remaining > 0 ? (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.75rem" }}>
+          {orderedSlots(opened.detail.image_urls).map(([slot, url]) => (
             <figure key={slot} style={{ margin: 0, display: "grid", gap: "0.35rem" }}>
               <SignedImage url={url} label={SLOT_LABEL[slot] ?? slot} />
-              <figcaption style={{ fontSize: "0.8rem", color: "var(--color-ink-muted)" }}>{SLOT_LABEL[slot] ?? slot}</figcaption>
+              <figcaption style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--color-ink-muted)" }}>
+                {SLOT_LABEL[slot] ?? slot}
+              </figcaption>
             </figure>
           ))}
         </div>
       ) : (
-        <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
-          <span>The image links expired (60 s), as designed.</span>
-          <button type="button" className="btn btn-outline" onClick={onReopen}>
-            Open again (logs another pii.view)
+        <div className="split-gate">
+          <p style={{ margin: 0 }}>
+            {opened
+              ? "The images are hidden again. Opening them logs another "
+              : "The ID images stay hidden until you open them. Opening logs a "}
+            <span className="mono">pii.view</span>.
+          </p>
+          <button
+            type="button"
+            className={opened ? "btn btn-outline" : "btn btn-primary"}
+            onClick={onOpen}
+            disabled={opening || deciding}
+          >
+            <Eye size={16} aria-hidden /> {opening ? "Opening…" : opened ? "Open again" : "Show the images"} <kbd>O</kbd>
           </button>
         </div>
       )}
 
-      <div style={{ display: "grid", gap: "0.6rem", borderTop: "1px solid var(--color-border)", paddingTop: "0.9rem" }}>
-        <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap", alignItems: "center" }}>
-          <button type="button" className="btn btn-teal" disabled={decide.isPending} onClick={() => decide.mutate(true)}>
-            Approve: ID and selfie match
-          </button>
-          <span style={{ color: "var(--color-ink-muted)", fontSize: "0.85rem" }}>or reject with a reason:</span>
-          <select
-            aria-label="Reject reason"
-            value={reason}
-            onChange={(e) => setReason(e.target.value as KycRejectReason | "")}
-            style={{ padding: "0.45rem", borderRadius: "var(--radius-sm)" }}
-          >
-            <option value="">Choose a reason…</option>
-            {REJECT_REASONS.map((r) => (
-              <option key={r.value} value={r.value}>
-                {r.label}
-              </option>
+      {opened && (
+        <div className="split-decide">
+          <fieldset className="check-box" disabled={deciding}>
+            <legend>Check before you approve</legend>
+            {APPROVE_CHECKS.map((text, i) => (
+              <label key={text}>
+                <input
+                  type="checkbox"
+                  checked={checks[i]}
+                  onChange={(e) => setChecks(checks.map((c, j) => (j === i ? e.target.checked : c)))}
+                />
+                <span>{text}</span>
+              </label>
             ))}
-          </select>
-          <button
-            type="button"
-            className="btn btn-coral"
-            disabled={decide.isPending || !rejectionIsValid(reason, note)}
-            onClick={() => decide.mutate(false)}
-          >
-            Reject
-          </button>
+          </fieldset>
+
+          <div style={{ display: "grid", gap: "0.75rem", alignContent: "start" }}>
+            <button type="button" className="btn btn-teal" style={{ minHeight: 48 }} disabled={!canApprove} onClick={approve}>
+              Approve <kbd>A</kbd>
+            </button>
+            {!allChecked && <small style={{ color: "var(--color-ink-muted)" }}>Tick all four checks to approve.</small>}
+            <fieldset ref={reasonsRef} className="reason-chips" disabled={deciding}>
+              <legend>Or reject with a reason the user will see</legend>
+              {REJECT_REASONS.map((r) => (
+                <label key={r.value}>
+                  <input
+                    type="radio"
+                    name="reject-reason"
+                    value={r.value}
+                    checked={reason === r.value}
+                    onChange={() => setReason(r.value)}
+                  />
+                  {r.label}
+                </label>
+              ))}
+            </fieldset>
+            <textarea
+              ref={noteRef}
+              aria-label="Note for the audit trail"
+              placeholder={reason === "other" ? "Required for 'Other': what's wrong?" : "Optional note (kept in the audit trail)"}
+              value={note}
+              maxLength={500}
+              disabled={deciding}
+              onChange={(e) => setNote(e.target.value)}
+              rows={2}
+              style={{ padding: "0.6rem" }}
+            />
+            <button type="button" className="btn btn-danger-outline" disabled={!canReject} onClick={reject}>
+              Reject <kbd>R</kbd>
+            </button>
+          </div>
         </div>
-        <textarea
-          aria-label="Note for the audit trail"
-          placeholder={reason === "other" ? "Required for 'Other': what's wrong?" : "Optional note (kept in the audit trail)"}
-          value={note}
-          maxLength={500}
-          onChange={(e) => setNote(e.target.value)}
-          rows={2}
-          style={{ padding: "0.5rem", borderRadius: "var(--radius-sm)", border: "1px solid var(--color-border)", fontFamily: "inherit" }}
-        />
-      </div>
+      )}
     </section>
   );
 }
@@ -324,11 +468,17 @@ function ReviewPanel({
 /** Signed, short-lived links (cloud storage, or the API's own dev storage when run locally). */
 function SignedImage({ url, label }: { url: string; label: string }) {
   const [failed, setFailed] = useState(false);
-  const box = { aspectRatio: "4 / 3", borderRadius: "var(--radius-sm)", border: "1px solid var(--color-border)", background: "#f4f1ea" } as const;
+  const box = {
+    aspectRatio: "4 / 3",
+    borderRadius: "12px",
+    border: "1px solid var(--color-border)",
+    background: "var(--color-neutral-soft)",
+  } as const;
   if (failed) {
     return (
       <div style={{ ...box, display: "grid", placeItems: "center", padding: "0.75rem", textAlign: "center", fontSize: "0.78rem", color: "var(--color-ink-muted)" }}>
-        Image not available. The link may have expired (60 s): close and open the submission again. Uploads made before the local file storage existed have no file.
+        Image not available. The link may have expired (60 s): hide the images and open them again. Uploads made before
+        the local file storage existed have no file.
       </div>
     );
   }

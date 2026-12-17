@@ -1,6 +1,49 @@
 {
   "components": {
     "schemas": {
+      "AddressBody": {
+        "description": "Optional home address, anywhere in India. Every part may be left empty.",
+        "properties": {
+          "city": {
+            "default": "",
+            "examples": [
+              "Coimbatore"
+            ],
+            "maxLength": 80,
+            "title": "City",
+            "type": "string"
+          },
+          "line": {
+            "default": "",
+            "examples": [
+              "12, 3rd Cross, Gandhi Nagar"
+            ],
+            "maxLength": 200,
+            "title": "Line",
+            "type": "string"
+          },
+          "pincode": {
+            "default": "",
+            "examples": [
+              "641001"
+            ],
+            "pattern": "^([1-9][0-9]{5})?$",
+            "title": "Pincode",
+            "type": "string"
+          },
+          "state": {
+            "default": "",
+            "examples": [
+              "Tamil Nadu"
+            ],
+            "maxLength": 60,
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "title": "AddressBody",
+        "type": "object"
+      },
       "AdminApplicantOut": {
         "properties": {
           "application_id": {
@@ -1331,24 +1374,43 @@
         "type": "object"
       },
       "DeletionWithOtpBody": {
-        "description": "The public 'delete my account' web page: phone + the code from /v1/auth/otp/request.",
+        "description": "The public 'delete my account' web page: the account's email + the code from\n/v1/auth/email/code, or (SMS codes) its phone + the code from /v1/auth/otp/request.",
         "properties": {
           "code": {
             "pattern": "^\\d{6}$",
             "title": "Code",
             "type": "string"
           },
-          "phone_e164": {
-            "examples": [
-              "9876543210"
+          "email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "pattern": "^(\\+91)?[6-9]\\d{9}$",
-            "title": "Phone E164",
-            "type": "string"
+            "title": "Email"
+          },
+          "phone_e164": {
+            "anyOf": [
+              {
+                "examples": [
+                  "9876543210"
+                ],
+                "pattern": "^(\\+91)?[6-9]\\d{9}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone E164"
           }
         },
         "required": [
-          "phone_e164",
           "code"
         ],
         "title": "DeletionWithOtpBody",
@@ -1397,6 +1459,74 @@
           "push_token"
         ],
         "title": "DeviceUnregisterBody",
+        "type": "object"
+      },
+      "EmailCodeBody": {
+        "properties": {
+          "email": {
+            "examples": [
+              "asha@example.com"
+            ],
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "EmailCodeBody",
+        "type": "object"
+      },
+      "EmailCodeResponse": {
+        "properties": {
+          "email_masked": {
+            "examples": [
+              "a***@example.com"
+            ],
+            "title": "Email Masked",
+            "type": "string"
+          },
+          "expires_in_seconds": {
+            "default": 300,
+            "title": "Expires In Seconds",
+            "type": "integer"
+          },
+          "status": {
+            "default": "sent",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email_masked"
+        ],
+        "title": "EmailCodeResponse",
+        "type": "object"
+      },
+      "EmailCodeVerifyBody": {
+        "properties": {
+          "code": {
+            "pattern": "^\\d{6}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "email": {
+            "examples": [
+              "asha@example.com"
+            ],
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "code"
+        ],
+        "title": "EmailCodeVerifyBody",
         "type": "object"
       },
       "EnterReferralBody": {
@@ -1596,6 +1726,12 @@
       },
       "ForgotPasswordResponse": {
         "properties": {
+          "channel": {
+            "default": "sms",
+            "description": "Where the code goes if the account exists: 'sms' or 'email'",
+            "title": "Channel",
+            "type": "string"
+          },
           "expires_in_seconds": {
             "default": 300,
             "title": "Expires In Seconds",
@@ -2254,6 +2390,17 @@
       "MeResponse": {
         "description": "Your own account. The phone is shown masked; it is never returned in full.",
         "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AddressBody"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your own optional address. Only you see it, never other users"
+          },
           "avatar_url": {
             "anyOf": [
               {
@@ -2303,6 +2450,12 @@
           "phone_last4": {
             "title": "Phone Last4",
             "type": "string"
+          },
+          "phone_verified": {
+            "default": true,
+            "description": "False while the number was only typed at email sign-up",
+            "title": "Phone Verified",
+            "type": "boolean"
           },
           "police_status": {
             "title": "Police Status",
@@ -2633,10 +2786,16 @@
       "OtpVerifyBody": {
         "properties": {
           "city_code": {
-            "default": "BLR",
-            "pattern": "^[A-Z]{3}$",
-            "title": "City Code",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City Code"
           },
           "code": {
             "pattern": "^\\d{6}$",
@@ -2732,6 +2891,423 @@
         ],
         "title": "PayUnit",
         "type": "string"
+      },
+      "PlanGrantBody": {
+        "properties": {
+          "days": {
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Days",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Kept in the audit log",
+            "maxLength": 300,
+            "minLength": 5,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "reason"
+        ],
+        "title": "PlanGrantBody",
+        "type": "object"
+      },
+      "PlanOrderOut": {
+        "properties": {
+          "access_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set once paid: access now runs to here",
+            "title": "Access Until"
+          },
+          "amount_paise": {
+            "description": "Total charged, GST included",
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "gateway": {
+            "title": "Gateway",
+            "type": "string"
+          },
+          "gateway_order_id": {
+            "description": "Pass to the gateway checkout",
+            "title": "Gateway Order Id",
+            "type": "string"
+          },
+          "order_id": {
+            "format": "uuid",
+            "title": "Order Id",
+            "type": "string"
+          },
+          "period_days": {
+            "title": "Period Days",
+            "type": "integer"
+          },
+          "status": {
+            "description": "created | paid | failed | expired | refunded",
+            "title": "Status",
+            "type": "string"
+          },
+          "tax_paise": {
+            "description": "The GST inside amount_paise",
+            "title": "Tax Paise",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "order_id",
+          "gateway",
+          "gateway_order_id",
+          "amount_paise",
+          "tax_paise",
+          "currency",
+          "period_days",
+          "status",
+          "access_until"
+        ],
+        "title": "PlanOrderOut",
+        "type": "object"
+      },
+      "PlanOut": {
+        "properties": {
+          "access_until": {
+            "format": "date-time",
+            "title": "Access Until",
+            "type": "string"
+          },
+          "active": {
+            "description": "Contacts unlock free right now",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "autopay_amount_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What auto-pay charges (active)",
+            "title": "Autopay Amount Paise"
+          },
+          "autopay_next_charge_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Next auto-pay charge (active)",
+            "title": "Autopay Next Charge At"
+          },
+          "autopay_status": {
+            "description": "none | pending | active | halted | cancelled",
+            "title": "Autopay Status",
+            "type": "string"
+          },
+          "autopay_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Approve the mandate here (pending only)",
+            "title": "Autopay Url"
+          },
+          "base_paise": {
+            "description": "Plan price before GST",
+            "title": "Base Paise",
+            "type": "integer"
+          },
+          "can_pay_now": {
+            "description": "A one-off payment can be made now",
+            "title": "Can Pay Now",
+            "type": "boolean"
+          },
+          "days_left": {
+            "description": "Whole days left, rounded up; 0 = ended",
+            "title": "Days Left",
+            "type": "integer"
+          },
+          "gst_bps": {
+            "description": "GST rate in basis points (1800 = 18%)",
+            "title": "Gst Bps",
+            "type": "integer"
+          },
+          "gst_paise": {
+            "description": "GST added on top",
+            "title": "Gst Paise",
+            "type": "integer"
+          },
+          "in_free_period": {
+            "description": "Only free days left; false once a month is paid",
+            "title": "In Free Period",
+            "type": "boolean"
+          },
+          "pay_opens_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When paying opens, if not yet",
+            "title": "Pay Opens At"
+          },
+          "pending_order_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An unpaid checkout to resume",
+            "title": "Pending Order Id"
+          },
+          "period_days": {
+            "description": "Days one payment buys",
+            "title": "Period Days",
+            "type": "integer"
+          },
+          "referral_days": {
+            "title": "Referral Days",
+            "type": "integer"
+          },
+          "total_paise": {
+            "description": "What is charged: base + GST",
+            "title": "Total Paise",
+            "type": "integer"
+          },
+          "unlock_model": {
+            "description": "plan | per_unlock (the admin's choice)",
+            "title": "Unlock Model",
+            "type": "string"
+          },
+          "welcome_days": {
+            "title": "Welcome Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unlock_model",
+          "active",
+          "access_until",
+          "days_left",
+          "in_free_period",
+          "base_paise",
+          "gst_paise",
+          "total_paise",
+          "gst_bps",
+          "period_days",
+          "welcome_days",
+          "referral_days",
+          "can_pay_now",
+          "pay_opens_at",
+          "autopay_status",
+          "autopay_url",
+          "autopay_amount_paise",
+          "autopay_next_charge_at",
+          "pending_order_id"
+        ],
+        "title": "PlanOut",
+        "type": "object"
+      },
+      "PlanSettingsBody": {
+        "properties": {
+          "base_paise": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Paise"
+          },
+          "gst_bps": {
+            "anyOf": [
+              {
+                "maximum": 2800.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gst Bps"
+          },
+          "period_days": {
+            "anyOf": [
+              {
+                "maximum": 366.0,
+                "minimum": 7.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Days"
+          },
+          "reason": {
+            "description": "Kept in the audit log",
+            "maxLength": 300,
+            "minLength": 5,
+            "title": "Reason",
+            "type": "string"
+          },
+          "referral_days": {
+            "anyOf": [
+              {
+                "maximum": 366.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referral Days"
+          },
+          "unlock_model": {
+            "anyOf": [
+              {
+                "pattern": "^(plan|per_unlock)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unlock Model"
+          },
+          "welcome_days": {
+            "anyOf": [
+              {
+                "maximum": 366.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Welcome Days"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "PlanSettingsBody",
+        "type": "object"
+      },
+      "PlanSettingsOut": {
+        "properties": {
+          "base_paise": {
+            "description": "Plan price before GST",
+            "title": "Base Paise",
+            "type": "integer"
+          },
+          "gst_bps": {
+            "description": "GST rate, basis points (1800 = 18%), added on top",
+            "title": "Gst Bps",
+            "type": "integer"
+          },
+          "gst_paise": {
+            "title": "Gst Paise",
+            "type": "integer"
+          },
+          "period_days": {
+            "title": "Period Days",
+            "type": "integer"
+          },
+          "referral_days": {
+            "description": "Free days for each person when a referral counts",
+            "title": "Referral Days",
+            "type": "integer"
+          },
+          "stats": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "with_access, paying, autopay_active, autopay_halted, paid_30d, revenue_30d_paise, referral_grants_30d",
+            "title": "Stats",
+            "type": "object"
+          },
+          "total_paise": {
+            "description": "What a worker pays: base + GST",
+            "title": "Total Paise",
+            "type": "integer"
+          },
+          "unlock_model": {
+            "description": "plan (₹/month) | per_unlock (fee per contact)",
+            "title": "Unlock Model",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "welcome_days": {
+            "description": "Free days for a new account",
+            "title": "Welcome Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unlock_model",
+          "base_paise",
+          "gst_bps",
+          "gst_paise",
+          "total_paise",
+          "period_days",
+          "welcome_days",
+          "referral_days",
+          "updated_at",
+          "stats"
+        ],
+        "title": "PlanSettingsOut",
+        "type": "object"
       },
       "PoliceCheckDetail": {
         "properties": {
@@ -2952,10 +3528,17 @@
             "type": "string"
           },
           "city_code": {
-            "default": "BLR",
-            "pattern": "^[A-Z]{3}$",
-            "title": "City Code",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Leave out: the server uses the open city nearest to lat/lng",
+            "title": "City Code"
           },
           "description": {
             "maxLength": 2000,
@@ -3428,8 +4011,18 @@
         "type": "object"
       },
       "ProfileUpdateBody": {
-        "description": "Send only what changes. An empty ``bio`` clears it.",
+        "description": "Send only what changes. An empty ``bio``, or an ``address`` with every part empty,\nclears it.",
         "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AddressBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "bio": {
             "anyOf": [
               {
@@ -3684,8 +4277,13 @@
             "title": "Invited",
             "type": "integer"
           },
+          "plan_days_earned": {
+            "description": "Plan days I got from referrals so far",
+            "title": "Plan Days Earned",
+            "type": "integer"
+          },
           "qualified": {
-            "description": "... of whom finished a first gig (each gave me a credit)",
+            "description": "... of whom finished a first gig (each gave a reward)",
             "title": "Qualified",
             "type": "integer"
           },
@@ -3700,6 +4298,16 @@
             ],
             "description": "The code I entered, if any",
             "title": "Referred By Code"
+          },
+          "reward": {
+            "description": "What a referral gives each person now: plan_days | unlock_credit",
+            "title": "Reward",
+            "type": "string"
+          },
+          "reward_days": {
+            "description": "Plan days per referral, for each person (plan_days)",
+            "title": "Reward Days",
+            "type": "integer"
           }
         },
         "required": [
@@ -3710,7 +4318,10 @@
           "credits_used",
           "referred_by_code",
           "can_enter_code",
-          "enter_code_until"
+          "enter_code_until",
+          "reward",
+          "reward_days",
+          "plan_days_earned"
         ],
         "title": "ReferralOut",
         "type": "object"
@@ -3992,13 +4603,20 @@
       "SignUpBody": {
         "properties": {
           "city_code": {
-            "default": "BLR",
-            "pattern": "^[A-Z]{3}$",
-            "title": "City Code",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Leave out to ask in the profile step (profile_complete stays false)",
+            "title": "City Code"
           },
           "code": {
-            "description": "From POST /v1/auth/otp/request",
+            "description": "/v1/meta auth.code_channel 'email': from POST /v1/auth/email/code (sent to this email); 'sms': from POST /v1/auth/otp/request (sent to this phone)",
             "pattern": "^\\d{6}$",
             "title": "Code",
             "type": "string"
@@ -4413,6 +5031,69 @@
         "title": "Urgency",
         "type": "string"
       },
+      "UserPlanOut": {
+        "properties": {
+          "access_until": {
+            "format": "date-time",
+            "title": "Access Until",
+            "type": "string"
+          },
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "autopay_next_charge_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Autopay Next Charge At"
+          },
+          "autopay_status": {
+            "title": "Autopay Status",
+            "type": "string"
+          },
+          "days_left": {
+            "title": "Days Left",
+            "type": "integer"
+          },
+          "grants": {
+            "description": "Newest first: source, days, starts/ends",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Grants",
+            "type": "array"
+          },
+          "in_free_period": {
+            "title": "In Free Period",
+            "type": "boolean"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "active",
+          "access_until",
+          "days_left",
+          "in_free_period",
+          "autopay_status",
+          "autopay_next_charge_at",
+          "grants"
+        ],
+        "title": "UserPlanOut",
+        "type": "object"
+      },
       "UserRole": {
         "enum": [
           "freelancer",
@@ -4528,6 +5209,11 @@
             "title": "Partial",
             "type": "boolean"
           },
+          "plan_paid_paise": {
+            "description": "Worker plan months paid (GST included)",
+            "title": "Plan Paid Paise",
+            "type": "integer"
+          },
           "unlock_paid_paise": {
             "description": "Gross, by payment time",
             "title": "Unlock Paid Paise",
@@ -4571,7 +5257,8 @@
           "no_shows",
           "no_show_rate_pct",
           "unlock_paid_paise",
-          "boost_paid_paise"
+          "boost_paid_paise",
+          "plan_paid_paise"
         ],
         "title": "WeekMetricsOut",
         "type": "object"
@@ -5753,6 +6440,78 @@
         ]
       }
     },
+    "/admin/v1/plan": {
+      "get": {
+        "description": "The worker plan's settings and live numbers (any staff member).",
+        "operationId": "get_plan_settings_admin_v1_plan_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Plan Settings",
+        "tags": [
+          "admin: payments"
+        ]
+      },
+      "patch": {
+        "description": "Admin only, audited with before/after. Applies to new orders and new free days; a\nrunning auto-pay keeps the amount it was set up with. ``per_unlock`` switches back to a\nfee per contact (unlock prices from ``/admin/v1/prices``).",
+        "operationId": "change_plan_settings_admin_v1_plan_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanSettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanSettingsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Plan Settings",
+        "tags": [
+          "admin: payments"
+        ]
+      }
+    },
     "/admin/v1/police-checks/queue": {
       "get": {
         "description": "Waiting police checks, oldest first. No certificate here: opening one is audited.",
@@ -6687,6 +7446,114 @@
         ]
       }
     },
+    "/admin/v1/users/{user_id}/plan": {
+      "get": {
+        "description": "User detail page: access left, auto-pay, and why each day was given.",
+        "operationId": "get_user_plan_admin_v1_users__user_id__plan_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get User Plan",
+        "tags": [
+          "admin: payments"
+        ]
+      }
+    },
+    "/admin/v1/users/{user_id}/plan/grant": {
+      "post": {
+        "description": "Admin only, audited: give free days (support, a payment problem).",
+        "operationId": "grant_plan_days_admin_v1_users__user_id__plan_grant_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanGrantBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Grant Plan Days",
+        "tags": [
+          "admin: payments"
+        ]
+      }
+    },
     "/admin/v1/users/{user_id}/suspend": {
       "post": {
         "operationId": "suspend_user_admin_v1_users__user_id__suspend_post",
@@ -6976,7 +7843,7 @@
     },
     "/v1/account/deletion-request": {
       "post": {
-        "description": "Google Play: ask for deletion WITHOUT the app (the public web page). Get a code with\n/v1/auth/otp/request first. Same 7-day undo as in the app: signing in and choosing\n'Undo: keep my account' cancels it. 401 wrong code, 404 no account for this number.",
+        "description": "Google Play: ask for deletion WITHOUT the app (the public web page). Get a code with\n/v1/auth/email/code (or /v1/auth/otp/request with SMS codes) first. Same 7-day undo as in\nthe app. 401 wrong code, 404 no account for this email/number.",
         "operationId": "request_deletion_on_web_v1_account_deletion_request_post",
         "requestBody": {
           "content": {
@@ -7214,6 +8081,90 @@
         ]
       }
     },
+    "/v1/auth/email/code": {
+      "post": {
+        "description": "Email a 6-digit code (MSG91), for sign-up, code sign-in and the deletion page. Valid\n5 minutes, 5 tries. Limits: 3 per email per 10 min, 10 per IP per hour (429).\n422 INVALID_EMAIL, 503 EMAIL_UNAVAILABLE (MSG91 refused; tap resend).",
+        "operationId": "request_email_code_v1_auth_email_code_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailCodeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailCodeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Email Code",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
+    "/v1/auth/email/verify": {
+      "post": {
+        "description": "Sign in with the emailed code (existing accounts only; new ones use /auth/signup).\n401 INVALID_OTP for a wrong code AND for an email with no account.",
+        "operationId": "verify_email_code_v1_auth_email_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailCodeVerifyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Email Code",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
     "/v1/auth/logout": {
       "post": {
         "operationId": "logout_v1_auth_logout_post",
@@ -7270,7 +8221,7 @@
     },
     "/v1/auth/otp/request": {
       "post": {
-        "description": "Send a 6-digit OTP. Limits: 3 per phone per 10 min, 10 per IP per hour (429).",
+        "description": "Text a 6-digit OTP. Limits: 3 per phone per 10 min, 10 per IP per hour (429).\n503 SMS_CODES_OFF while codes go by email (/v1/meta auth.code_channel = 'email').",
         "operationId": "request_otp_v1_auth_otp_request_post",
         "requestBody": {
           "content": {
@@ -7354,7 +8305,7 @@
     },
     "/v1/auth/password/forgot": {
       "post": {
-        "description": "Text a reset code to the account's phone. Always 202, so it can't reveal whether an\naccount exists. Same limits as OTP (429).",
+        "description": "Send a reset code to the account's email (email codes) or phone (SMS codes). Always\n202, so it can't reveal whether an account exists. Same limits as other codes (429).",
         "operationId": "forgot_password_v1_auth_password_forgot_post",
         "requestBody": {
           "content": {
@@ -7522,7 +8473,7 @@
     },
     "/v1/auth/signup": {
       "post": {
-        "description": "Create an account: phone proved with the OTP from /auth/otp/request, a password,\nand optionally an email. 409 ACCOUNT_EXISTS if that phone already has a password,\n409 EMAIL_TAKEN, 422 WEAK_PASSWORD / INVALID_EMAIL.",
+        "description": "Create an account: name, phone, email, password and a code. With email codes the code\nproves the email and the phone is stored unchecked; with SMS codes it proves the phone.\n409 ACCOUNT_EXISTS (that phone has a password: sign in), 409 PHONE_TAKEN,\n409 EMAIL_TAKEN, 422 WEAK_PASSWORD / INVALID_EMAIL, 401 INVALID_OTP.",
         "operationId": "sign_up_v1_auth_signup_post",
         "requestBody": {
           "content": {
@@ -8132,7 +9083,7 @@
     },
     "/v1/jobs": {
       "get": {
-        "description": "Nearby open jobs as tickets: URGENT, then TODAY, then nearest. Area only, no address.",
+        "description": "Nearby open jobs as tickets: URGENT, then TODAY, then nearest. Area only, no address.\n\n``q`` searches the title, description, area and category name; every word must match.",
         "operationId": "list_nearby_jobs_v1_jobs_get",
         "parameters": [
           {
@@ -8186,6 +9137,23 @@
                 }
               ],
               "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
             }
           },
           {
@@ -9014,7 +9982,7 @@
         ]
       },
       "patch": {
-        "description": "Name, home city and bio (F1 onboarding and the edit-profile screen).",
+        "description": "Name, home city, bio and address (F1 onboarding and the edit-profile screen).",
         "operationId": "update_me_v1_me_patch",
         "requestBody": {
           "content": {
@@ -9583,6 +10551,33 @@
         ]
       }
     },
+    "/v1/me/plan": {
+      "get": {
+        "description": "My plan: free days left, price with GST, whether I can pay now, auto-pay state. The\nfirst call after sign-up opens the welcome days.",
+        "operationId": "my_plan_v1_me_plan_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Plan",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
     "/v1/me/referral": {
       "get": {
         "description": "My code (made on first view), how many people it brought, and my free unlocks.",
@@ -9610,7 +10605,7 @@
         ]
       },
       "post": {
-        "description": "Enter a friend's code: once, within 7 days of joining, before the first finished gig.\nBoth people get a free unlock when this person finishes their first gig (worker or\nclient). Errors: ``REFERRAL_CODE_UNKNOWN``, ``REFERRAL_OWN_CODE``, ``REFERRAL_ALREADY_SET``,\n``REFERRAL_TOO_LATE``.",
+        "description": "Enter a friend's code: once, within 7 days of joining, before the first finished gig.\nWhen this person finishes their first gig (worker or client) both people get the reward:\n``reward_days`` of plan access while the plan is on, else a free unlock. Errors:\n``REFERRAL_CODE_UNKNOWN``, ``REFERRAL_OWN_CODE``, ``REFERRAL_ALREADY_SET``,\n``REFERRAL_TOO_LATE``.",
         "operationId": "enter_referral_code_v1_me_referral_post",
         "requestBody": {
           "content": {
@@ -9862,6 +10857,164 @@
         ]
       }
     },
+    "/v1/plan/autopay": {
+      "delete": {
+        "description": "Stop auto-pay. Days already paid for stay. 409 ``AUTOPAY_NOT_SET_UP`` if it isn't on.",
+        "operationId": "cancel_autopay_v1_plan_autopay_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel Autopay",
+        "tags": [
+          "payments"
+        ]
+      },
+      "post": {
+        "description": "Turn on auto-pay. The first charge is booked for when the current access (free or\npaid) ends, so nothing is charged during free days. Open ``autopay_url`` to approve the\nmandate; it turns ``active`` on the gateway's signed webhook. A second call while pending\nreturns the same link. 503 ``AUTOPAY_UNAVAILABLE`` if the gateway can't do auto-pay.",
+        "operationId": "setup_autopay_v1_plan_autopay_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Setup Autopay",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/v1/plan/orders": {
+      "post": {
+        "description": "Pay once for ``period_days`` (added after the days left). Opens in the last 5 days or\nafter access ended: 409 ``RENEW_TOO_EARLY`` before, ``AUTOPAY_ACTIVE`` with auto-pay on,\n``PLAN_OFF`` when the admin switched the plan off. An unpaid order is handed back. Days are\ngranted only by the signed webhook: poll ``GET /v1/plan/orders/{order_id}``.",
+        "operationId": "buy_plan_v1_plan_orders_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "minLength": 8,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanOrderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Buy Plan",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
+    "/v1/plan/orders/{order_id}": {
+      "get": {
+        "description": "Poll after checkout: ``status`` 'paid' + ``access_until`` once the webhook granted it.",
+        "operationId": "plan_order_status_v1_plan_orders__order_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanOrderOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Plan Order Status",
+        "tags": [
+          "payments"
+        ]
+      }
+    },
     "/v1/police-checks": {
       "post": {
         "description": "Manual in v1: upload a police clearance certificate, a reviewer checks it.",
@@ -9984,7 +11137,7 @@
     },
     "/v1/unlocks": {
       "post": {
-        "description": "Accepted freelancer only. Same Idempotency-Key (or a second tap) -> the same order.",
+        "description": "Accepted freelancer only. Same Idempotency-Key (or a second tap) -> the same order.\n\nWorker plan on (``/v1/meta`` ``plan.unlock_model`` = ``plan``): no checkout. With plan\naccess the contact is unlocked at once (``gateway`` 'plan', ``amount_paise`` 0,\n``unlocked`` true); without it 402 ``PLAN_REQUIRED`` (send the person to the plan).\nPlan off (``per_unlock``): an order to pay at the gateway, as before.",
         "operationId": "create_unlock_order_v1_unlocks_post",
         "parameters": [
           {

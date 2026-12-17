@@ -8,21 +8,26 @@
 import type { TextStyle } from "react-native";
 
 export const colors = {
-  // Visual system v2 (design canvas, 11 Dec 2026): cool grey page, white cards, navy chrome,
-  // amber for the one action that moves a gig forward. Contrast checked (WCAG AA, 4.5:1).
-  navy: "#0E1630", // darkest navy: floating tab dock, hero blocks; text on amber is 8.9:1
-  ink: "#16213D", // logo navy: text, dark buttons, splash/icon background (14.5:1 on paper)
-  inkMuted: "#5B6478", // secondary text: 5.4:1 on paper, 5.9:1 on white
-  inkFaint: "#636C80", // placeholders, quiet icons, input outlines; 4.8:1 on paper
-  paper: "#F3F4F8", // page background; cards sit on it in white
+  // Visual system v3 (design canvas, applied 17 Dec 2026): warm page, white cards, no big dark
+  // areas, soft peach for the one action that moves a gig forward. Only the logo keeps its own
+  // navy and amber. Contrast is checked in __tests__/visual-system.test.tsx (WCAG AA, 4.5:1).
+  navy: "#0E1630", // text on the peach buttons
+  ink: "#16213D", // logo navy: text, splash and app icon background
+  inkMuted: "#5A5F6E", // secondary text
+  inkFaint: "#636878", // placeholders, quiet icons, input outlines
+  paper: "#F6F4EF", // page background; cards sit on it in white
   cream: "#F7F4EB", // logo ticket body
   surface: "#FFFFFF",
-  surfaceMuted: "#EEF0F5", // neutral chips and tags (13.9:1 for ink text)
-  border: "#E3E7EF",
-  borderStrong: "#CDD3DF",
-  amber: "#F1A93B", // logo ticket stub: primary action, active tab
-  amberSoft: "#FFF4DE",
-  amberInk: "#8A4B05", // 6.2:1 on amberSoft
+  surfaceMuted: "#F1EEE8", // neutral chips, tags and pressed rows
+  track: "#ECE8E0", // behind a segmented control; a button that can't be pressed yet
+  border: "#E9E5DD",
+  borderStrong: "#D3CEC4",
+  // The names stay "amber" (they mean "the action colour"); since v3 the values are peach.
+  amber: "#FFCDA8", // main button, selected chip, unread count
+  amberDeep: "#E0875B", // thin lines that must show on white: progress, meters, selected outline
+  amberSoft: "#FFF0E4",
+  amberInk: "#8F3F12", // text on amberSoft
+  star: "#F1A93B", // rating stars (the logo's amber)
   teal: "#0F766E", // verified, success; white text on it is 5.5:1
   tealSoft: "#DDF5F0",
   tealInk: "#0B5B55", // 7.0:1 on tealSoft
@@ -31,8 +36,6 @@ export const colors = {
   coralBorder: "#F3B3C1", // outline of the danger button
   coralInk: "#B4123A", // urgent, danger, report: 6.8:1 on white
   onDark: "#FFFFFF",
-  onDarkMuted: "#B7C0D8", // inactive tab labels on navy: 9.8:1
-  dockPressed: "rgba(255, 255, 255, 0.08)", // pressed tab on the navy dock
   scrim: "rgba(22, 33, 61, 0.4)", // ink at 40%: behind bottom sheets
 } as const;
 
@@ -67,6 +70,13 @@ export const categoryColors = {
 
 export type CategoryCode = keyof typeof categoryColors;
 
+/** Peach to lilac, behind the logo on the home tabs and sign-in (src/ui/HeroGradient.tsx). */
+export const heroGradient = [
+  { offset: "0", color: "#FFE9DC" },
+  { offset: "0.45", color: "#FFF5EE" },
+  { offset: "1", color: "#F1EEFF" },
+] as const;
+
 /** Soft card shadow from the design (iOS shadow* + Android elevation). Cards have no border. */
 export const shadows = {
   card: {
@@ -77,11 +87,11 @@ export const shadows = {
     elevation: 2,
   },
   accent: {
-    shadowColor: "#F1A93B",
-    shadowOpacity: 0.35,
+    shadowColor: "#F08C5A",
+    shadowOpacity: 0.22,
     shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 4,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 3,
   },
 } as const;
 
@@ -112,6 +122,7 @@ export const radii = {
   button: 16,
   lg: 18,
   card: 20,
+  xl: 28,
   pill: 999,
 } as const;
 

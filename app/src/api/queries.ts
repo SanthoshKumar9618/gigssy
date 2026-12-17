@@ -1,3 +1,4 @@
+import type { City } from "../lib/cities";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useSession } from "../auth/SessionContext";
 import { useChatSocket } from "../realtime/ChatSocketProvider";
@@ -12,8 +13,8 @@ export const queryKeys = {
   me: ["me"] as const,
   meta: ["meta"] as const,
   // ~110 m of rounding: a GPS wobble while walking doesn't throw away the loaded pages.
-  feed: (lat: number, lng: number, category: string | null, radiusKm: number) =>
-    ["feed", lat.toFixed(3), lng.toFixed(3), category ?? "all", radiusKm] as const,
+  feed: (lat: number, lng: number, category: string | null, radiusKm: number, search: string | null) =>
+    ["feed", lat.toFixed(3), lng.toFixed(3), category ?? "all", radiusKm, search ?? ""] as const,
   feedAll: ["feed"] as const,
   publicProfile: (userId: string) => ["users", userId, "public"] as const,
   job: (id: string) => ["job", id] as const,
@@ -33,6 +34,7 @@ export const queryKeys = {
   unlock: (orderId: string) => ["unlock", orderId] as const,
   boostOptions: (jobId: string) => ["job", jobId, "boost-options"] as const,
   referral: ["me", "referral"] as const,
+  plan: ["me", "plan"] as const,
 };
 
 function useSignedIn(): boolean {
@@ -63,6 +65,27 @@ export interface LegalInfo {
   delete_account_url: string;
 }
 
+/** Worker plan (12 Dec 2026): which unlock model the admin has on, and what the plan costs. */
+export interface PlanMeta {
+  unlock_model: "plan" | "per_unlock";
+  base_paise: number;
+  gst_paise: number;
+  total_paise: number;
+  gst_bps: number;
+  period_days: number;
+  welcome_days: number;
+  referral_days: number;
+}
+
+/** Where sign-up / sign-in / reset codes go (12 Dec 2026: "email" until SMS DLT is approved). */
+export type CodeChannel = "email" | "sms";
+
+/** The code channel from /v1/meta. Until meta has loaded this says "email", today's setting;
+ * a server that still texts codes answers an email request with a clear error, not silence. */
+export function useCodeChannel(): CodeChannel {
+  return useMeta().data?.codeChannel ?? "email";
+}
+
 /** Cities and categories come from the server, so a new category needs no app release. */
 export function useMeta() {
   return useQuery({
@@ -71,8 +94,15 @@ export function useMeta() {
       const raw = await api.get("/v1/meta", { signal, anonymous: true });
       return {
         categories: (raw.categories ?? []) as Category[],
-        cities: (raw.cities ?? []) as { code: string; name: string; is_live: boolean }[],
+        cities: (raw.cities ?? []) as City[],
         legal: (raw.legal ?? null) as LegalInfo | null,
+        // Older servers send no plan: they only know the fee per unlock.
+        plan: ((raw as { plan?: unknown }).plan ?? null) as PlanMeta | null,
+        // Where one-time codes go. Older servers send nothing: they only text codes.
+        codeChannel: (((raw as { auth?: { code_channel?: string } }).auth?.code_channel ??
+          "sms") === "email"
+          ? "email"
+          : "sms") as CodeChannel,
       };
     },
     staleTime: 60 * 60 * 1000,
@@ -92,11 +122,13 @@ export const FEED_PAGE_SIZE = 20;
 export function useFeed(
   coords: { lat: number; lng: number } | null,
   category: string | null,
-  radiusKm: number = DEFAULT_FEED_RADIUS_KM
+  radiusKm: number = DEFAULT_FEED_RADIUS_KM,
+  /** Words to find in the title, description, area or category name; the server searches. */
+  search: string | null = null
 ) {
   const enabled = useSignedIn() && coords != null;
   return useInfiniteQuery({
-    queryKey: queryKeys.feed(coords?.lat ?? 0, coords?.lng ?? 0, category, radiusKm),
+    queryKey: queryKeys.feed(coords?.lat ?? 0, coords?.lng ?? 0, category, radiusKm, search),
     queryFn: ({ signal, pageParam }) =>
       api.get("/v1/jobs", {
         signal,
@@ -105,6 +137,7 @@ export function useFeed(
           lng: coords!.lng,
           radius_km: radiusKm,
           category,
+          q: search,
           limit: FEED_PAGE_SIZE,
           cursor: pageParam,
         },
@@ -295,6 +328,16 @@ export function useKycStatus() {
     queryKey: queryKeys.kyc,
     queryFn: ({ signal }) => api.get("/v1/kyc/status", { signal }),
     enabled,
+  });
+}
+
+/** Worker plan: my free / paid days, price with GST, auto-pay. Opens the welcome days on first call. */
+export function usePlan(enabled = true) {
+  const signedIn = useSignedIn();
+  return useQuery({
+    queryKey: queryKeys.plan,
+    queryFn: ({ signal }) => api.get("/v1/me/plan", { signal }),
+    enabled: signedIn && enabled,
   });
 }
 

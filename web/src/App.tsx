@@ -13,6 +13,7 @@ import { DeadLettersPage } from "./pages/DeadLettersPage";
 import { DeletionsPage } from "./pages/DeletionsPage";
 import { NoShowsPage } from "./pages/NoShowsPage";
 import { CategoriesPage } from "./pages/CategoriesPage";
+import { PlanPage } from "./pages/PlanPage";
 import { PricesPage } from "./pages/PricesPage";
 import { MetricsPage } from "./pages/MetricsPage";
 import { OrdersPage } from "./pages/OrdersPage";
@@ -58,6 +59,7 @@ export function App() {
             <Route path="no-shows" element={<NoShowsPage />} />
             <Route path="categories" element={<CategoriesPage />} />
             <Route path="prices" element={<PricesPage />} />
+            <Route path="plan" element={<PlanPage />} />
             <Route path="metrics" element={<MetricsPage />} />
             <Route path="deletions" element={<DeletionsPage />} />
           </Route>

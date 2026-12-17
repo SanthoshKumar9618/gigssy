@@ -34,6 +34,20 @@ export async function pickPhoto(source: "camera" | "library", front = false, squ
 }
 
 /**
+ * The photo's bytes from the resizer's base64. Never `fetch("file://...")`: in Expo Go the
+ * cache path holds encoded characters (`%2540anonymous%252F...`), Expo's fetch doesn't decode
+ * them, and for a missing file it RESOLVES with a 404 whose body is the text "File not found".
+ * That text was uploaded as the photo, and the server refused it (UPLOAD_REJECTED, 17 Dec 2026).
+ */
+function photoBytes(base64: string | undefined): Uint8Array<ArrayBuffer> {
+  const raw = atob(base64 ?? "");
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new UploadFailed(0); // not a JPEG: don't send it
+  return bytes;
+}
+
+/**
  * Shrink (`maxWidth`, default 1600 px, JPEG) -> ask the API for a short-lived signed upload link -> PUT the
  * bytes straight to cloud storage (never through our API; in local development the link is
  * the API's own dev storage, see `joinApiUrl`) -> tell the API it's done, which
@@ -43,15 +57,16 @@ export async function uploadPhoto(uri: string, purpose: MediaPurpose, maxWidth =
   const small = await ImageManipulator.manipulateAsync(uri, [{ resize: { width: maxWidth } }], {
     compress: 0.8,
     format: ImageManipulator.SaveFormat.JPEG,
+    base64: true,
   });
-  const blob = await (await fetch(small.uri)).blob();
+  const bytes = photoBytes(small.base64);
   const { media_id, upload_url } = await api.post("/v1/media/upload-url", {
-    body: { purpose, content_type: "image/jpeg", size_bytes: blob.size },
+    body: { purpose, content_type: "image/jpeg", size_bytes: bytes.length },
   });
   const put = await fetch(apiUrl(upload_url), {
     method: "PUT",
     headers: { "Content-Type": "image/jpeg" },
-    body: blob,
+    body: bytes,
   });
   if (!put.ok) throw new UploadFailed(put.status);
   await api.post("/v1/media/{media_id}/complete", { path: { media_id } });

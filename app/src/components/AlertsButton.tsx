@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useInbox } from "../api/queries";
 import { Bell } from "../ui/icons";
-import { colors, radii, touch } from "../theme/tokens";
+import { colors, radii, shadows, touch } from "../theme/tokens";
 import { useT } from "../i18n";
 
 /** How many inbox alerts are unread. Undefined data (loading, offline) counts as none. */
@@ -34,12 +34,11 @@ const styles = StyleSheet.create({
   button: {
     width: touch.minHeight,
     height: touch.minHeight,
-    borderRadius: radii.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
+    borderRadius: radii.button,
     backgroundColor: colors.surface,
     alignItems: "center",
     justifyContent: "center",
+    ...shadows.card,
   },
   pressed: { backgroundColor: colors.paper },
   dot: {

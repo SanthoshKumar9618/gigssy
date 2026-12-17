@@ -5,6 +5,12 @@ import { Text } from "../ui";
 
 export const CODE_LENGTH = 6;
 
+/** Seconds before "Send a new code" is offered again. The server also caps codes per target. */
+export const RESEND_AFTER_S = 30;
+
+/** "0:07", for the resend countdown. */
+export const countdown = (s: number) => `0:${String(s).padStart(2, "0")}`;
+
 /**
  * Six boxes for an SMS code (U4). One real TextInput sits on top, invisible, so paste, the
  * keyboard's SMS suggestion (Android `sms-otp`, iOS `oneTimeCode`) and screen readers all

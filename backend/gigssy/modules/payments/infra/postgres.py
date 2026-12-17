@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 
 from gigssy.modules.payments.application.categories import CategoryRow
+from gigssy.modules.payments.application.plan import AccessRow, PlanSettings
 from gigssy.modules.payments.application.pricing import PriceRow
 from gigssy.modules.payments.domain.models import LedgerLine
 from gigssy.shared.audit import SqlAuditLog
@@ -44,11 +45,13 @@ class OrderRow:
     kind: str = "unlock"
     job_id: uuid.UUID | None = None
     boost_tier: str | None = None
+    tax_paise: int | None = None  # exact GST inside the amount (plan months); None = 18% incl.
+    period_days: int | None = None  # plan months: days of access bought
 
 
 _ORDER_COLS = (
     "id, user_id, application_id, amount_paise, gateway, gateway_order_id, status, "
-    "created_at, paid_at, kind, job_id, boost_tier"
+    "created_at, paid_at, kind, job_id, boost_tier, tax_paise, period_days"
 )
 
 
@@ -66,6 +69,8 @@ def _order(r: Any) -> OrderRow:
         r["kind"],
         r["job_id"],
         r["boost_tier"],
+        None if r["tax_paise"] is None else int(r["tax_paise"]),
+        None if r["period_days"] is None else int(r["period_days"]),
     )
 
 
@@ -966,6 +971,330 @@ class SqlRefunds:
         )
 
 
+_ACCESS_COLS = (
+    "user_id, access_until, autopay_status, autopay_gateway, autopay_subscription_id, "
+    "autopay_url, autopay_amount_paise, autopay_tax_paise, autopay_period_days"
+)
+
+
+def _access(r: Any) -> AccessRow:
+    return AccessRow(**{k: r[k] for k in _ACCESS_COLS.split(", ")})
+
+
+_SETTINGS_COLS = (
+    "unlock_model, base_paise, gst_bps, period_days, welcome_days, referral_days, updated_at"
+)
+
+
+class SqlPlan:
+    """``PlanStore``: payments.plan_settings / plan_access / plan_grants + plan orders."""
+
+    def __init__(self, session: Session) -> None:
+        self._s = session
+
+    def _one(self, sql: str, params: dict[str, Any] | None = None) -> Any:
+        return self._s.execute(text(sql), params or {}).mappings().first()
+
+    # ------------------------------------------------------------ settings (one row)
+    def settings(self) -> PlanSettings:
+        return PlanSettings(**self._one(f"SELECT {_SETTINGS_COLS} FROM payments.plan_settings"))
+
+    def settings_for_update(self) -> PlanSettings:
+        return PlanSettings(
+            **self._one(f"SELECT {_SETTINGS_COLS} FROM payments.plan_settings FOR UPDATE")
+        )
+
+    def save_settings(self, s: PlanSettings, staff_id: uuid.UUID, at: datetime) -> None:
+        self._s.execute(
+            text(
+                """
+                UPDATE payments.plan_settings SET unlock_model = :m, base_paise = :b,
+                    gst_bps = :g, period_days = :p, welcome_days = :w, referral_days = :r,
+                    updated_at = :at, updated_by = :by
+                """
+            ),
+            {
+                "m": s.unlock_model,
+                "b": s.base_paise,
+                "g": s.gst_bps,
+                "p": s.period_days,
+                "w": s.welcome_days,
+                "r": s.referral_days,
+                "at": at,
+                "by": staff_id,
+            },
+        )
+
+    # ------------------------------------------------------------ access
+    def access_for_update(self, user_id: uuid.UUID) -> AccessRow | None:
+        r = self._one(
+            f"SELECT {_ACCESS_COLS} FROM payments.plan_access WHERE user_id = :u FOR UPDATE",
+            {"u": user_id},
+        )
+        return _access(r) if r else None
+
+    def create_access(self, user_id: uuid.UUID, access_until: datetime) -> bool:
+        r = self._one(
+            "INSERT INTO payments.plan_access (user_id, access_until) VALUES (:u, :t) "
+            "ON CONFLICT (user_id) DO NOTHING RETURNING user_id",
+            {"u": user_id, "t": access_until},
+        )
+        return r is not None
+
+    def set_access_until(self, user_id: uuid.UUID, until: datetime, at: datetime) -> None:
+        self._s.execute(
+            text(
+                "UPDATE payments.plan_access SET access_until = :t, updated_at = :at "
+                "WHERE user_id = :u"
+            ),
+            {"u": user_id, "t": until, "at": at},
+        )
+
+    def add_grant(
+        self,
+        grant_id: uuid.UUID,
+        user_id: uuid.UUID,
+        source: str,
+        days: int,
+        starts_at: datetime,
+        ends_at: datetime,
+        order_id: uuid.UUID | None = None,
+        referee_id: uuid.UUID | None = None,
+        staff_id: uuid.UUID | None = None,
+        note: str | None = None,
+    ) -> bool:
+        """False = the same grant exists (one welcome, one per friend, one per order)."""
+        r = self._one(
+            """
+            INSERT INTO payments.plan_grants (id, user_id, source, days, starts_at, ends_at,
+                                              order_id, referee_id, staff_id, note)
+            VALUES (:id, :u, :src, :d, :s, :e, :o, :ref, :staff, :note)
+            ON CONFLICT DO NOTHING
+            RETURNING id
+            """,
+            {
+                "id": grant_id,
+                "u": user_id,
+                "src": source,
+                "d": days,
+                "s": starts_at,
+                "e": ends_at,
+                "o": order_id,
+                "ref": referee_id,
+                "staff": staff_id,
+                "note": note,
+            },
+        )
+        return r is not None
+
+    def paid_cover(self, user_id: uuid.UUID, at: datetime) -> bool:
+        """A paid month is running, or is booked to start when the free days end."""
+        return (
+            self._one(
+                "SELECT 1 AS x FROM payments.plan_grants WHERE user_id = :u "
+                "AND source IN ('purchase', 'autopay') AND ends_at > :t LIMIT 1",
+                {"u": user_id, "t": at},
+            )
+            is not None
+        )
+
+    def referral_days_earned(self, user_id: uuid.UUID) -> int:
+        r = self._one(
+            "SELECT coalesce(sum(days), 0) AS d FROM payments.plan_grants "
+            "WHERE user_id = :u AND source = 'referral'",
+            {"u": user_id},
+        )
+        return int(r["d"])
+
+    def grants(self, user_id: uuid.UUID, limit: int) -> list[dict[str, Any]]:
+        rows = self._s.execute(
+            text(
+                "SELECT source, days, starts_at, ends_at, order_id, note, created_at "
+                "FROM payments.plan_grants WHERE user_id = :u "
+                "ORDER BY created_at DESC LIMIT :n"
+            ),
+            {"u": user_id, "n": limit},
+        ).mappings()
+        return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------ auto-pay
+    _AUTOPAY_COLS = frozenset({"autopay_status", "autopay_url"})
+
+    def set_autopay(self, user_id: uuid.UUID, at: datetime, **cols: Any) -> None:
+        if not cols or set(cols) - self._AUTOPAY_COLS:
+            raise ValueError(f"set_autopay: only {sorted(self._AUTOPAY_COLS)}")
+        sets = ", ".join(f"{k} = :{k}" for k in cols)
+        self._s.execute(
+            text(f"UPDATE payments.plan_access SET {sets}, updated_at = :at WHERE user_id = :u"),
+            {**cols, "u": user_id, "at": at},
+        )
+
+    def start_autopay(
+        self,
+        user_id: uuid.UUID,
+        gateway: str,
+        subscription_id: str,
+        url: str | None,
+        amount_paise: int,
+        tax_paise: int,
+        period_days: int,
+        at: datetime,
+    ) -> bool:
+        """False = auto-pay was already pending or on (a parallel tap won)."""
+        r = self._one(
+            """
+            UPDATE payments.plan_access
+            SET autopay_status = 'pending', autopay_gateway = :g,
+                autopay_subscription_id = :sid, autopay_url = :url,
+                autopay_amount_paise = :amt, autopay_tax_paise = :tax,
+                autopay_period_days = :p, updated_at = :at
+            WHERE user_id = :u AND autopay_status NOT IN ('pending', 'active')
+            RETURNING user_id
+            """,
+            {
+                "u": user_id,
+                "g": gateway,
+                "sid": subscription_id,
+                "url": url,
+                "amt": amount_paise,
+                "tax": tax_paise,
+                "p": period_days,
+                "at": at,
+            },
+        )
+        return r is not None
+
+    def access_by_subscription(self, gateway: str, subscription_id: str) -> AccessRow | None:
+        r = self._one(
+            f"SELECT {_ACCESS_COLS} FROM payments.plan_access "
+            "WHERE autopay_gateway = :g AND autopay_subscription_id = :s FOR UPDATE",
+            {"g": gateway, "s": subscription_id},
+        )
+        return _access(r) if r else None
+
+    # ------------------------------------------------------------ orders
+    def live_plan_order(self, user_id: uuid.UUID) -> OrderRow | None:
+        r = self._one(
+            f"SELECT {_ORDER_COLS} FROM payments.orders WHERE user_id = :u "
+            "AND kind = 'subscription' AND status = 'created'",
+            {"u": user_id},
+        )
+        return _order(r) if r else None
+
+    def insert_plan_order(
+        self,
+        order_id: uuid.UUID,
+        user_id: uuid.UUID,
+        amount_paise: int,
+        tax_paise: int,
+        period_days: int,
+        gateway: str,
+        gateway_order_id: str,
+        idempotency_key: str,
+        paid_at: datetime | None = None,
+    ) -> bool:
+        """``paid_at`` set = money already captured (an auto-pay month): the order is born
+        'paid', so it never meets ``orders_one_live_plan`` (one UNPAID plan order per user)."""
+        r = self._one(
+            """
+            INSERT INTO payments.orders
+                (id, user_id, kind, amount_paise, tax_paise, period_days, gateway,
+                 gateway_order_id, idempotency_key, status, paid_at)
+            VALUES (:id, :u, 'subscription', :amt, :tax, :p, :g, :go, :k,
+                    CASE WHEN CAST(:paid AS timestamptz) IS NULL THEN 'created' ELSE 'paid' END,
+                    :paid)
+            ON CONFLICT DO NOTHING
+            RETURNING id
+            """,
+            {
+                "paid": paid_at,
+                "id": order_id,
+                "u": user_id,
+                "amt": amount_paise,
+                "tax": tax_paise,
+                "p": period_days,
+                "g": gateway,
+                "go": gateway_order_id,
+                "k": idempotency_key,
+            },
+        )
+        return r is not None
+
+    def insert_plan_unlock_order(
+        self,
+        order_id: uuid.UUID,
+        user_id: uuid.UUID,
+        application_id: uuid.UUID,
+        idempotency_key: str,
+        at: datetime,
+    ) -> bool:
+        """A contact unlocked by the plan: a ₹0 order, paid at once (no payment, no ledger)."""
+        r = self._one(
+            """
+            INSERT INTO payments.orders
+                (id, user_id, kind, application_id, amount_paise, gateway, gateway_order_id,
+                 status, idempotency_key, paid_at)
+            VALUES (:id, :u, 'unlock', :a, 0, 'plan', :go, 'paid', :k, :t)
+            ON CONFLICT DO NOTHING
+            RETURNING id
+            """,
+            {
+                "id": order_id,
+                "u": user_id,
+                "a": application_id,
+                "go": f"plan:{order_id}",
+                "k": idempotency_key,
+                "t": at,
+            },
+        )
+        return r is not None
+
+    # ------------------------------------------------------------ reminders and admin numbers
+    def due_reminders(self, now: datetime, until: datetime, limit: int) -> list[AccessRow]:
+        rows = self._s.execute(
+            text(
+                f"SELECT {_ACCESS_COLS} FROM payments.plan_access "
+                "WHERE access_until > :now AND access_until <= :until "
+                "AND autopay_status <> 'active' "
+                "AND reminded_for IS DISTINCT FROM access_until "
+                "ORDER BY access_until LIMIT :n FOR UPDATE SKIP LOCKED"
+            ),
+            {"now": now, "until": until, "n": limit},
+        ).mappings()
+        return [_access(r) for r in rows]
+
+    def mark_reminded(self, user_id: uuid.UUID, access_until: datetime) -> None:
+        self._s.execute(
+            text("UPDATE payments.plan_access SET reminded_for = :t WHERE user_id = :u"),
+            {"u": user_id, "t": access_until},
+        )
+
+    def stats(self, now: datetime) -> dict[str, int]:
+        r = self._one(
+            """
+            SELECT
+              (SELECT count(*) FROM payments.plan_access WHERE access_until > :now)
+                AS with_access,
+              (SELECT count(DISTINCT user_id) FROM payments.plan_grants
+                WHERE source IN ('purchase', 'autopay') AND starts_at <= :now
+                  AND ends_at > :now) AS paying,
+              (SELECT count(*) FROM payments.plan_access WHERE autopay_status = 'active')
+                AS autopay_active,
+              (SELECT count(*) FROM payments.plan_access WHERE autopay_status = 'halted')
+                AS autopay_halted,
+              (SELECT count(*) FROM payments.orders WHERE kind = 'subscription'
+                AND status = 'paid' AND paid_at > :now - interval '30 days') AS paid_30d,
+              (SELECT coalesce(sum(amount_paise), 0) FROM payments.orders
+                WHERE kind = 'subscription' AND status = 'paid'
+                  AND paid_at > :now - interval '30 days') AS revenue_30d_paise,
+              (SELECT count(*) FROM payments.plan_grants WHERE source = 'referral'
+                AND created_at > :now - interval '30 days') AS referral_grants_30d
+            """,
+            {"now": now},
+        )
+        return {k: int(v) for k, v in dict(r).items()}
+
+
 class SqlPaymentsUoW:
     """One session = one transaction: payment, order status, ledger lines, unlock row and the
     ContactUnlocked event commit together, or not at all."""
@@ -973,6 +1302,7 @@ class SqlPaymentsUoW:
     payments: SqlPayments
     refunds: SqlRefunds
     referrals: SqlReferrals
+    plan: SqlPlan
     outbox: SqlOutbox
     audit: SqlAuditLog
 
@@ -989,6 +1319,7 @@ class SqlPaymentsUoW:
         self.outbox = SqlOutbox(self._session, aggregate_type="Order")
         self.refunds = SqlRefunds(self._session)
         self.referrals = SqlReferrals(self._session)
+        self.plan = SqlPlan(self._session)
         self.audit = SqlAuditLog(self._session)
         self.prices = SqlPriceAdmin(self._session)
         self.categories = SqlCategoryAdmin(self._session)

@@ -57,7 +57,7 @@ export default function RateGigScreen() {
                 : t("rate.allDone")
           }
         />
-        <Button title={t("rate.backToGig")} variant="secondary" onPress={() => router.replace(`/jobs/${j.job_id}`)} />
+        <Button title={t("rate.backToGig")} variant="secondary" block onPress={() => router.replace(`/jobs/${j.job_id}`)} />
       </Screen>
     );
   }
@@ -134,8 +134,8 @@ function RateCard({ jobId, rateeId, name, onDone }: { jobId: string; rateeId: st
             {/* Filled or outline, not only a colour, shows which are picked. */}
             <Star
               size={36}
-              color={n <= stars ? colors.amber : colors.borderStrong}
-              fill={n <= stars ? colors.amber : "transparent"}
+              color={n <= stars ? colors.star : colors.borderStrong}
+              fill={n <= stars ? colors.star : "transparent"}
               strokeWidth={1.75}
             />
           </Pressable>

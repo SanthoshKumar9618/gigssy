@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from gigssy.modules.chat.infra.wiring import ChatServices, build_chat
+from gigssy.modules.identity.application.use_cases import decrypt_address
 from gigssy.modules.identity.infra.wiring import IdentityServices, build_identity
 from gigssy.modules.jobs.application.use_cases import ApplicantProfile
 from gigssy.modules.jobs.infra.wiring import JobsServices, build_jobs
@@ -206,6 +207,7 @@ class DataExporter:
     def __call__(self, user_id: uuid.UUID) -> dict[str, object]:
         me = self.identity.get_me()(user_id)
         phone = self.identity.cipher.decrypt(me.phone_enc) if me.phone_enc else None
+        address = decrypt_address(self.identity.address_cipher, me.address_enc)
         out: dict[str, object] = {
             "generated_at": datetime.now(UTC).isoformat(),
             "profile": {
@@ -214,6 +216,7 @@ class DataExporter:
                 "phone": phone,  # their own number, in full
                 "home_city_code": me.home_city_code,
                 "bio": me.bio,
+                "address": None if address is None else asdict(address),
                 "status": me.status.value,
                 "kyc_status": me.kyc_status.value,
                 "police_status": me.police_status.value,
@@ -262,6 +265,8 @@ def build_event_bus(
     # Phase 3b: refunds (BR-12 saga 1) and telling the freelancer the money is back
     bus.subscribe("JobCancelled", "payments.refund_cancelled_job", payments.on_job_cancelled)
     bus.subscribe("RefundIssued", "notifications.refund_issued", notifications.on_refund_issued)
+    # Worker plan (12 Dec 2026): "your plan ends in 3 days" for people without auto-pay
+    bus.subscribe("PlanEndingSoon", "notifications.plan_ending", notifications.on_plan_ending_soon)
     # Phase 3c: chat opens on accept (before unlock, contacts masked); offline push
     bus.subscribe("ApplicantAccepted", "chat.open_conversation", chat.on_applicant_accepted)
     bus.subscribe("MessageSent", "notifications.chat_push", notifications.on_message_sent)

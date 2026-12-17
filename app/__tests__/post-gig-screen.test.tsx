@@ -4,9 +4,12 @@ import PostGigScreen from "../app/jobs/new";
 
 const mockMutate = jest.fn();
 const mockReplace = jest.fn();
+const mockBack = jest.fn();
 
 jest.mock("expo-router", () => ({
-  useRouter: () => ({ replace: mockReplace, push: jest.fn(), back: jest.fn() }),
+  useRouter: () => ({ replace: mockReplace, push: jest.fn(), back: mockBack }),
+  // The page sets its own header; draw it so the back arrow can be pressed.
+  Stack: { Screen: ({ options }: { options: { header: () => React.ReactNode } }) => options.header() },
 }));
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
@@ -34,6 +37,7 @@ jest.mock("../src/lib/location", () => ({
 beforeEach(() => jest.clearAllMocks());
 
 async function fillStepOne() {
+  await fireEvent.changeText(screen.getByLabelText("Search or pick a category"), "staff");
   await fireEvent.press(screen.getByRole("button", { name: "Event staff" }));
   await fireEvent.changeText(screen.getByLabelText("Gig title"), "Stage crew for a fest");
   await fireEvent.changeText(screen.getByLabelText("What needs doing"), "Set up the stage and carry sound gear.");
@@ -75,6 +79,7 @@ describe("Post a gig in three steps (U4)", () => {
 
     await fireEvent.press(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByLabelText("Gig title")).toHaveProp("value", "Stage crew for a fest"); // kept
+    expect(mockBack).not.toHaveBeenCalled(); // the arrow went to step 1, it did not leave the form
     await fireEvent.press(screen.getByRole("button", { name: "Next: when and where" }));
 
     await fireEvent.press(screen.getByRole("button", { name: "Tomorrow" }));

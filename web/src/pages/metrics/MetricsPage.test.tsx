@@ -28,6 +28,7 @@ const week = (start: string, over: Partial<WeekMetrics> = {}): WeekMetrics => ({
   no_show_rate_pct: 25,
   unlock_paid_paise: 9800,
   boost_paid_paise: 0,
+  plan_paid_paise: 0,
   ...over,
 });
 const BODY: WeeklyMetrics = {

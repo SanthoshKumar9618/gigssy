@@ -41,6 +41,62 @@ export function formatAge(minutes: number | undefined): string {
   return `${Math.floor(minutes / 1440)} days`;
 }
 
+export interface AttentionItem {
+  key: keyof OpsKpiSnapshot;
+  /** Short name for the "All clear" pills. */
+  name: string;
+  /** What is waiting, e.g. "3 KYC submissions to review". */
+  title: string;
+  detail: string;
+  to: string;
+  count: number;
+  /** Age of the oldest one; undefined when the API gives no age for this queue. */
+  minutes?: number;
+  tone: "amber" | "coral";
+}
+
+type Queue = Pick<AttentionItem, "key" | "name" | "detail" | "to"> & {
+  one: string;
+  many: string;
+  age?: keyof OpsKpiSnapshot;
+};
+
+const QUEUES: Queue[] = [
+  { key: "open_reports", name: "Reports", one: "open report", many: "open reports", detail: "Reports · an admin decides", to: "/admin/reports", age: "oldest_report_minutes" },
+  { key: "kyc_queue_depth", name: "KYC", one: "ID to review", many: "IDs to review", detail: "KYC review · target under 2 h", to: "/admin/kyc", age: "oldest_kyc_minutes" },
+  { key: "police_checks_waiting", name: "Police checks", one: "police certificate to check", many: "police certificates to check", detail: "Police checks", to: "/admin/police-checks", age: "oldest_police_minutes" },
+  { key: "refunds_waiting", name: "Refunds", one: "refund waiting", many: "refunds waiting", detail: "Refunds · a second admin approves", to: "/admin/payments", age: "oldest_refund_minutes" },
+  { key: "refunds_failed", name: "Failed refunds", one: "refund failed", many: "refunds failed", detail: "Refunds · the payment gateway refused", to: "/admin/payments" },
+  { key: "stuck_unlocks", name: "Paid, not unlocked", one: "payment without its unlock", many: "payments without their unlock", detail: "Orders · paid over 10 minutes ago", to: "/admin/orders" },
+  { key: "deletions_stuck", name: "Stuck deletions", one: "account deletion stuck", many: "account deletions stuck", detail: "Deletions · legal deadline (DPDP)", to: "/admin/deletions?show=stuck" },
+  { key: "dead_letters_count", name: "Dead letters", one: "background event failed", many: "background events failed", detail: "Dead letters · fix the cause, then replay", to: "/admin/dead-letters" },
+];
+
+/** Splits the queues into what needs a person (red first, then longest wait) and what is clear. */
+export function needsAttention(kpis: OpsKpiSnapshot): { waiting: AttentionItem[]; clear: string[] } {
+  const waiting: AttentionItem[] = [];
+  const clear: string[] = [];
+  for (const { one, many, age, ...q } of QUEUES) {
+    const count = kpis[q.key];
+    if (!count) {
+      clear.push(q.name);
+      continue;
+    }
+    const minutes = age ? kpis[age] : undefined;
+    const late = kpiTone(q.key, count) === "coral" || (age !== undefined && kpiTone(age, minutes) === "coral");
+    waiting.push({ ...q, count, minutes, title: `${count} ${count === 1 ? one : many}`, tone: late ? "coral" : "amber" });
+  }
+  waiting.sort((a, b) => Number(b.tone === "coral") - Number(a.tone === "coral") || (b.minutes ?? 0) - (a.minutes ?? 0));
+  return { waiting, clear };
+}
+
+/** "Good morning" by India time, whatever the laptop's time zone is. */
+export function greeting(now = new Date()): string {
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hourCycle: "h23", timeZone: "Asia/Kolkata" }).format(now));
+  if (hour < 12) return "Good morning";
+  return hour < 17 ? "Good afternoon" : "Good evening";
+}
+
 // ---------------------------------------------------------------- no-shows
 export type NoShowStatus = "counted" | "voided";
 

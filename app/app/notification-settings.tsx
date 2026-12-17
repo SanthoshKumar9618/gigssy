@@ -118,10 +118,11 @@ function SettingsForm({ initial }: { initial: Prefs }) {
           <Button
             title={alertAt ? t("nset.moveHere") : t("nset.useHere")}
             variant="secondary"
+            grow
             loading={locating}
             onPress={() => void pinHere()}
           />
-          {alertAt ? <Button title={t("nset.removeSpot")} variant="ghost" onPress={() => setAlertAt(null)} /> : null}
+          {alertAt ? <Button title={t("nset.removeSpot")} variant="ghost" grow onPress={() => setAlertAt(null)} /> : null}
         </View>
       </Card>
 
@@ -191,10 +192,10 @@ function PhonePushCard() {
         </Text>
       ) : null}
       {state?.kind === "off" || state?.kind === "failed" ? (
-        <Button title={t("nset.pushTurnOn")} variant="secondary" loading={busy} onPress={() => void turnOn()} />
+        <Button title={t("nset.pushTurnOn")} variant="secondary" block loading={busy} onPress={() => void turnOn()} />
       ) : null}
       {state?.kind === "blocked" ? (
-        <Button title={t("nset.pushOpenSettings")} variant="secondary" onPress={() => void Linking.openSettings()} />
+        <Button title={t("nset.pushOpenSettings")} variant="secondary" block onPress={() => void Linking.openSettings()} />
       ) : null}
     </Card>
   );

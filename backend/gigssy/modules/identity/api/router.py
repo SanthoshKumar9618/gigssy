@@ -7,11 +7,12 @@ result to a response model. Business rules live in the domain and application la
 from __future__ import annotations
 
 import uuid
+from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 from gigssy.modules.identity.application.passwords import SignUpCmd
 from gigssy.modules.identity.application.use_cases import (
@@ -20,8 +21,14 @@ from gigssy.modules.identity.application.use_cases import (
     TokenPairDTO,
     UpdateProfileCmd,
     VerifyOtpCmd,
+    decrypt_address,
 )
-from gigssy.modules.identity.domain.models import PLACEHOLDER_NAME, UserAccount, UserRole
+from gigssy.modules.identity.domain.models import (
+    PLACEHOLDER_NAME,
+    ProfileAddress,
+    UserAccount,
+    UserRole,
+)
 from gigssy.modules.identity.infra.wiring import IdentityServices
 from gigssy.shared.auth import CurrentUser, client_ip
 
@@ -68,7 +75,26 @@ class OtpVerifyBody(BaseModel):
     phone_e164: IndianPhone
     code: str = Field(..., pattern=r"^\d{6}$")
     display_name: str = Field(default=PLACEHOLDER_NAME, min_length=2, max_length=80)
-    city_code: str = Field(default="BLR", pattern=r"^[A-Z]{3}$")
+    city_code: str | None = Field(None, pattern=r"^[A-Z]{3}$")
+
+
+EMAIL_FIELD = Field(..., min_length=3, max_length=254, examples=["asha@example.com"])
+CODE_FIELD = Field(..., pattern=r"^\d{6}$")
+
+
+class EmailCodeBody(BaseModel):
+    email: str = EMAIL_FIELD
+
+
+class EmailCodeResponse(BaseModel):
+    status: str = "sent"
+    email_masked: str = Field(..., examples=["a***@example.com"])
+    expires_in_seconds: int = 300
+
+
+class EmailCodeVerifyBody(BaseModel):
+    email: str = EMAIL_FIELD
+    code: str = CODE_FIELD
 
 
 class TokenResponse(BaseModel):
@@ -103,10 +129,19 @@ PASSWORD_FIELD = Field(
 
 class SignUpBody(BaseModel):
     phone_e164: IndianPhone
-    code: str = Field(..., pattern=r"^\d{6}$", description="From POST /v1/auth/otp/request")
+    code: str = Field(
+        ...,
+        pattern=r"^\d{6}$",
+        description="/v1/meta auth.code_channel 'email': from POST /v1/auth/email/code "
+        "(sent to this email); 'sms': from POST /v1/auth/otp/request (sent to this phone)",
+    )
     password: str = PASSWORD_FIELD
     display_name: str = Field(..., min_length=2, max_length=80)
-    city_code: str = Field(default="BLR", pattern=r"^[A-Z]{3}$")
+    city_code: str | None = Field(
+        None,
+        pattern=r"^[A-Z]{3}$",
+        description="Leave out to ask in the profile step (profile_complete stays false)",
+    )
     email: str = Field(..., min_length=3, max_length=254, examples=["asha@example.com"])
 
 
@@ -122,6 +157,9 @@ class ForgotPasswordBody(BaseModel):
 class ForgotPasswordResponse(BaseModel):
     status: str = "accepted"
     expires_in_seconds: int = 300
+    channel: str = Field(
+        "sms", description="Where the code goes if the account exists: 'sms' or 'email'"
+    )
 
 
 class ResetPasswordBody(BaseModel):
@@ -134,12 +172,24 @@ class RefreshBody(BaseModel):
     refresh_token: str = Field(..., min_length=20)
 
 
+class AddressBody(BaseModel):
+    """Optional home address, anywhere in India. Every part may be left empty."""
+
+    line: str = Field("", max_length=200, examples=["12, 3rd Cross, Gandhi Nagar"])
+    city: str = Field("", max_length=80, examples=["Coimbatore"])
+    state: str = Field("", max_length=60, examples=["Tamil Nadu"])
+    pincode: str = Field("", pattern=r"^([1-9][0-9]{5})?$", examples=["641001"])
+
+
 class MeResponse(BaseModel):
     """Your own account. The phone is shown masked; it is never returned in full."""
 
     user_id: uuid.UUID
     display_name: str
     phone_last4: str
+    phone_verified: bool = Field(
+        True, description="False while the number was only typed at email sign-up"
+    )
     home_city_code: str | None
     status: str
     roles: list[str]
@@ -161,6 +211,9 @@ class MeResponse(BaseModel):
         description="True once the current Terms of use + Privacy policy are accepted "
         "(POST /v1/me/legal). Posting gigs and applying need it.",
     )
+    address: AddressBody | None = Field(
+        None, description="Your own optional address. Only you see it, never other users"
+    )
 
 
 class LegalBody(BaseModel):
@@ -168,10 +221,18 @@ class LegalBody(BaseModel):
 
 
 class DeletionWithOtpBody(BaseModel):
-    """The public 'delete my account' web page: phone + the code from /v1/auth/otp/request."""
+    """The public 'delete my account' web page: the account's email + the code from
+    /v1/auth/email/code, or (SMS codes) its phone + the code from /v1/auth/otp/request."""
 
-    phone_e164: IndianPhone
-    code: str = Field(..., pattern=r"^\d{6}$")
+    phone_e164: IndianPhone | None = None
+    email: str | None = Field(None, min_length=3, max_length=254)
+    code: str = CODE_FIELD
+
+    @model_validator(mode="after")
+    def _one_target(self) -> DeletionWithOtpBody:
+        if (self.phone_e164 is None) == (self.email is None):
+            raise ValueError("send either phone_e164 or email")
+        return self
 
 
 class DeletionOut(BaseModel):
@@ -181,11 +242,13 @@ class DeletionOut(BaseModel):
 
 
 class ProfileUpdateBody(BaseModel):
-    """Send only what changes. An empty ``bio`` clears it."""
+    """Send only what changes. An empty ``bio``, or an ``address`` with every part empty,
+    clears it."""
 
     display_name: str | None = Field(None, min_length=2, max_length=80, examples=["Asha Rao"])
     home_city_code: str | None = Field(None, pattern=r"^[A-Z]{3}$", examples=["BLR"])
     bio: str | None = Field(None, max_length=500)
+    address: AddressBody | None = None
 
 
 class AvatarBody(BaseModel):
@@ -220,11 +283,13 @@ class PublicProfileResponse(BaseModel):
 
 def _me(user: UserAccount, identity: IdentityServices) -> MeResponse:
     phone = identity.cipher.decrypt(user.phone_enc) if user.phone_enc else ""
+    address = decrypt_address(identity.address_cipher, user.address_enc)
     return MeResponse(
         terms_accepted=identity.consents().has_accepted_legal(user.id),
         user_id=user.id,
         display_name=user.display_name,
         phone_last4=phone[-4:],
+        phone_verified=user.phone_verified,
         home_city_code=user.home_city_code,
         status=user.status.value,
         roles=sorted(r.value for r in user.roles),
@@ -237,6 +302,7 @@ def _me(user: UserAccount, identity: IdentityServices) -> MeResponse:
         bio=user.bio,
         profile_complete=user.profile_complete,
         avatar_url=identity.avatar_url(user.avatar_media_id),
+        address=None if address is None else AddressBody(**asdict(address)),
     )
 
 
@@ -259,9 +325,28 @@ class ConsentOut(BaseModel):
 
 
 # ---------------------------------------------------------------- auth
+@router.post("/auth/email/code", status_code=202, response_model=EmailCodeResponse)
+def request_email_code(
+    body: EmailCodeBody, request: Request, identity: Identity
+) -> EmailCodeResponse:
+    """Email a 6-digit code (MSG91), for sign-up, code sign-in and the deletion page. Valid
+    5 minutes, 5 tries. Limits: 3 per email per 10 min, 10 per IP per hour (429).
+    422 INVALID_EMAIL, 503 EMAIL_UNAVAILABLE (MSG91 refused; tap resend)."""
+    masked = identity.request_email_code()(body.email, client_ip(request))
+    return EmailCodeResponse(email_masked=masked)
+
+
+@router.post("/auth/email/verify", response_model=TokenResponse)
+def verify_email_code(body: EmailCodeVerifyBody, identity: Identity) -> TokenResponse:
+    """Sign in with the emailed code (existing accounts only; new ones use /auth/signup).
+    401 INVALID_OTP for a wrong code AND for an email with no account."""
+    return _tokens(identity.sign_in_with_email_code()(body.email, body.code))
+
+
 @router.post("/auth/otp/request", status_code=202, response_model=OtpRequestResponse)
 def request_otp(body: OtpRequestBody, request: Request, identity: Identity) -> OtpRequestResponse:
-    """Send a 6-digit OTP. Limits: 3 per phone per 10 min, 10 per IP per hour (429)."""
+    """Text a 6-digit OTP. Limits: 3 per phone per 10 min, 10 per IP per hour (429).
+    503 SMS_CODES_OFF while codes go by email (/v1/meta auth.code_channel = 'email')."""
     identity.request_otp()(RequestOtpCmd(body.phone_e164, request_ip=client_ip(request)))
     return OtpRequestResponse(phone_last4=body.phone_e164[-4:])
 
@@ -291,9 +376,10 @@ def _tokens(pair: TokenPairDTO) -> TokenResponse:
 
 @router.post("/auth/signup", response_model=TokenResponse, status_code=201)
 def sign_up(body: SignUpBody, identity: Identity) -> TokenResponse:
-    """Create an account: phone proved with the OTP from /auth/otp/request, a password,
-    and optionally an email. 409 ACCOUNT_EXISTS if that phone already has a password,
-    409 EMAIL_TAKEN, 422 WEAK_PASSWORD / INVALID_EMAIL."""
+    """Create an account: name, phone, email, password and a code. With email codes the code
+    proves the email and the phone is stored unchecked; with SMS codes it proves the phone.
+    409 ACCOUNT_EXISTS (that phone has a password: sign in), 409 PHONE_TAKEN,
+    409 EMAIL_TAKEN, 422 WEAK_PASSWORD / INVALID_EMAIL, 401 INVALID_OTP."""
     cmd = SignUpCmd(
         body.phone_e164, body.code, body.password, body.display_name, body.city_code, body.email
     )
@@ -311,10 +397,10 @@ def password_login(body: PasswordLoginBody, identity: Identity) -> TokenResponse
 def forgot_password(
     body: ForgotPasswordBody, request: Request, identity: Identity
 ) -> ForgotPasswordResponse:
-    """Text a reset code to the account's phone. Always 202, so it can't reveal whether an
-    account exists. Same limits as OTP (429)."""
+    """Send a reset code to the account's email (email codes) or phone (SMS codes). Always
+    202, so it can't reveal whether an account exists. Same limits as other codes (429)."""
     identity.forgot_password()(body.identifier, client_ip(request))
-    return ForgotPasswordResponse()
+    return ForgotPasswordResponse(channel=identity.otp_channel.value)
 
 
 @router.post("/auth/password/reset", response_model=TokenResponse)
@@ -349,9 +435,11 @@ def logout_all(user_id: CurrentUser, identity: Identity) -> None:
 @router.post("/account/deletion-request", status_code=202, response_model=DeletionOut)
 def request_deletion_on_web(body: DeletionWithOtpBody, identity: Identity) -> DeletionOut:
     """Google Play: ask for deletion WITHOUT the app (the public web page). Get a code with
-    /v1/auth/otp/request first. Same 7-day undo as in the app: signing in and choosing
-    'Undo: keep my account' cancels it. 401 wrong code, 404 no account for this number."""
-    v = identity.delete_with_otp()(body.phone_e164, body.code)
+    /v1/auth/email/code (or /v1/auth/otp/request with SMS codes) first. Same 7-day undo as in
+    the app. 401 wrong code, 404 no account for this email/number."""
+    target = body.email if body.email is not None else body.phone_e164
+    assert target is not None  # the body validator guarantees exactly one
+    v = identity.delete_with_otp()(target, body.code)
     return DeletionOut(erase_after=v.erase_after)
 
 
@@ -363,8 +451,9 @@ def get_me(user_id: CurrentUser, identity: Identity) -> MeResponse:
 
 @router.patch("/me", response_model=MeResponse)
 def update_me(body: ProfileUpdateBody, user_id: CurrentUser, identity: Identity) -> MeResponse:
-    """Name, home city and bio (F1 onboarding and the edit-profile screen)."""
-    cmd = UpdateProfileCmd(body.display_name, body.home_city_code, body.bio)
+    """Name, home city, bio and address (F1 onboarding and the edit-profile screen)."""
+    address = None if body.address is None else ProfileAddress(**body.address.model_dump())
+    cmd = UpdateProfileCmd(body.display_name, body.home_city_code, body.bio, address)
     return _me(identity.update_profile()(user_id, cmd), identity)
 
 

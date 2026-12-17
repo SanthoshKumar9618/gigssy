@@ -1,70 +1,16 @@
 import React, { useState } from "react";
 import { useRouter } from "expo-router";
-import { StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../src/api/client";
-import { useRemoveAvatar, useSaveProfile, useSetAvatar } from "../src/api/profile";
+import { useSaveProfile } from "../src/api/profile";
 import { useMe, useMeta } from "../src/api/queries";
 import { failedToLoad } from "../src/api/queryState";
-import { CityPicker, SkillPicker } from "../src/components/ProfilePickers";
-import { BIO_MAX, editableName, nameProblem, tidyName } from "../src/lib/profile";
-import { pickPhoto, UploadFailed } from "../src/media/upload";
-import { colors, radii, shadows, spacing } from "../src/theme/tokens";
-import { Avatar, Button, ErrorState, LoadingState, Screen, Text, TextField } from "../src/ui";
-import { translate as tr, useT } from "../src/i18n";
-
-function photoMessage(err: unknown): string {
-  if (err instanceof UploadFailed) {
-    if (err.status === 413) return tr("edit.tooLarge");
-    return tr("edit.uploadFailed");
-  }
-  return friendlyMessage(err);
-}
-
-/** Profile photo: take or choose one (cropped square), or remove it. Saved immediately. */
-function PhotoEditor({ name, url }: { name: string; url: string | null | undefined }) {
-  const { t } = useT();
-  const setAvatar = useSetAvatar();
-  const removeAvatar = useRemoveAvatar();
-  const [error, setError] = useState<string | null>(null);
-  const busy = setAvatar.isPending || removeAvatar.isPending;
-
-  const choose = async (source: "camera" | "library") => {
-    setError(null);
-    const uri = await pickPhoto(source, source === "camera", true);
-    if (!uri) return;
-    setAvatar.mutate(uri, { onError: (err) => setError(photoMessage(err)) });
-  };
-  const remove = () => {
-    setError(null);
-    removeAvatar.mutate(undefined, {
-      onError: (err) => setError(friendlyMessage(err)),
-    });
-  };
-
-  return (
-    <View style={styles.photo}>
-      <View style={styles.photoRow}>
-        <Avatar name={name} url={url} size={88} />
-        <View style={styles.photoText}>
-          <Text variant="heading">{t("edit.photo")}</Text>
-          <Text variant="caption" color="inkMuted">
-            {busy ? t("edit.savingPhoto") : t("edit.photoHint")}
-          </Text>
-        </View>
-      </View>
-      <View style={styles.photoButtons}>
-        <Button title={t("edit.takePhoto")} variant="secondary" disabled={busy} onPress={() => void choose("camera")} />
-        <Button title={t("edit.choosePhoto")} variant="secondary" disabled={busy} onPress={() => void choose("library")} />
-        {url ? <Button title={t("pano.remove")} variant="ghost" disabled={busy} onPress={remove} /> : null}
-      </View>
-      {error ? (
-        <Text variant="caption" color="coralInk" accessibilityRole="alert">
-          {error}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
+import { AddressFields } from "../src/components/AddressFields";
+import { CityPicker } from "../src/components/CityPicker";
+import { SkillPicker } from "../src/components/ProfilePickers";
+import { ProfilePhotoEditor } from "../src/components/ProfilePhotoEditor";
+import { type Address, BIO_MAX, editableName, EMPTY_ADDRESS, nameProblem, pincodeProblem, tidyName } from "../src/lib/profile";
+import { Button, ErrorState, LoadingState, Screen, Text, TextField } from "../src/ui";
+import { useT } from "../src/i18n";
 
 /** Edit photo, name, home city, bio and skills. The photo saves at once; the rest on "Save". */
 export default function EditProfileScreen() {
@@ -78,6 +24,7 @@ export default function EditProfileScreen() {
   const [city, setCity] = useState<string | null>(null);
   const [bio, setBio] = useState<string | null>(null);
   const [skills, setSkills] = useState<string[] | null>(null);
+  const [address, setAddress] = useState<Address | null>(null);
   const [nameError, setNameError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -110,12 +57,18 @@ export default function EditProfileScreen() {
       setError(t("edit.pickCity"));
       return;
     }
+    const pinProblem = address && pincodeProblem(address.pincode);
+    if (pinProblem) {
+      setError(pinProblem);
+      return;
+    }
     save.mutate(
       {
         displayName: tidyName(nameValue),
         cityCode: cityValue,
         bio: bioValue,
         skills: skills ?? undefined, // only when changed
+        address: address ?? undefined,
       },
       {
         onSuccess: () => router.back(),
@@ -126,7 +79,7 @@ export default function EditProfileScreen() {
 
   return (
     <Screen scroll>
-      <PhotoEditor name={u.display_name} url={u.avatar_url} />
+      <ProfilePhotoEditor name={u.display_name} url={u.avatar_url} />
       <TextField
         label={t("edit.name")}
         value={nameValue}
@@ -140,6 +93,7 @@ export default function EditProfileScreen() {
         maxLength={80}
       />
       <CityPicker cities={meta.data.cities} value={cityValue} onChange={setCity} />
+      <AddressFields value={address ?? { ...EMPTY_ADDRESS, ...u.address }} onChange={setAddress} />
       <TextField
         label={t("edit.about")}
         hint={t("edit.aboutHint", { n: bioValue.length, max: BIO_MAX })}
@@ -158,16 +112,3 @@ export default function EditProfileScreen() {
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  photo: {
-    gap: spacing.sm,
-    padding: spacing.md,
-    backgroundColor: colors.surface,
-    borderRadius: radii.card,
-    ...shadows.card, // Visual system v2: same as Card
-  },
-  photoRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  photoText: { flex: 1, gap: spacing.xxs },
-  photoButtons: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-});

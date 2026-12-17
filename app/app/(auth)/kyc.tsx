@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -100,10 +101,16 @@ function uploadMessage(err: unknown): string {
  * KYC (F1): pick the ID type, photos of the ID and a selfie, agree to the check, submit.
  * Then one of three status screens: in review (refreshes itself), verified, or not
  * accepted with the reason and the form again.
+ *
+ * `first=1`: the last step of a new sign-up. It can be left for later (the server still refuses
+ * posting and applying without a verified ID), and after sending, the app opens while staff check.
  */
 export default function KycScreen() {
   const { t } = useT();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const first = useLocalSearchParams<{ first?: string }>().first === "1";
+  const openApp = () => router.replace("/(tabs)/feed");
   const queryClient = useQueryClient();
   const status = useKycStatus();
   const [idType, setIdType] = useState<IdType>("pan");
@@ -167,6 +174,7 @@ export default function KycScreen() {
             </Text>
           ) : null}
         </StatusHero>
+        {first ? <Button title={t("kyc.openApp")} variant="accent" block onPress={openApp} /> : null}
       </Screen>
     );
   }
@@ -185,10 +193,12 @@ export default function KycScreen() {
           <Button
             title={t("unlock.checkAgain")}
             variant="secondary"
+            block
             loading={status.isFetching}
             onPress={() => void status.refetch()}
           />
         </StatusHero>
+        {first ? <Button title={t("kyc.openApp")} variant="accent" block onPress={openApp} /> : null}
       </Screen>
     );
   }
@@ -197,13 +207,7 @@ export default function KycScreen() {
 
   return (
     <View style={styles.fill}>
-      <Screen scroll>
-        <View style={styles.hero}>
-          <View style={[styles.bigIcon, { backgroundColor: colors.tealSoft }]}>
-            <ShieldCheck color={colors.tealInk} size={28} />
-          </View>
-          <Text variant="title">{t("kyc.title")}</Text>
-        </View>
+      <Screen scroll edges={[]}>
         {s.status === "rejected" ? (
           <Card>
             <Badge label={t("kyc.notAccepted")} tone="coral" />
@@ -215,9 +219,12 @@ export default function KycScreen() {
             ) : null}
           </Card>
         ) : (
-          <Text variant="body" color="inkMuted">
-            {t("kyc.intro")}
-          </Text>
+          <View style={styles.privacy}>
+            <ShieldCheck color={colors.tealInk} size={22} />
+            <Text variant="caption" color="tealInk" style={styles.flex}>
+              {t("kyc.intro")}
+            </Text>
+          </View>
         )}
 
         <Text variant="label" color="inkMuted">
@@ -307,6 +314,9 @@ export default function KycScreen() {
             submit.mutate();
           }}
         />
+        {first ? (
+          <Button title={t("kyc.later")} variant="ghost" block disabled={submit.isPending} onPress={openApp} />
+        ) : null}
       </View>
     </View>
   );
@@ -317,7 +327,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
   fill: { flex: 1, backgroundColor: colors.paper },
   flex: { flex: 1 },
-  hero: { gap: spacing.sm, alignItems: "flex-start" },
   bigIcon: { width: 56, height: 56, borderRadius: radii.pill, alignItems: "center", justifyContent: "center" },
   privacy: {
     flexDirection: "row",

@@ -2,7 +2,7 @@
 
 **What it is:** a two-sided, hyperlocal, same-day gig marketplace. People who need help
 ("Need help", clients) post short local jobs; nearby verified workers ("Find work",
-freelancers) apply. One account can switch between both roles. The pilot city is Bengaluru.
+freelancers) apply. One account can switch between both roles. Gigssy is open across India (since 17 Dec 2026; the pilot was Bengaluru).
 
 **How it earns:** after a client accepts a worker, the worker pays a small fee to **unlock**
 the job's exact address and the client's contact (Razorpay). Clients can pay to **boost** a

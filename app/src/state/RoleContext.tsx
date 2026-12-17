@@ -6,7 +6,6 @@ export type ActiveMode = "freelancer" | "client";
 interface RoleContextValue {
   mode: ActiveMode;
   setMode: (mode: ActiveMode) => void;
-  toggleMode: () => void;
 }
 
 const RoleContext = createContext<RoleContextValue | null>(null);
@@ -32,12 +31,7 @@ export function RoleProvider({ children }: { children: React.ReactNode }) {
     void SecureStore.setItemAsync(KEY, next).catch(() => undefined);
   }, []);
 
-  const toggleMode = useCallback(
-    () => setMode(mode === "freelancer" ? "client" : "freelancer"),
-    [mode, setMode]
-  );
-
-  const value = useMemo(() => ({ mode, setMode, toggleMode }), [mode, setMode, toggleMode]);
+  const value = useMemo(() => ({ mode, setMode }), [mode, setMode]);
   return <RoleContext.Provider value={value}>{children}</RoleContext.Provider>;
 }
 

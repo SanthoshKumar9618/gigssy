@@ -14,8 +14,11 @@ import type {
   KycSubmissionDetail,
   Me,
   NoShowItem,
+  PlanSettings,
+  PlanSettingsChange,
   PriceItem,
   PriceKind,
+  UserPlan,
   WeeklyMetrics,
   DeletionRequestItem,
   OpsKpiSnapshot,
@@ -153,12 +156,36 @@ export function createApiClient(
     restoreSession: refreshOnce,
 
     // ---------------------------------------------------------------- auth
-    /** Public "delete my account" page (Google Play): phone + texted code, no sign-in. */
-    requestDeletionOnWeb: (phone_e164: string, code: string) =>
+    /** Public "delete my account" page (Google Play): the account's email (or phone) + the
+     * code sent there, no sign-in. */
+    requestDeletionOnWeb: (target: string, code: string) =>
       request<{ status: string; erase_after: string; undo_window_days: number }>(
         "/v1/account/deletion-request",
-        { method: "POST", auth: false, body: JSON.stringify({ phone_e164, code }) }
+        {
+          method: "POST",
+          auth: false,
+          body: JSON.stringify(
+            target.includes("@") ? { email: target, code } : { phone_e164: target, code }
+          ),
+        }
       ),
+    /** Email a 6-digit code (MSG91). Codes go by email until SMS (DLT) is approved. */
+    requestEmailCode: (email: string) =>
+      request<{ status: string; email_masked: string }>("/v1/auth/email/code", {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({ email }),
+      }),
+
+    async verifyEmailCode(email: string, code: string): Promise<TokenResponse> {
+      const tokens = await request<TokenResponse>("/v1/auth/email/verify", {
+        method: "POST",
+        auth: false,
+        body: JSON.stringify({ email, code }),
+      });
+      store.set(tokens.access_token, tokens.refresh_token);
+      return tokens;
+    },
     requestOtp: (phone_e164: string) =>
       request<{ status: string; phone_last4: string }>("/v1/auth/otp/request", {
         method: "POST",
@@ -385,6 +412,22 @@ export function createApiClient(
       }),
 
     getPrices: () => request<PriceItem[]>("/admin/v1/prices"),
+
+    /** Worker plan: settings + live numbers (any staff). */
+    getPlan: () => request<PlanSettings>("/admin/v1/plan"),
+
+    /** Admins only, audited (`plan.settings_change`). Only the fields sent change. */
+    changePlan: (b: PlanSettingsChange) =>
+      request<PlanSettings>("/admin/v1/plan", { method: "PATCH", body: JSON.stringify(b) }),
+
+    getUserPlan: (userId: string) => request<UserPlan>(`/admin/v1/users/${encodeURIComponent(userId)}/plan`),
+
+    /** Admins only, audited (`plan.grant_days`): free days for one person (1 to 90). */
+    grantPlanDays: (userId: string, days: number, reason: string) =>
+      request<UserPlan>(`/admin/v1/users/${encodeURIComponent(userId)}/plan/grant`, {
+        method: "POST",
+        body: JSON.stringify({ days, reason }),
+      }),
 
     /** Admins only, audited (`price.change`). No category = every category. No startsAt = now. */
     changePrice: (b: { kind: PriceKind; amount_paise: number; category_code?: string; starts_at?: string; reason: string }) =>

@@ -155,7 +155,7 @@ export default function ReportScreen() {
         <Text variant="caption" color="inkMuted">
           {t("report.private")}
         </Text>
-        <Button title={t("report.blockWho", { who })} variant="ghost" loading={block.isPending && !report.isPending} onPress={confirmBlock} />
+        <Button title={t("report.blockWho", { who })} variant="danger" block loading={block.isPending && !report.isPending} onPress={confirmBlock} />
       </Card>
     </Screen>
   );

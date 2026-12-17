@@ -27,6 +27,10 @@ export function noteValid(note: string): boolean {
   return n >= 3 && n <= 300;
 }
 
+export function reportersLabel(n: number): string {
+  return `${n} ${n === 1 ? "reporter" : "reporters"} in 24 h`;
+}
+
 /** What the account looks like to other people right now. */
 export function suspensionLabel(by: SafetyReportItem["suspended_by"]): string | null {
   if (by === "auto") return "hidden automatically";

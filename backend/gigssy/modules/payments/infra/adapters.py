@@ -11,12 +11,16 @@ import hashlib
 import hmac
 import json
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from gigssy.modules.payments.domain.models import (
     CapturedPayment,
     GatewayOrder,
+    GatewaySubscription,
     GatewayUnavailable,
     InvalidSignature,
+    SubscriptionEvent,
+    WebhookEvent,
 )
 from gigssy.shared.kernel import Money, new_id
 
@@ -30,6 +34,8 @@ class FakePaymentGateway:
     # Refunds by receipt (our refund id), like a real gateway's idempotent refund API.
     refunds: dict[str, str] = field(default_factory=dict)
     fail_refunds: bool = False  # tests: simulate the gateway being down
+    # Auto-pay mandates: subscription id -> (amount, period days, first charge at, cancelled)
+    subscriptions: dict[str, dict[str, object]] = field(default_factory=dict)
 
     def create_order(self, amount: Money, receipt: str) -> GatewayOrder:
         return GatewayOrder(self.name, f"order_fake_{new_id().hex[:12]}", amount)
@@ -39,10 +45,27 @@ class FakePaymentGateway:
 
     def parse_webhook(
         self, body: bytes, signature: str, event_id: str | None = None
-    ) -> CapturedPayment | None:
+    ) -> WebhookEvent | None:
         if not hmac.compare_digest(self.sign(body), signature):
             raise InvalidSignature()
         data = json.loads(body)
+        if data.get("event") == "subscription":
+            payment = None
+            if data.get("payment_id"):
+                payment = CapturedPayment(
+                    self.name,
+                    f"charged:{data['payment_id']}",
+                    str(data.get("order_id") or ""),
+                    data["payment_id"],
+                    Money(int(data["amount_paise"])),
+                )
+            return SubscriptionEvent(
+                self.name,
+                event_id or data["event_id"],
+                data["kind"],
+                data["subscription_id"],
+                payment,
+            )
         if data.get("event") != "payment.captured":
             return None
         return CapturedPayment(
@@ -62,6 +85,42 @@ class FakePaymentGateway:
         if receipt not in self.refunds:  # same receipt again -> the same refund, not a second one
             self.refunds[receipt] = f"rfnd_fake_{new_id().hex[:12]}"
         return self.refunds[receipt]
+
+    def create_subscription(
+        self, amount: Money, period_days: int, start_at: datetime, receipt: str
+    ) -> GatewaySubscription:
+        sub_id = f"sub_fake_{new_id().hex[:12]}"
+        self.subscriptions[sub_id] = {
+            "amount_paise": amount.paise,
+            "period_days": period_days,
+            "start_at": start_at,
+            "cancelled": False,
+        }
+        return GatewaySubscription(sub_id, None)  # no hosted page locally: tests "approve" it
+
+    def cancel_subscription(self, subscription_id: str) -> None:
+        if subscription_id not in self.subscriptions:
+            raise GatewayUnavailable("fake gateway: no such subscription")
+        self.subscriptions[subscription_id]["cancelled"] = True
+
+    def subscription_event(
+        self, subscription_id: str, kind: str, amount_paise: int | None = None
+    ) -> tuple[bytes, str]:
+        """The signed webhook the gateway would send: ``active``, ``charged`` (a month paid;
+        ``amount_paise`` defaults to the mandate's amount), ``halted`` or ``cancelled``."""
+        data: dict[str, object] = {
+            "event": "subscription",
+            "event_id": f"evt_fake_{new_id().hex[:12]}",
+            "kind": kind,
+            "subscription_id": subscription_id,
+        }
+        if kind == "charged":
+            sub = self.subscriptions.get(subscription_id, {})
+            data["payment_id"] = f"pay_fake_{new_id().hex[:12]}"
+            data["order_id"] = f"order_fake_{new_id().hex[:12]}"
+            data["amount_paise"] = amount_paise or sub.get("amount_paise")
+        body = json.dumps(data).encode()
+        return body, self.sign(body)
 
     # -- test / dev helpers: what "the customer paid" looks like from the gateway's side
     def capture(self, gateway_order_id: str, amount_paise: int) -> tuple[bytes, str]:

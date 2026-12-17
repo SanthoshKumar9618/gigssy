@@ -113,6 +113,15 @@ class Settings:
     # SMS OTP (B5): MSG91 (DLT-registered template in India)
     msg91_auth_key: str = ""
     msg91_template_id: str = ""
+    # One-time codes (owner, 12 Dec 2026): "email" until the SMS DLT registration is approved,
+    # then "sms". Email codes go through MSG91 Email (EMAIL_PROVIDER=msg91) with the same
+    # MSG91_AUTH_KEY; "console" prints them in the API terminal for local dev.
+    otp_channel: str = "email"
+    email_provider: str = "console"
+    msg91_email_domain: str = ""  # verified sending domain in MSG91, e.g. mail.gigssy.com
+    msg91_email_from: str = ""  # sender address on that domain, e.g. no-reply@mail.gigssy.com
+    msg91_email_from_name: str = "Gigssy"
+    msg91_email_template_id: str = ""  # MSG91 email template with an {{otp}} variable
     # Push (B5): Firebase Cloud Messaging HTTP v1
     fcm_project_id: str = ""
     # Real client IP behind proxies (audit O1): how many proxies in front of the API append
@@ -139,8 +148,11 @@ class Settings:
             )
             if value == dev
         ]
-        if self.sms_provider == "console":
+        # Only the channel that really sends codes must be a real provider.
+        if self.otp_channel == "sms" and self.sms_provider == "console":
             problems.append("SMS_PROVIDER=console")
+        if self.otp_channel == "email" and self.email_provider == "console":
+            problems.append("EMAIL_PROVIDER=console")
         if self.push_provider == "console":
             problems.append("PUSH_PROVIDER=console")
         if self.storage_backend == "local":
@@ -160,6 +172,13 @@ class Settings:
             raise InsecureConfiguration(
                 f"APP_ENV={self.app_env} must not use dev values: {', '.join(problems)}"
             )
+
+
+def _otp_channel(raw: str) -> str:
+    value = raw.strip().lower()
+    if value not in ("sms", "email"):
+        raise ValueError(f"OTP_CHANNEL must be 'sms' or 'email', not {raw!r}")
+    return value
 
 
 @lru_cache(maxsize=1)
@@ -193,6 +212,12 @@ def get_settings() -> Settings:
         gcs_signer_email=os.getenv("GCS_SIGNER_EMAIL", ""),
         msg91_auth_key=os.getenv("MSG91_AUTH_KEY", ""),
         msg91_template_id=os.getenv("MSG91_TEMPLATE_ID", ""),
+        otp_channel=_otp_channel(os.getenv("OTP_CHANNEL", "email")),
+        email_provider=os.getenv("EMAIL_PROVIDER", "console"),
+        msg91_email_domain=os.getenv("MSG91_EMAIL_DOMAIN", ""),
+        msg91_email_from=os.getenv("MSG91_EMAIL_FROM", ""),
+        msg91_email_from_name=os.getenv("MSG91_EMAIL_FROM_NAME", "Gigssy"),
+        msg91_email_template_id=os.getenv("MSG91_EMAIL_TEMPLATE_ID", ""),
         fcm_project_id=os.getenv("FCM_PROJECT_ID", ""),
         trusted_proxy_hops=int(os.getenv("TRUSTED_PROXY_HOPS", "0")),
         public_web_url=os.getenv("PUBLIC_WEB_URL", "https://gigssy.com").rstrip("/"),

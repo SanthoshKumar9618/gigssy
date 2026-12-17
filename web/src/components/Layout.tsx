@@ -1,7 +1,12 @@
-import { useState, type ReactNode } from "react";
-import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router";
-import { Menu, ShieldCheck, X } from "lucide-react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
+import { Link, Navigate, NavLink, Outlet, useLocation, useNavigationType } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, LogOut, Menu, PanelLeftClose, PanelLeftOpen, ShieldCheck, X } from "lucide-react";
+import { gigssyWebApi } from "../api/client";
 import { isStaff, useAuth } from "../auth/AuthContext";
+import { initials } from "./initials";
+import { NAV_GROUPS } from "./navigation";
+import { SearchBar } from "./SearchBar";
 
 export function PublicLayout() {
   return (
@@ -12,7 +17,7 @@ export function PublicLayout() {
             <ShieldCheck size={22} color="#0d9488" />
             <span style={{ fontFamily: "var(--font-display)", fontSize: "1.15rem" }}>GIGSSY</span>
             <span className="mono public-tag" style={{ fontSize: "0.72rem", color: "var(--color-ink-muted)" }}>
-              BLR PILOT
+              INDIA
             </span>
           </Link>
           <nav className="public-nav">
@@ -38,7 +43,7 @@ export function PublicLayout() {
 
 function CenteredCard({ children }: { children: ReactNode }) {
   return (
-    <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: "1rem" }}>
+    <div className="staff-theme" style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: "1rem" }}>
       <div className="card" style={{ maxWidth: 460, display: "grid", gap: "0.75rem" }}>
         {children}
       </div>
@@ -77,40 +82,62 @@ export function AdminLayout() {
   return <AdminShell name={state.me.display_name} roles={state.me.roles} onLogout={logout} />;
 }
 
+const SIDEBAR_KEY = "gigssy.staff.sidebar";
+
+/** Remembered on this computer. Storage can be blocked; then the sidebar just starts wide. */
+function savedCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) === "small";
+  } catch {
+    return false;
+  }
+}
+
 function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; onLogout: () => Promise<void> }) {
-  const navItems = [
-    { to: "/admin", label: "KPIs & Ops", end: true },
-    { to: "/admin/metrics", label: "Weekly metrics" },
-    { to: "/admin/kyc", label: "KYC Queue" },
-    { to: "/admin/police-checks", label: "Police checks" },
-    { to: "/admin/users", label: "Users" },
-    { to: "/admin/jobs", label: "Jobs" },
-    { to: "/admin/reports", label: "Reports & Safety" },
-    { to: "/admin/no-shows", label: "No-shows" },
-    { to: "/admin/deletions", label: "Deletions" },
-    { to: "/admin/orders", label: "Orders" },
-    { to: "/admin/payments", label: "Refunds" },
-    { to: "/admin/categories", label: "Categories" },
-    { to: "/admin/prices", label: "Prices" },
-    { to: "/admin/webhooks", label: "Webhook log" },
-    { to: "/admin/dead-letters", label: "Dead letters" },
-  ];
+  // Same query key as the Overview page, so both share one request a minute. If it fails the
+  // menu simply shows no counts.
+  const kpis = useQuery({
+    queryKey: ["admin-kpis"],
+    queryFn: gigssyWebApi.getAdminKpis,
+    retry: false,
+    refetchInterval: 60_000,
+  });
 
   // Phones, tablets and narrow windows (CSS, under 900 px): the sidebar becomes a top bar and
   // this flag opens the menu. On wider screens the menu is always shown and the flag is unused.
   const [menuOpen, setMenuOpen] = useState(false);
   const close = () => setMenuOpen(false);
 
+  // Wide screens only: the sidebar shrinks to its icons. Phones always get the full menu.
+  const [collapsed, setCollapsed] = useState(savedCollapsed);
+  function toggleSidebar() {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      localStorage.setItem(SIDEBAR_KEY, next ? "small" : "wide");
+    } catch {
+      // storage blocked: the choice lasts until the page is reloaded
+    }
+  }
+
+  // A new page starts at its top. Back and Forward (POP) keep the browser's own position.
+  const { pathname } = useLocation();
+  const navigation = useNavigationType();
+  useLayoutEffect(() => {
+    if (navigation !== "POP") document.documentElement.scrollTop = 0;
+  }, [pathname, navigation]);
+
   return (
-    <div className="admin-shell">
+    <div className="admin-shell staff-theme" data-collapsed={collapsed ? "true" : "false"}>
       <aside className="admin-side" data-open={menuOpen ? "true" : "false"}>
         <div className="admin-side-top">
-          <div>
-            <div style={{ fontFamily: "var(--font-display)", fontWeight: 700, fontSize: "1.1rem" }}>
-              GIGSSY ADMIN
-            </div>
-            <div className="mono" style={{ fontSize: "0.72rem", color: "#a8a499" }}>
-              STAFF DECISIONS AUDITED
+          <div className="staff-brand">
+            <span className="staff-brand-mark" aria-hidden>
+              G
+            </span>
+            <div className="side-text">
+              <div className="staff-brand-name">Gigssy Staff</div>
+              <div className="staff-brand-sub">All India · audited</div>
             </div>
           </div>
           <button
@@ -125,30 +152,66 @@ function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; 
           </button>
         </div>
         <nav id="admin-menu" className="admin-nav" aria-label="Staff console">
-          {navItems.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end} onClick={close}>
-              {item.label}
-            </NavLink>
+          {NAV_GROUPS.map((group) => (
+            <div key={group.title ?? "top"} className="nav-group">
+              {group.title && <span className="nav-group-title side-text">{group.title}</span>}
+              {group.items.map(({ to, label, icon: Icon, end, count }) => {
+                const waiting = count ? (kpis.data?.[count] ?? 0) : 0;
+                return (
+                  <NavLink key={to} to={to} end={end} onClick={close} title={collapsed ? label : undefined}>
+                    <Icon size={18} aria-hidden />
+                    <span className="side-text">{label}</span>
+                    {waiting > 0 && (
+                      <span className="nav-count" title={`${waiting} need someone`}>
+                        {waiting}
+                      </span>
+                    )}
+                  </NavLink>
+                );
+              })}
+            </div>
           ))}
         </nav>
         <div className="admin-account">
-          <div>
-            <div style={{ color: "#ffffff", fontWeight: 600 }}>{name}</div>
-            <div className="mono">{roles.filter((r) => r === "reviewer" || r === "admin").join(" · ")}</div>
+          <div className="account-card">
+            <span className="avatar" aria-hidden title={collapsed ? name : undefined}>
+              {initials(name)}
+            </span>
+            <div className="side-text" style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
+              <div style={{ color: "var(--color-ink)", fontSize: "0.875rem", fontWeight: 600 }}>{name}</div>
+              <div className="mono" style={{ fontSize: "0.69rem" }}>
+                {roles.filter((r) => r === "reviewer" || r === "admin").join(" · ")}
+              </div>
+            </div>
+            <button type="button" className="icon-btn" aria-label="Sign out" title="Sign out" onClick={() => void onLogout()}>
+              <LogOut size={18} aria-hidden />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => void onLogout()}
-            style={{ background: "transparent", border: "1px solid #5b574d", color: "#d6d1c4", padding: "0.35rem", borderRadius: "var(--radius-sm)", cursor: "pointer" }}
-          >
-            Sign out
-          </button>
-          <Link to="/">← Public Web</Link>
+          <Link to="/" className="public-link" title={collapsed ? "Public Web" : undefined}>
+            <ArrowLeft size={14} aria-hidden />
+            <span className="side-text">Public Web</span>
+          </Link>
         </div>
       </aside>
-      <main className="admin-main">
-        <Outlet />
-      </main>
+      <div className="admin-body">
+        <header className="admin-topbar">
+          <button
+            type="button"
+            className="icon-btn sidebar-toggle"
+            aria-expanded={!collapsed}
+            aria-controls="admin-menu"
+            aria-label={collapsed ? "Expand the sidebar" : "Minimise the sidebar"}
+            title={collapsed ? "Expand the sidebar" : "Minimise the sidebar"}
+            onClick={toggleSidebar}
+          >
+            {collapsed ? <PanelLeftOpen size={20} aria-hidden /> : <PanelLeftClose size={20} aria-hidden />}
+          </button>
+          <SearchBar />
+        </header>
+        <main className="admin-main">
+          <Outlet />
+        </main>
+      </div>
     </div>
   );
 }

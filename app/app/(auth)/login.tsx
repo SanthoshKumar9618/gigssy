@@ -1,28 +1,29 @@
 import React, { useState } from "react";
 import { Redirect, useRouter } from "expo-router";
-import { StatusBar } from "expo-status-bar";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { friendlyMessage, isApiError } from "../../src/api/client";
+import { useCodeChannel } from "../../src/api/queries";
 import { useSession } from "../../src/auth/SessionContext";
-import { toLoginIdentifier } from "../../src/lib/identifier";
+import { toEmail, toLoginIdentifier } from "../../src/lib/identifier";
 import { toIndianE164 } from "../../src/lib/phone";
 import { colors, radii, spacing } from "../../src/theme/tokens";
-import { Button, Logo, OfflineBanner, PasswordField, Text, TextField, TextLink } from "../../src/ui";
-import { KeyRound, ShieldCheck, Smartphone } from "../../src/ui/icons";
+import { Button, HeroGradient, Logo, OfflineBanner, PasswordField, Text, TextField, TextLink } from "../../src/ui";
+import { KeyRound, Mail, ShieldCheck, Smartphone } from "../../src/ui/icons";
 import { useT } from "../../src/i18n";
-
-const NOTCHES = 14; // ticket perforation along the bottom of the brand header
 
 /**
  * Sign in. U4 (11 Dec 2026): the mobile number + "Send OTP" comes first (most people have no
- * password yet); mobile-or-email + password is one tap away, unchanged.
+ * password yet); mobile-or-email + password is one tap away, unchanged. While codes go by
+ * email (12 Dec 2026), the code card asks for the account's email instead of the mobile.
  */
 export default function LoginScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { t } = useT();
-  const { status, signInWithPassword, requestOtp } = useSession();
+  const { status, signInWithPassword, requestOtp, requestEmailCode } = useSession();
+  const byEmail = useCodeChannel() === "email";
+  const [email, setEmail] = useState("");
   const [mode, setMode] = useState<"otp" | "password">("otp");
   const [phone, setPhone] = useState("");
   const [phoneError, setPhoneError] = useState<string | null>(null);
@@ -54,7 +55,29 @@ export default function LoginScreen() {
     }
   }
 
+  async function sendEmailCode() {
+    const clean = toEmail(email);
+    if (!clean) {
+      setPhoneError(email.trim() ? t("auth.emailBad") : t("auth.emailMissing"));
+      return;
+    }
+    setPhoneError(null);
+    setBusy(true);
+    try {
+      const res = await requestEmailCode(clean);
+      router.push({ pathname: "/(auth)/otp-login", params: { email: clean, sentTo: res.email_masked } });
+    } catch (err) {
+      setPhoneError(friendlyMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function sendOtp() {
+    if (byEmail) {
+      await sendEmailCode();
+      return;
+    }
     const e164 = toIndianE164(phone);
     if (!e164) {
       setPhoneError(t("auth.phoneError"));
@@ -74,7 +97,30 @@ export default function LoginScreen() {
 
   const typed = toLoginIdentifier(identifier) ?? "";
 
-  const otpCard = (
+  const otpCard = byEmail ? (
+    <>
+      <TextField
+        label={t("auth.email")}
+        value={email}
+        onChangeText={(v) => {
+          setEmail(v);
+          setPhoneError(null);
+        }}
+        keyboardType="email-address"
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="email"
+        textContentType="emailAddress"
+        placeholder="you@example.com"
+        returnKeyType="go"
+        editable={!busy}
+        error={phoneError}
+        hint={t("auth.otpIntroEmail")}
+        onSubmitEditing={() => void sendOtp()}
+      />
+      <Button title={t("auth.sendCode")} variant="accent" block loading={busy} onPress={() => void sendOtp()} />
+    </>
+  ) : (
     <>
       <TextField
         label={t("auth.mobile")}
@@ -102,27 +148,21 @@ export default function LoginScreen() {
       style={styles.fill}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <StatusBar style="light" />
       <ScrollView
         style={styles.fill}
         contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + spacing.xl }]}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Brand header: navy like the app icon and splash, so opening the app feels continuous. */}
-        <View style={[styles.hero, { paddingTop: insets.top + spacing.xl }]}>
-          <Logo size={52} onDark />
-          <Text variant="display" color="onDark" style={styles.heroTitle} role="heading">
+        {/* Brand header (Visual system v3): the logo on the soft peach panel. */}
+        <HeroGradient style={[styles.hero, { paddingTop: insets.top + spacing.xl }]}>
+          <Logo size={52} />
+          <Text variant="display" style={styles.heroTitle} role="heading">
             {t("auth.welcomeBack")}
           </Text>
-          <Text variant="body" color="cream" style={styles.heroSub}>
+          <Text variant="body" color="inkMuted">
             {t("auth.heroSub")}
           </Text>
-          <View style={styles.notches} importantForAccessibility="no-hide-descendants">
-            {Array.from({ length: NOTCHES }, (_, i) => (
-              <View key={i} style={styles.notch} />
-            ))}
-          </View>
-        </View>
+        </HeroGradient>
 
         <View style={styles.card}>
           <OfflineBanner />
@@ -189,11 +229,17 @@ export default function LoginScreen() {
             />
           ) : (
             <Button
-              title={t("auth.withOtp")}
+              title={t(byEmail ? "auth.withEmailCode" : "auth.withOtp")}
               variant="secondary"
               block
               disabled={busy}
-              icon={<Smartphone size={18} color={colors.ink} />}
+              icon={
+                byEmail ? (
+                  <Mail size={18} color={colors.ink} />
+                ) : (
+                  <Smartphone size={18} color={colors.ink} />
+                )
+              }
               onPress={() => setMode("otp")}
             />
           )}
@@ -222,35 +268,24 @@ export default function LoginScreen() {
   );
 }
 
-const NOTCH = 14;
-
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: colors.paper },
   scroll: { flexGrow: 1 },
   hero: {
-    backgroundColor: colors.ink,
+    borderBottomLeftRadius: radii.xl,
+    borderBottomRightRadius: radii.xl,
     paddingHorizontal: spacing.lg,
     paddingBottom: spacing.xxl + spacing.lg, // room for the card to overlap
     gap: spacing.sm,
   },
   heroTitle: { marginTop: spacing.lg },
-  heroSub: { opacity: 0.85 },
-  notches: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: -NOTCH / 2,
-    flexDirection: "row",
-    justifyContent: "space-around",
-  },
-  notch: { width: NOTCH, height: NOTCH, borderRadius: NOTCH / 2, backgroundColor: colors.paper },
   card: {
     marginTop: -spacing.xxl,
     marginHorizontal: spacing.md,
     padding: spacing.lg,
     gap: spacing.md,
     backgroundColor: colors.surface,
-    borderRadius: radii.card + 2, // Visual system v2: shadow only, no border
+    borderRadius: radii.card + 4, // shadow only, no border
     shadowColor: colors.ink,
     shadowOpacity: 0.1,
     shadowRadius: 18,

@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { Plug, RefreshCw } from "lucide-react";
 import { useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { webhookProblem, webhookTone } from "./payments/logic";
 import { when } from "./users/logic";
@@ -28,18 +29,15 @@ export function WebhooksPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ marginBottom: "0.25rem" }}>Webhook log</h1>
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            Events from the payment gateway. Each event id is stored once, so a replay is ignored.
-          </p>
-        </div>
+        <PageTitle icon={Plug} title="Webhook log">
+          Events from the payment gateway. Each event id is stored once, so a replay is ignored.
+        </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void hooks.refetch()}>
           <RefreshCw size={16} /> Refresh
         </button>
       </div>
 
-      <div style={{ display: "flex", gap: "0.5rem" }} role="group" aria-label="Filter webhooks">
+      <div className="tabs" role="group" aria-label="Filter webhooks">
         {[
           { v: true, l: "Problems only" },
           { v: false, l: "All events" },
@@ -47,7 +45,7 @@ export function WebhooksPage() {
           <button
             key={f.l}
             type="button"
-            className={onlyProblems === f.v ? "btn btn-primary" : "btn btn-outline"}
+            className="tab"
             aria-pressed={onlyProblems === f.v}
             onClick={() => setParams(f.v ? {} : { all: "1" })}
           >

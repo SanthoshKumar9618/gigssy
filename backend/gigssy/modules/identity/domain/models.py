@@ -120,6 +120,28 @@ class EmailTaken(Conflict):
     code = "EMAIL_TAKEN"
 
 
+class PhoneTaken(Conflict):
+    """Email sign-up with a mobile number another account already has. While phones are
+    not checked by SMS, the first account keeps the number; checking it later decides."""
+
+    code = "PHONE_TAKEN"
+
+
+class SmsCodesOff(DomainError):
+    """OTP_CHANNEL=email: codes go by email until SMS (DLT) is ready, so the phone-code
+    endpoints refuse honestly instead of pretending to send a text."""
+
+    code = "SMS_CODES_OFF"
+    http_status = 503
+
+
+class OtpChannel(StrEnum):
+    """Where one-time codes go. Owner, 12 Dec 2026: email (MSG91) until DLT is approved."""
+
+    SMS = "sms"
+    EMAIL = "email"
+
+
 # Password rules (owner's decision, 4 Dec 2026; replaces the earlier NIST length-only rule):
 # 8-64 characters, no spaces, at least one A-Z, a-z, 0-9 and special character, not a common
 # password, not the phone number or the email's username. Passwords are case-sensitive
@@ -198,6 +220,12 @@ def password_problems(password: str) -> list[str]:
     return problems
 
 
+def mask_email(email: str) -> str:
+    """'asha.rao@example.com' -> 'a***@example.com': enough to recognise, safe to show/log."""
+    name, _, domain = email.partition("@")
+    return f"{name[:1]}***@{domain}"
+
+
 def check_password_policy(password: str, phone_e164: str, email: str | None) -> None:
     problems = password_problems(password)
     if problems:
@@ -223,6 +251,8 @@ class Credentials:
     failed_attempts: int = 0
     locked_until: datetime | None = None
     password_changed_at: datetime | None = None
+    # Set when a code sent to this email was entered (email sign-up / reset by email).
+    email_verified_at: datetime | None = None
 
     def ensure_not_locked(self, now: datetime) -> None:
         if self.locked_until is not None and now < self.locked_until:
@@ -261,6 +291,9 @@ class OtpChallenge:
     consumed_at: datetime | None = None
     requested_at: datetime | None = None
     request_ip: str | None = None
+    # ``phone_hash`` is the target's lookup hash: hash_phone() for SMS, hash_email() for
+    # email (prefixed, so the two can never be equal).
+    channel: OtpChannel = OtpChannel.SMS
 
     def verify(self, code: str, now: datetime, pepper: bytes) -> None:
         if self.consumed_at is not None:
@@ -283,6 +316,35 @@ BIO_MAX = 500
 PLACEHOLDER_NAME = "Gigssy User"
 
 
+ADDRESS_LIMITS = {"line": 200, "city": 80, "state": 60}
+_PINCODE = re.compile(r"[1-9][0-9]{5}")
+
+
+@dataclass(frozen=True)
+class ProfileAddress:
+    """Optional home address, anywhere in India. Every part may be empty; private to its owner."""
+
+    line: str = ""
+    city: str = ""
+    state: str = ""
+    pincode: str = ""
+
+    def cleaned(self) -> ProfileAddress:
+        """Tidied copy, or DomainError. Indian PIN codes are 6 digits and never start with 0."""
+        parts = {k: " ".join(getattr(self, k).split()) for k in ADDRESS_LIMITS}
+        for name, limit in ADDRESS_LIMITS.items():
+            if len(parts[name]) > limit:
+                raise DomainError(f"address {name} must be at most {limit} characters")
+        pin = "".join(self.pincode.split())
+        if pin and not _PINCODE.fullmatch(pin):
+            raise DomainError("PIN code must be 6 digits")
+        return ProfileAddress(pincode=pin, **parts)
+
+    @property
+    def is_empty(self) -> bool:
+        return not (self.line or self.city or self.state or self.pincode)
+
+
 @dataclass
 class UserAccount:
     """Aggregate root for Identity (doc 6). Badges change only via Trust events (BR-10)."""
@@ -302,6 +364,11 @@ class UserAccount:
     rating_avg: float | None = None
     rating_count: int = 0
     jobs_done: int = 0
+    # False for accounts made by email sign-up while SMS codes are off: the person typed the
+    # number, nobody proved it. Phone-code sign-in sets it True.
+    phone_verified: bool = True
+    # Encrypted ``ProfileAddress`` JSON; None = not given. Never in the public profile.
+    address_enc: bytes | None = None
     version: int = 1
     _events: list[DomainEvent] = field(default_factory=list, repr=False)
 
@@ -431,6 +498,7 @@ class UserAccount:
         self.display_name = "Deleted user"
         self.phone_hash = random_hash
         self.phone_enc = b""
+        self.address_enc = None
         self.bio = None
         self.avatar_media_id = None
         self.skills.clear()

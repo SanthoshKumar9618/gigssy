@@ -18,16 +18,18 @@ export function inboxTarget(item: { type: string; data?: Record<string, unknown>
       return "/(auth)/kyc";
     case "police_decided":
       return "/police-check";
+    case "plan_ending":
+      return "/plan";
     case "application_accepted":
       // The next thing the freelancer does is unlock the contact.
       if (app) return job ? `/unlock/${app}?jobId=${job}` : `/unlock/${app}`;
-      return job ? `/jobs/${job}` : "/(tabs)/applications";
+      return job ? `/jobs/${job}` : "/applications";
     case "rate_gig":
       return job ? `/rate/${job}` : null;
     case "apply_banned":
     case "no_show":
     case "no_show_voided":
-      return job ? `/jobs/${job}` : "/(tabs)/applications";
+      return job ? `/jobs/${job}` : "/applications";
     case "account_warning":
     case "account_suspended":
       return "/(tabs)/profile";
@@ -96,6 +98,7 @@ export function inboxKind(type: string): InboxKind {
     case "no_show":
     case "account_warning":
     case "account_suspended":
+    case "plan_ending":
       return "warning";
     default:
       return "general";

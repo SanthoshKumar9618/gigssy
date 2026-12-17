@@ -88,7 +88,7 @@ describe("KPI page", () => {
     const kyc = screen.getByRole("link", { name: "Oldest KYC wait (target < 2 h): 2 h" });
     expect(kyc.style.borderColor).toBe("var(--color-coral)"); // 150 min > 2 h
     expect(screen.getByRole("link", { name: "Dead letters (target 0): 0" }).style.borderColor).toBe(
-      "var(--color-border)"
+      "transparent"
     );
     expect(screen.getByRole("link", { name: "Oldest police check: 2 days" })).toBeTruthy();
   });
@@ -117,6 +117,30 @@ describe("KPI page", () => {
     show(<AdminDashboardPage />);
     expect(await screen.findByText("Can't load KPIs")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open reports: —" })).toBeTruthy();
+    // never claim "all clear" without numbers
+    expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
+  });
+
+  it("puts what needs a person first, late ones on top, and lists the clear queues", async () => {
+    serve(() => KPIS);
+    show(<AdminDashboardPage />);
+    const box = await screen.findByRole("region", { name: "Needs attention" });
+    expect(within(box).getAllByRole("link").map((a) => a.getAttribute("aria-label"))).toEqual([
+      "Review 3 IDs to review", // 150 min, over the 2 h target
+      "Review 1 refund failed",
+      "Review 1 account deletion stuck",
+      "Review 1 police certificate to check", // 2 days: worth a look, not late
+      "Review 2 open reports",
+    ]);
+    expect(within(box).getByText("Dead letters")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Good (morning|afternoon|evening), Test$/);
+  });
+
+  it("says nothing is waiting when every queue is empty", async () => {
+    serve(() => Object.fromEntries(Object.keys(KPIS).map((k) => [k, 0])));
+    show(<AdminDashboardPage />);
+    expect(await screen.findByRole("heading", { name: "Nothing waiting" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /^Review / })).toBeNull();
   });
 });
 

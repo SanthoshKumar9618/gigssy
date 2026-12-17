@@ -25,7 +25,7 @@ export function PrivacyPage() {
           days after the decision.
         </li>
         <li>
-          <strong>Location</strong>: only while you use the app, to show nearby gigs and to pin a gig&apos;s place. The
+          <strong>Location</strong>: only while you use the app, to show nearby gigs, suggest your home city and pin a gig&apos;s place. The
           exact address of a gig is shown only to the hired worker after an unlock.
         </li>
         <li>

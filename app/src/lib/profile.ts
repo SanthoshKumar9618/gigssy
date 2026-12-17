@@ -30,6 +30,20 @@ export function editableName(current: string): string {
   return current.trim() === PLACEHOLDER_NAME ? "" : current;
 }
 
+/** Optional home address, anywhere in India. Only its owner sees it. */
+export interface Address {
+  line: string;
+  city: string;
+  state: string;
+  pincode: string;
+}
+export const EMPTY_ADDRESS: Address = { line: "", city: "", state: "", pincode: "" };
+
+/** A message for a bad PIN code, or null. Empty is fine: the whole address is optional. */
+export function pincodeProblem(pincode: string): string | null {
+  return pincode === "" || /^[1-9]\d{5}$/.test(pincode) ? null : tr("addr.pinBad");
+}
+
 export type Intent = "freelancer" | "client" | "both";
 export type AppRole = "freelancer" | "client";
 

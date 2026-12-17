@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, RotateCcw } from "lucide-react";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
 import type { RefundQueueItem, RefundStatus } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Notice, type NoticeValue } from "../components/Notice";
+import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 
 const FILTERS: Array<{ value: RefundStatus | "all"; label: string }> = [
@@ -81,24 +82,21 @@ export function PaymentsRefundsPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ marginBottom: "0.25rem" }}>Refunds</h1>
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            Two-person rule: the admin who requested a refund can't approve it. No money moves
-            until a second admin approves. Start a refund from a paid order on the Orders page.
-          </p>
-        </div>
+        <PageTitle icon={RotateCcw} title="Refunds">
+          Two-person rule: the admin who requested a refund can't approve it. No money moves
+          until a second admin approves. Start a refund from a paid order on the Orders page.
+        </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void refunds.refetch()}>
           <RefreshCw size={16} /> Refresh
         </button>
       </div>
 
-      <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }} role="group" aria-label="Filter refunds">
+      <div className="tabs" role="group" aria-label="Filter refunds">
         {FILTERS.map((f) => (
           <button
             key={f.value}
             type="button"
-            className={filter === f.value ? "btn btn-primary" : "btn btn-outline"}
+            className="tab"
             aria-pressed={filter === f.value}
             onClick={() => setFilter(f.value)}
           >

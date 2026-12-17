@@ -25,7 +25,7 @@ export function LandingPage() {
     <div style={{ display: "flex", flexDirection: "column", gap: "2.5rem" }}>
       <section className="card" style={{ padding: "2.25rem" }}>
         <div style={{ display: "flex", gap: "0.6rem", marginBottom: "0.75rem" }}>
-          <StatusBadge label="Bengaluru Pilot" tone="teal" />
+          <StatusBadge label="Across India" tone="teal" />
           <StatusBadge label="KYC Verified Only" tone="amber" />
         </div>
         <h1 style={{ fontSize: "2.25rem", maxWidth: "24ch" }}>

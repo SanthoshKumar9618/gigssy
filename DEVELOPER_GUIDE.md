@@ -3403,7 +3403,237 @@ and apps whose privacy policy can't be opened. The checklist is in
   "Deleted user", so the other side's history, disputes and fraud checks still work. The
   privacy policy says this.
 
+## 83. Worker plan: ₹49 + GST a month, free month, referral month (12 Dec 2026)
+
+**What:** workers pay one monthly plan instead of paying per contact unlock. The admin sets the
+price, the GST rate, the period, the free days and the referral days in the console. Code:
+`payments/application/plan.py`, `payments/infra/postgres.py` (`SqlPlan`), migration
+`0016_worker_plan`, console `web/src/pages/PlanPage.tsx`, app `app/plan.tsx`.
+
+**Design points (interview):**
+- **Access is a timeline, not a flag.** `plan_access.access_until` plus a `plan_grants` row for
+  every day added (welcome, referral, purchase, autopay, admin). A new grant starts at
+  `max(access_until, now)`, so paying early or getting a referral stacks instead of being lost.
+  The grant runs under `SELECT ... FOR UPDATE` on the access row, so two webhooks can't both
+  read the old date.
+- **Idempotency by unique keys.** One welcome grant per user, one referral grant per
+  (user, friend), one grant per order, auto-pay orders keyed by the gateway payment id. A
+  repeated webhook hits `ON CONFLICT DO NOTHING` and changes nothing.
+- **GST is stored, not guessed.** Order keeps `tax_paise`; the ledger books exact revenue and
+  GST. Integer paise and rounding half-up: `(base * bps + 5000) // 10000` (₹49 at 18% = ₹8.82).
+- **Price is copied into the order.** Changing the price later never changes what a past order
+  cost or a running auto-pay amount; the admin change is audited with before/after.
+- **No money asked during free days.** Paying opens 5 days before the end; auto-pay's first
+  charge is `start_at = max(access_until, now + 30 min)`.
+- **Ports.** `AutopayGateway` is a separate `runtime_checkable` Protocol (interface
+  segregation): gateways without subscriptions (Cashfree) simply don't offer auto-pay -> 503
+  `AUTOPAY_UNAVAILABLE`, an honest error instead of a fake.
+- **Switchable model.** `unlock_model` = `plan` | `per_unlock`, so the business can go back
+  without a deploy; the old per-unlock code path is untouched.
+
+**Q: Why not just a `plan_active_until` column on users?** No history, no idempotency, and
+no way to explain to support why a user has access. The grants table is the audit trail.
+
+## 84. Email one-time codes through MSG91 while SMS waits for DLT (12 Dec 2026)
+
+**What:** India's SMS rules (DLT) block texted codes until the sender and template are
+registered. Until then codes go by email: `OTP_CHANNEL=email`, MSG91 Email
+(`Msg91EmailCodeSender`). Sign-up proves the email; the phone is typed and stored, not checked.
+Code: `identity/application/passwords.py` (`RequestEmailCode`, `SignInWithEmailCode`,
+`SignUp._by_email`), `use_cases.py` (`issue_code`, `consume_code`), migration `0017_email_codes`.
+
+**Design points (interview):**
+- **One challenge table for both channels.** `otp_challenges.phone_hash` holds the target's
+  lookup hash: HMAC(phone) or HMAC("email:" + address). The prefix makes the two key spaces
+  disjoint, so a phone code can never satisfy an email check. Rate limits, 5 tries, 5-minute
+  expiry and "store only an HMAC of the code" work unchanged.
+- **A switch, not a fork.** `OTP_CHANNEL` picks the channel; the use cases take it as a value.
+  Going back to SMS after DLT is a config change, and `/v1/meta.auth.code_channel` tells the app.
+- **Unverified data is marked, never trusted.** `users.phone_verified = false` for typed numbers.
+  A texted code must not open an account whose number was only typed (else anyone could type
+  someone's number at sign-up, and the real owner would be signed into a stranger's account).
+- **No account enumeration.** "Forgot password" is always 202; code sign-in for an unknown email
+  is the same 401 as a wrong code; conflicts (phone/email taken) are checked BEFORE the code is
+  used up, so fixing a typo needs no new code.
+- **Vendor calls after commit**, short timeouts, one retry on 5xx, never log the address or code
+  (only the domain). Production refuses `EMAIL_PROVIDER=console` when codes go by email.
+- **JWT + roles (tests in `tests/test_auth_security.py`):** HS256 pinned (alg `none` and other
+  algorithms refused), `sub`/`exp`/`aud` required, 15-minute life, unique `jti`, app and console
+  audiences separate. Roles: `freelancer`/`client` (user may switch), `reviewer`/`admin` (staff,
+  granted by an admin only); staff pages 403 for app users, money changes need `admin`.
+
+**Q: Why not keep one "verify phone or email" endpoint?** Different proofs, different risks:
+an email code proves the inbox, not the phone. Keeping them separate keeps every rule explicit.
+
+## 85. Staff console redesign: one scoped theme (15 Dec 2026)
+
+**What:** every `/admin` page follows the "Staff console" design: cream background, white shadow
+cards, amber main button, navy text, teal for "approve / save", grouped sidebar with live counts.
+
+**How it works**
+- `styles/staff.css` sets the colour variables again inside `.staff-theme`. Pages already read
+  `var(--color-...)`, so most of them changed look without changing code; the public site, outside
+  that class, keeps its own look.
+- `components/PageTitle.tsx` is the one page heading (icon + title + what the page is for).
+- `needsAttention()` in `pages/ops/logic.ts` is a pure function: numbers in, sorted list out. Late
+  queues come first, then the longest wait. It is tested without rendering anything.
+- The sidebar counts and the Overview use the same TanStack Query key (`admin-kpis`), so the two
+  share one request a minute.
+
+**Interview points**
+- *Why CSS variables and not editing each page?* One place to change, and the cascade limits it to
+  the console. The risk of a redesign is breaking behaviour, so logic stays untouched.
+- *What if the numbers can't load?* The page shows dashes and no "All clear" line. An error must
+  never look like "nothing is waiting".
+- *Why the India time zone in the greeting?* `Intl.DateTimeFormat` with `Asia/Kolkata` gives the
+  same answer on any laptop, the same rule as "today" in the KPIs.
+
+## 86. Sign-up flow: from the form to the app (17 Dec 2026)
+
+**Flow:** form (password typed twice) -> emailed code -> terms -> profile step (photo, city, role)
+-> ID check (or "Do this later") -> app. Forgot password: email or mobile -> code -> new password
+twice -> signed in, every other device signed out.
+
+**The bug:** the app opens the profile step while `/v1/me` says `profile_complete = false` (no real
+name or no city). Sign-up sent a real name and the API filled in the city `BLR` by default, so every
+new account looked complete and skipped the step. Fix: `SignUpBody.city_code` has no default.
+
+**Interview points**
+- *Why was a default value a bug?* It turned "not asked yet" into "answered". Keep unknown as NULL,
+  so the rule that depends on it still works.
+- *Why does the server decide which step comes next?* If the app is closed half-way, the next launch
+  asks `/v1/me` and returns to the right step. A flag kept only on the phone would be lost.
+- *Why may the ID check be postponed?* Browsing is harmless; posting and applying are refused by the
+  server (`KYC_REQUIRED`). The gate sits where the risk is, not at the front door.
+- *Why check "confirm password" only in the app?* It catches typing mistakes. The API needs one value.
+- *Why does forgot password never say "no such account"?* It would reveal who uses Gigssy. So the
+  screen offers "Change details" to correct a typo.
+
+## 87. Photo upload 422 and the optional address (17 Dec 2026)
+
+**The bug:** every photo from the phone was refused at `/complete` with 422. The PUT itself answered
+204, so the network was fine and the *content* was wrong. Expo's `fetch("file://...")` doesn't decode
+encoded characters in the path (Expo Go's cache folder has them) and answers a missing file with a 404
+response, not an exception. The app never checked `ok`, so it uploaded the words "File not found".
+
+**Interview points**
+- *How did you find it?* Each log line rules something out: 201 (link made), 204 (bytes arrived), 422
+  (content refused). The server check passed real JPEGs, so the fault was on the phone's side.
+- *What did the server check buy us?* Magic bytes are compared with the declared type, so a text file
+  never became somebody's profile photo. Never trust the client's content type.
+- *Why does `fetch` not throw on 404?* It rejects only when no response arrives. Always check `ok`.
+- *Why encrypt the address?* It is PII. AES-GCM with the purpose bound in, so an address ciphertext
+  can't be read as a phone. It stays out of the public profile and goes when the account is erased.
+- *Why one encrypted JSON value, not four columns?* We never search by address. One value, one nonce.
+
+## 88. Side-by-side KYC and Reports review (17 Dec 2026)
+
+**What:** `KycQueuePage.tsx` and `ReportsModerationPage.tsx` show the queue on the left and one
+person on the right, so a reviewer never loses their place. After a decision the page moves to the
+next person. KYC has one-key shortcuts (`components/shortcuts.ts`): J, K, O, A, R.
+
+**Decisions**
+
+- **J / K select, O opens.** Opening a submission shows ID images and writes a `pii.view` audit row.
+  If moving through the list opened each one, the audit log would fill with views nobody meant.
+- **A needs four ticks.** One key must not be able to verify an identity by accident. The checks
+  reset for every person. This is a console rule only; the API still accepts an approval without them.
+- **A poll never swaps the person on screen.** The list refreshes every 30 s (reports: 60 s). If
+  someone else decides the open one, it leaves the list but stays in the right pane; deciding it
+  answers 409 and the page explains why. Otherwise a click could land on a different person.
+- **A slow answer is dropped.** Press O, then J before the images arrive: the late answer belongs to
+  the previous person, so the page ignores it.
+- **Shortcuts ignore** text fields, Ctrl / Alt / Cmd combinations and held keys.
+
+**Interview points**
+
+- *Why is opening a mutation and not a query?* It has a side effect (the audit row). React Query may
+  re-run a query on focus or re-mount; a mutation runs only when asked.
+- *What is the race here?* Two requests in flight, answers in any order. Keep the id of the last one
+  asked for in a ref and ignore any other answer.
+- *Is hiding the button enough for security?* No. Roles are checked by the API; the console only
+  avoids offering what would be refused.
+
+**Tests:** `pages/kyc/KycQueuePage.test.tsx` (9), `pages/safety/ReportsModerationPage.test.tsx` (6).
+
+## 89. Console shell: scrolling, page width, small sidebar, search (17 Dec 2026)
+
+**What:** every console page has the same content width (1376 px at most, centred on big monitors);
+long or wide tables scroll inside their card with the headings pinned; the sidebar shrinks to icons
+(the choice is saved on that computer); a search bar (Ctrl K) sits on top of every page.
+Files: `components/Layout.tsx`, `SearchBar.tsx`, `navigation.ts` (one page list for the sidebar and
+the search), `styles/staff.css`.
+
+**Decisions**
+
+- **`scrollbar-gutter: stable`.** Before, a long page had a scrollbar and a short one didn't, so the
+  content jumped 15 px when moving between pages.
+- **The table's card is the scroll area (screens over 900 px).** On a long table the sideways
+  scrollbar used to be below the last row, out of sight. Phones keep normal page scrolling.
+- **The search bar asks the server nothing.** It opens a page, or sends the text to the Users or Jobs
+  page, which already have the search, its rules and its errors. Part of a phone number is never
+  offered, because the server can only match a full number (it stores a hash).
+- **A new page starts at its top; Back keeps its place** (`useNavigationType() !== "POP"`).
+
+**Interview points**
+
+- *How do you keep an icon-only menu accessible?* The words are hidden visually (1 px, clipped), not
+  with `display: none`, so a screen reader still reads them; sighted users get a tooltip.
+- *Why is `position: sticky` not working?* It sticks to the nearest scrolling parent. The headings
+  can only stay in view if the card, not the page, is what scrolls.
+
+## 90. All India: the home city from the phone's location (17 Dec 2026)
+
+**What:** `kernel.cities` holds 136 cities with their centre point (migration `0019_all_india_cities`).
+The app suggests the nearest one (`app/src/lib/cities.ts`, `CityPicker.tsx`); the server labels each gig
+with the city nearest its pin (`shared/cities.py`, used by `PostJob`).
+
+**Interview points**
+- *Why find the city on the phone?* The server sends the city list, the phone compares. The exact
+  location never leaves the phone just to choose a city: data minimisation.
+- *Why does the server choose a gig's city, not the app?* The pin is already there, and two sources of
+  the same fact can disagree. One source: the pin.
+- *Why no index for "nearest city"?* 136 rows. A scan is fast, and an index would be extra work to keep.
+  The gig feed is different: many rows, so it has a partial GiST index.
+- *What if location is refused?* Search always works. A permission must never block sign-up.
+- *What is the race in the picker?* The person may tap a city while GPS is still looking. A request
+  number makes the late answer lose to the tap.
+- *Why did sign-in break when only an address was added?* Code was ahead of the schema: every account
+  read selects `address_enc`. Order for adding a column: **migrate first, then run the new code**.
+  Adding a nullable column is safe for the old code, so that order has no downtime.
+
+## 91. Visual system v3: logo header, peach pill buttons (17 Dec 2026)
+
+**What changed.** `app/src/theme/tokens.ts` holds the new colours, so most screens changed without being
+edited. New shared parts: `components/AppHeader.tsx` (`AppHeader`, `HomeHeader`), `ui/HeroGradient.tsx`
+(drawn with `react-native-svg`, no new package) and `ui/Segmented.tsx`.
+
+**The bug behind "the title is under the clock".** Android draws apps edge to edge, so every page must
+leave room for the status bar. Pages with a native header got that for free; "Before you start" had
+`headerShown: false` and asked only for the bottom inset. The opposite bug was on pages with a bottom bar:
+both the page and the bar added the bottom inset, which left an empty strip.
+
+**Interview points**
+- *Why design tokens?* One file changes the look of 30 screens, and a test checks the contrast of each
+  text/background pair (WCAG AA, 4.5:1), so a pretty but unreadable colour fails the build.
+- *Why one header component?* The safe-area rule lives in one place, so a new page can't forget it.
+- *Why load `expo-notifications` on first use?* Importing a module runs its code. In Expo Go that code
+  only prints warnings. `require()` inside a function delays it until push can really work; a test
+  checks that Expo Go never loads it.
+
 ## 10. Troubleshooting: real errors we hit
+
+**`npx expo install --fix` exits with code 1: "Cannot automatically write to dynamic config" (17 Dec 2026).**
+The packages were installed; Expo only couldn't edit `app.config.ts`. Add the plugin it names to
+`app/app.json` by hand, then `npx expo install --check` must say "Dependencies are up to date".
+
+**Paid, but the plan still said "Free" (17 Dec 2026).** A paid month starts when the free days end, so on the
+day of payment no paid month was *running* yet, and the check only looked for a running one. Fix: also count a
+paid month booked for later. Found only when the DB tests ran: tests without a database can't check the SQL.
+
+**`UndefinedColumn: column "address_enc" does not exist`, 500 on every sign-in (17 Dec 2026).** The
+start-up line says it: "the database is at 0017...; this code needs 0019...". Restarting doesn't help. Run
+`$env:DB_TARGET="supabase"; alembic upgrade head`, then open `/readyz`: it must answer `ready`.
 
 | Error | Cause | Fix |
 |---|---|---|
@@ -3435,3 +3665,5 @@ and apps whose privacy policy can't be opened. The checklist is in
 | Phone: "Couldn't upload the photo" on KYC | API started before 4 Dec 2026 (fake upload links) or `APP_ENV` is not `local` | Restart the API with `APP_ENV=local`; links then start with `/v1/dev-storage/` |
 | Admin KYC review: "Image not available" | The 60-second link expired, or the upload was made before the local file storage existed | Close and reopen the submission; old test submissions have no files |
 | Every sign-in gives `401 Unauthorized`, even with the right password | The API runs in a window without the Supabase `DATABASE_URL`, so it reads the **local** database, where the account doesn't exist (401 is the same for "no account" and "wrong password") | Look at the API's first lines: `[gigssy] database: ... (LOCAL Docker)` or `(Supabase)` (added 4 Dec 2026, also in the worker's start line). Start uvicorn in the window where you ran the `Select-String` line |
+| Red screen in Expo Go: `Android Push notifications ... removed from Expo Go` | `Constants.executionEnvironment` didn't identify Expo Go on SDK 58, so the push listener started | Fixed 15 Dec 2026: `push.ts` uses `isRunningInExpoGo()`. Interview point: use the same check as the library that throws, so the two can't disagree |
+| `WinError 1225 ... refused` from Alembic, or API 500 `connection timeout` on port 5434 | Docker Desktop is off and the window uses the local DB | Start Docker Desktop + `docker compose up -d db`, or set `$env:DB_TARGET = "supabase"` in that window |

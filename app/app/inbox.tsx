@@ -78,6 +78,7 @@ export default function InboxScreen() {
           <Button
             title={t("profile.notificationSettings")}
             variant="ghost"
+            block
             icon={<SlidersHorizontal color={colors.ink} size={18} />}
             onPress={() => router.push("/notification-settings")}
           />

@@ -62,3 +62,17 @@ export async function preciseFix(): Promise<Coords> {
   const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
   return { lat: pos.coords.latitude, lng: pos.coords.longitude };
 }
+
+/** One approximate fix, asking for permission first. City level is enough for its caller. */
+export async function locateOnce(): Promise<Coords | "denied" | "unavailable"> {
+  try {
+    const perm = await Location.requestForegroundPermissionsAsync();
+    if (perm.status !== "granted") return "denied";
+    const pos =
+      (await Location.getLastKnownPositionAsync({ maxAge: 60 * 60_000 })) ??
+      (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+    return { lat: pos.coords.latitude, lng: pos.coords.longitude };
+  } catch {
+    return "unavailable";
+  }
+}

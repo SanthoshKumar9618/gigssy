@@ -690,6 +690,19 @@ def _decode_cursor(cursor: str) -> tuple[int, float, uuid.UUID]:
         raise DomainError("invalid cursor") from exc
 
 
+def _search_patterns(search: str | None) -> list[str] | None:
+    """``"tv  repair"`` -> ``["%tv%", "%repair%"]``; None when nothing was typed.
+
+    ``%``, ``_`` and ``\\`` are escaped, so "50%" looks for a real percent sign.
+    """
+    words = (search or "").split()
+    if not words:
+        return None
+    return [
+        "%" + w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for w in words
+    ]
+
+
 @dataclass
 class SqlJobsReadModel:
     session_factory: sessionmaker[Session]
@@ -703,11 +716,15 @@ class SqlJobsReadModel:
         limit: int,
         cursor: str | None,
         hidden: frozenset[uuid.UUID] = frozenset(),
+        search: str | None = None,
     ) -> FeedPage:
         """Open jobs within ``radius_km``: URGENT, then TODAY, then nearest (doc 3).
 
         ``ST_DWithin`` on geography uses the partial GiST index ``jobs_open_geo``. Pagination
         is keyset (rank, distance, id): stable even while new jobs are posted, unlike OFFSET.
+
+        ``search``: every word must appear in the title, description, area or category name.
+        The radius has already cut the rows down to one neighbourhood, so ILIKE needs no index.
         """
         after = _decode_cursor(cursor) if cursor else None
         rows = self._q(
@@ -729,12 +746,16 @@ class SqlJobsReadModel:
                        p.rating_avg AS client_rating
                 FROM jobs.jobs j
                 LEFT JOIN identity.public_profiles p ON p.id = j.client_id
+                JOIN kernel.categories c ON c.code = j.category_code
                 WHERE j.status = 'open'
                   AND j.ends_at > now()
                   AND ST_DWithin(j.location, {_POINT}, :radius_m)
                   AND (CAST(:category AS text) IS NULL OR j.category_code = :category)
                   -- F4.2: jobs of people blocked either way never show
                   AND NOT (j.client_id = ANY(CAST(:hidden AS uuid[])))
+                  AND (CAST(:words AS text[]) IS NULL
+                       OR concat_ws(' ', j.title, j.description, j.area_label, c.name)
+                          ILIKE ALL (CAST(:words AS text[])))
             )
             SELECT * FROM ranked
             WHERE CAST(:after_rank AS int) IS NULL
@@ -748,6 +769,7 @@ class SqlJobsReadModel:
                 "radius_m": radius_km * 1000.0,
                 "category": category,
                 "hidden": [str(h) for h in hidden],
+                "words": _search_patterns(search),
                 "after_rank": after[0] if after else None,
                 "after_dist": after[1] if after else None,
                 "after_id": after[2] if after else None,

@@ -42,6 +42,7 @@ from gigssy.modules.jobs.infra.postgres import (
     rating_facts,
     set_pano,
 )
+from gigssy.shared.cities import SqlCities
 from gigssy.shared.crypto import AesGcmCipher
 from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
 
@@ -74,7 +75,13 @@ class JobsServices:
         return SqlJobsUoW(self.session_factory)
 
     def post_job(self) -> PostJob:
-        return PostJob(self._uow(), self.directory, self.cipher, self.rules)
+        return PostJob(
+            self._uow(),
+            self.directory,
+            self.cipher,
+            self.rules,
+            SqlCities(self.session_factory).nearest,
+        )
 
     def apply(self) -> ApplyToJob:
         return ApplyToJob(self._uow(), self.directory, default_apply_rules(self.rules))

@@ -373,6 +373,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Plan Settings
+         * @description The worker plan's settings and live numbers (any staff member).
+         */
+        get: operations["get_plan_settings_admin_v1_plan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change Plan Settings
+         * @description Admin only, audited with before/after. Applies to new orders and new free days; a
+         *     running auto-pay keeps the amount it was set up with. ``per_unlock`` switches back to a
+         *     fee per contact (unlock prices from ``/admin/v1/prices``).
+         */
+        patch: operations["change_plan_settings_admin_v1_plan_patch"];
+        trace?: never;
+    };
     "/admin/v1/police-checks/queue": {
         parameters: {
             query?: never;
@@ -675,6 +701,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/users/{user_id}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get User Plan
+         * @description User detail page: access left, auto-pay, and why each day was given.
+         */
+        get: operations["get_user_plan_admin_v1_users__user_id__plan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/users/{user_id}/plan/grant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Grant Plan Days
+         * @description Admin only, audited: give free days (support, a payment problem).
+         */
+        post: operations["grant_plan_days_admin_v1_users__user_id__plan_grant_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/users/{user_id}/suspend": {
         parameters: {
             query?: never;
@@ -799,8 +865,8 @@ export interface paths {
         /**
          * Request Deletion On Web
          * @description Google Play: ask for deletion WITHOUT the app (the public web page). Get a code with
-         *     /v1/auth/otp/request first. Same 7-day undo as in the app: signing in and choosing
-         *     'Undo: keep my account' cancels it. 401 wrong code, 404 no account for this number.
+         *     /v1/auth/email/code (or /v1/auth/otp/request with SMS codes) first. Same 7-day undo as in
+         *     the app. 401 wrong code, 404 no account for this email/number.
          */
         post: operations["request_deletion_on_web_v1_account_deletion_request_post"];
         delete?: never;
@@ -883,6 +949,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/email/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Email Code
+         * @description Email a 6-digit code (MSG91), for sign-up, code sign-in and the deletion page. Valid
+         *     5 minutes, 5 tries. Limits: 3 per email per 10 min, 10 per IP per hour (429).
+         *     422 INVALID_EMAIL, 503 EMAIL_UNAVAILABLE (MSG91 refused; tap resend).
+         */
+        post: operations["request_email_code_v1_auth_email_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/email/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify Email Code
+         * @description Sign in with the emailed code (existing accounts only; new ones use /auth/signup).
+         *     401 INVALID_OTP for a wrong code AND for an email with no account.
+         */
+        post: operations["verify_email_code_v1_auth_email_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/logout": {
         parameters: {
             query?: never;
@@ -931,7 +1040,8 @@ export interface paths {
         put?: never;
         /**
          * Request Otp
-         * @description Send a 6-digit OTP. Limits: 3 per phone per 10 min, 10 per IP per hour (429).
+         * @description Text a 6-digit OTP. Limits: 3 per phone per 10 min, 10 per IP per hour (429).
+         *     503 SMS_CODES_OFF while codes go by email (/v1/meta auth.code_channel = 'email').
          */
         post: operations["request_otp_v1_auth_otp_request_post"];
         delete?: never;
@@ -971,8 +1081,8 @@ export interface paths {
         put?: never;
         /**
          * Forgot Password
-         * @description Text a reset code to the account's phone. Always 202, so it can't reveal whether an
-         *     account exists. Same limits as OTP (429).
+         * @description Send a reset code to the account's email (email codes) or phone (SMS codes). Always
+         *     202, so it can't reveal whether an account exists. Same limits as other codes (429).
          */
         post: operations["forgot_password_v1_auth_password_forgot_post"];
         delete?: never;
@@ -1053,9 +1163,10 @@ export interface paths {
         put?: never;
         /**
          * Sign Up
-         * @description Create an account: phone proved with the OTP from /auth/otp/request, a password,
-         *     and optionally an email. 409 ACCOUNT_EXISTS if that phone already has a password,
-         *     409 EMAIL_TAKEN, 422 WEAK_PASSWORD / INVALID_EMAIL.
+         * @description Create an account: name, phone, email, password and a code. With email codes the code
+         *     proves the email and the phone is stored unchecked; with SMS codes it proves the phone.
+         *     409 ACCOUNT_EXISTS (that phone has a password: sign in), 409 PHONE_TAKEN,
+         *     409 EMAIL_TAKEN, 422 WEAK_PASSWORD / INVALID_EMAIL, 401 INVALID_OTP.
          */
         post: operations["sign_up_v1_auth_signup_post"];
         delete?: never;
@@ -1249,6 +1360,8 @@ export interface paths {
         /**
          * List Nearby Jobs
          * @description Nearby open jobs as tickets: URGENT, then TODAY, then nearest. Area only, no address.
+         *
+         *     ``q`` searches the title, description, area and category name; every word must match.
          */
         get: operations["list_nearby_jobs_v1_jobs_get"];
         put?: never;
@@ -1500,7 +1613,7 @@ export interface paths {
         head?: never;
         /**
          * Update Me
-         * @description Name, home city and bio (F1 onboarding and the edit-profile screen).
+         * @description Name, home city, bio and address (F1 onboarding and the edit-profile screen).
          */
         patch: operations["update_me_v1_me_patch"];
         trace?: never;
@@ -1737,6 +1850,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Plan
+         * @description My plan: free days left, price with GST, whether I can pay now, auto-pay state. The
+         *     first call after sign-up opens the welcome days.
+         */
+        get: operations["my_plan_v1_me_plan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/referral": {
         parameters: {
             query?: never;
@@ -1753,8 +1887,9 @@ export interface paths {
         /**
          * Enter Referral Code
          * @description Enter a friend's code: once, within 7 days of joining, before the first finished gig.
-         *     Both people get a free unlock when this person finishes their first gig (worker or
-         *     client). Errors: ``REFERRAL_CODE_UNKNOWN``, ``REFERRAL_OWN_CODE``, ``REFERRAL_ALREADY_SET``,
+         *     When this person finishes their first gig (worker or client) both people get the reward:
+         *     ``reward_days`` of plan access while the plan is on, else a free unlock. Errors:
+         *     ``REFERRAL_CODE_UNKNOWN``, ``REFERRAL_OWN_CODE``, ``REFERRAL_ALREADY_SET``,
          *     ``REFERRAL_TOO_LATE``.
          */
         post: operations["enter_referral_code_v1_me_referral_post"];
@@ -1869,6 +2004,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/plan/autopay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Setup Autopay
+         * @description Turn on auto-pay. The first charge is booked for when the current access (free or
+         *     paid) ends, so nothing is charged during free days. Open ``autopay_url`` to approve the
+         *     mandate; it turns ``active`` on the gateway's signed webhook. A second call while pending
+         *     returns the same link. 503 ``AUTOPAY_UNAVAILABLE`` if the gateway can't do auto-pay.
+         */
+        post: operations["setup_autopay_v1_plan_autopay_post"];
+        /**
+         * Cancel Autopay
+         * @description Stop auto-pay. Days already paid for stay. 409 ``AUTOPAY_NOT_SET_UP`` if it isn't on.
+         */
+        delete: operations["cancel_autopay_v1_plan_autopay_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Buy Plan
+         * @description Pay once for ``period_days`` (added after the days left). Opens in the last 5 days or
+         *     after access ended: 409 ``RENEW_TOO_EARLY`` before, ``AUTOPAY_ACTIVE`` with auto-pay on,
+         *     ``PLAN_OFF`` when the admin switched the plan off. An unpaid order is handed back. Days are
+         *     granted only by the signed webhook: poll ``GET /v1/plan/orders/{order_id}``.
+         */
+        post: operations["buy_plan_v1_plan_orders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plan/orders/{order_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Plan Order Status
+         * @description Poll after checkout: ``status`` 'paid' + ``access_until`` once the webhook granted it.
+         */
+        get: operations["plan_order_status_v1_plan_orders__order_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/police-checks": {
         parameters: {
             query?: never;
@@ -1939,6 +2144,11 @@ export interface paths {
         /**
          * Create Unlock Order
          * @description Accepted freelancer only. Same Idempotency-Key (or a second tap) -> the same order.
+         *
+         *     Worker plan on (``/v1/meta`` ``plan.unlock_model`` = ``plan``): no checkout. With plan
+         *     access the contact is unlocked at once (``gateway`` 'plan', ``amount_paise`` 0,
+         *     ``unlocked`` true); without it 402 ``PLAN_REQUIRED`` (send the person to the plan).
+         *     Plan off (``per_unlock``): an order to pay at the gateway, as before.
          */
         post: operations["create_unlock_order_v1_unlocks_post"];
         delete?: never;
@@ -2053,6 +2263,36 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AddressBody
+         * @description Optional home address, anywhere in India. Every part may be left empty.
+         */
+        AddressBody: {
+            /**
+             * City
+             * @default
+             * @example Coimbatore
+             */
+            city?: string;
+            /**
+             * Line
+             * @default
+             * @example 12, 3rd Cross, Gandhi Nagar
+             */
+            line?: string;
+            /**
+             * Pincode
+             * @default
+             * @example 641001
+             */
+            pincode?: string;
+            /**
+             * State
+             * @default
+             * @example Tamil Nadu
+             */
+            state?: string;
+        };
         /** AdminApplicantOut */
         AdminApplicantOut: {
             /**
@@ -2629,16 +2869,16 @@ export interface components {
         };
         /**
          * DeletionWithOtpBody
-         * @description The public 'delete my account' web page: phone + the code from /v1/auth/otp/request.
+         * @description The public 'delete my account' web page: the account's email + the code from
+         *     /v1/auth/email/code, or (SMS codes) its phone + the code from /v1/auth/otp/request.
          */
         DeletionWithOtpBody: {
             /** Code */
             code: string;
-            /**
-             * Phone E164
-             * @example 9876543210
-             */
-            phone_e164: string;
+            /** Email */
+            email?: string | null;
+            /** Phone E164 */
+            phone_e164?: string | null;
         };
         /** DeviceRegisterBody */
         DeviceRegisterBody: {
@@ -2653,6 +2893,42 @@ export interface components {
         DeviceUnregisterBody: {
             /** Push Token */
             push_token: string;
+        };
+        /** EmailCodeBody */
+        EmailCodeBody: {
+            /**
+             * Email
+             * @example asha@example.com
+             */
+            email: string;
+        };
+        /** EmailCodeResponse */
+        EmailCodeResponse: {
+            /**
+             * Email Masked
+             * @example a***@example.com
+             */
+            email_masked: string;
+            /**
+             * Expires In Seconds
+             * @default 300
+             */
+            expires_in_seconds?: number;
+            /**
+             * Status
+             * @default sent
+             */
+            status?: string;
+        };
+        /** EmailCodeVerifyBody */
+        EmailCodeVerifyBody: {
+            /** Code */
+            code: string;
+            /**
+             * Email
+             * @example asha@example.com
+             */
+            email: string;
         };
         /** EnterReferralBody */
         EnterReferralBody: {
@@ -2729,6 +3005,12 @@ export interface components {
         };
         /** ForgotPasswordResponse */
         ForgotPasswordResponse: {
+            /**
+             * Channel
+             * @description Where the code goes if the account exists: 'sms' or 'email'
+             * @default sms
+             */
+            channel?: string;
             /**
              * Expires In Seconds
              * @default 300
@@ -2983,6 +3265,8 @@ export interface components {
          * @description Your own account. The phone is shown masked; it is never returned in full.
          */
         MeResponse: {
+            /** @description Your own optional address. Only you see it, never other users */
+            address?: components["schemas"]["AddressBody"] | null;
             /**
              * Avatar Url
              * @description Signed link to the profile photo (valid 1 hour), or null
@@ -3000,6 +3284,12 @@ export interface components {
             kyc_status: string;
             /** Phone Last4 */
             phone_last4: string;
+            /**
+             * Phone Verified
+             * @description False while the number was only typed at email sign-up
+             * @default true
+             */
+            phone_verified?: boolean;
             /** Police Status */
             police_status: string;
             /**
@@ -3176,11 +3466,8 @@ export interface components {
         };
         /** OtpVerifyBody */
         OtpVerifyBody: {
-            /**
-             * City Code
-             * @default BLR
-             */
-            city_code?: string;
+            /** City Code */
+            city_code?: string | null;
             /** Code */
             code: string;
             /**
@@ -3225,6 +3512,213 @@ export interface components {
          * @enum {string}
          */
         PayUnit: "hour" | "half_day" | "day" | "fixed";
+        /** PlanGrantBody */
+        PlanGrantBody: {
+            /** Days */
+            days: number;
+            /**
+             * Reason
+             * @description Kept in the audit log
+             */
+            reason: string;
+        };
+        /** PlanOrderOut */
+        PlanOrderOut: {
+            /**
+             * Access Until
+             * @description Set once paid: access now runs to here
+             */
+            access_until: string | null;
+            /**
+             * Amount Paise
+             * @description Total charged, GST included
+             */
+            amount_paise: number;
+            /** Currency */
+            currency: string;
+            /** Gateway */
+            gateway: string;
+            /**
+             * Gateway Order Id
+             * @description Pass to the gateway checkout
+             */
+            gateway_order_id: string;
+            /**
+             * Order Id
+             * Format: uuid
+             */
+            order_id: string;
+            /** Period Days */
+            period_days: number;
+            /**
+             * Status
+             * @description created | paid | failed | expired | refunded
+             */
+            status: string;
+            /**
+             * Tax Paise
+             * @description The GST inside amount_paise
+             */
+            tax_paise: number;
+        };
+        /** PlanOut */
+        PlanOut: {
+            /**
+             * Access Until
+             * Format: date-time
+             */
+            access_until: string;
+            /**
+             * Active
+             * @description Contacts unlock free right now
+             */
+            active: boolean;
+            /**
+             * Autopay Amount Paise
+             * @description What auto-pay charges (active)
+             */
+            autopay_amount_paise: number | null;
+            /**
+             * Autopay Next Charge At
+             * @description Next auto-pay charge (active)
+             */
+            autopay_next_charge_at: string | null;
+            /**
+             * Autopay Status
+             * @description none | pending | active | halted | cancelled
+             */
+            autopay_status: string;
+            /**
+             * Autopay Url
+             * @description Approve the mandate here (pending only)
+             */
+            autopay_url: string | null;
+            /**
+             * Base Paise
+             * @description Plan price before GST
+             */
+            base_paise: number;
+            /**
+             * Can Pay Now
+             * @description A one-off payment can be made now
+             */
+            can_pay_now: boolean;
+            /**
+             * Days Left
+             * @description Whole days left, rounded up; 0 = ended
+             */
+            days_left: number;
+            /**
+             * Gst Bps
+             * @description GST rate in basis points (1800 = 18%)
+             */
+            gst_bps: number;
+            /**
+             * Gst Paise
+             * @description GST added on top
+             */
+            gst_paise: number;
+            /**
+             * In Free Period
+             * @description Only free days left; false once a month is paid
+             */
+            in_free_period: boolean;
+            /**
+             * Pay Opens At
+             * @description When paying opens, if not yet
+             */
+            pay_opens_at: string | null;
+            /**
+             * Pending Order Id
+             * @description An unpaid checkout to resume
+             */
+            pending_order_id: string | null;
+            /**
+             * Period Days
+             * @description Days one payment buys
+             */
+            period_days: number;
+            /** Referral Days */
+            referral_days: number;
+            /**
+             * Total Paise
+             * @description What is charged: base + GST
+             */
+            total_paise: number;
+            /**
+             * Unlock Model
+             * @description plan | per_unlock (the admin's choice)
+             */
+            unlock_model: string;
+            /** Welcome Days */
+            welcome_days: number;
+        };
+        /** PlanSettingsBody */
+        PlanSettingsBody: {
+            /** Base Paise */
+            base_paise?: number | null;
+            /** Gst Bps */
+            gst_bps?: number | null;
+            /** Period Days */
+            period_days?: number | null;
+            /**
+             * Reason
+             * @description Kept in the audit log
+             */
+            reason: string;
+            /** Referral Days */
+            referral_days?: number | null;
+            /** Unlock Model */
+            unlock_model?: string | null;
+            /** Welcome Days */
+            welcome_days?: number | null;
+        };
+        /** PlanSettingsOut */
+        PlanSettingsOut: {
+            /**
+             * Base Paise
+             * @description Plan price before GST
+             */
+            base_paise: number;
+            /**
+             * Gst Bps
+             * @description GST rate, basis points (1800 = 18%), added on top
+             */
+            gst_bps: number;
+            /** Gst Paise */
+            gst_paise: number;
+            /** Period Days */
+            period_days: number;
+            /**
+             * Referral Days
+             * @description Free days for each person when a referral counts
+             */
+            referral_days: number;
+            /**
+             * Stats
+             * @description with_access, paying, autopay_active, autopay_halted, paid_30d, revenue_30d_paise, referral_grants_30d
+             */
+            stats: {
+                [key: string]: number;
+            };
+            /**
+             * Total Paise
+             * @description What a worker pays: base + GST
+             */
+            total_paise: number;
+            /**
+             * Unlock Model
+             * @description plan (₹/month) | per_unlock (fee per contact)
+             */
+            unlock_model: string;
+            /** Updated At */
+            updated_at: string | null;
+            /**
+             * Welcome Days
+             * @description Free days for a new account
+             */
+            welcome_days: number;
+        };
         /** PoliceCheckDetail */
         PoliceCheckDetail: {
             /**
@@ -3313,9 +3807,9 @@ export interface components {
             category_code: string;
             /**
              * City Code
-             * @default BLR
+             * @description Leave out: the server uses the open city nearest to lat/lng
              */
-            city_code?: string;
+            city_code?: string | null;
             /** Description */
             description: string;
             /**
@@ -3525,9 +4019,11 @@ export interface components {
         };
         /**
          * ProfileUpdateBody
-         * @description Send only what changes. An empty ``bio`` clears it.
+         * @description Send only what changes. An empty ``bio``, or an ``address`` with every part empty,
+         *     clears it.
          */
         ProfileUpdateBody: {
+            address?: components["schemas"]["AddressBody"] | null;
             /** Bio */
             bio?: string | null;
             /**
@@ -3638,8 +4134,13 @@ export interface components {
              */
             invited: number;
             /**
+             * Plan Days Earned
+             * @description Plan days I got from referrals so far
+             */
+            plan_days_earned: number;
+            /**
              * Qualified
-             * @description ... of whom finished a first gig (each gave me a credit)
+             * @description ... of whom finished a first gig (each gave a reward)
              */
             qualified: number;
             /**
@@ -3647,6 +4148,16 @@ export interface components {
              * @description The code I entered, if any
              */
             referred_by_code: string | null;
+            /**
+             * Reward
+             * @description What a referral gives each person now: plan_days | unlock_credit
+             */
+            reward: string;
+            /**
+             * Reward Days
+             * @description Plan days per referral, for each person (plan_days)
+             */
+            reward_days: number;
         };
         /** RefreshBody */
         RefreshBody: {
@@ -3769,12 +4280,12 @@ export interface components {
         SignUpBody: {
             /**
              * City Code
-             * @default BLR
+             * @description Leave out to ask in the profile step (profile_complete stays false)
              */
-            city_code?: string;
+            city_code?: string | null;
             /**
              * Code
-             * @description From POST /v1/auth/otp/request
+             * @description /v1/meta auth.code_channel 'email': from POST /v1/auth/email/code (sent to this email); 'sms': from POST /v1/auth/otp/request (sent to this phone)
              */
             code: string;
             /** Display Name */
@@ -3972,6 +4483,36 @@ export interface components {
          * @enum {string}
          */
         Urgency: "normal" | "today" | "urgent";
+        /** UserPlanOut */
+        UserPlanOut: {
+            /**
+             * Access Until
+             * Format: date-time
+             */
+            access_until: string;
+            /** Active */
+            active: boolean;
+            /** Autopay Next Charge At */
+            autopay_next_charge_at: string | null;
+            /** Autopay Status */
+            autopay_status: string;
+            /** Days Left */
+            days_left: number;
+            /**
+             * Grants
+             * @description Newest first: source, days, starts/ends
+             */
+            grants: {
+                [key: string]: unknown;
+            }[];
+            /** In Free Period */
+            in_free_period: boolean;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
         /**
          * UserRole
          * @enum {string}
@@ -4029,6 +4570,11 @@ export interface components {
              * @description The current week: still counting
              */
             partial: boolean;
+            /**
+             * Plan Paid Paise
+             * @description Worker plan months paid (GST included)
+             */
+            plan_paid_paise: number;
             /**
              * Unlock Paid Paise
              * @description Gross, by payment time
@@ -4685,6 +5231,59 @@ export interface operations {
             };
         };
     };
+    get_plan_settings_admin_v1_plan_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanSettingsOut"];
+                };
+            };
+        };
+    };
+    change_plan_settings_admin_v1_plan_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanSettingsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     police_queue_admin_v1_police_checks_queue_get: {
         parameters: {
             query?: {
@@ -5233,6 +5832,72 @@ export interface operations {
             };
         };
     };
+    get_user_plan_admin_v1_users__user_id__plan_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    grant_plan_days_admin_v1_users__user_id__plan_grant_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanGrantBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPlanOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     suspend_user_admin_v1_users__user_id__suspend_post: {
         parameters: {
             query?: never;
@@ -5562,6 +6227,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApplicationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_email_code_v1_auth_email_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailCodeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailCodeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_email_code_v1_auth_email_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailCodeVerifyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenResponse"];
                 };
             };
             /** @description Validation Error */
@@ -6204,6 +6935,7 @@ export interface operations {
                 lng?: number;
                 radius_km?: number;
                 category?: string | null;
+                q?: string | null;
                 cursor?: string | null;
                 limit?: number;
             };
@@ -7147,6 +7879,26 @@ export interface operations {
             };
         };
     };
+    my_plan_v1_me_plan_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanOut"];
+                };
+            };
+        };
+    };
     my_referral_v1_me_referral_get: {
         parameters: {
             query?: never;
@@ -7346,6 +8098,108 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    setup_autopay_v1_plan_autopay_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanOut"];
+                };
+            };
+        };
+    };
+    cancel_autopay_v1_plan_autopay_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanOut"];
+                };
+            };
+        };
+    };
+    buy_plan_v1_plan_orders_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "idempotency-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanOrderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    plan_order_status_v1_plan_orders__order_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanOrderOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

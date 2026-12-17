@@ -197,6 +197,39 @@ def test_feed_shows_nearby_jobs_today_first_without_address() -> None:
     assert "address" not in item and "lat" not in item  # area_label only in the feed
 
 
+def test_feed_search_looks_in_title_details_area_and_category() -> None:
+    lat, lng = _spot()
+    with _client() as client:
+        owner = _user(client, "Kavya Client")
+        desk = _post(client, owner, lat, lng)
+        sofa = _post(
+            client,
+            owner,
+            lat,
+            lng,
+            title="Carry a sofa upstairs",
+            description="Two floors, no lift. 50% paid before you start.",
+            area_label="Koramangala",
+        )
+        viewer = _user(client, "Arun Freelancer")
+
+        def found(q: str) -> set[str]:
+            params: dict[str, Any] = {"lat": lat, "lng": lng, "radius_km": 1, "limit": 50, "q": q}
+            resp = client.get("/v1/jobs", params=params, headers=viewer["auth"])
+            assert resp.status_code == 200, resp.text
+            return {i["job_id"] for i in resp.json()["items"]} & {desk, sofa}
+
+        assert found("SOFA") == {sofa}  # title, any case
+        assert found("guests") == {desk}  # details
+        assert found("koramangala sofa") == {sofa}  # every word, in any order and field
+        assert found("indiranagar sofa") == set()
+        assert found("event") == {desk, sofa}  # category name "Event Staff"
+        assert found("50%") == {sofa} and found("%") == {sofa}  # a real percent sign
+        assert found("   ") == {desk, sofa}  # only spaces: no search
+        too_long = client.get("/v1/jobs", params={"q": "x" * 81}, headers=viewer["auth"])
+        assert too_long.status_code == 422
+
+
 def test_feed_cursor_pages_without_duplicates() -> None:
     lat, lng = _spot()
     with _client() as client:

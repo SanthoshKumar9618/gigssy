@@ -18,6 +18,7 @@ from gigssy.modules.identity.domain.models import (
     Credentials,
     KycBadgeStatus,
     OtpChallenge,
+    OtpChannel,
     PoliceBadgeStatus,
     RefreshTokenReused,
     SessionInvalid,
@@ -35,7 +36,8 @@ if TYPE_CHECKING:
 
 _USER_COLUMNS = """
     id, phone_hash, phone_enc, display_name, avatar_media_id, home_city_code, bio,
-    status, kyc_status, police_status, rating_avg, rating_count, jobs_done, version
+    status, kyc_status, police_status, rating_avg, rating_count, jobs_done, phone_verified,
+    address_enc, version
 """
 
 
@@ -118,6 +120,8 @@ class SqlUsers:
             "rating_avg": user.rating_avg,
             "rating_count": user.rating_count,
             "jobs_done": user.jobs_done,
+            "phone_verified": user.phone_verified,
+            "address_enc": user.address_enc,
         }
         if user.id in self._loaded:
             params["expected_version"] = self._loaded[user.id]
@@ -130,7 +134,9 @@ class SqlUsers:
                         home_city_code = :home_city_code, bio = :bio, status = :status,
                         kyc_status = :kyc_status, police_status = :police_status,
                         rating_avg = :rating_avg, rating_count = :rating_count,
-                        jobs_done = :jobs_done, version = version + 1
+                        jobs_done = :jobs_done, phone_verified = :phone_verified,
+                        address_enc = :address_enc,
+                        version = version + 1
                     WHERE id = :id AND version = :expected_version
                     RETURNING version
                     """
@@ -147,11 +153,11 @@ class SqlUsers:
                     INSERT INTO identity.users
                         (id, phone_hash, phone_enc, display_name, avatar_media_id,
                          home_city_code, bio, status, kyc_status, police_status,
-                         rating_avg, rating_count, jobs_done, version)
+                         rating_avg, rating_count, jobs_done, phone_verified, address_enc, version)
                     VALUES
                         (:id, :phone_hash, :phone_enc, :display_name, :avatar_media_id,
                          :home_city_code, :bio, :status, :kyc_status, :police_status,
-                         :rating_avg, :rating_count, :jobs_done, 1)
+                         :rating_avg, :rating_count, :jobs_done, :phone_verified, :address_enc, 1)
                     """
                 ),
                 params,
@@ -208,6 +214,8 @@ class SqlUsers:
             rating_avg=None if row["rating_avg"] is None else float(row["rating_avg"]),
             rating_count=int(row["rating_count"]),
             jobs_done=int(row["jobs_done"]),
+            phone_verified=bool(row["phone_verified"]),
+            address_enc=None if row["address_enc"] is None else bytes(row["address_enc"]),
             version=int(row["version"]),
         )
 
@@ -227,7 +235,7 @@ class SqlOtpChallenges:
                 text(
                     """
                 SELECT id, phone_hash, code_hash, attempts, expires_at, consumed_at,
-                       host(request_ip) AS request_ip, created_at
+                       host(request_ip) AS request_ip, created_at, channel
                 FROM identity.otp_challenges
                 WHERE phone_hash = :h
                 ORDER BY created_at DESC
@@ -251,6 +259,7 @@ class SqlOtpChallenges:
             consumed_at=row["consumed_at"],
             requested_at=row["created_at"],
             request_ip=row["request_ip"],
+            channel=OtpChannel(row["channel"]),
         )
 
     def save(self, challenge: OtpChallenge) -> None:
@@ -259,10 +268,10 @@ class SqlOtpChallenges:
                 """
                 INSERT INTO identity.otp_challenges
                     (id, phone_hash, code_hash, attempts, expires_at, consumed_at,
-                     request_ip, created_at)
+                     request_ip, created_at, channel)
                 VALUES
                     (:id, :phone_hash, :code_hash, :attempts, :expires_at, :consumed_at,
-                     CAST(:request_ip AS inet), COALESCE(:created_at, now()))
+                     CAST(:request_ip AS inet), COALESCE(:created_at, now()), :channel)
                 ON CONFLICT (id) DO UPDATE SET
                     attempts = EXCLUDED.attempts, consumed_at = EXCLUDED.consumed_at
                 """
@@ -276,6 +285,7 @@ class SqlOtpChallenges:
                 "consumed_at": challenge.consumed_at,
                 "request_ip": challenge.request_ip,
                 "created_at": challenge.requested_at,
+                "channel": challenge.channel.value,
             },
         )
 
@@ -308,7 +318,7 @@ class SqlCredentials:
 
     _COLS = (
         "user_id, email_hash, email_enc, password_hash, failed_attempts, locked_until, "
-        "password_changed_at"
+        "password_changed_at, email_verified_at"
     )
 
     def __init__(self, session: Session) -> None:
@@ -336,6 +346,7 @@ class SqlCredentials:
             failed_attempts=int(row["failed_attempts"]),
             locked_until=row["locked_until"],
             password_changed_at=row["password_changed_at"],
+            email_verified_at=row["email_verified_at"],
         )
 
     def user_for_email(self, email_hash: bytes) -> uuid.UUID | None:
@@ -357,14 +368,15 @@ class SqlCredentials:
                         """
                         INSERT INTO identity.credentials
                             (user_id, email_hash, email_enc, password_hash, failed_attempts,
-                             locked_until, password_changed_at)
-                        VALUES (:u, :eh, :ee, :ph, :fa, :lu, :pc)
+                             locked_until, password_changed_at, email_verified_at)
+                        VALUES (:u, :eh, :ee, :ph, :fa, :lu, :pc, :ev)
                         ON CONFLICT (user_id) DO UPDATE SET
                             email_hash = EXCLUDED.email_hash, email_enc = EXCLUDED.email_enc,
                             password_hash = EXCLUDED.password_hash,
                             failed_attempts = EXCLUDED.failed_attempts,
                             locked_until = EXCLUDED.locked_until,
                             password_changed_at = EXCLUDED.password_changed_at,
+                            email_verified_at = EXCLUDED.email_verified_at,
                             updated_at = now()
                         """
                     ),
@@ -376,6 +388,7 @@ class SqlCredentials:
                         "fa": creds.failed_attempts,
                         "lu": creds.locked_until,
                         "pc": creds.password_changed_at,
+                        "ev": creds.email_verified_at,
                     },
                 )
         except IntegrityError as exc:

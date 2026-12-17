@@ -5,13 +5,12 @@ import { friendlyMessage } from "../../src/api/client";
 import { useMyJobs } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import type { Schemas } from "../../src/api/types";
-import { AlertsButton } from "../../src/components/AlertsButton";
+import { HomeHeader } from "../../src/components/AppHeader";
 import { RefreshNote } from "../../src/components/RefreshNote";
-import { RoleSwitch } from "../../src/components/RoleSwitch";
 import { formatUtcToIst } from "../../src/lib/format";
 import { filterMyPosts, jobStatusInfo, needsDecision, type MyPostsFilter } from "../../src/lib/postJob";
 import { colors, fonts, radii, shadows, spacing } from "../../src/theme/tokens";
-import { Badge, Button, Card, Chip, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
+import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, Screen, Segmented, Text } from "../../src/ui";
 import { type StringKey, useT } from "../../src/i18n";
 
 type MyJob = Schemas["MyJobOut"];
@@ -25,7 +24,7 @@ const FILTERS: { code: MyPostsFilter; label: StringKey }[] = [
 /**
  * The client's home, "My gigs" (UI redesign U2, 11 Dec 2026). First what needs a decision
  * (applicants waiting), then each gig with its numbers: filled, to review, unlocked. A gig
- * nobody has applied to yet offers a boost instead. Posting is the amber tab in the dock.
+ * nobody has applied to yet offers a boost instead. Posting is the one peach button at the top.
  */
 export default function MyGigsScreen() {
   const router = useRouter();
@@ -39,11 +38,14 @@ export default function MyGigsScreen() {
     <View style={styles.listHead}>
       {jobs.data ? <RefreshNote query={jobs} /> : null}
       {decision.top ? <DecisionCard job={decision.top} more={decision.more} /> : null}
-      <View style={styles.filters}>
-        {FILTERS.map((f) => (
-          <Chip key={f.code} label={t(f.label)} selected={filter === f.code} onPress={() => setFilter(f.code)} />
-        ))}
-      </View>
+      {/* Nothing posted yet: nothing to filter. */}
+      {jobs.data?.length ? (
+        <Segmented<MyPostsFilter>
+          options={FILTERS.map((f) => ({ code: f.code, label: t(f.label) }))}
+          value={filter}
+          onChange={setFilter}
+        />
+      ) : null}
       {shown.length > 0 ? (
         <View style={styles.sectionHead}>
           <Text variant="label" color="inkMuted">
@@ -58,50 +60,49 @@ export default function MyGigsScreen() {
   );
 
   return (
-    <Screen edges={["top"]}>
-      <View style={styles.header}>
+    <View style={styles.page}>
+      <HomeHeader>
+        <Button title={t("posts.new")} variant="accent" block onPress={() => router.push("/jobs/new")} />
+      </HomeHeader>
+      <Screen edges={[]}>
         <Text variant="display" style={styles.title}>
           {t("tabs.myGigs")}
         </Text>
-        <AlertsButton />
-      </View>
-      <RoleSwitch />
-      {jobs.isPending ? (
-        <LoadingState label={t("posts.loading")} />
-      ) : failedToLoad(jobs) ? (
-        <ErrorState
-          message={friendlyMessage(jobs.error)}
-          onRetry={() => void jobs.refetch()}
-          retrying={jobs.isFetching}
-        />
-      ) : (
-        <FlatList
-          data={shown}
-          keyExtractor={(j) => j.job_id}
-          contentContainerStyle={styles.list}
-          ListHeaderComponent={header}
-          refreshControl={
-            <RefreshControl refreshing={jobs.isRefetching} onRefresh={() => void jobs.refetch()} colors={[colors.teal]} />
-          }
-          ListEmptyComponent={
-            jobs.data.length === 0 ? (
-              <EmptyState
-                title={t("posts.emptyTitle")}
-                message={t("posts.emptyBody")}
-                actionTitle={t("posts.new")}
-                onAction={() => router.push("/jobs/new")}
-              />
-            ) : (
-              <EmptyState
-                title={filter === "active" ? t("posts.noActiveTitle") : t("posts.noPastTitle")}
-                message={filter === "active" ? t("posts.noActiveBody") : t("posts.noPastBody")}
-              />
-            )
-          }
-          renderItem={({ item }) => <GigCard job={item} />}
-        />
-      )}
-    </Screen>
+        {jobs.isPending ? (
+          <LoadingState label={t("posts.loading")} />
+        ) : failedToLoad(jobs) ? (
+          <ErrorState
+            message={friendlyMessage(jobs.error)}
+            onRetry={() => void jobs.refetch()}
+            retrying={jobs.isFetching}
+          />
+        ) : (
+          <FlatList
+            data={shown}
+            keyExtractor={(j) => j.job_id}
+            contentContainerStyle={styles.list}
+            ListHeaderComponent={header}
+            refreshControl={
+              <RefreshControl refreshing={jobs.isRefetching} onRefresh={() => void jobs.refetch()} colors={[colors.teal]} />
+            }
+            ListEmptyComponent={
+              jobs.data.length === 0 ? (
+                <EmptyState
+                  title={t("posts.emptyTitle")}
+                  message={t("posts.emptyBody")}
+                />
+              ) : (
+                <EmptyState
+                  title={filter === "active" ? t("posts.noActiveTitle") : t("posts.noPastTitle")}
+                  message={filter === "active" ? t("posts.noActiveBody") : t("posts.noPastBody")}
+                />
+              )
+            }
+            renderItem={({ item }) => <GigCard job={item} />}
+          />
+        )}
+      </Screen>
+    </View>
   );
 }
 
@@ -178,11 +179,10 @@ function Stat({ value, label, highlight = false }: { value: string; label: strin
 }
 
 const styles = StyleSheet.create({
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 48 },
+  page: { flex: 1, backgroundColor: colors.paper },
   title: { fontSize: 24, lineHeight: 30 },
   list: { gap: spacing.md, paddingBottom: spacing.xl, flexGrow: 1 },
   listHead: { gap: spacing.md },
-  filters: { flexDirection: "row", gap: spacing.sm },
   sectionHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" },
   decision: {
     gap: spacing.sm + 2,

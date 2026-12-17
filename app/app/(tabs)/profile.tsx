@@ -2,10 +2,10 @@ import React from "react";
 import { useRouter, type Href } from "expo-router";
 import { Pressable, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../../src/api/client";
-import { useMe, useMeta } from "../../src/api/queries";
+import { useMe, useMeta, usePlan } from "../../src/api/queries";
+import { planIsOn, statusLine } from "../../src/lib/plan";
 import { failedToLoad } from "../../src/api/queryState";
 import { useSession } from "../../src/auth/SessionContext";
-import { useRoleMode } from "../../src/state/RoleContext";
 import { colors, radii, shadows, spacing, touch } from "../../src/theme/tokens";
 import { Avatar, Badge, Button, Card, Chip, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
 import {
@@ -18,14 +18,16 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   SquarePen,
+  Wallet,
 } from "../../src/ui/icons";
 import { LANGUAGES, type StringKey, useT } from "../../src/i18n";
 
-type LinkKey = "kyc" | "police" | "edit" | "inbox" | "settings" | "privacy" | "invite" | "blocked";
+type LinkKey = "kyc" | "police" | "plan" | "edit" | "inbox" | "settings" | "privacy" | "invite" | "blocked";
 /** U5: verification first (what unlocks gigs), then your profile, alerts, privacy. */
 const LINKS: { key: LinkKey; label: StringKey; href: Href; Icon: typeof Bell }[] = [
   { key: "kyc", label: "profile.kyc", href: "/(auth)/kyc", Icon: BadgeCheck },
   { key: "police", label: "profile.police", href: "/police-check", Icon: ShieldCheck },
+  { key: "plan", label: "profile.plan", href: "/plan", Icon: Wallet },
   { key: "edit", label: "profile.editProfile", href: "/edit-profile", Icon: SquarePen },
   { key: "inbox", label: "profile.inbox", href: "/inbox", Icon: Inbox },
   { key: "settings", label: "profile.notificationSettings", href: "/notification-settings", Icon: SlidersHorizontal },
@@ -74,6 +76,7 @@ function MeCard() {
   const meta = useMeta();
   const categoryName = (code: string) =>
     meta.data?.categories.find((c) => c.code === code)?.name ?? code;
+  const cityName = (code: string) => meta.data?.cities.find((c) => c.code === code)?.name ?? code;
   if (me.isPending) return <LoadingState label={t("profile.loading")} />;
   if (failedToLoad(me)) {
     return (
@@ -93,7 +96,7 @@ function MeCard() {
           <Text variant="title">{u.display_name}</Text>
           <Text variant="caption" color="inkMuted">
             {t("profile.mobileEnding", { last4: u.phone_last4 })}
-            {u.home_city_code ? ` · ${u.home_city_code}` : ""}
+            {u.home_city_code ? ` · ${cityName(u.home_city_code)}` : ""}
           </Text>
           <View style={styles.badges}>
             <Badge
@@ -137,13 +140,16 @@ function Stat({ value, label }: { value: string; label: string }) {
 export default function ProfileScreen() {
   const router = useRouter();
   const { status, signOut } = useSession();
-  const { mode, toggleMode } = useRoleMode();
   const { t } = useT();
   const me = useMe();
   const meta = useMeta();
+  const planOn = planIsOn(meta.data?.plan);
+  const plan = usePlan(planOn);
+  const links = planOn ? LINKS : LINKS.filter((l) => l.key !== "plan");
   const sub: Partial<Record<LinkKey, string>> = me.data
     ? {
         kyc: t(KYC_LABEL[me.data.kyc_status] ?? "profile.kycNone"),
+        plan: plan.data ? statusLine(plan.data) : undefined,
         edit: me.data.skills?.length
           ? me.data.skills.map((c) => meta.data?.categories.find((x) => x.code === c)?.name ?? c).join(", ")
           : undefined,
@@ -169,24 +175,9 @@ export default function ProfileScreen() {
     <Screen scroll edges={[]}>
       <MeCard />
 
-      <Card>
-        <Text variant="label" color="inkMuted">
-          {t("profile.activeMode")}
-        </Text>
-        <Text variant="title" color="tealInk">
-          {mode === "freelancer" ? t("profile.findWork") : t("profile.needHelp")}
-        </Text>
-        <Button
-          title={t("profile.switchTo", { mode: mode === "freelancer" ? t("profile.needHelp") : t("profile.findWork") })}
-          variant="secondary"
-          block
-          onPress={toggleMode}
-        />
-      </Card>
-
       <LanguageCard />
 
-      {LINKS.map(({ key, label, href, Icon }) => (
+      {links.map(({ key, label, href, Icon }) => (
         <Pressable
           key={key}
           accessibilityRole="link"

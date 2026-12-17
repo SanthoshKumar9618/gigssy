@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { LayoutGrid, RefreshCw } from "lucide-react";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
 import type { AdminCategory } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Notice, type NoticeValue } from "../components/Notice";
+import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import {
   type CategoryForm,
@@ -61,13 +62,10 @@ export function CategoriesPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-        <div>
-          <h1 style={{ marginBottom: "0.25rem" }}>Categories</h1>
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            What people can post gigs in. A new category gets its prices at once; change prices later on the Prices
-            page. Turning one off hides it in the app and stops new gigs; running gigs continue.
-          </p>
-        </div>
+        <PageTitle icon={LayoutGrid} title="Categories">
+          What people can post gigs in. A new category gets its prices at once; change prices later on the Prices
+          page. Turning one off hides it in the app and stops new gigs; running gigs continue.
+        </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void list.refetch()} disabled={list.isFetching}>
           <RefreshCw size={16} /> Refresh
         </button>
