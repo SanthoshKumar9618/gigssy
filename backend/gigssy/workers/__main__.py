@@ -16,6 +16,8 @@ interval:
 * timed suspensions that ran out are lifted (user reinstated): every 5 minutes
 * police clearances past valid_until expire (badge -> 'expired'): daily
 * DPDP: accounts past the 7-day undo window start erasure (AccountErasureDue): hourly
+* retention (S5): old delivered events, handled-event marks, idempotency keys, one-time
+  codes, expired sessions and read inbox items are deleted in batches: daily
 
 Several worker instances may run these at once safely: the expiry sweep re-checks each job
 under a row lock, partition creation checks "exists" first, and the purge uses
@@ -37,6 +39,7 @@ from gigssy.shared.db import database_label, worker_pool
 from gigssy.shared.observability import configure_logging, get_logger, init_error_tracking
 from gigssy.workers.heartbeat import BEAT_SECONDS, Heartbeat
 from gigssy.workers.relay import RELAY_THREADS
+from gigssy.workers.retention import Retention
 
 logger = get_logger("gigssy.workers")
 
@@ -81,6 +84,7 @@ def periodic_jobs(c: Container) -> list[PeriodicJob]:
         PeriodicJob(
             "account erasures started", 60 * MINUTE, lambda: c.identity.deletion().start_due()
         ),
+        PeriodicJob("old rows removed (retention)", DAY, Retention(c.identity.session_factory).run),
     ]
 
 

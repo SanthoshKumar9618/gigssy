@@ -3998,6 +3998,55 @@ NULL AND available_at > now();` (the dashboard's "Oldest event waiting" also gro
 - *Transient vs permanent errors:* retrying a bug only fails 8 more times and hides it for hours. Park it at once.
 - *Idempotent consumer:* "handler X finished event Y" in a table, so a retry or replay skips what already worked.
 
+## 105. S5: database indexes and daily clean-up (18 Dec 2026)
+
+Migration `0023_retention_indexes`, `gigssy/workers/retention.py`, `tests/test_retention.py`.
+
+**Indexes for queries that run today**
+
+| Index | Query it serves | Before |
+|---|---|---|
+| `otp_ip_recent` (request_ip, created_at), only rows with an IP | "max 10 codes per IP per hour", every code request | whole table read each time |
+| `orders_unpaid` (created_at), only `status = 'created'` | payment reconciliation, every 15 min | whole table |
+| `refunds_payment` (payment_id) | "how much of this payment is refunded", each refund + admin list | whole table |
+
+**Daily clean-up** (worker job "old rows removed (retention)", once at start-up, then daily)
+
+| Table | Deleted when | Index used |
+|---|---|---|
+| `ops.outbox` | delivered more than 7 days ago (undelivered: never) | none needed: the table holds ~7 days |
+| `ops.processed_events` | older than 30 days | `processed_events_age` (new) |
+| `ops.idempotency_keys` | older than 24 h and not in use | `idem_expiry` (existed) |
+| `identity.otp_challenges` | older than 7 days | none needed: ~7 days of rows |
+| `identity.sessions` | expired more than 7 days ago | `sessions_expiry` (new) |
+| `notify.inbox` | read, and older than 90 days (unread: never) | `inbox_read_age` (new, partial) |
+
+Never deleted: everything in `payments.*` (orders, payments, refunds, ledger, webhook events), `ops.audit_log`,
+`ops.dead_letters`, users. A test checks the rule list and another puts 400-day-old money rows in and sees them stay.
+
+Each batch is `DELETE ... WHERE id IN (SELECT id ... LIMIT 1000 FOR UPDATE SKIP LOCKED)` in its own transaction;
+at most 200 batches per table per run.
+
+**Check by hand** (local DB, after `alembic upgrade head`):
+`EXPLAIN SELECT id FROM payments.orders WHERE status = 'created' AND created_at < now() ORDER BY created_at LIMIT 50;`
+On a tiny table Postgres still picks a full read (cheaper for 10 rows); `SET enable_seqscan = off;` first shows the
+index fits. The test does exactly that for all 6.
+
+**Interview points**
+- *Partial index:* index only the rows a query looks for (`WHERE status = 'created'`). Unpaid orders are a handful;
+  paid ones are millions. The index stays tiny and fast, and paid rows never touch it.
+- *Composite index column order:* equality column first (`request_ip`), range column second (`created_at`).
+  The other way round, Postgres would read every IP's rows in the hour.
+- *Every index costs writes:* each insert/update also updates every index. So no index just for the outbox and code
+  clean-up: those tables stay small, a daily full read is cheaper than an index on every write.
+- *Batched deletes:* one `DELETE` of a million rows holds locks, bloats the WAL and hits the 3 s statement limit.
+  Small batches in short transactions let normal traffic run in between.
+- *`SKIP LOCKED`:* two workers share the backlog instead of queueing on each other's rows.
+- *Retention is a product decision:* money and audit rows are kept for law and disputes (GST, chargebacks);
+  short-lived technical rows are kept only as long as something reads them.
+- *`CREATE INDEX` vs `CONCURRENTLY`:* plain blocks writes while it builds (fine on small tables);
+  `CONCURRENTLY` doesn't, but can't run in a transaction and may leave an INVALID index if it fails.
+
 ## 10. Troubleshooting: real errors we hit
 
 **`cannot insert multiple commands into a prepared statement` on `alembic upgrade head` (18 Dec 2026, `0021`).**

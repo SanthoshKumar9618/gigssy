@@ -1,6 +1,6 @@
 # Gigssy: development status
 
-**Last updated:** 18 Dec 2026, 08:17 IST · branch `feature/marketplace`, last commit `96daaac`, also on `master` and `main` on GitHub
+**Last updated:** 18 Dec 2026, 11:46 IST · branch `feature/marketplace`, last commit `ecc7e45` (S1-S4, K1-K4 are in it; check `git log origin/feature/marketplace` for what GitHub has)
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
@@ -8,23 +8,34 @@ of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
 
-- **S4 worker relay: code done 18 Dec 2026, NOT committed (guide 104). Next Railway step: S5 (database).**
+- **S5 database indexes + daily clean-up: code done 18 Dec 2026, NOT committed (guide 105). Next Railway step: S6
+  (staging).** Migration **`0023_retention_indexes`**: indexes for codes by IP, unpaid orders, refunds by payment,
+  sessions by expiry, read inbox by age, handled-event marks by age. Worker job "old rows removed (retention)", daily
+  (`gigssy/workers/retention.py`): delivered outbox events 7 days, handled-event marks 30 days, idempotency keys 24 h,
+  codes 7 days, sessions 7 days after expiry, read inbox 90 days; batches of 1,000 with `SKIP LOCKED`. Money, ledger,
+  webhook, audit and dead-letter rows are never deleted. No API change, no new setting, no new package.
+  Checks (local DB at `0023`, applied by the owner): `test_retention.py` **11 passed** (EXPLAIN uses each new index;
+  400-day-old money rows stay); backend **685 passed, 0 failed, 0 skipped**; ruff + format + mypy + import rules clean.
+  Error hit: the owner's first `alembic upgrade head` did not reach the local DB (still `0022`; pytest's schema guard
+  said so); a fresh window with `DB_TARGET` / `DATABASE_URL` removed fixed it. **Owner:** `0023` on Supabase.
+
+- **S4 worker relay: code done 18 Dec 2026, committed in `ecc7e45` (guide 104). S5 done (above).**
   Events are claimed in a short transaction and handled with no transaction open, on 4 threads (`RELAY_THREADS`);
   one job's or order's events stay in order. Short failures retry after growing waits (8 tries, about 3 h), a bug parks
   only its handler, nothing is sent twice (`ops.processed_events`). Worker opens up to 7 connections: deploy = 74 of 100.
   Migration **`0022_outbox_claims_retries`** (after the hosted-KYC `0021`).
   Checks: backend ruff + format + mypy + import rules clean, contract unchanged; backend suite: **673 passed, 1 failed** (local DB at `0022`); the failure was my own exact decimal compare in `test_relay.py`, fixed with `pytest.approx`, and that file then **8 passed**. One run took 6 min instead of 4 because the PC had 0.8 GB RAM free.
 
-- **Face-score limits from the API: code done 18 Dec 2026, NOT committed (guide 103).** `GET /admin/v1/kyc/{id}` sends
+- **Face-score limits from the API: code done 18 Dec 2026, committed in `ecc7e45` (guide 103).** `GET /admin/v1/kyc/{id}` sends
   `face_match_limits` (80 / 50 from the domain rule); the console no longer keeps its own copy. Contract re-exported.
   Checks: backend RESULT_LIMITS; console **184 passed**, tsc + lint clean; app tsc clean.
 
-- **KYC consent text `2026-12b`: code done 18 Dec 2026, NOT committed (guide 102).** One notice for DigiLocker and ID
+- **KYC consent text `2026-12b`: code done 18 Dec 2026, committed in `ecc7e45` (guide 102).** One notice for DigiLocker and ID
   photos (the old one spoke only of photos). App only + seed scripts; no backend or API change (any version is
   accepted, old consents stay valid history). hi/kn/te wording is a draft for the native-speaker review.
   Checks: app jest **581 passed** (58 suites), tsc + lint clean, Android export OK; backend ruff + format clean.
 
-- **K4 Cashfree adapter, DigiLocker only: code done 18 Dec 2026, NOT committed, NOT tried against Cashfree (no keys;
+- **K4 Cashfree adapter, DigiLocker only: code done 18 Dec 2026, committed in `ecc7e45`, NOT tried against Cashfree (no keys;
   guide 101).** Cashfree's public docs show no single hosted page with liveness + face match, so the owner chose
   DigiLocker only for now: every Cashfree result goes to the reviewer queue, never auto-approved. `GET /v1/kyc/status`
   also asks Cashfree while a check is pending (no webhook needed). New settings `CASHFREE_KYC_CLIENT_ID`,
@@ -35,7 +46,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   DigiLocker-only result (no face to compare).
   Checks: backend **666 passed, 0 failed** (local DB; 12 new tests in `test_cashfree_kyc.py`); ruff + format + mypy clean; contract re-exported, app + web tsc clean.
 
-- **K3 console shows hosted check results: code done 18 Dec 2026, NOT committed (guide 100). K4 done (above).**
+- **K3 console shows hosted check results: code done 18 Dec 2026, committed in `ecc7e45` (guide 100). K4 done (above).**
   `GET /admin/v1/kyc/{id}` adds `provider`, `submitted_at` and per check `score` + `result_code` (staff only; the
   app's status has no scores). Console: "DigiLocker" queue rows, a check-results table with scores and provider codes,
   why it needs a person, 2 approve ticks, hosted reject reasons. No migration. Contract re-exported, `schema.d.ts`
@@ -44,7 +55,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   app tsc clean. One full backend run failed `test_admin_jobs::test_list_filters_and_pages` (KeyError 'items') while
   the console tests ran at the same time; it passed alone and in the clean re-run.
 
-- **K2 hosted KYC in the app: code done 18 Dec 2026, NOT committed (guide 99). Not checked on a phone.
+- **K2 hosted KYC in the app: code done 18 Dec 2026, committed in `ecc7e45` (guide 99). Not checked on a phone.
   K3 done (above).**
   KYC screen: consent tick, then "Verify with DigiLocker" (recommended) or "Use ID photos instead" (old form).
   Opens `verify_url` with `expo-web-browser` `openAuthSessionAsync`, back to `<scheme>://kyc/done` (new route
@@ -58,7 +69,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   Checks: app jest **580 passed** (58 suites, 20 new tests), tsc + lint clean, Android export OK.
 
 - **K1 hosted KYC backend (DigiLocker + selfie liveness + face match), mock provider: code done 18 Dec 2026,
-  NOT committed (guide 98). K2 done (above).**
+  committed in `ecc7e45` (guide 98). K2 done (above).**
   Plan K1-K4 (owner chose 18 Dec 2026): K1 backend + mock, K2 app, K3 console shows check results, K4 real Cashfree
   adapter (owner first: confirm with Cashfree that KYC Studio does all three in one hosted flow and matches the face
   against the DigiLocker photo; get sandbox keys). Photo KYC is unchanged and stays as the fallback.
@@ -74,14 +85,14 @@ of each step is in `DEVELOPER_GUIDE.md`.
   re-exported; console **177 passed**, tsc clean; app tsc clean, jest **560 passed** (56 suites; an earlier run alongside other test runs had 1 failure, unnamed, likely a timing flake; the clean re-run passed). Not done: duplicate-identity check
   across accounts (needs a stable provider id, K4), K2-K4.
 
-- **S3 logs: code done 18 Dec 2026, NOT committed (guide 97).**
+- **S3 logs: code done 18 Dec 2026, committed in `ecc7e45` (guide 97).**
   JSON log lines on servers with a request id; personal data removed; Sentry off until `SENTRY_DSN` is set; admins
   see whether the worker runs. New: migration `0020_worker_heartbeats`, package `sentry-sdk` (in `uv.lock`),
   variables `LOG_FORMAT`, `SENTRY_DSN`. No API contract change (the KPI response has 2 more numbers).
   Checks: console **177 passed**, tsc + lint clean; backend ruff + format + mypy + import rules clean, contract up to
   date, pip-audit clean; backend suite **624 passed, 0 skipped** (local DB at `0020`).
 
-- **S2 container limits: code done 17 Dec 2026, NOT committed (guide 96).**
+- **S2 container limits: code done 17 Dec 2026, committed in `ecc7e45` (guide 96).**
   One API process works on 10 requests at a time, opens at most 15 connections (12 + 2 + 1 chat) and checks 2
   passwords at once; the worker opens at most 3. Old + new copies during a deploy: 66 connections. Package versions
   are fixed in `backend/uv.lock` (image and CI use it). Container start-up is in `backend/gunicorn.conf.py`.
@@ -90,7 +101,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   Checks, on the locked versions: backend **600 passed, 0 skipped**, ruff + format + mypy + import rules clean, contract up to
   date, pip-audit finds nothing. **Owner still to do: build and start the image (guide 96).**
 
-- **S1 safe settings for Railway: code done 17 Dec 2026, NOT committed (guide 95).**
+- **S1 safe settings for Railway: code done 17 Dec 2026, committed in `ecc7e45` (guide 95).**
   Plan: `docs/SCALE_AND_RAILWAY_PLAN.md` (S1-S11, one per chat; audit in guide 94). On Railway the API and worker
   refuse to start without `APP_ENV=staging|production`. Outside local/test they refuse short or missing secrets,
   missing Razorpay keys and, in production, Razorpay test keys. A plain `postgresql://` URL works. The caller's
