@@ -25,6 +25,7 @@ from gigssy.modules.identity.application.passwords import (
     SignInWithEmailCode,
     SignUp,
     hash_email,
+    make_dummy_hash,
 )
 from gigssy.modules.identity.application.use_cases import (
     AVATAR_URL_TTL_SECONDS,
@@ -65,6 +66,7 @@ from gigssy.modules.identity.infra.adapters import (
     ConsoleEmailCodeSender,
     ConsoleOtpSender,
     JwtAccessTokens,
+    LimitedPasswords,
     Msg91EmailCodeSender,
     Msg91OtpSender,
 )
@@ -102,6 +104,7 @@ class IdentityServices:
     avatar_files: AvatarFiles | None = None
 
     def __post_init__(self) -> None:
+        self._dummy_hash = make_dummy_hash(self.hasher)
         self.sessions = SqlSessionStore(self.session_factory, self.clock)
         self.devices = SqlDevices(self.session_factory)
         self.admin_read = SqlIdentityAdminRead(self.session_factory, self.cipher, self.pepper)
@@ -135,8 +138,9 @@ class IdentityServices:
 
     def password_login(self) -> PasswordLogin:
         return PasswordLogin(
-            self._uow(), self.sessions, self.clock, self.pepper, self.tokens, self.hasher
-        )
+            self._uow(), self.sessions, self.clock, self.pepper, self.tokens, self.hasher,
+            self._dummy_hash,
+        )  # fmt: skip
 
     def forgot_password(self) -> ForgotPassword:
         return ForgotPassword(
@@ -306,7 +310,10 @@ def build_identity(settings: Settings, session_factory: sessionmaker[Session]) -
         email_cipher=AesGcmEmailCipher(settings.pii_key_b64),
         address_cipher=AesGcmAddressCipher(settings.pii_key_b64),
         # Tests create thousands of accounts: cheap settings there, real cost everywhere else.
-        hasher=Argon2Passwords(1, 1024, 1) if settings.app_env == "test" else Argon2Passwords(),
+        hasher=LimitedPasswords(
+            Argon2Passwords(1, 1024, 1) if settings.app_env == "test" else Argon2Passwords(),
+            settings.password_hash_parallel,
+        ),
         clock=clock,
         otp_channel=OtpChannel(settings.otp_channel),
         email_sender=_build_email_sender(settings),

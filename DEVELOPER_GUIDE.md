@@ -3657,7 +3657,355 @@ picker) replace typing. `placeFor(pin)` asks the phone for the area and the addr
 - *Is the Maps key a secret?* It ships inside the app, so it can be read. Restrict it to our package name
   and SHA-1 in Google Cloud; still keep it out of git.
 
+## 94. Production and scale audit for Railway (17 Dec 2026)
+
+The 18 concepts of a system design guide were checked against our code. Result and steps S1-S11:
+`docs/SCALE_AND_RAILWAY_PLAN.md`. No code changed in this step.
+
+**Interview points**
+- *How would you scale Gigssy?* In order: indexes, connection limits, caching, more API copies, read
+  replica. Sharding and microservices come last, because each adds new ways to fail.
+- *Why can't you just add API copies?* Every copy opens database connections. Copies x processes x pool
+  size must stay under the database limit, and a deploy runs old and new copies together.
+- *Why no network calls inside a transaction?* The connection and its locks stay held while we wait for
+  someone else's server. Save the work, commit, then call.
+- *CP or AP?* Both, by data: payments and job slots need strong consistency (row locks); alerts and rating
+  averages may be a few seconds old (outbox events).
+- *Why must the app refuse to start with bad settings?* A crash at deploy is seen at once and the old version
+  keeps serving. A server running on public secrets looks healthy.
+- *Why database and API in one region?* One request makes several queries, and each pays the distance.
+- *If Redis is down, block or allow?* Allow normal requests (a limiter must not cause an outage), but keep
+  the one-time code and login limits in Postgres, where they always hold.
+
+## 95. S1: the server refuses unsafe settings (17 Dec 2026)
+
+`gigssy/config.py` now checks settings at start-up, for the API and the worker:
+- `resolve_app_env`: on Railway `APP_ENV` must be `staging` or `production`; a misspelt value is refused anywhere.
+- `assert_safe_for_environment`: short or missing secrets, missing Razorpay keys, test keys in production.
+- `normalize_database_url`: `postgresql://` becomes `postgresql+asyncpg://`, `sslmode` becomes `ssl`.
+- `resolve_client_ip_header` + `shared/auth.py`: the caller's address from `X-Real-IP` on Railway.
+
+**Never change `PHONE_PEPPER` or `PII_KEY` once real users exist:** the pepper finds accounts by phone and email,
+and the key decrypts them. Keep a copy of both in a password manager.
+
+**Interview points**
+- *Fail fast:* a bad setting stops the new version at deploy, so the old one keeps serving.
+- *Deny by default:* the old check listed known bad values, so an empty secret passed. The new one says what a
+  good value looks like and refuses everything else.
+- *Why not trust `X-Real-IP` everywhere?* Anyone can send a header. It is only true behind a proxy that
+  overwrites it, so it is a setting, off by default on a laptop.
+- *Why 32 characters?* HMAC-SHA256 is as strong as its key; a short one can be guessed offline from one token.
+
+## 96. S2: container limits and fixed versions (17 Dec 2026)
+
+**Connection budget** (Postgres allows 100 by default; stay under 80):
+
+| Part | Connections |
+|---|---|
+| One API process: 12 sync + 2 async (`/readyz`) + 1 live chat | 15 |
+| One container, 2 processes (`WEB_CONCURRENCY`) | 30 |
+| Worker (4 relay threads since S4) | 7 |
+| Total, doubled because old and new run together during a deploy | (30 + 7) x 2 = **74** |
+
+Two API containers with 2 processes each need 134. Use `WEB_CONCURRENCY=1` with two containers (74 again), or raise
+`max_connections` first.
+
+**Build and start the image on your PC** (one command at a time; `migrate` runs first and changes nothing if the
+local database is up to date):
+
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle
+docker compose up -d --build api
+curl.exe http://localhost:8080/readyz
+docker compose logs api
+docker compose stop api
+```
+
+**When you add or change a package:** edit `pyproject.toml`, then run `uv lock` in `backend/` and commit `uv.lock`.
+Without it CI and the image build stop with "the lockfile needs to be updated".
+
+**Interview points**
+- *Why a lock file?* `fastapi>=0.115` means "whatever is newest today". The lock makes the image contain exactly
+  what was tested, and checks each download by its hash.
+- *Why fewer threads, not more?* Work is limited by the database and CPU. Extra threads only wait, and each can hold
+  memory and a connection. A short line outside is better than a crowd inside.
+- *Pool deadlock:* a request holds connection 1 and asks for connection 2. If every thread does that and the pool is
+  empty, all wait for each other. Fix: pool size > threads.
+- *Why limit password hashing?* Argon2 uses 64 MB on purpose, to slow attackers down. 40 at once is 2.5 GB. A
+  semaphore lets 2 in; the rest wait up to 5 s, then get 503 `SERVER_BUSY`.
+- *Keep-alive 75 s > proxy 60 s:* whoever closes first must be the proxy, or users see random 502s.
+- *Why a direct URL for chat?* `LISTEN` belongs to one connection; a transaction pooler swaps connections.
+
+## 97. S3: logs, request ids, error tracking, worker heartbeat (18 Dec 2026)
+
+- `gigssy/shared/observability.py`: JSON lines (`LOG_FORMAT`), `RequestLogMiddleware` (id + one line per request),
+  removing personal data (`scrub`, `scrub_text`), Sentry (`init_error_tracking`, only with `SENTRY_DSN`).
+- `gigssy/workers/heartbeat.py` + migration `0020_worker_heartbeats`: the worker says "still here" every 30 s.
+- Admin dashboard: "Worker last seen" and "Oldest event waiting for the worker"; a stopped worker is the top alert.
+
+**Find one failed request:** the user (or the app) has the `X-Request-ID`; in Railway's log search type
+`@request_id:<id>`. Every line written while that request ran carries it. All errors: `@level:error`.
+
+**Turn on error tracking:** make a free Sentry project (Python), copy its DSN into the Railway variable `SENTRY_DSN`
+for the API and the worker. Nothing else changes.
+
+**Interview points**
+- *Why JSON logs?* A person reads text; a log search filters fields. `status=500 AND route=/v1/jobs/{job_id}` works
+  only when status and route are fields, not words in a sentence.
+- *Correlation id:* one id per request, passed in or made up, on every line and in the response. Support can go
+  from "it failed at 3 pm" to the exact traceback.
+- *Route pattern, not path:* `/v1/jobs/{job_id}` groups requests, and a raw path or query string can hold tokens.
+- *Privacy by default:* remove by pattern (phones, emails, JWTs) and by field name (password, otp, token). Third-party
+  libraries leak too: httpx logs URLs, Sentry sends local variables and source lines. Turn those off.
+- *Heartbeat in the same loop:* a separate thread would keep beating while the loop hangs. Beating from the loop
+  proves the loop is moving.
+- *Pure ASGI middleware:* `BaseHTTPMiddleware` runs the app in a second task and breaks streaming; a plain ASGI
+  wrapper only watches the messages go by.
+
+## 98. K1: hosted KYC with DigiLocker, selfie liveness and face match (18 Dec 2026)
+
+Photo KYC (ID photos + selfie, a reviewer decides) stays. Next to it, the person can now verify on the KYC
+provider's page: share a document from DigiLocker, take a live selfie, and the provider compares the face with the
+document photo. Gigssy never receives the document or the selfie, only the result.
+
+- Migration `0021_hosted_kyc`: `trust.kyc_submissions` gets `method` (`manual` | `hosted`), `provider`,
+  `provider_ref`, `decided_by` (`staff` | `auto`) and the status `pending`; photos and ID type may be empty for
+  `hosted`. New table `trust.verification_checks`: one row per check (`digilocker`, `liveness`, `face_match`) with
+  `passed` / `failed` / `error`, a 0-100 score and the provider's code. No images, no raw provider JSON.
+- `trust/domain/models.py`: `decide_hosted` (the rule), `KycSubmission.start_hosted / record_hosted_result /
+  supersede`. `trust/application/use_cases.py`: the `KycProvider` port, `StartHostedKyc`, `HandleKycWebhook`.
+- `trust/infra/kyc_providers.py`: `MockKycProvider` (local/test) and `build_kyc_provider`. K4 adds Cashfree here.
+- API: `POST /v1/kyc/hosted/start` -> `verify_url`; `POST /v1/kyc/webhooks/{provider}` (signed);
+  `GET /v1/kyc/status` now also has `method`, `decided_by` and `checks`. Admin queue/detail show `method` and checks.
+- Settings: `KYC_PROVIDER` (`mock` locally, `none` on servers until K4), `KYC_WEBHOOK_SECRET`, `KYC_RETURN_URL`
+  (default `gigssy://kyc/done`). A server refuses `mock` and a short secret.
+
+**The rule (`decide_hosted`)**
+
+| Provider says | Result | App shows |
+|---|---|---|
+| document, liveness and face match passed, face score at least 80, document type known | `approved`, `decided_by=auto` | Verified |
+| document failed | `rejected`, `document_not_verified` | Retry required |
+| liveness failed | `rejected`, `liveness_failed` | Retry required |
+| face score under 50 | `rejected`, `mismatch_face` | Retry required |
+| anything else (score 50-79, a check missing or `error`) | `in_review` -> the reviewer queue | Needs review |
+| person left the page / link expired | row `superseded`, nothing else changes | can start again |
+
+**Try it locally:** sign in, tick the KYC consent, `POST /v1/kyc/hosted/start`, open `verify_url` in a browser,
+tap an outcome. The page sends itself a signed webhook, exactly like a provider would. Then `GET /v1/kyc/status`.
+
+**Interview points**
+- *Hosted verification:* the provider holds the ID and the selfie; we keep status, reference, timestamps and
+  per-check results. Less personal data means less to lose and a smaller DPDP footprint.
+- *The webhook decides, not the app:* the app's "I'm done" redirect proves nothing; anyone can open a deep link.
+  Only a signed server-to-server message changes the status. HMAC over the raw bytes, compared with
+  `hmac.compare_digest` (constant time), checked before the body is parsed.
+- *Idempotent webhooks:* providers retry. `(provider, provider_ref)` is unique and the row is locked
+  (`FOR UPDATE`); a report for an already-decided row answers 200 "duplicate" and changes nothing.
+- *Automate only the clear cases:* approve when every check passes, refuse clear failures, send the grey zone to a
+  person. Thresholds live in one pure function, tested as a table without any provider.
+- *No external call inside a DB transaction:* `StartHostedKyc` checks, calls the provider, then writes in a second
+  short transaction (and checks again: a photo KYC may have arrived meanwhile).
+- *Ports and adapters:* `KycProvider` is a Protocol; mock today, Cashfree in K4, nothing else changes.
+- *asyncpg runs one statement per call:* the first version of `0021` put six statements in one `op.execute` and
+  failed with "cannot insert multiple commands into a prepared statement". One `op.execute` per statement.
+
+## 99. K2: the app side of hosted KYC ("Verify with DigiLocker") (18 Dec 2026)
+
+The KYC screen (`app/app/(auth)/kyc.tsx`) now starts with a choice, after the same consent tick as before:
+**Verify with DigiLocker** (recommended) or **Use ID photos instead** (the old photo form, unchanged).
+
+- DigiLocker: record the `kyc_processing` consent -> `POST /v1/kyc/hosted/start` -> open `verify_url` with
+  `expo-web-browser` `openAuthSessionAsync(url, Linking.createURL("kyc/done"))`. When the browser closes, for any
+  reason, the app reloads `GET /v1/kyc/status` and shows what the server says.
+- New package `expo-web-browser` (~58.1.0, `npx expo install expo-web-browser`, plugin added to `app.json`).
+- New route `app/app/kyc/done.tsx`: on Android the return link also reaches Expo Router; without a route it shows
+  "Unmatched route". It only reloads the status and goes back.
+- `app/src/lib/kyc.ts`: `nextPollDelay` (2, 3, 5, 8, 13, 20, 30, 30 s, then stop), `hostedStartFailure` (error ->
+  message + next step), reason texts for `liveness_failed`, `document_not_verified` (and `mismatch_face`).
+
+| `GET /v1/kyc/status` | Screen |
+|---|---|
+| `none` | the choice (also after "Cancelled" on the provider's page: the row is superseded) |
+| `pending` | "Finishing verification…", asks again with growing waits, "Check again", "Open the verification page again" |
+| `approved` | Verified (+ "Verified with DigiLocker and a live selfie" when `method=hosted`) |
+| `in_review` | In review (hosted: "needs a quick look from our team") |
+| `rejected` + `method=hosted` | Retry required, the reason, "Try again" (starts again) |
+| `rejected` + `method=manual` | the photo form, as before |
+
+| Start error | What the person sees |
+|---|---|
+| 503 `VERIFICATION_UNAVAILABLE` | "isn't available right now, use ID photos"; the photo button becomes the main one |
+| 409 `KYC_ALREADY_VERIFIED` | "You're already verified." + status reloaded |
+| 422 `KYC_CONSENT_REQUIRED` | "Tick the box…" |
+| 409 `CONFLICT` (review open) | "already with our team" + status reloaded |
+
+**Try it locally** (`KYC_PROVIDER=mock`): open KYC, tick the box, Verify with DigiLocker, tap an outcome on the test
+page. On a phone the API address must be the PC's LAN address, so the test page opens. The return link is the app's
+own scheme: `gigssy://` in a production build, `gigssy-dev://` in a dev build and `exp://…/--/kyc/done` in Expo Go.
+The backend's `KYC_RETURN_URL` decides where the page sends the person; if it doesn't match, the browser just stays
+open until it is closed, and the app still asks the server. Set `KYC_RETURN_URL` to the app's link to make it close
+by itself.
+
+**Interview points**
+- *Never trust the redirect:* the return link only closes the browser. A deep link can be opened by anyone, so the
+  app always asks the server, and only the provider's signed webhook changes the status.
+- *Polling with backoff:* the webhook usually lands within seconds, so ask at 2 s, then wait longer each time and
+  stop after about 2 minutes. That keeps load low if the provider is slow, and "Check again" resets it.
+- *Graceful degradation:* when the provider is down or not set up (503), the screen still works: it points to
+  photo KYC, which is always there.
+- *`openAuthSessionAsync` vs `openBrowserAsync`:* the auth session watches for the redirect and closes the browser
+  by itself (Custom Tabs on Android, `ASWebAuthenticationSession` on iOS). The page runs in a real browser, not a
+  WebView, so the app can't read or change what the person types on the provider's page.
+- *Consent before processing (DPDP):* the same versioned consent is recorded before the start call, as with photos.
+
+## 100. K3: the console shows hosted check results (18 Dec 2026)
+
+A DigiLocker check that lands in the reviewer queue (face score 50-79, a missing check, or a provider `error`) had
+nothing to look at in the console: no images, and the row title came from `id_type`, which can be empty for hosted.
+
+- Backend `trust/api/router.py`: `GET /admin/v1/kyc/{id}` now returns `provider`, `submitted_at` and, per check,
+  `score` (0-100) and `result_code` (the provider's code), via `AdminKycCheckOut`. Ordered as the provider runs them:
+  document, liveness, face match. The person's own `GET /v1/kyc/status` still has no scores.
+- Console `web/src/pages/KycQueuePage.tsx`: the queue row says "DigiLocker" (or "DigiLocker · Aadhaar"). Opening a
+  hosted submission (still a `pii.view` audit row) shows a table of the checks with result, score and provider
+  code, and one line on why a person decides (e.g. "Face match 66 is between 50 and 80"). No 60-second timer: there
+  are no images. Two approve ticks instead of four; reject reasons face mismatch, liveness failed, document not
+  verified, other.
+- `web/src/pages/kyc/logic.ts`: `checkTone`, `whyInReview`, `queueTitle`, `HOSTED_APPROVE_CHECKS`,
+  `HOSTED_REJECT_REASONS`. (The face limits first lived here as constants; since guide 103 they come from the API.)
+- Contract re-exported; `schema.d.ts` regenerated in `app/` and `web/`.
+
+**Interview points**
+- *Scores for staff, not for users:* showing the person their face score would let them tune retries against the
+  threshold. The same check is two different response models: `KycCheckOut` for the user, `AdminKycCheckOut` for
+  staff. The test asserts the user's checks carry only `check_type` and `status`.
+- *Explain the grey zone:* a reviewer who sees "66, needs 80" decides faster and more consistently than one who only
+  sees "passed". The limits first lived in the console too; guide 103 moved them to the API, so there is one source.
+- *Same audit rule for results as for images:* check results are personal data too, so opening them writes a
+  `pii.view` row, and the queue list (polled every 30 s) carries none of it.
+
+## 101. K4: Cashfree Secure ID adapter, DigiLocker only (18 Dec 2026)
+
+**What the public docs showed (read 18 Dec 2026, no keys yet).** The plan assumed one hosted Cashfree page that does a
+DigiLocker document, a live selfie and a face match. Cashfree's public docs don't show one:
+- DigiLocker has a hosted link: `POST /verification/digilocker` (`verification_id`, `document_requested`,
+  `redirect_url`, `user_flow`) -> `url`; status `GET /verification/digilocker?verification_id=` -> `PENDING`,
+  `AUTHENTICATED`, `EXPIRED`, `CONSENT_DENIED`.
+- Liveness (`/face-liveness`) and face match (`/face-match`) are upload APIs: our server would have to send the selfie,
+  which breaks the K1 promise. The DigiLocker document answer has no photo to match against.
+- Webhooks: `x-webhook-signature` = base64(HMAC-SHA256(`x-webhook-timestamp` + raw body, client secret)). DigiLocker
+  event names are not in the public docs.
+- Base URLs: `https://sandbox.cashfree.com/verification`, `https://api.cashfree.com/verification`. Headers
+  `x-client-id`, `x-client-secret`, `x-api-version` (the docs show both 2024-12-01 and 2022-09-13; ours is a setting).
+  The server's IP must be whitelisted at Cashfree, else 403 `ip_validation_failed`.
+
+**The owner chose (18 Dec 2026): DigiLocker only for now.** `CashfreeKycProvider` in `trust/infra/kyc_providers.py`:
+- Start: a DigiLocker link for Aadhaar; our submission id is the `verification_id`.
+- Webhook: signature first, then only `verification_id` is read; the result comes from Cashfree's status call.
+- `AUTHENTICATED` -> one check (`digilocker` passed). `decide_hosted` wants liveness and face match too, so every
+  Cashfree result goes to the reviewer queue; nothing is approved by a machine. `EXPIRED` / `CONSENT_DENIED` -> the
+  person can start again. `PENDING` or anything new -> ignored (`ProviderReportNotFinal`, webhook answers 200).
+- The document endpoint (name, address, Aadhaar number) is never called.
+- `RefreshHostedKyc`: `GET /v1/kyc/status` asks Cashfree while a hosted check is pending (outside the DB transaction;
+  errors are swallowed). The app already polls with backoff, so a missing webhook never leaves anyone stuck.
+- Settings: `KYC_PROVIDER=cashfree`, `CASHFREE_KYC_CLIENT_ID`, `CASHFREE_KYC_CLIENT_SECRET`, `CASHFREE_KYC_ENV`
+  (`sandbox` | `production`; production required on `APP_ENV=production`), `CASHFREE_KYC_API_VERSION`.
+  `KYC_WEBHOOK_SECRET` is only for the mock now.
+- Webhook URL to register at Cashfree: `https://<api>/v1/kyc/webhooks/cashfree`.
+
+**Still to confirm with Cashfree (owner):** a hosted liveness + face match against the DigiLocker photo (KYC Studio or a
+form template); the DigiLocker webhook event names; whether `redirect_url` may be an app link (`gigssy://...`) or must
+be https; the `x-api-version`. Until liveness and face match exist, a reviewer approving a DigiLocker-only result has no
+face to compare: DigiLocker proves the person can sign in to that Aadhaar's DigiLocker, not that they are the person
+holding the phone. Decide whether reviewers may approve those or should ask for photo KYC.
+
+**Interview points**
+- *Read the vendor's docs before the plan meets reality:* the "one hosted page" assumption failed on public docs, so
+  the adapter does only what is documented and the rule (`decide_hosted`) stays unchanged: missing checks mean review.
+- *Don't trust the webhook body, trust the API:* the signature proves Cashfree sent it; the status call is the source
+  of truth. That also makes replays harmless and the payload shape irrelevant.
+- *Pull as well as push:* webhooks get lost. Asking the provider while the person polls closes the gap without a cron
+  job, and only for that person's pending row.
+- *Data minimisation:* never calling the document endpoint means no name, address or Aadhaar number ever reaches
+  Gigssy's servers or logs.
+- *One adapter, one port:* `KycProvider` grew one method (`fetch_result`); the use cases, the app and the console
+  didn't change.
+
+## 102. KYC consent text 2026-12b: one notice for DigiLocker and ID photos (18 Dec 2026)
+
+The KYC consent (version `2026-12`) said "these photos and the last 4 characters of my ID". Since K2 the same tick
+also covers DigiLocker + a live selfie on the partner's page, where Gigssy gets no photos. A consent must match what
+the person is actually agreeing to (DPDP: specific, informed), so the text changed and so did the version.
+
+- `app/src/lib/kyc.ts`: `KYC_CONSENT_VERSION = "2026-12b"` and the English reference text: verification through
+  DigiLocker + live selfie, or ID photos + selfie; Gigssy keeps the result and at most the last 4 characters; ID photos
+  deleted 30 days after the decision.
+- `kyc.consent` and `consent.kycAbout` (Privacy screen) in en, hi, kn, te. hi, kn and te are drafts, like the rest.
+- Backend: no change. `kyc_processing` accepts any version and the trust checks only need an active consent, so a
+  `2026-12` consent stays valid history; the app records `2026-12b` each time the box is ticked.
+- Seeds (`seed_demo.py`, `seed_test_accounts.py`) send `2026-12b`.
+- Test: the English screen text must equal `KYC_CONSENT_TEXT`, so the recorded version always points at the words shown.
+
+**Interview points**
+- *Consent is tied to the notice version:* storing the version with each grant lets you prove later which words a
+  person agreed to. Change the words, change the version; never edit a version's text in place.
+- *Why not re-ask everyone:* the old consent covered photos, which is still accurate for photo KYC done under it. New
+  checks record the new version at the moment of the tick, so nobody is verified under text they didn't see.
+- *A test that pins words to a version:* if someone edits the English text without bumping the version, the test
+  fails.
+
+## 103. Face-score limits come from the API (18 Dec 2026)
+
+K3 copied the rule's limits (80 approve, 50 refuse) into the console. Two copies drift: change the rule and the console
+would colour and explain scores by the old numbers.
+
+- Backend `trust/api/router.py`: `GET /admin/v1/kyc/{id}` has `face_match_limits: {auto_approve, auto_reject}`, built
+  from `FACE_MATCH_AUTO_APPROVE` / `FACE_MATCH_AUTO_REJECT` in `trust/domain/models.py` (the numbers `decide_hosted` uses).
+- Console `web/src/pages/kyc/logic.ts`: `checkTone(check, limits)` and `whyInReview(checks, limits)` take the limits
+  from the detail; the console's own constants are gone. Without limits the console makes no grey-zone claim.
+- Contract re-exported; `schema.d.ts` regenerated in `app/` and `web/`.
+
+**Interview points**
+- *Single source of truth:* business thresholds live in the domain; clients read them, they don't restate them.
+- *Fail quiet, not wrong:* if an older API sends no limits, the console shows the raw score without saying "grey zone",
+  rather than guessing the rule.
+
+## 104. S4: the worker relay (18 Dec 2026)
+
+`gigssy/workers/relay.py`, migration `0022_outbox_claims_retries`, `notifications/application/dispatch.py`.
+
+1. **Claim** (one short transaction): the oldest open event of each job/order that is due gets `claimed_until`.
+2. **Deliver** on one of 4 threads with **no transaction open**: handlers call FCM and MSG91.
+3. **Finish** (one short transaction): done, or a retry time (`available_at`), or a dead letter for one handler.
+
+| What failed | What happens |
+|---|---|
+| Database blip, vendor down (`TransientError`, open breaker, `OperationalError`) | Tried again after 10 s, 30 s, 90 s ... 1 h; dead letter after 8 tries |
+| A bug or bad data (anything else) | That handler goes to dead letters at once; the event's other handlers still run |
+| The worker died mid-event | Its claim runs out after 10 min; another worker takes the event |
+
+**See a waiting retry:** `SELECT event_type, attempts, available_at, last_error FROM ops.outbox WHERE published_at IS
+NULL AND available_at > now();` (the dashboard's "Oldest event waiting" also grows).
+
+**Interview points**
+- *Never do network calls inside a transaction:* the transaction holds locks and a connection while waiting on a
+  stranger's server. Postgres closes it after 10 s idle (our setting), the work rolls back and runs again.
+- *Lease instead of lock:* a claim with an end time survives a crash, while a lock dies with the connection. A
+  dead worker's events come back by themselves.
+- *Order per key, parallel across keys:* like Kafka partitions. One job's events in order; different jobs side by side.
+- *Exponential backoff with jitter:* waits grow so a struggling service can recover; the spread stops a thundering herd.
+- *Transient vs permanent errors:* retrying a bug only fails 8 more times and hides it for hours. Park it at once.
+- *Idempotent consumer:* "handler X finished event Y" in a table, so a retry or replay skips what already worked.
+
 ## 10. Troubleshooting: real errors we hit
+
+**`cannot insert multiple commands into a prepared statement` on `alembic upgrade head` (18 Dec 2026, `0021`).**
+Several SQL statements were in one `op.execute(...)`; asyncpg allows one per call. Nothing was changed (the
+migration runs in a transaction). Fix: one `op.execute` per statement, then run `alembic upgrade head` again.
+
+**`InsecureConfiguration: Set APP_ENV to 'staging' or 'production' on Railway` (17 Dec 2026).** The variable is
+missing in Railway -> service -> Variables. Never answer it with `local`: that turns on fake payments.
 
 **`npx expo install --fix` exits with code 1: "Cannot automatically write to dynamic config" (17 Dec 2026).**
 The packages were installed; Expo only couldn't edit `app.config.ts`. Add the plugin it names to

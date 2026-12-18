@@ -43,6 +43,7 @@ export { default as PartyPopper } from "lucide-react-native/icons/party-popper";
 export { default as PawPrint } from "lucide-react-native/icons/paw-print";
 export { default as Phone } from "lucide-react-native/icons/phone";
 export { default as Plus } from "lucide-react-native/icons/plus";
+export { default as RefreshCw } from "lucide-react-native/icons/refresh-cw";
 export { default as ScanFace } from "lucide-react-native/icons/scan-face";
 export { default as Search } from "lucide-react-native/icons/search";
 export { default as SendHorizontal } from "lucide-react-native/icons/send-horizontal";

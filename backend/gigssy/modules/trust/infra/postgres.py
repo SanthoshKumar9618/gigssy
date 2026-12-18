@@ -14,12 +14,16 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from gigssy.modules.trust.domain.models import (
+    CheckStatus,
+    CheckType,
     IdType,
+    KycMethod,
     KycStatus,
     KycSubmission,
     PoliceCheck,
     PoliceCheckStatus,
     RejectReason,
+    VerificationCheck,
 )
 from gigssy.shared.audit import SqlAuditLog
 from gigssy.shared.kernel import Conflict, NotFound
@@ -31,7 +35,7 @@ if TYPE_CHECKING:
 _KYC_COLUMNS = """
     id, user_id, id_type, id_last4, front_media_id, back_media_id, selfie_media_id,
     business_proof_media_id, status, reviewer_id, reject_reason, reviewer_note,
-    submitted_at, decided_at
+    submitted_at, decided_at, method, provider, provider_ref, decided_by
 """
 _POLICE_COLUMNS = """
     id, user_id, status, certificate_media_id, valid_until, reviewer_id, reviewer_note,
@@ -43,7 +47,7 @@ def _kyc(row: Any) -> KycSubmission:
     return KycSubmission(
         id=row["id"],
         user_id=row["user_id"],
-        id_type=IdType(row["id_type"]),
+        id_type=IdType(row["id_type"]) if row["id_type"] else None,
         id_last4=row["id_last4"],
         front_media_id=row["front_media_id"],
         selfie_media_id=row["selfie_media_id"],
@@ -55,6 +59,10 @@ def _kyc(row: Any) -> KycSubmission:
         reviewer_note=row["reviewer_note"],
         submitted_at=row["submitted_at"],
         decided_at=row["decided_at"],
+        method=KycMethod(row["method"]),
+        provider=row["provider"],
+        provider_ref=row["provider_ref"],
+        decided_by=row["decided_by"],
     )
 
 
@@ -76,6 +84,48 @@ class SqlKycRepository:
     def __init__(self, session: Session) -> None:
         self._s = session
 
+    def _one(self, where: str, params: dict[str, Any]) -> KycSubmission | None:
+        row = (
+            self._s.execute(
+                text(f"SELECT {_KYC_COLUMNS} FROM trust.kyc_submissions WHERE {where}"), params
+            )
+            .mappings()
+            .first()
+        )
+        return None if row is None else self._with_checks(_kyc(row))
+
+    def _with_checks(self, sub: KycSubmission) -> KycSubmission:
+        if sub.method is KycMethod.HOSTED:
+            rows = self._s.execute(
+                text(
+                    "SELECT check_type, status, score, result_code "
+                    "FROM trust.verification_checks WHERE submission_id = :id "
+                    "ORDER BY check_type"
+                ),
+                {"id": sub.id},
+            ).mappings()
+            sub.checks = [
+                VerificationCheck(
+                    CheckType(r["check_type"]),
+                    CheckStatus(r["status"]),
+                    r["score"],
+                    r["result_code"],
+                )
+                for r in rows
+            ]
+        return sub
+
+    def pending_for_user(self, user_id: uuid.UUID) -> KycSubmission | None:
+        return self._one("user_id = :u AND status = 'pending'", {"u": user_id})
+
+    def by_provider_ref(self, provider: str, provider_ref: str) -> KycSubmission:
+        sub = self._one(
+            "provider = :p AND provider_ref = :r FOR UPDATE", {"p": provider, "r": provider_ref}
+        )
+        if sub is None:
+            raise NotFound("kyc_submission")
+        return sub
+
     def get_for_update(self, submission_id: uuid.UUID) -> KycSubmission:
         # Doc 4 locking table: "KYC decision -> pessimistic row lock". Two reviewers clicking
         # at once: the second waits, then sees the decision and gets 409.
@@ -89,7 +139,7 @@ class SqlKycRepository:
         )
         if row is None:
             raise NotFound("kyc_submission")
-        return _kyc(row)
+        return self._with_checks(_kyc(row))
 
     def open_for_user(self, user_id: uuid.UUID) -> KycSubmission | None:
         row = (
@@ -110,14 +160,15 @@ class SqlKycRepository:
             self._s.execute(
                 text(
                     f"SELECT {_KYC_COLUMNS} FROM trust.kyc_submissions "
-                    "WHERE user_id = :u ORDER BY submitted_at DESC LIMIT 1"
+                    "WHERE user_id = :u AND status <> 'superseded' "
+                    "ORDER BY submitted_at DESC LIMIT 1"
                 ),
                 {"u": user_id},
             )
             .mappings()
             .first()
         )
-        return None if row is None else _kyc(row)
+        return None if row is None else self._with_checks(_kyc(row))
 
     def review_queue(self, limit: int) -> list[KycSubmission]:
         rows = self._s.execute(
@@ -133,7 +184,7 @@ class SqlKycRepository:
         params = {
             "id": sub.id,
             "user_id": sub.user_id,
-            "id_type": sub.id_type.value,
+            "id_type": sub.id_type.value if sub.id_type else None,
             "id_last4": sub.id_last4,
             "front": sub.front_media_id,
             "back": sub.back_media_id,
@@ -145,6 +196,10 @@ class SqlKycRepository:
             "reviewer_note": sub.reviewer_note,
             "submitted_at": sub.submitted_at,
             "decided_at": sub.decided_at,
+            "method": sub.method.value,
+            "provider": sub.provider,
+            "provider_ref": sub.provider_ref,
+            "decided_by": sub.decided_by,
         }
         try:
             with self._s.begin_nested():  # savepoint: a unique violation can't poison the txn
@@ -154,23 +209,49 @@ class SqlKycRepository:
                         INSERT INTO trust.kyc_submissions
                             (id, user_id, id_type, id_last4, front_media_id, back_media_id,
                              selfie_media_id, business_proof_media_id, status, reviewer_id,
-                             reject_reason, reviewer_note, submitted_at, decided_at)
+                             reject_reason, reviewer_note, submitted_at, decided_at,
+                             method, provider, provider_ref, decided_by)
                         VALUES
                             (:id, :user_id, :id_type, :id_last4, :front, :back, :selfie,
                              :business, :status, :reviewer_id, :reject_reason, :reviewer_note,
-                             COALESCE(:submitted_at, now()), :decided_at)
+                             COALESCE(:submitted_at, now()), :decided_at,
+                             :method, :provider, :provider_ref, :decided_by)
                         ON CONFLICT (id) DO UPDATE SET
                             status = EXCLUDED.status, reviewer_id = EXCLUDED.reviewer_id,
                             reject_reason = EXCLUDED.reject_reason,
                             reviewer_note = EXCLUDED.reviewer_note,
-                            decided_at = EXCLUDED.decided_at
+                            decided_at = EXCLUDED.decided_at,
+                            decided_by = EXCLUDED.decided_by,
+                            id_type = EXCLUDED.id_type, id_last4 = EXCLUDED.id_last4
                         """
                     ),
                     params,
                 )
+                # A check is written once; a provider can't rewrite an earlier result.
+                for check in sub.checks:
+                    self._s.execute(
+                        text(
+                            """
+                            INSERT INTO trust.verification_checks
+                                (id, submission_id, check_type, status, score, result_code)
+                            VALUES (:id, :sub, :type, :status, :score, :code)
+                            ON CONFLICT (submission_id, check_type) DO NOTHING
+                            """
+                        ),
+                        {
+                            "id": uuid.uuid4(),
+                            "sub": sub.id,
+                            "type": check.check_type.value,
+                            "status": check.status.value,
+                            "score": check.score,
+                            "code": check.result_code,
+                        },
+                    )
         except IntegrityError as exc:
             if "kyc_one_open" in str(exc.orig):  # a parallel submit won the race
                 raise Conflict("kyc already in review") from exc
+            if "kyc_one_pending" in str(exc.orig):  # two "Verify" taps at once
+                raise Conflict("a verification is already being started") from exc
             raise
 
 

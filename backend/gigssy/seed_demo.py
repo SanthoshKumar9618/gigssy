@@ -37,7 +37,7 @@ from gigssy.shared.db import create_sync_db_engine, create_sync_session_factory
 
 DEMO_DB = "gigssy_demo"
 CREDENTIALS_FILE = Path(__file__).resolve().parents[1] / ".env.demo"
-KYC_CONSENT = {"purpose": "kyc_processing", "version": "2026-12"}
+KYC_CONSENT = {"purpose": "kyc_processing", "version": "2026-12b"}
 
 AREAS = {
     "Indiranagar": (12.9719, 77.6412),

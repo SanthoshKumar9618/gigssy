@@ -34,7 +34,12 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       # pip-audit (last step) also audits pip itself, so start from a current pip.
-      - run: python -m pip install --upgrade pip && pip install -e ".[dev]"
+      - run: python -m pip install --upgrade pip uv==0.13.17
+      - name: Install the locked versions (the same ones the image gets)
+        run: |
+          uv lock --check
+          uv export --frozen --no-emit-project --extra dev -q -o /tmp/requirements.txt
+          pip install -r /tmp/requirements.txt && pip install --no-deps -e .
       - run: ruff check . && ruff format --check .
       - run: lint-imports
       - name: API contract is up to date (contracts/openapi.json)

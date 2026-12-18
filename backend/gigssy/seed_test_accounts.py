@@ -42,7 +42,7 @@ from gigssy.shared.kernel import DomainError
 
 ASHA = {"phone": "+919000020001", "name": "Asha (test)"}
 RAVI = {"phone": "+919000020002", "name": "Ravi (test)"}
-KYC_CONSENT = {"purpose": "kyc_processing", "version": "2026-12"}  # as app/src/lib/kyc.ts
+KYC_CONSENT = {"purpose": "kyc_processing", "version": "2026-12b"}  # as app/src/lib/kyc.ts
 _STARTED = False  # set after "yes": from then on a failure may leave part of the data behind
 
 

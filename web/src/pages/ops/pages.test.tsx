@@ -76,6 +76,8 @@ const KPIS: OpsKpiSnapshot = {
   oldest_refund_minutes: 0,
   refunds_failed: 1,
   stuck_unlocks: 0,
+  worker_last_seen_seconds: 12,
+  outbox_oldest_seconds: 0,
 };
 
 describe("KPI page", () => {
@@ -134,6 +136,31 @@ describe("KPI page", () => {
     ]);
     expect(within(box).getByText("Dead letters")).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Good (morning|afternoon|evening), Test$/);
+  });
+
+  it("S3: a stopped worker is the first thing staff see, with no Review button", async () => {
+    serve(() => ({ ...KPIS, worker_last_seen_seconds: null, outbox_oldest_seconds: 420 }));
+    show(<AdminDashboardPage />);
+    const box = await screen.findByRole("region", { name: "Needs attention" });
+    const first = within(box).getAllByRole("listitem")[0];
+    expect(first.textContent).toMatch(/background worker is not running/);
+    expect(first.textContent).toMatch(/No running worker/);
+    expect(within(first).queryByRole("link")).toBeNull();
+    const seen = screen.getByText("Worker last seen (every 30 s)").closest(".kpi-tile") as HTMLElement;
+    expect(seen.textContent).toMatch(/not running/);
+    expect(seen.style.borderColor).toBe("var(--color-coral)");
+    const waiting = screen.getByText("Oldest event waiting for the worker").closest(".kpi-tile") as HTMLElement;
+    expect(waiting.textContent).toMatch(/7 min/);
+    expect(waiting.style.borderColor).toBe("var(--color-coral)");
+  });
+
+  it("S3: a running worker is listed as clear", async () => {
+    serve(() => KPIS);
+    show(<AdminDashboardPage />);
+    const box = await screen.findByRole("region", { name: "Needs attention" });
+    expect(within(box).getByText("Worker")).toBeTruthy();
+    expect(screen.getByText("12 s ago")).toBeTruthy();
+    expect(screen.getByText("nothing waiting")).toBeTruthy();
   });
 
   it("says nothing is waiting when every queue is empty", async () => {

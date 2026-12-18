@@ -24,6 +24,7 @@ under a row lock, partition creation checks "exists" first, and the purge uses
 
 from __future__ import annotations
 
+import os
 import signal
 import time
 from collections.abc import Callable
@@ -31,9 +32,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from gigssy.composition import Container, build_container
-from gigssy.config import get_settings
-from gigssy.shared.db import database_label
-from gigssy.shared.observability import get_logger
+from gigssy.config import get_settings, positive_int
+from gigssy.shared.db import database_label, worker_pool
+from gigssy.shared.observability import configure_logging, get_logger, init_error_tracking
+from gigssy.workers.heartbeat import BEAT_SECONDS, Heartbeat
+from gigssy.workers.relay import RELAY_THREADS
 
 logger = get_logger("gigssy.workers")
 
@@ -55,7 +58,7 @@ class PeriodicJob:
         try:
             result = self.run()
             if result:  # a count > 0 or a non-empty list: worth a log line
-                print(f"[worker] {self.name}: {result}", flush=True)
+                logger.info(f"[worker] {self.name}: {result}", extra={"job": self.name})
         except Exception:  # log and retry on the next interval; never crash the loop
             logger.exception("periodic_job_failed", extra={"job": self.name})
 
@@ -84,8 +87,17 @@ def periodic_jobs(c: Container) -> list[PeriodicJob]:
 def main() -> None:
     cfg = get_settings()
     cfg.assert_safe_for_environment()
-    container = build_container(cfg)
-    jobs = periodic_jobs(container)
+    configure_logging(cfg.log_format)
+    init_error_tracking(cfg.sentry_dsn, cfg.app_env, release=cfg.release or None)
+    threads = positive_int(os.environ, "RELAY_THREADS", RELAY_THREADS)
+    container = build_container(cfg, db_pool_max=worker_pool(threads), relay_threads=threads)
+    heartbeat = Heartbeat(container.identity.session_factory)
+    jobs = [
+        # First, so it runs at start-up; it is in the same loop, so a hang stops it too.
+        PeriodicJob("heartbeat", BEAT_SECONDS, heartbeat.beat),
+        PeriodicJob("old heartbeats removed", DAY, heartbeat.prune),
+        *periodic_jobs(container),
+    ]
     running = True
 
     def _stop(*_args: object) -> None:
@@ -95,26 +107,33 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _stop)  # Cloud Run sends SIGTERM before stopping
     signal.signal(signal.SIGINT, _stop)  # Ctrl+C locally
 
-    print(
+    logger.info(
         f"[worker] started (env={cfg.app_env}); relaying ops.outbox every {POLL_INTERVAL_SECONDS}s"
         f" + {len(jobs)} periodic jobs; database: {database_label(cfg.database_url)}",
-        flush=True,  # unbuffered: without it `docker compose logs worker` stays empty
+        extra={"worker_id": heartbeat.worker_id},
     )
     try:
         while running:
             now = time.monotonic()
             for job in jobs:
                 job.tick(now)
+            started = 0
             try:
-                handled = container.relay.drain()
-                if handled:
-                    print(f"[worker] relayed {handled} event(s)", flush=True)
+                started = container.relay.pump()  # starts events on free threads, never waits
+                if started:
+                    logger.info(f"[worker] started {started} event(s)", extra={"events": started})
             except Exception:  # DB blip: log and retry next tick, never crash the loop
                 logger.exception("outbox_relay_failed")
-            time.sleep(POLL_INTERVAL_SECONDS)
+            if not started:  # busy: claim again at once; idle: wait a second
+                time.sleep(POLL_INTERVAL_SECONDS)
     finally:
+        container.relay.close(wait=True)  # let running handlers finish (deploy, Ctrl+C)
+        try:
+            heartbeat.stop()
+        except Exception:  # database gone: admins see the beat go quiet instead
+            logger.exception("heartbeat_stop_failed")
         container.dispose()
-        print("[worker] stopped", flush=True)
+        logger.info("[worker] stopped")
 
 
 if __name__ == "__main__":

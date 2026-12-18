@@ -1,4 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import * as Linking from "expo-linking";
+import * as WebBrowser from "expo-web-browser";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { StyleSheet, View } from "react-native";
@@ -10,8 +12,11 @@ import { queryKeys, useKycStatus } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { formatUtcToIst } from "../../src/lib/format";
 import {
+  hostedStartFailure,
   KYC_CONSENT_VERSION,
+  KYC_RETURN_PATH,
   missingForSubmit,
+  nextPollDelay,
   progressLabel,
   rejectText,
   uploadPlan,
@@ -19,7 +24,17 @@ import {
 } from "../../src/lib/kyc";
 import { pickPhoto, uploadPhoto, UploadFailed } from "../../src/media/upload";
 import { colors, radii, shadows, spacing } from "../../src/theme/tokens";
-import { Clock, CircleCheck, FileText, IdCard, Lock, ScanFace, ShieldCheck } from "../../src/ui/icons";
+import {
+  BadgeCheck,
+  Clock,
+  CircleCheck,
+  FileText,
+  IdCard,
+  Lock,
+  RefreshCw,
+  ScanFace,
+  ShieldCheck,
+} from "../../src/ui/icons";
 import { Badge, Button, Card, Checkbox, Chip, ErrorState, LoadingState, Screen, Text, TextField } from "../../src/ui";
 import { type StringKey, translate, useT } from "../../src/i18n";
 
@@ -72,14 +87,14 @@ function StatusHero({
   badge,
   children,
 }: {
-  tone: "teal" | "amber";
+  tone: "teal" | "amber" | "coral";
   icon: React.ReactNode;
   badge: string;
   children: React.ReactNode;
 }) {
   return (
     <Card>
-      <View style={[styles.bigIcon, { backgroundColor: tone === "teal" ? colors.tealSoft : colors.amberSoft }]}>
+      <View style={[styles.bigIcon, { backgroundColor: SOFT[tone] }]}>
         {icon}
       </View>
       <Badge label={badge} tone={tone} />
@@ -87,6 +102,8 @@ function StatusHero({
     </Card>
   );
 }
+
+const SOFT = { teal: colors.tealSoft, amber: colors.amberSoft, coral: colors.coralSoft };
 
 function uploadMessage(err: unknown): string {
   if (err instanceof UploadFailed) {
@@ -98,9 +115,15 @@ function uploadMessage(err: unknown): string {
 }
 
 /**
- * KYC (F1): pick the ID type, photos of the ID and a selfie, agree to the check, submit.
- * Then one of three status screens: in review (refreshes itself), verified, or not
- * accepted with the reason and the form again.
+ * KYC (F1, K2): agree to the check, then "Verify with DigiLocker" (recommended: the provider's page
+ * checks a DigiLocker document, a live selfie and the face match) or "Use ID photos instead"
+ * (ID type, photos of the ID and a selfie, a reviewer decides).
+ *
+ * Every result screen comes from GET /v1/kyc/status, never from the browser coming back: anyone
+ * can open the return link, only the provider's signed webhook changes the status on the server.
+ *   pending   -> "Finishing verification…", asks again with growing waits, "Check again"
+ *   approved  -> verified;  in_review -> a person checks;  rejected -> the reason + "Try again"
+ *   none      -> the choice again (the person cancelled on the provider's page)
  *
  * `first=1`: the last step of a new sign-up. It can be left for later (the server still refuses
  * posting and applying without a verified ID), and after sending, the app opens while staff check.
@@ -119,15 +142,67 @@ export default function KycScreen() {
   const [consent, setConsent] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // null: decided by the last result (photos after a photo rejection, else the choice).
+  const [mode, setMode] = useState<"choice" | "photos" | null>(null);
+  const [hostedError, setHostedError] = useState<{ message: string; offerPhotos: boolean } | null>(null);
+  const [pollAttempt, setPollAttempt] = useState(0);
+
+  const s = status.data;
+  const pending = s?.status === "pending";
+
+  // While the provider's result is on its way: ask the server again, waiting longer each time.
+  const { refetch } = status;
+  useEffect(() => {
+    if (!pending) return;
+    const wait = nextPollDelay(pollAttempt);
+    if (wait == null) return;
+    const timer = setTimeout(() => {
+      void refetch().finally(() => setPollAttempt((a) => a + 1));
+    }, wait);
+    return () => clearTimeout(timer);
+  }, [pending, pollAttempt, refetch]);
+
+  const recordConsent = () =>
+    // DPDP: record the consent first, so nothing is processed without it.
+    api.post("/v1/me/consents", { body: { purpose: "kyc_processing", version: KYC_CONSENT_VERSION } });
+
+  const hosted = useMutation({
+    mutationFn: async () => {
+      await recordConsent();
+      const started = await api.post("/v1/kyc/hosted/start");
+      // The page sends the person back to gigssy://kyc/done; whatever the browser says,
+      // the status below is asked from the server.
+      await WebBrowser.openAuthSessionAsync(started.verify_url, Linking.createURL(KYC_RETURN_PATH));
+    },
+    onSuccess: () => setPollAttempt(0),
+    onError: (err) => {
+      const f = hostedStartFailure(err);
+      setHostedError({ message: f.message, offerPhotos: f.offerPhotos });
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.kyc });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+    },
+  });
+
+  const startHosted = () => {
+    setHostedError(null);
+    hosted.mutate();
+  };
+  const checkAgain = () => {
+    setPollAttempt(0);
+    void status.refetch();
+  };
+  const usePhotos = () => {
+    setHostedError(null);
+    setMode("photos");
+  };
 
   const setPhoto = (slot: Slot) => (uri: string) => setPhotos((p) => ({ ...p, [slot]: uri }));
 
   const submit = useMutation({
     mutationFn: async () => {
-      // DPDP: record the consent first, so no photo is processed without it.
-      await api.post("/v1/me/consents", {
-        body: { purpose: "kyc_processing", version: KYC_CONSENT_VERSION },
-      });
+      await recordConsent();
       const plan = uploadPlan(photos);
       const ids: Partial<Record<Slot, string>> = {};
       for (const [i, item] of plan.entries()) {
@@ -156,11 +231,10 @@ export default function KycScreen() {
   });
 
   if (status.isPending) return <LoadingState label={t("kyc.checking")} />;
-  if (failedToLoad(status)) {
+  if (failedToLoad(status) || !s) {
     return <ErrorState message={friendlyMessage(status.error)} onRetry={() => void status.refetch()} />;
   }
-
-  const s = status.data;
+  const isHosted = s.method === "hosted";
 
   if (s.status === "approved") {
     return (
@@ -168,6 +242,11 @@ export default function KycScreen() {
         <Text variant="title">{t("kyc.title")}</Text>
         <StatusHero tone="teal" icon={<CircleCheck color={colors.tealInk} size={30} />} badge={t("kyc.verified")}>
           <Text variant="body">{t("kyc.verifiedBody")}</Text>
+          {isHosted ? (
+            <Text variant="caption" color="tealInk">
+              {t("kyc.verifiedHosted")}
+            </Text>
+          ) : null}
           {s.decided_at ? (
             <Text variant="caption" color="inkMuted">
               {t("kyc.verifiedAt", { when: formatUtcToIst(s.decided_at) })}
@@ -184,7 +263,7 @@ export default function KycScreen() {
       <Screen scroll>
         <Text variant="title">{t("kyc.title")}</Text>
         <StatusHero tone="amber" icon={<Clock color={colors.amberInk} size={30} />} badge={t("kyc.inReview")}>
-          <Text variant="body">{t("kyc.inReviewBody")}</Text>
+          <Text variant="body">{isHosted ? t("kyc.hostedReviewBody") : t("kyc.inReviewBody")}</Text>
           {s.submitted_at ? (
             <Text variant="caption" color="inkMuted">
               {t("kyc.submittedAt", { when: formatUtcToIst(s.submitted_at) })}
@@ -203,11 +282,128 @@ export default function KycScreen() {
     );
   }
 
+  if (pending) {
+    const stillWaiting = nextPollDelay(pollAttempt) == null;
+    return (
+      <Screen scroll>
+        <Text variant="title">{t("kyc.title")}</Text>
+        <StatusHero tone="amber" icon={<RefreshCw color={colors.amberInk} size={30} />} badge={t("kyc.finishing")}>
+          <Text variant="body" accessibilityLiveRegion="polite">
+            {stillWaiting ? t("kyc.finishingSlow") : t("kyc.finishingBody")}
+          </Text>
+          <Button
+            title={t("unlock.checkAgain")}
+            variant="secondary"
+            block
+            loading={status.isFetching}
+            onPress={checkAgain}
+          />
+        </StatusHero>
+        <Text variant="caption" color="inkMuted">
+          {t("kyc.finishingHelp")}
+        </Text>
+        {hostedError ? (
+          <Text variant="caption" color="coralInk" accessibilityRole="alert">
+            {hostedError.message}
+          </Text>
+        ) : null}
+        <Button
+          title={t("kyc.openAgain")}
+          variant="secondary"
+          block
+          loading={hosted.isPending}
+          onPress={startHosted}
+        />
+        {first ? <Button title={t("kyc.later")} variant="ghost" block onPress={openApp} /> : null}
+      </Screen>
+    );
+  }
+
+  const rejected = s.status === "rejected";
+  const view = mode ?? (rejected && !isHosted ? "photos" : "choice");
+
+  if (view === "choice") {
+    return (
+      <View style={styles.fill}>
+        <Screen scroll edges={[]}>
+          {rejected ? (
+            <StatusHero tone="coral" icon={<RefreshCw color={colors.coralInk} size={30} />} badge={t("kyc.retryRequired")}>
+              <Text variant="body">{rejectText(s.reject_reason)}</Text>
+              {s.decided_at ? (
+                <Text variant="caption" color="inkMuted">
+                  {t("kyc.checkedAt", { when: formatUtcToIst(s.decided_at) })}
+                </Text>
+              ) : null}
+            </StatusHero>
+          ) : (
+            <View style={styles.privacy}>
+              <ShieldCheck color={colors.tealInk} size={22} />
+              <Text variant="caption" color="tealInk" style={styles.flex}>
+                {t("kyc.intro")}
+              </Text>
+            </View>
+          )}
+
+          <Checkbox label={t("kyc.consent")} checked={consent} onChange={setConsent} />
+
+          <Card>
+            <View style={styles.optionHead}>
+              <BadgeCheck color={colors.tealInk} size={22} />
+              <Text variant="heading" style={styles.flex}>
+                {t("kyc.hostedTitle")}
+              </Text>
+              <Badge label={t("kyc.recommended")} tone="teal" />
+            </View>
+            <Text variant="body">{t("kyc.hostedBody")}</Text>
+            <View style={styles.privacy}>
+              <Lock color={colors.tealInk} size={16} />
+              <Text variant="caption" color="tealInk" style={styles.flex}>
+                {t("kyc.hostedPrivacy")}
+              </Text>
+            </View>
+          </Card>
+
+          {hostedError ? (
+            <Text variant="caption" color="coralInk" accessibilityRole="alert">
+              {hostedError.message}
+            </Text>
+          ) : null}
+        </Screen>
+        <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, spacing.sm) + spacing.sm }]}>
+          {!consent ? (
+            <Text variant="caption" color="inkMuted">
+              {t("kyc.missConsent")}
+            </Text>
+          ) : null}
+          <Button
+            title={rejected ? t("kyc.tryAgain") : t("kyc.hostedStart")}
+            variant={hostedError?.offerPhotos ? "secondary" : "accent"}
+            block
+            disabled={!consent}
+            loading={hosted.isPending}
+            onPress={startHosted}
+          />
+          <Button
+            title={t("kyc.usePhotos")}
+            variant={hostedError?.offerPhotos ? "accent" : "ghost"}
+            block
+            disabled={hosted.isPending}
+            onPress={usePhotos}
+          />
+          {first ? (
+            <Button title={t("kyc.later")} variant="ghost" block disabled={hosted.isPending} onPress={openApp} />
+          ) : null}
+        </View>
+      </View>
+    );
+  }
+
   const missing = missingForSubmit(last4, photos, consent);
 
   return (
     <View style={styles.fill}>
       <Screen scroll edges={[]}>
+        <Button title={t("kyc.useHosted")} variant="ghost" onPress={() => setMode("choice")} />
         {s.status === "rejected" ? (
           <Card>
             <Badge label={t("kyc.notAccepted")} tone="coral" />
@@ -325,6 +521,7 @@ export default function KycScreen() {
 const styles = StyleSheet.create({
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   row: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
+  optionHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   fill: { flex: 1, backgroundColor: colors.paper },
   flex: { flex: 1 },
   bigIcon: { width: 56, height: 56, borderRadius: radii.pill, alignItems: "center", justifyContent: "center" },

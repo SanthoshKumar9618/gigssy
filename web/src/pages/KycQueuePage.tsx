@@ -3,23 +3,36 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, IdCard, RefreshCw } from "lucide-react";
 import { Link } from "react-router";
 import { ApiError, gigssyWebApi, storageUrl } from "../api/client";
-import type { KycDecision, KycQueueItem, KycQueueResponse, KycRejectReason, KycSubmissionDetail } from "../api/types";
+import type {
+  KycCheckResult,
+  KycDecision,
+  KycQueueItem,
+  KycQueueResponse,
+  KycRejectReason,
+  KycSubmissionDetail,
+} from "../api/types";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { neighbour, shortcutKey } from "../components/shortcuts";
 import { StatusBadge } from "../components/StatusBadge";
 import {
   APPROVE_CHECKS,
-  ID_TYPE_LABEL,
+  HOSTED_APPROVE_CHECKS,
+  HOSTED_REJECT_REASONS,
   KYC_SLO_MINUTES,
   REJECT_REASONS,
   SLOT_LABEL,
   ageTone,
+  checkLabel,
+  checkTone,
   formatAge,
+  isHosted,
   orderedSlots,
   rejectionIsValid,
+  queueTitle,
   secondsLeft,
   shortId,
+  whyInReview,
 } from "./kyc/logic";
 import { when } from "./users/logic";
 
@@ -27,7 +40,7 @@ const QUEUE_KEY = ["admin", "kyc-queue"] as const;
 const KEYS = [
   ["J", "next"],
   ["K", "previous"],
-  ["O", "show images"],
+  ["O", "show images / results"],
   ["A", "approve"],
   ["R", "reject"],
 ] as const;
@@ -156,8 +169,8 @@ export function KycQueuePage() {
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
         <PageTitle icon={IdCard} title="KYC review">
-          Oldest first. Opening a submission shows the ID images for 60 seconds and records a{" "}
-          <span className="mono">pii.view</span> in the audit log.
+          Oldest first. Opening a submission shows the ID images for 60 seconds (or, for DigiLocker, the check
+          results) and records a <span className="mono">pii.view</span> in the audit log.
         </PageTitle>
         <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
           <StatusBadge label={`${items.length} waiting`} tone="ink" />
@@ -259,7 +272,7 @@ function QueueRow({
       onClick={onSelect}
     >
       <span className="split-row-top">
-        <strong>{ID_TYPE_LABEL[item.id_type]}</strong>
+        <strong>{queueTitle(item)}</strong>
         <span className="mono" style={{ color: `var(--color-${ageTone(item.age_minutes)}-ink)` }}>
           {formatAge(item.age_minutes)}
         </span>
@@ -291,8 +304,15 @@ function ReviewPanel({
   onHide: () => void;
   onDecide: (decision: KycDecision) => void;
 }) {
+  // K3: a hosted check has no images: the reviewer decides on the provider's results.
+  const hosted = isHosted(item) || isHosted(opened?.detail ?? {});
+  const approveList: readonly string[] = hosted ? HOSTED_APPROVE_CHECKS : APPROVE_CHECKS;
+  const reasons = hosted ? HOSTED_REJECT_REASONS : REJECT_REASONS;
   const [now, setNow] = useState(() => Date.now());
-  const [checks, setChecks] = useState<boolean[]>(() => APPROVE_CHECKS.map(() => false));
+  const [checks, setChecks] = useState<boolean[]>(() => approveList.map(() => false));
+  // The list depends on the method: start again if the opened detail says otherwise.
+  const listSize = approveList.length;
+  useEffect(() => setChecks(Array.from({ length: listSize }, () => false)), [listSize]);
   const [reason, setReason] = useState<KycRejectReason | "">("");
   const [note, setNote] = useState("");
   const reasonsRef = useRef<HTMLFieldSetElement>(null);
@@ -315,7 +335,7 @@ function ReviewPanel({
 
   // No decision before the images were opened once; afterwards it stays, even when they hide.
   const ready = opened !== null && !deciding;
-  const allChecked = checks.every(Boolean);
+  const allChecked = checks.length === approveList.length && checks.every(Boolean);
   const canApprove = ready && allChecked;
   const canReject = ready && rejectionIsValid(reason, note);
 
@@ -352,8 +372,8 @@ function ReviewPanel({
         <div>
           <h2 style={{ margin: 0, fontSize: "1.25rem" }}>{profile.data?.display_name ?? "Applicant"}</h2>
           <div style={{ color: "var(--color-ink-muted)", fontSize: "0.8125rem" }}>
-            {ID_TYPE_LABEL[item.id_type]}
-            {opened && (
+            {queueTitle(item)}
+            {opened?.detail.id_last4 && (
               <>
                 {" "}
                 ending <span className="mono">{opened.detail.id_last4}</span>
@@ -363,7 +383,7 @@ function ReviewPanel({
             <Link to={`/admin/users/${item.user_id}`}>Open user</Link>
           </div>
         </div>
-        {opened && (
+        {opened && !hosted && (
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <StatusBadge
               label={remaining > 0 ? `images hide in ${remaining} s` : "images hidden"}
@@ -378,7 +398,19 @@ function ReviewPanel({
         )}
       </div>
 
-      {opened && remaining > 0 ? (
+      {hosted && opened ? (
+        <HostedChecks detail={opened.detail} />
+      ) : hosted ? (
+        <div className="split-gate">
+          <p style={{ margin: 0 }}>
+            Verified on the provider's page: no images, only the result of each check. Opening logs a{" "}
+            <span className="mono">pii.view</span>.
+          </p>
+          <button type="button" className="btn btn-primary" onClick={onOpen} disabled={opening || deciding}>
+            <Eye size={16} aria-hidden /> {opening ? "Opening…" : "Show the check results"} <kbd>O</kbd>
+          </button>
+        </div>
+      ) : opened && remaining > 0 ? (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.75rem" }}>
           {orderedSlots(opened.detail.image_urls).map(([slot, url]) => (
             <figure key={slot} style={{ margin: 0, display: "grid", gap: "0.35rem" }}>
@@ -412,7 +444,7 @@ function ReviewPanel({
         <div className="split-decide">
           <fieldset className="check-box" disabled={deciding}>
             <legend>Check before you approve</legend>
-            {APPROVE_CHECKS.map((text, i) => (
+            {approveList.map((text, i) => (
               <label key={text}>
                 <input
                   type="checkbox"
@@ -428,10 +460,12 @@ function ReviewPanel({
             <button type="button" className="btn btn-teal" style={{ minHeight: 48 }} disabled={!canApprove} onClick={approve}>
               Approve <kbd>A</kbd>
             </button>
-            {!allChecked && <small style={{ color: "var(--color-ink-muted)" }}>Tick all four checks to approve.</small>}
+            {!allChecked && (
+              <small style={{ color: "var(--color-ink-muted)" }}>Tick all {approveList.length} checks to approve.</small>
+            )}
             <fieldset ref={reasonsRef} className="reason-chips" disabled={deciding}>
               <legend>Or reject with a reason the user will see</legend>
-              {REJECT_REASONS.map((r) => (
+              {reasons.map((r) => (
                 <label key={r.value}>
                   <input
                     type="radio"
@@ -462,6 +496,52 @@ function ReviewPanel({
         </div>
       )}
     </section>
+  );
+}
+
+/** K3: the provider's result for each check, with scores. Staff only: the app shows no scores. */
+function HostedChecks({ detail }: { detail: KycSubmissionDetail }) {
+  const checks: KycCheckResult[] = detail.checks ?? [];
+  const limits = detail.face_match_limits;
+  const why = whyInReview(checks, limits);
+  return (
+    <div className="card" style={{ display: "grid", gap: "0.75rem" }}>
+      <div style={{ color: "var(--color-ink-muted)", fontSize: "0.8125rem" }}>
+        Provider <span className="mono">{detail.provider ?? "unknown"}</span>
+        {detail.submitted_at ? <> · started {when(detail.submitted_at)}</> : null}
+      </div>
+      {checks.length === 0 ? (
+        <p style={{ margin: 0 }}>The provider sent no check results. Reject with "Other" and ask for ID photos.</p>
+      ) : (
+        <table className="table" aria-label="Check results">
+          <thead>
+            <tr>
+              <th scope="col">Check</th>
+              <th scope="col">Result</th>
+              <th scope="col">Score</th>
+              <th scope="col">Provider code</th>
+            </tr>
+          </thead>
+          <tbody>
+            {checks.map((c) => (
+              <tr key={c.check_type}>
+                <td>{checkLabel(c.check_type)}</td>
+                <td>
+                  <StatusBadge label={c.status} tone={checkTone(c, limits)} />
+                </td>
+                <td className="mono">{c.score ?? "–"}</td>
+                <td className="mono">{c.result_code ?? "–"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {why && (
+        <p style={{ margin: 0, fontWeight: 600 }} role="note">
+          {why}
+        </p>
+      )}
+    </div>
   );
 }
 

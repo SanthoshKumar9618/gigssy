@@ -6,9 +6,13 @@ import type { DeletionRequestItem, NoShowItem, OpsKpiSnapshot } from "../../api/
 export type Tone = "teal" | "amber" | "coral" | "ink";
 
 /** Pilot targets: a number is fine (teal), worth a look (amber) or needs action now (coral). */
-export function kpiTone(key: keyof OpsKpiSnapshot, value: number | undefined): Tone {
+export function kpiTone(key: keyof OpsKpiSnapshot, value: number | null | undefined): Tone {
   if (value === undefined) return "ink";
+  if (key === "worker_last_seen_seconds") return workerDown(value) ? "coral" : "teal";
+  if (value === null) return "ink";
   switch (key) {
+    case "outbox_oldest_seconds": // events wait for the worker; a few seconds is normal
+      return value > 300 ? "coral" : value > 60 ? "amber" : "teal";
     case "oldest_kyc_minutes": // target: KYC decided within 2 h
       return value > 120 ? "coral" : value > 60 ? "amber" : "teal";
     case "oldest_police_minutes": // a day is fine, three is not
@@ -33,9 +37,24 @@ export function kpiTone(key: keyof OpsKpiSnapshot, value: number | undefined): T
   }
 }
 
+/** The worker checks in every 30 s. No running worker, or quiet for 2 minutes = down. */
+export const WORKER_DOWN_SECONDS = 120;
+
+export function workerDown(seconds: number | null | undefined): boolean {
+  return seconds === null || (seconds !== undefined && seconds > WORKER_DOWN_SECONDS);
+}
+
+/** Seconds as staff read them: "12 s", "4 min", "3 h". */
+export function formatSeconds(seconds: number | null | undefined): string {
+  if (seconds === undefined) return "—";
+  if (seconds === null) return "not running";
+  if (seconds < 60) return `${seconds} s ago`;
+  return `${formatAge(Math.floor(seconds / 60))} ago`;
+}
+
 /** "95 min" reads badly; staff think in minutes, hours and days. */
-export function formatAge(minutes: number | undefined): string {
-  if (minutes === undefined) return "—";
+export function formatAge(minutes: number | null | undefined): string {
+  if (minutes === undefined || minutes === null) return "—";
   if (minutes < 60) return `${minutes} min`;
   if (minutes < 48 * 60) return `${Math.floor(minutes / 60)} h`;
   return `${Math.floor(minutes / 1440)} days`;
@@ -48,7 +67,8 @@ export interface AttentionItem {
   /** What is waiting, e.g. "3 KYC submissions to review". */
   title: string;
   detail: string;
-  to: string;
+  /** Where to act; none when the fix is outside the console (restart the worker). */
+  to?: string;
   count: number;
   /** Age of the oldest one; undefined when the API gives no age for this queue. */
   minutes?: number;
@@ -76,17 +96,36 @@ const QUEUES: Queue[] = [
 export function needsAttention(kpis: OpsKpiSnapshot): { waiting: AttentionItem[]; clear: string[] } {
   const waiting: AttentionItem[] = [];
   const clear: string[] = [];
+  // Undefined = an older API without the field: say nothing rather than guess.
+  let worker: AttentionItem | null = null;
+  if (kpis.worker_last_seen_seconds !== undefined) {
+    if (workerDown(kpis.worker_last_seen_seconds)) {
+      const seen = kpis.worker_last_seen_seconds;
+      worker = {
+        key: "worker_last_seen_seconds",
+        name: "Worker",
+        title: "The background worker is not running",
+        detail: `${seen === null ? "No running worker" : `Last seen ${formatSeconds(seen)}`} · alerts, refunds and expiry wait · restart the worker service`,
+        count: 1,
+        tone: "coral",
+      };
+    } else {
+      clear.push("Worker");
+    }
+  }
   for (const { one, many, age, ...q } of QUEUES) {
-    const count = kpis[q.key];
+    const count = kpis[q.key] ?? 0;
     if (!count) {
       clear.push(q.name);
       continue;
     }
-    const minutes = age ? kpis[age] : undefined;
+    const minutes = age ? (kpis[age] ?? undefined) : undefined;
     const late = kpiTone(q.key, count) === "coral" || (age !== undefined && kpiTone(age, minutes) === "coral");
     waiting.push({ ...q, count, minutes, title: `${count} ${count === 1 ? one : many}`, tone: late ? "coral" : "amber" });
   }
   waiting.sort((a, b) => Number(b.tone === "coral") - Number(a.tone === "coral") || (b.minutes ?? 0) - (a.minutes ?? 0));
+  // A stopped worker holds up alerts, refunds and expiry for every queue: always first.
+  if (worker) waiting.unshift(worker);
   return { waiting, clear };
 }
 

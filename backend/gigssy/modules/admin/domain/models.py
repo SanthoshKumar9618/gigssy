@@ -40,3 +40,6 @@ class OpsKpiSnapshot:
     oldest_refund_minutes: int = 0
     refunds_failed: int = 0  # the gateway refused; needs a person
     stuck_unlocks: int = 0  # paid over 10 minutes ago, contact still not unlocked
+    # S3: is the background worker running? None = no running worker has ever beaten.
+    worker_last_seen_seconds: int | None = None
+    outbox_oldest_seconds: int = 0  # the oldest event still waiting for the worker

@@ -3,23 +3,28 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Protocol
 
 from gigssy.modules.trust.domain.models import (
     KYC_CONSENT_PURPOSE,
+    HostedResult,
     IdType,
+    KycAlreadyVerified,
     KycConsentRequired,
     KycMediaInvalid,
+    KycStatus,
     KycSubmission,
     PoliceCheck,
     PoliceCheckStatus,
+    ProviderReportNotFinal,
     RejectReason,
+    VerificationUnavailable,
 )
 from gigssy.shared.audit import AuditEntry, AuditWriter
-from gigssy.shared.kernel import Clock, Conflict, DomainError, DomainEvent, new_id
+from gigssy.shared.kernel import Clock, Conflict, DomainError, DomainEvent, NotFound, new_id
 from gigssy.shared.outbox import EventOutbox
 
 
@@ -27,9 +32,48 @@ from gigssy.shared.outbox import EventOutbox
 class KycRepository(Protocol):
     def get_for_update(self, submission_id: uuid.UUID) -> KycSubmission: ...
     def open_for_user(self, user_id: uuid.UUID) -> KycSubmission | None: ...
-    def latest_for_user(self, user_id: uuid.UUID) -> KycSubmission | None: ...
+    def latest_for_user(self, user_id: uuid.UUID) -> KycSubmission | None:
+        """Newest row that is not ``superseded`` (an abandoned provider link never shows)."""
+        ...
+
+    def pending_for_user(self, user_id: uuid.UUID) -> KycSubmission | None: ...
+    def by_provider_ref(self, provider: str, provider_ref: str) -> KycSubmission:
+        """Locks the row (FOR UPDATE): two webhook deliveries at once apply only once."""
+        ...
+
     def review_queue(self, limit: int) -> list[KycSubmission]: ...
     def save(self, sub: KycSubmission) -> None: ...
+
+
+@dataclass(frozen=True)
+class HostedSession:
+    provider_ref: str
+    url: str  # the provider's page; a path ("/v1/...") means "on this API" (the mock)
+
+
+class KycProvider(Protocol):
+    """One adapter per hosted KYC provider (mock now, Cashfree in K4).
+
+    The provider holds the document and the selfie; Gigssy only ever gets the outcome.
+    """
+
+    @property
+    def name(self) -> str: ...
+
+    def create_session(
+        self, submission_id: uuid.UUID, user_id: uuid.UUID, return_url: str
+    ) -> HostedSession:
+        """Raises ``VerificationUnavailable`` if the provider can't be reached."""
+        ...
+
+    def parse_webhook(self, body: bytes, headers: Mapping[str, str]) -> HostedResult:
+        """Checks the signature FIRST (``InvalidProviderSignature``), then parses."""
+        ...
+
+    def fetch_result(self, provider_ref: str) -> HostedResult:
+        """K4: ask the provider for the result directly (no webhook needed). Raises
+        ``ProviderReportNotFinal`` while it isn't decided, ``VerificationUnavailable`` on errors."""
+        ...
 
 
 class PoliceCheckRepository(Protocol):
@@ -145,6 +189,10 @@ class SubmitKyc:
         with self.uow:
             if self.uow.kyc.open_for_user(cmd.user_id) is not None:
                 raise Conflict("kyc already in review")
+            pending = self.uow.kyc.pending_for_user(cmd.user_id)
+            if pending is not None:  # gave up on the provider's page, sends photos instead
+                pending.supersede()
+                self.uow.kyc.save(pending)
             sub = KycSubmission(
                 id=new_id(),
                 user_id=cmd.user_id,
@@ -165,13 +213,139 @@ class SubmitKyc:
                         {
                             "submission_id": str(sub.id),
                             "user_id": str(sub.user_id),
-                            "id_type": sub.id_type.value,
+                            "id_type": cmd.id_type.value,
                         },
                     )
                 ]
             )
             self.uow.commit()
             return sub
+
+
+@dataclass(frozen=True)
+class HostedStart:
+    submission: KycSubmission
+    url: str
+
+
+@dataclass
+class StartHostedKyc:
+    """ "Verify with DigiLocker": a provider session tied to the signed-in person.
+
+    An earlier unfinished session is replaced (its link stops counting). The provider is
+    called OUTSIDE the database transaction, so a slow provider never holds a connection.
+    """
+
+    uow: TrustUnitOfWork
+    clock: Clock
+    provider: KycProvider | None
+    has_consent: ConsentLookup
+    return_url: str
+
+    def _refuse_if_done(self, user_id: uuid.UUID) -> None:
+        latest = self.uow.kyc.latest_for_user(user_id)
+        if latest is not None and latest.status is KycStatus.APPROVED:
+            raise KycAlreadyVerified("you are already verified")
+        if self.uow.kyc.open_for_user(user_id) is not None:
+            raise Conflict("kyc already in review")
+
+    def __call__(self, user_id: uuid.UUID) -> HostedStart:
+        if self.provider is None:
+            raise VerificationUnavailable(
+                "DigiLocker verification is not set up yet; verify with ID photos instead"
+            )
+        if not self.has_consent(user_id, KYC_CONSENT_PURPOSE):
+            raise KycConsentRequired("agree to the KYC consent before verifying your ID")
+        with self.uow:
+            self._refuse_if_done(user_id)
+        submission_id = new_id()
+        session = self.provider.create_session(submission_id, user_id, self.return_url)
+        with self.uow:
+            self._refuse_if_done(user_id)  # again: a photo KYC may have arrived meanwhile
+            old = self.uow.kyc.pending_for_user(user_id)
+            if old is not None:
+                old.supersede()
+                self.uow.kyc.save(old)
+            sub = KycSubmission.start_hosted(
+                submission_id, user_id, self.provider.name, session.provider_ref, self.clock.now()
+            )
+            self.uow.kyc.save(sub)
+            self.uow.commit()
+        return HostedStart(sub, session.url)
+
+
+@dataclass
+class HandleKycWebhook:
+    """The provider's signed report. Signature first; unknown or repeated reports answer
+    200 and change nothing, so the provider stops retrying. Returns what happened."""
+
+    uow: TrustUnitOfWork
+    clock: Clock
+    provider: KycProvider | None
+
+    def __call__(self, provider_name: str, body: bytes, headers: Mapping[str, str]) -> str:
+        if self.provider is None or provider_name != self.provider.name:
+            raise NotFound("kyc provider")
+        try:
+            result = self.provider.parse_webhook(body, headers)
+        except ProviderReportNotFinal:
+            return "ignored"
+        return _record_hosted(self.uow, self.clock, self.provider.name, result)
+
+
+def _record_hosted(uow: TrustUnitOfWork, clock: Clock, provider: str, result: HostedResult) -> str:
+    """Apply one provider result (webhook or status check) under a row lock, once."""
+    with uow:
+        try:
+            sub = uow.kyc.by_provider_ref(provider, result.provider_ref)
+        except NotFound:
+            return "unknown"
+        if not sub.record_hosted_result(result, clock.now()):
+            return "duplicate"
+        uow.kyc.save(sub)
+        uow.outbox.add(sub.pull_events())
+        if sub.decided_by == "auto":
+            verb = "approve" if sub.status is KycStatus.APPROVED else "reject"
+            uow.audit.append(
+                AuditEntry(
+                    actor_id=None,
+                    actor_kind="system",
+                    action=f"kyc.auto_{verb}",
+                    entity_type="kyc_submission",
+                    entity_id=sub.id,
+                    data={
+                        "provider": sub.provider,
+                        "reason": sub.reject_reason.value if sub.reject_reason else None,
+                    },
+                )
+            )
+        uow.commit()
+        return sub.status.value
+
+
+@dataclass
+class RefreshHostedKyc:
+    """K4: while the person's hosted check is pending, ask the provider for the result.
+    The app already polls GET /v1/kyc/status with backoff, so a missing or late webhook
+    never leaves anyone stuck on "Finishing verification…". The provider is called
+    OUTSIDE the transaction; any provider trouble just leaves the row as it is."""
+
+    uow: TrustUnitOfWork
+    clock: Clock
+    provider: KycProvider | None
+
+    def __call__(self, user_id: uuid.UUID) -> None:
+        if self.provider is None:
+            return
+        with self.uow:
+            pending = self.uow.kyc.pending_for_user(user_id)
+        if pending is None or pending.provider != self.provider.name or not pending.provider_ref:
+            return
+        try:
+            result = self.provider.fetch_result(pending.provider_ref)
+        except (ProviderReportNotFinal, VerificationUnavailable):
+            return
+        _record_hosted(self.uow, self.clock, self.provider.name, result)
 
 
 @dataclass

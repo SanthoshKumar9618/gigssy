@@ -23,6 +23,7 @@ os.environ["EMAIL_PROVIDER"] = "console"
 
 def _refuse_remote_database() -> None:
     os.environ.pop("DB_TARGET", None)  # tests never follow the Supabase switch
+    os.environ["DATABASE_DIRECT_URL"] = ""  # nor a second address from backend/.env
     from gigssy.config import get_settings
 
     get_settings.cache_clear()

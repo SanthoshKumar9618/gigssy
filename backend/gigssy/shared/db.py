@@ -45,15 +45,28 @@ def to_sync_url(database_url: str) -> str:
     return url.replace("ssl=require", "sslmode=require")
 
 
-def create_sync_db_engine(database_url: str) -> Engine:
-    """Create the synchronous engine used by repositories and units of work."""
+# Single-threaded programs (worker, command-line tools): one connection, plus one for code
+# that opens a second transaction inside the first, plus one spare.
+SINGLE_THREAD_POOL = 3
+
+
+def worker_pool(relay_threads: int) -> int:
+    """The worker: its main loop plus ``relay_threads`` handler threads, each of which may
+    hold two connections at once; one spare so they can never all wait on each other."""
+    return relay_threads + SINGLE_THREAD_POOL
+
+
+def create_sync_db_engine(database_url: str, pool_max: int = SINGLE_THREAD_POOL) -> Engine:
+    """Create the synchronous engine used by repositories and units of work. It never opens
+    more than ``pool_max`` connections, and opens each one only when it is needed."""
     from sqlalchemy import create_engine, event
 
     engine = create_engine(
         to_sync_url(database_url),
         pool_pre_ping=True,
-        pool_size=10,
-        max_overflow=10,
+        pool_size=pool_max,
+        max_overflow=0,
+        pool_timeout=10,
         connect_args={"connect_timeout": 5},
     )
 
@@ -78,14 +91,14 @@ def create_sync_session_factory(engine: Engine) -> sessionmaker[Session]:
 
 
 def create_async_db_engine(database_url: str) -> AsyncEngine:
-    """Create SQLAlchemy async engine tuned for short (<100 ms) OLTP transactions."""
+    """Create the async engine. Only /readyz and the start-up schema check use it."""
     from sqlalchemy.ext.asyncio import create_async_engine
 
     return create_async_engine(
         database_url,
         pool_pre_ping=True,
-        pool_size=10,
-        max_overflow=10,
+        pool_size=1,
+        max_overflow=1,
         connect_args={
             "timeout": 5,  # seconds to establish a connection; fail fast for /readyz
             "server_settings": {k: str(v) for k, v in _SESSION_LIMITS_MS.items()},

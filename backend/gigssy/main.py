@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from typing import TypedDict
 
 import structlog
+from anyio import to_thread
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -40,6 +41,11 @@ from gigssy.shared.db import (
 )
 from gigssy.shared.errors import problem_from_error
 from gigssy.shared.kernel import DomainError
+from gigssy.shared.observability import (
+    RequestLogMiddleware,
+    configure_logging,
+    init_error_tracking,
+)
 from gigssy.shared.resilience import CircuitOpen
 from gigssy.shared.schema_version import code_revisions, database_revision, is_ahead, schema_problem
 
@@ -75,6 +81,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """Build and wire the Gigssy FastAPI application."""
     cfg = settings or get_settings()
     cfg.assert_safe_for_environment()  # refuse dev secrets / console SMS outside local+test
+    if cfg.app_env != "test":  # tests keep pytest's own log capture
+        configure_logging(cfg.log_format)
+        init_error_tracking(cfg.sentry_dsn, cfg.app_env, release=cfg.release or None)
     # Creating engines does not connect; each pool opens connections on first use.
     engine = create_async_db_engine(cfg.database_url)
     session_factory = create_session_factory(engine)
@@ -89,20 +98,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return  # database down: /readyz reports that
         problem = schema_problem(rev, code_revisions())
         if problem:
-            print(f"[gigssy] WARNING schema: {problem}", flush=True)
+            log.warning(f"[gigssy] schema: {problem}")
         elif is_ahead(rev, code_revisions()):
-            print(f"[gigssy] schema: {rev} is newer than this code (rolling deploy?)", flush=True)
+            log.info(f"[gigssy] schema: {rev} is newer than this code (rolling deploy?)")
         else:
-            print(f"[gigssy] schema: up to date ({rev})", flush=True)
+            log.info(f"[gigssy] schema: up to date ({rev})")
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         # Say which database this API uses (host only, never the password): a window without
         # the Supabase DATABASE_URL silently uses the local one, and logins then fail with 401.
-        print(f"[gigssy] database: {database_label(cfg.database_url)}", flush=True)
+        log.info(f"[gigssy] database: {database_label(cfg.database_url)}")
         await _say_schema_state()
+        # FastAPI runs our sync endpoints in this thread pool (40 by default).
+        to_thread.current_default_thread_limiter().total_tokens = cfg.api_threads
         # Live chat: LISTEN for committed messages and forward them to this instance's sockets.
-        bridge = PgNotifyBridge(cfg.database_url, container.chat.hub)
+        bridge = PgNotifyBridge(cfg.database_direct_url or cfg.database_url, container.chat.hub)
         await bridge.start()
         yield
         await bridge.stop()
@@ -121,6 +132,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.container = container
     app.state.identity = container.identity
     app.state.trusted_proxy_hops = cfg.trusted_proxy_hops  # shared.auth.client_ip
+    app.state.client_ip_header = cfg.client_ip_header
     app.state.media = container.media
     app.state.trust = container.trust
     app.state.jobs = container.jobs
@@ -154,6 +166,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 },
             )
         return await call_next(request)  # type: ignore[operator, no-any-return]
+
+    # Added last = runs first: every request, even one refused above, gets an id and a line.
+    app.add_middleware(RequestLogMiddleware)
 
     @app.exception_handler(DomainError)
     async def handle_domain_error(_: Request, exc: DomainError) -> JSONResponse:

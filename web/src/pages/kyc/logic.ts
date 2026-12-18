@@ -1,4 +1,4 @@
-import type { IdType, KycRejectReason } from "../../api/types";
+import type { FaceMatchLimits, IdType, KycCheckResult, KycQueueItem, KycRejectReason } from "../../api/types";
 
 /** Doc 9 SLO: KYC queue age under 2 h in business hours; alert at 90 min. */
 export const KYC_SLO_MINUTES = 120;
@@ -35,6 +35,14 @@ export const REJECT_REASONS: Array<{ value: KycRejectReason; label: string }> = 
   { value: "other", label: "Other (add a note)" },
 ];
 
+/** K3: a hosted check has no images, so the face, liveness and document reasons fit it. */
+export const HOSTED_REJECT_REASONS: Array<{ value: KycRejectReason; label: string }> = [
+  { value: "mismatch_face", label: "Face mismatch" },
+  { value: "liveness_failed", label: "Liveness failed" },
+  { value: "document_not_verified", label: "Document not verified" },
+  { value: "other", label: "Other (add a note)" },
+];
+
 /** What a reviewer confirms before approving: all of them, so one stray key can't approve an ID. */
 export const APPROVE_CHECKS = [
   "The name on the ID matches the profile name above",
@@ -42,6 +50,59 @@ export const APPROVE_CHECKS = [
   "All text is readable and the ID is in date",
   "No signs of editing or tampering",
 ] as const;
+
+/** K3: before approving a hosted check, the reviewer has only the results to go on. */
+export const HOSTED_APPROVE_CHECKS = [
+  "I read every check result and score above",
+  "No check failed, and I accept the face match score",
+] as const;
+
+
+export const CHECK_LABEL: Record<string, string> = {
+  digilocker: "DigiLocker document",
+  liveness: "Live selfie (liveness)",
+  face_match: "Face match with the document photo",
+};
+
+export function checkLabel(type: string): string {
+  return CHECK_LABEL[type] ?? type;
+}
+
+/** Colour of a check's badge: failed is coral, an error or a grey-zone face score amber.
+ * The limits come from the API (one source: the backend rule); without them no grey zone. */
+export function checkTone(check: KycCheckResult, limits?: FaceMatchLimits): Tone {
+  if (check.status === "failed") return "coral";
+  if (check.status !== "passed") return "amber";
+  if (check.check_type === "face_match" && check.score != null && limits && check.score < limits.auto_approve) {
+    return "amber";
+  }
+  return "teal";
+}
+
+/** Why the rule sent it to a person, in one line (null when nothing stands out). */
+export function whyInReview(checks: KycCheckResult[], limits?: FaceMatchLimits): string | null {
+  const types = ["digilocker", "liveness", "face_match"];
+  const missing = types.filter((t) => !checks.some((c) => c.check_type === t));
+  if (missing.length) return `No result for: ${missing.map(checkLabel).join(", ")}.`;
+  const errored = checks.filter((c) => c.status === "error");
+  if (errored.length) return `The provider couldn't finish: ${errored.map((c) => checkLabel(c.check_type)).join(", ")}.`;
+  const face = checks.find((c) => c.check_type === "face_match");
+  if (limits && face?.score != null && face.score >= limits.auto_reject && face.score < limits.auto_approve) {
+    return `Face match ${face.score} is between ${limits.auto_reject} and ${limits.auto_approve}: a person decides.`;
+  }
+  return null;
+}
+
+export function isHosted(item: { method?: string | null }): boolean {
+  return item.method === "hosted";
+}
+
+/** The queue row's title: the ID type, or "DigiLocker" for a hosted check without one. */
+export function queueTitle(item: KycQueueItem): string {
+  const id = item.id_type ? ID_TYPE_LABEL[item.id_type] : null;
+  if (isHosted(item)) return id ? `DigiLocker · ${id}` : "DigiLocker";
+  return id ?? "ID";
+}
 
 /** Image slots in the order a reviewer compares them. */
 export const SLOT_ORDER = ["front", "back", "selfie", "business_proof"] as const;

@@ -332,15 +332,16 @@ def test_circuit_breaker_opens_fails_fast_then_recovers():
 
 
 # ------------------------------------------------------------------ observer + channel fallback
-def test_event_bus_is_idempotent_and_dead_letters_after_retries():
+def test_event_bus_is_idempotent_and_a_failure_does_not_stop_the_others():
     bus, seen = EventBus(), []
+    bus.subscribe("JobPosted", "broken", lambda e: (_ for _ in ()).throw(ValueError("bug")))
     bus.subscribe("JobPosted", "notify.nearby", lambda e: seen.append(e.event_id))
-    bus.subscribe("JobPosted", "broken", lambda e: (_ for _ in ()).throw(TransientError()))
     ev = DomainEvent("JobPosted", new_id(), {})
-    bus.deliver(ev)
-    bus.deliver(ev)  # redelivery
+    first = bus.deliver(ev)
+    again = bus.deliver(ev)  # redelivery: the handler that finished is skipped
     assert seen == [ev.event_id]
-    assert bus.dead_letters and bus.dead_letters[0][0] == "broken"
+    assert [(f.handler, f.transient) for f in first] == [("broken", False)]
+    assert [f.handler for f in again] == ["broken"]
 
 
 def test_channel_router_falls_back_when_push_is_down():

@@ -81,14 +81,14 @@ def test_job_cancel_cascades_and_mark_unlocked_is_idempotent() -> None:
     assert a2.status is ApplicationStatus.CANCELLED
 
 
-def test_event_bus_invokes_dead_letter_hook() -> None:
-    alerts: list[tuple[str, uuid.UUID, str]] = []
-    bus = EventBus(on_dead_letter=lambda h, eid, err: alerts.append((h, eid, err)))
+def test_event_bus_reports_a_short_failure_as_transient() -> None:
+    """S4: the bus no longer retries on the spot (5 tries in a row, then silence). It says
+    which handler failed and how; the relay retries later or parks it as a dead letter."""
+    bus = EventBus()
     bus.subscribe("JobPosted", "failing", lambda e: (_ for _ in ()).throw(TransientError("down")))
     ev = DomainEvent("JobPosted", new_id(), {})
-    bus.deliver(ev, max_attempts=2)
-    assert len(alerts) == 1
-    assert alerts[0][0] == "failing" and alerts[0][1] == ev.event_id
+    (failure,) = bus.deliver(ev)
+    assert (failure.handler, failure.transient) == ("failing", True)
 
 
 def test_ledger_balance_and_two_person_refund_rule() -> None:

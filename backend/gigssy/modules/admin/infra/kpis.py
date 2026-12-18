@@ -61,7 +61,11 @@ SELECT
   (SELECT count(*) FROM payments.orders o
     WHERE o.kind = 'unlock' AND o.status = 'paid' AND o.paid_at < now() - interval '10 minutes'
       AND NOT EXISTS (SELECT 1 FROM payments.unlocks u WHERE u.order_id = o.id))
-      AS stuck_unlocks
+      AS stuck_unlocks,
+  (SELECT floor(extract(epoch FROM now() - max(beat_at)))
+     FROM ops.worker_heartbeats WHERE stopped_at IS NULL) AS worker_last_seen_seconds,
+  (SELECT COALESCE(floor(extract(epoch FROM now() - min(occurred_at))), 0)
+     FROM ops.outbox WHERE published_at IS NULL) AS outbox_oldest_seconds
 """
 
 
@@ -88,4 +92,8 @@ def read_kpis(session_factory: sessionmaker[Session]) -> OpsKpiSnapshot:
         oldest_refund_minutes=int(row["oldest_refund_minutes"]),
         refunds_failed=int(row["refunds_failed"]),
         stuck_unlocks=int(row["stuck_unlocks"]),
+        worker_last_seen_seconds=None
+        if row["worker_last_seen_seconds"] is None
+        else int(row["worker_last_seen_seconds"]),
+        outbox_oldest_seconds=int(row["outbox_oldest_seconds"]),
     )

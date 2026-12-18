@@ -4,6 +4,7 @@ import {
   deletionMatches,
   deletionStage,
   formatAge,
+  formatSeconds,
   greeting,
   kpiTone,
   missingSteps,
@@ -38,6 +39,21 @@ describe("KPI targets", () => {
   });
   it("shows ages in minutes, hours or days", () => {
     expect([undefined, 45, 180, 4320].map(formatAge)).toEqual(["—", "45 min", "3 h", "3 days"]);
+  });
+  it("S3: the worker is down when none runs or it has been quiet over 2 minutes", () => {
+    expect([12, 120, 121, null, undefined].map((v) => kpiTone("worker_last_seen_seconds", v))).toEqual([
+      "teal", "teal", "coral", "coral", "ink",
+    ]);
+    expect([0, 90, 400].map((v) => kpiTone("outbox_oldest_seconds", v))).toEqual(["teal", "amber", "coral"]);
+    expect([undefined, null, 5, 300, 7200].map(formatSeconds)).toEqual([
+      "—", "not running", "5 s ago", "5 min ago", "2 h ago",
+    ]);
+  });
+  it("S3: an older API without the worker field raises no alarm", () => {
+    const kpis = { open_reports: 0 } as unknown as OpsKpiSnapshot;
+    const { waiting, clear } = needsAttention(kpis);
+    expect(waiting).toEqual([]);
+    expect(clear).not.toContain("Worker");
   });
 });
 

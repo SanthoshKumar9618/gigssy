@@ -326,7 +326,10 @@ def test_production_refuses_console_push_and_local_storage() -> None:
         pii_key_b64="cHJvZC1rZXktMzItYnl0ZXMtISEhISEhISEhISEhISE=",
         sms_provider="msg91",
         payment_gateway="razorpay",
-        razorpay_webhook_secret="whsec_live_real",
+        razorpay_key_id="rzp_live_abc123",
+        razorpay_key_secret="k" * 24,
+        razorpay_webhook_secret="whsec_live_real_0001",
+        kyc_provider="none",  # K1: tests default to the local-only mock
         cors_origins=("https://admin.gigssy.com",),
     )
     with pytest.raises(InsecureConfiguration) as err:
@@ -355,7 +358,10 @@ def test_production_refuses_wildcard_or_http_cors_origins() -> None:
         push_provider="fcm",
         storage_backend="gcs",
         payment_gateway="razorpay",
-        razorpay_webhook_secret="whsec_live_real",
+        razorpay_key_id="rzp_live_abc123",
+        razorpay_key_secret="k" * 24,
+        razorpay_webhook_secret="whsec_live_real_0001",
+        kyc_provider="none",  # K1: tests default to the local-only mock
         cors_origins=("https://admin.gigssy.com",),
     )
     safe.assert_safe_for_environment()

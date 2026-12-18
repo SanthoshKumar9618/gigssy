@@ -31,11 +31,12 @@ from gigssy.modules.payments.application.unlocks import ApplicationFacts
 from gigssy.modules.payments.infra.wiring import PaymentsServices, build_payments
 from gigssy.modules.reviews.infra.wiring import ReviewsServices, build_reviews
 from gigssy.modules.safety.infra.wiring import SafetyServices, build_safety
+from gigssy.modules.trust.infra.kyc_providers import CashfreeKycConfig, build_kyc_provider
 from gigssy.modules.trust.infra.wiring import TrustServices, build_trust
 from gigssy.shared.db import create_sync_db_engine, create_sync_session_factory
 from gigssy.shared.kernel import DomainEvent
 from gigssy.workers.maintenance import PartitionMaintenance
-from gigssy.workers.relay import DeadLetters, SqlOutboxRelay
+from gigssy.workers.relay import DeadLetters, SqlOutboxRelay, SqlProcessedEvents, is_transient_db
 
 if TYPE_CHECKING:
     from sqlalchemy import Engine
@@ -327,14 +328,34 @@ class _AvatarFilesFromMedia:
         self.media.gateway.discard(media_id)
 
 
-def build_container(settings: Settings) -> Container:
-    engine = create_sync_db_engine(settings.database_url)
+def build_container(
+    settings: Settings, db_pool_max: int | None = None, relay_threads: int = 1
+) -> Container:
+    """``db_pool_max``: the worker passes its own small one; the API uses the setting.
+    ``relay_threads``: events handled at the same time (the worker passes more; the API only
+    relays in tests)."""
+    engine = create_sync_db_engine(settings.database_url, db_pool_max or settings.db_pool_max)
     session_factory = create_sync_session_factory(engine)
     identity = build_identity(settings, session_factory)
     media = build_media(settings, session_factory)
     identity.avatar_files = _AvatarFilesFromMedia(media)
     trust = build_trust(
-        session_factory, media=media.gateway, has_consent=identity.has_active_consent
+        session_factory,
+        media=media.gateway,
+        has_consent=identity.has_active_consent,
+        kyc_provider=build_kyc_provider(
+            settings.kyc_provider,
+            settings.kyc_webhook_secret,
+            CashfreeKycConfig(
+                client_id=settings.cashfree_kyc_client_id,
+                client_secret=settings.cashfree_kyc_client_secret,
+                env=settings.cashfree_kyc_env,
+                api_version=settings.cashfree_kyc_api_version,
+            )
+            if settings.kyc_provider == "cashfree"
+            else None,
+        ),
+        kyc_return_url=settings.kyc_return_url,
     )
     safety = build_safety(session_factory)
     jobs = build_jobs(
@@ -367,6 +388,10 @@ def build_container(settings: Settings) -> Container:
     data_export = DataExporter(
         identity, trust, jobs, payments, chat, notifications, safety, media, reviews
     )
+    # S4: handlers done per event live in ops.processed_events (shared by every worker,
+    # kept across restarts); database blips count as short failures and are retried.
+    bus.processed = SqlProcessedEvents(session_factory)
+    bus.transient = is_transient_db
     return Container(
         sync_engine=engine,
         identity=identity,
@@ -380,7 +405,7 @@ def build_container(settings: Settings) -> Container:
         reviews=reviews,
         data_export=data_export,
         bus=bus,
-        relay=SqlOutboxRelay(bus, session_factory),
+        relay=SqlOutboxRelay(bus, session_factory, threads=relay_threads),
         partitions=PartitionMaintenance(session_factory),
         dead_letters=DeadLetters(bus, session_factory),
     )

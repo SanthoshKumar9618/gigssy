@@ -105,7 +105,8 @@
           "photosPermission": "Gigssy lets you choose a photo from your gallery for your ID, profile photo or police certificate.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true

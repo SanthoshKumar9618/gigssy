@@ -500,6 +500,51 @@
         "title": "AdminJobOut",
         "type": "object"
       },
+      "AdminKycCheckOut": {
+        "description": "K3: what a reviewer sees of one hosted check. Staff only: the person's own status has no\nscores, so nobody can tune a retry against the threshold.",
+        "properties": {
+          "check_type": {
+            "description": "digilocker | liveness | face_match",
+            "title": "Check Type",
+            "type": "string"
+          },
+          "result_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the provider's code, e.g. FACE_MISMATCH",
+            "title": "Result Code"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "0-100; face match and liveness",
+            "title": "Score"
+          },
+          "status": {
+            "description": "passed | failed | error",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "check_type",
+          "status"
+        ],
+        "title": "AdminKycCheckOut",
+        "type": "object"
+      },
       "AdminUserDetailOut": {
         "properties": {
           "consents": {
@@ -1544,6 +1589,23 @@
         "title": "EnterReferralBody",
         "type": "object"
       },
+      "FaceMatchLimits": {
+        "description": "The rule's face-score limits (``decide_hosted``), sent so the console never keeps\nits own copy: at or above ``auto_approve`` a match, under ``auto_reject`` refused.",
+        "properties": {
+          "auto_approve": {
+            "default": 80.0,
+            "title": "Auto Approve",
+            "type": "number"
+          },
+          "auto_reject": {
+            "default": 50.0,
+            "title": "Auto Reject",
+            "type": "number"
+          }
+        },
+        "title": "FaceMatchLimits",
+        "type": "object"
+      },
       "FeedItemOut": {
         "properties": {
           "area_label": {
@@ -1757,6 +1819,37 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HostedStartResponse": {
+        "properties": {
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "status": {
+            "description": "Always 'pending' here",
+            "title": "Status",
+            "type": "string"
+          },
+          "submission_id": {
+            "format": "uuid",
+            "title": "Submission Id",
+            "type": "string"
+          },
+          "verify_url": {
+            "description": "Open in the browser; the person comes back to KYC_RETURN_URL. The result arrives by the provider's signed webhook: poll GET /v1/kyc/status.",
+            "title": "Verify Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "submission_id",
+          "status",
+          "provider",
+          "verify_url"
+        ],
+        "title": "HostedStartResponse",
         "type": "object"
       },
       "IdType": {
@@ -2133,6 +2226,26 @@
         "title": "JobStatusOut",
         "type": "object"
       },
+      "KycCheckOut": {
+        "properties": {
+          "check_type": {
+            "description": "digilocker | liveness | face_match",
+            "title": "Check Type",
+            "type": "string"
+          },
+          "status": {
+            "description": "passed | failed | error",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "check_type",
+          "status"
+        ],
+        "title": "KycCheckOut",
+        "type": "object"
+      },
       "KycDecisionBody": {
         "properties": {
           "approve": {
@@ -2170,6 +2283,14 @@
       },
       "KycStatusResponse": {
         "properties": {
+          "checks": {
+            "description": "Hosted only: the result of each check, no scores",
+            "items": {
+              "$ref": "#/components/schemas/KycCheckOut"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
           "decided_at": {
             "anyOf": [
               {
@@ -2182,6 +2303,18 @@
             ],
             "title": "Decided At"
           },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "staff | auto",
+            "title": "Decided By"
+          },
           "id_type": {
             "anyOf": [
               {
@@ -2192,6 +2325,18 @@
               }
             ],
             "title": "Id Type"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "manual (ID photos) | hosted",
+            "title": "Method"
           },
           "reject_reason": {
             "anyOf": [
@@ -2205,6 +2350,7 @@
             "title": "Reject Reason"
           },
           "status": {
+            "description": "none | pending (still on the provider's page) | in_review | approved | rejected (show the reason and 'Try again')",
             "title": "Status",
             "type": "string"
           },
@@ -4151,7 +4297,19 @@
             "type": "integer"
           },
           "id_type": {
-            "title": "Id Type",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id Type"
+          },
+          "method": {
+            "default": "manual",
+            "title": "Method",
             "type": "string"
           },
           "submission_id": {
@@ -4402,7 +4560,9 @@
           "mismatch_name",
           "expired_id",
           "tampered",
-          "other"
+          "other",
+          "liveness_failed",
+          "document_not_verified"
         ],
         "title": "RejectReason",
         "type": "string"
@@ -4778,13 +4938,37 @@
       },
       "SubmissionDetail": {
         "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/AdminKycCheckOut"
+            },
+            "title": "Checks",
+            "type": "array"
+          },
+          "face_match_limits": {
+            "$ref": "#/components/schemas/FaceMatchLimits"
+          },
           "id_last4": {
-            "title": "Id Last4",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id Last4"
           },
           "id_type": {
-            "title": "Id Type",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id Type"
           },
           "image_urls": {
             "additionalProperties": {
@@ -4792,6 +4976,22 @@
             },
             "title": "Image Urls",
             "type": "object"
+          },
+          "method": {
+            "default": "manual",
+            "title": "Method",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
           },
           "status": {
             "title": "Status",
@@ -4801,6 +5001,18 @@
             "format": "uuid",
             "title": "Submission Id",
             "type": "string"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
           },
           "urls_expire_in_seconds": {
             "default": 60,
@@ -9883,8 +10095,36 @@
         ]
       }
     },
+    "/v1/kyc/hosted/start": {
+      "post": {
+        "description": "\"Verify with DigiLocker\": DigiLocker document + selfie liveness + face match on the\nprovider's page. Needs the ``kyc_processing`` consent first. Starting again replaces an\nunfinished link. 409 ``KYC_ALREADY_VERIFIED`` / while a review is open; 503\n``VERIFICATION_UNAVAILABLE`` when no provider is set up (photo KYC still works).",
+        "operationId": "start_hosted_kyc_v1_kyc_hosted_start_post",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedStartResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Hosted Kyc",
+        "tags": [
+          "trust"
+        ]
+      }
+    },
     "/v1/kyc/status": {
       "get": {
+        "description": "While a hosted check is pending, this also asks the provider (K4): the app's polling\nfinishes it even when the provider's webhook is late or never comes.",
         "operationId": "get_kyc_status_v1_kyc_status_get",
         "responses": {
           "200": {
@@ -9951,6 +10191,53 @@
           }
         ],
         "summary": "Submit Kyc",
+        "tags": [
+          "trust"
+        ]
+      }
+    },
+    "/v1/kyc/webhooks/{provider}": {
+      "post": {
+        "description": "The provider's signed result. Raw body: the signature is over the exact bytes.\nBad signature -> 400; unknown or repeated -> 200 with no change.",
+        "operationId": "kyc_webhook_v1_kyc_webhooks__provider__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "title": "Provider",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Kyc Webhook V1 Kyc Webhooks  Provider  Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Kyc Webhook",
         "tags": [
           "trust"
         ]

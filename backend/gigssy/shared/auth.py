@@ -41,10 +41,16 @@ def client_ip(request: Request) -> str | None:
     APPENDS the address it saw to ``X-Forwarded-For``; with ``TRUSTED_PROXY_HOPS = n`` we take
     the n-th entry from the right. Entries further left were written by the client and can
     be faked, so they are never used.
+
+    Railway's edge instead overwrites ``X-Real-IP`` with the caller's address
+    (``client_ip_header``); if it is missing we return None, never the shared proxy address.
     """
+    header: str = getattr(request.app.state, "client_ip_header", "")
     hops: int = getattr(request.app.state, "trusted_proxy_hops", 0)
     host = request.client.host if request.client else None
-    if hops > 0:
+    if header:
+        host = request.headers.get(header, "").strip() or None
+    elif hops > 0:
         chain = [
             p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()
         ]

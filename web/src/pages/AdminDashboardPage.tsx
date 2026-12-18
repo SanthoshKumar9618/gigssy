@@ -4,8 +4,10 @@ import {
   Check,
   CircleCheck,
   ClipboardList,
+  Activity,
   Eraser,
   Flag,
+  Hourglass,
   IdCard,
   Inbox,
   LockKeyhole,
@@ -21,20 +23,22 @@ import { gigssyWebApi } from "../api/client";
 import type { OpsKpiSnapshot } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { StatusBadge } from "../components/StatusBadge";
-import { formatAge, greeting, kpiTone, needsAttention, type Tone } from "./ops/logic";
+import { formatAge, formatSeconds, greeting, kpiTone, needsAttention, type Tone } from "./ops/logic";
 
 type Key = keyof OpsKpiSnapshot;
 interface Metric {
   key: Key;
   label: string;
   icon: LucideIcon;
-  format?: (v: number | undefined) => string;
+  format?: (v: number | null | undefined) => string;
   to?: string;
   /** An age is meaningless for an empty queue: show "none waiting" when this count is 0. */
   emptyWhen?: Key;
 }
 
-const pct = (v: number | undefined) => (v === undefined ? "—" : `${v}%`);
+const pct = (v: number | null | undefined) => (v === undefined || v === null ? "—" : `${v}%`);
+const waited = (v: number | null | undefined) =>
+  v === undefined || v === null ? "—" : v === 0 ? "nothing waiting" : formatSeconds(v).replace(" ago", "");
 
 const GROUPS: Array<{ title: string; metrics: Metric[] }> = [
   {
@@ -97,6 +101,8 @@ const GROUPS: Array<{ title: string; metrics: Metric[] }> = [
       { key: "deletions_pending", label: "Deletions waiting or running", icon: Eraser, to: "/admin/deletions" },
       { key: "deletions_stuck", label: "Deletions stuck (target 0)", icon: Eraser, to: "/admin/deletions?show=stuck" },
       { key: "dead_letters_count", label: "Dead letters (target 0)", icon: Inbox, to: "/admin/dead-letters" },
+      { key: "worker_last_seen_seconds", label: "Worker last seen (every 30 s)", icon: Activity, format: formatSeconds },
+      { key: "outbox_oldest_seconds", label: "Oldest event waiting for the worker", icon: Hourglass, format: waited },
     ],
   },
 ];
@@ -120,7 +126,7 @@ export function AdminDashboardPage() {
   });
 
   // No data = a dash, never a made-up 0: a zero must mean "the database says zero".
-  const show = (v: number | undefined) => (v === undefined ? "—" : String(v));
+  const show = (v: number | null | undefined) => (v === undefined || v === null ? "—" : String(v));
 
   const firstName = state.status === "authenticated" ? state.me.display_name.trim().split(/\s+/)[0] : "";
   const attention = data ? needsAttention(data) : null;
@@ -187,9 +193,11 @@ export function AdminDashboardPage() {
                         <div style={{ fontSize: "0.75rem", color: "var(--color-ink-muted)" }}>oldest wait</div>
                       </div>
                     )}
-                    <Link to={item.to} className="btn btn-primary" aria-label={`Review ${item.title}`}>
-                      Review
-                    </Link>
+                    {item.to && (
+                      <Link to={item.to} className="btn btn-primary" aria-label={`Review ${item.title}`}>
+                        Review
+                      </Link>
+                    )}
                   </li>
                 );
               })}

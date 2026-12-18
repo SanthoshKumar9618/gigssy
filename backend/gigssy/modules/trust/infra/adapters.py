@@ -32,8 +32,24 @@ class InMemoryKycRepository:
         return None
 
     def latest_for_user(self, user_id: uuid.UUID) -> KycSubmission | None:
-        mine = [r for r in self.rows.values() if r.user_id == user_id]
+        mine = [
+            r
+            for r in self.rows.values()
+            if r.user_id == user_id and r.status is not KycStatus.SUPERSEDED
+        ]
         return mine[-1] if mine else None
+
+    def pending_for_user(self, user_id: uuid.UUID) -> KycSubmission | None:
+        for row in self.rows.values():
+            if row.user_id == user_id and row.status is KycStatus.PENDING:
+                return row
+        return None
+
+    def by_provider_ref(self, provider: str, provider_ref: str) -> KycSubmission:
+        for row in self.rows.values():
+            if row.provider == provider and row.provider_ref == provider_ref:
+                return row
+        raise NotFound("kyc_submission")
 
     def review_queue(self, limit: int) -> list[KycSubmission]:
         open_ = [r for r in self.rows.values() if r.status is KycStatus.IN_REVIEW]

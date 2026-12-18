@@ -31,6 +31,7 @@ jest.mock("../src/api/queries", () => ({
   }),
 }));
 jest.mock("../src/api/instance", () => ({ api: { post: jest.fn() } }));
+jest.mock("expo-web-browser", () => ({ openAuthSessionAsync: jest.fn() }));
 jest.mock("../src/media/upload", () => ({
   pickPhoto: jest.fn(),
   uploadPhoto: jest.fn(),
@@ -68,6 +69,8 @@ describe("KYC as the last sign-up step (17 Dec 2026)", () => {
 describe("KYC screen", () => {
   it("keeps Submit off until photos, last 4 and consent are given", async () => {
     await render(<KycScreen />);
+    // K2: the photo form is the second choice, behind "Use ID photos instead".
+    await fireEvent.press(screen.getByRole("button", { name: "Use ID photos instead" }));
     expect(screen.getByRole("button", { name: "Submit for verification" })).toBeDisabled();
     expect(screen.getByText("Add a photo of the front of your ID.")).toBeOnTheScreen();
     expect(screen.getByRole("checkbox")).not.toBeChecked();

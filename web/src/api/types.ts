@@ -18,7 +18,9 @@ export type KycRejectReason =
   | "mismatch_name"
   | "expired_id"
   | "tampered"
-  | "other";
+  | "other"
+  | "liveness_failed"
+  | "document_not_verified";
 
 /** RFC 9457 problem+json, as returned by the Gigssy API for every error. */
 export interface ProblemDetail {
@@ -58,6 +60,10 @@ export interface OpsKpiSnapshot {
   oldest_refund_minutes: number;
   refunds_failed: number;
   stuck_unlocks: number;
+  /** S3: seconds since a running worker last checked in; null = none is running */
+  worker_last_seen_seconds: number | null;
+  /** S3: age in seconds of the oldest event still waiting for the worker (0 = none) */
+  outbox_oldest_seconds: number;
 }
 
 /** GET /admin/v1/metrics/weekly (F5.3): weeks are Monday 00:00 IST, newest first. */
@@ -207,12 +213,35 @@ export interface PublicProfile {
 }
 
 // ---------------------------------------------------------------- trust (backend: trust/api)
+/** K1: "manual" = ID photos a reviewer compares; "hosted" = DigiLocker + live selfie + face match
+ * on the provider's page (no images here, only the check results). */
+export type KycMethod = "manual" | "hosted";
+
 export interface KycQueueItem {
   submission_id: string;
   user_id: string;
-  id_type: IdType;
+  /** null when a hosted check reported no document type */
+  id_type: IdType | null;
+  method?: KycMethod;
   submitted_at: string | null;
   age_minutes: number;
+}
+
+export interface FaceMatchLimits {
+  /** at or above: a match */
+  auto_approve: number;
+  /** under: clearly someone else */
+  auto_reject: number;
+}
+
+/** K3: one hosted check as a reviewer sees it (staff only: the app never gets scores). */
+export interface KycCheckResult {
+  check_type: "digilocker" | "liveness" | "face_match" | (string & {});
+  status: "passed" | "failed" | "error" | (string & {});
+  /** 0-100, for liveness and face match */
+  score?: number | null;
+  /** the provider's own code, e.g. FACE_MISMATCH */
+  result_code?: string | null;
 }
 
 export interface KycQueueResponse {
@@ -223,9 +252,15 @@ export interface KycQueueResponse {
 export interface KycSubmissionDetail {
   submission_id: string;
   user_id: string;
-  id_type: IdType;
-  id_last4: string;
+  id_type: IdType | null;
+  id_last4: string | null;
   status: string;
+  method?: KycMethod;
+  provider?: string | null;
+  submitted_at?: string | null;
+  checks?: KycCheckResult[];
+  /** The backend rule's face-score limits (trust decide_hosted). */
+  face_match_limits?: FaceMatchLimits;
   /** slot name ("front" | "back" | "selfie" | "business_proof") -> 60-second signed URL */
   image_urls: Record<string, string>;
   urls_expire_in_seconds: number;

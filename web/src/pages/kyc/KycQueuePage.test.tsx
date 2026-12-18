@@ -219,3 +219,77 @@ describe("KYC review", () => {
     await screen.findByText("Queue clear: nothing to review.");
   });
 });
+
+describe("K3: a hosted (DigiLocker) check in the review queue", () => {
+  const hostedItem = (n: number): KycQueueItem => ({ ...item(n), method: "hosted", id_type: null });
+  const hostedDetail = (id: string): KycSubmissionDetail => ({
+    ...detail(id),
+    id_type: null,
+    id_last4: null,
+    method: "hosted",
+    provider: "mock",
+    submitted_at: "2026-12-17T04:00:00Z",
+    image_urls: {},
+    face_match_limits: { auto_approve: 80, auto_reject: 50 },
+    checks: [
+      { check_type: "digilocker", status: "passed", score: null, result_code: null },
+      { check_type: "liveness", status: "passed", score: 95, result_code: "LIVE" },
+      { check_type: "face_match", status: "passed", score: 66, result_code: "FACE_LOW" },
+    ],
+  });
+
+  beforeEach(() => {
+    api.queue = [hostedItem(1)];
+    api.open = async (id) => hostedDetail(id);
+  });
+
+  it("labels the row DigiLocker and keeps the results hidden until opened", async () => {
+    await show();
+    expect(screen.getAllByText("DigiLocker").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("table", { name: "Check results" })).toBeNull();
+    expect(api.opened).toEqual([]);
+  });
+
+  it("shows each check with its score and provider code, and why a person decides", async () => {
+    await show();
+    key("o");
+    const table = await screen.findByRole("table", { name: "Check results" });
+    const rows = within(table).getAllByRole("row").slice(1).map((r) => r.textContent);
+    expect(rows).toEqual([
+      "DigiLocker documentpassed––",
+      "Live selfie (liveness)passed95LIVE",
+      "Face match with the document photopassed66FACE_LOW",
+    ]);
+    expect(screen.getByRole("note").textContent).toContain("Face match 66 is between 50 and 80");
+    expect(screen.getByText("mock")).toBeTruthy();
+    expect(screen.queryByText(/images hide in/)).toBeNull();
+    expect(api.opened).toEqual(["submission-1"]);
+  });
+
+  it("approves only after both hosted checks are ticked", async () => {
+    await show();
+    key("o");
+    await screen.findByRole("table", { name: "Check results" });
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+    expect(screen.getByText("Tick all 2 checks to approve.")).toBeTruthy();
+    key("a");
+    expect(api.decided).toEqual([]);
+    tickAll();
+    key("a");
+    await waitFor(() => expect(api.decided).toEqual([{ id: "submission-1", decision: { approve: true } }]));
+  });
+
+  it("offers the hosted reasons when rejecting", async () => {
+    await show();
+    key("o");
+    await screen.findByRole("table", { name: "Check results" });
+    fireEvent.click(screen.getByLabelText("Liveness failed"));
+    expect(screen.queryByLabelText("Blurry")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Reject/ }));
+    await waitFor(() =>
+      expect(api.decided).toEqual([
+        { id: "submission-1", decision: { approve: false, reject_reason: "liveness_failed", note: undefined } },
+      ])
+    );
+  });
+});

@@ -6,11 +6,14 @@ decision and modules may not import each other (doc 2). Admin stays a thin orche
 
 from __future__ import annotations
 
+import html
 import uuid
 from datetime import date, datetime
 from typing import Annotated
+from urllib.parse import parse_qs
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from gigssy.modules.trust.application.use_cases import (
@@ -20,13 +23,17 @@ from gigssy.modules.trust.application.use_cases import (
     queue_age_minutes,
 )
 from gigssy.modules.trust.domain.models import (
+    FACE_MATCH_AUTO_APPROVE,
+    FACE_MATCH_AUTO_REJECT,
     IdType,
     KycSubmission,
     PoliceCheck,
     RejectReason,
 )
+from gigssy.modules.trust.infra.kyc_providers import MOCK_OUTCOMES, MockKycProvider
 from gigssy.modules.trust.infra.wiring import TrustServices
 from gigssy.shared.auth import CurrentStaff, CurrentUser
+from gigssy.shared.kernel import NotFound
 
 router = APIRouter(tags=["trust"])
 admin_router = APIRouter(prefix="/admin/v1", tags=["admin: trust"])
@@ -52,13 +59,54 @@ class KycSubmissionBody(BaseModel):
     business_proof_media_id: uuid.UUID | None = None
 
 
+class KycCheckOut(BaseModel):
+    check_type: str = Field(description="digilocker | liveness | face_match")
+    status: str = Field(description="passed | failed | error")
+
+
+class AdminKycCheckOut(KycCheckOut):
+    """K3: what a reviewer sees of one hosted check. Staff only: the person's own status has no
+    scores, so nobody can tune a retry against the threshold."""
+
+    score: float | None = Field(default=None, description="0-100; face match and liveness")
+    result_code: str | None = Field(
+        default=None, description="the provider's code, e.g. FACE_MISMATCH"
+    )
+
+
+class FaceMatchLimits(BaseModel):
+    """The rule's face-score limits (``decide_hosted``), sent so the console never keeps
+    its own copy: at or above ``auto_approve`` a match, under ``auto_reject`` refused."""
+
+    auto_approve: float = float(FACE_MATCH_AUTO_APPROVE)
+    auto_reject: float = float(FACE_MATCH_AUTO_REJECT)
+
+
 class KycStatusResponse(BaseModel):
     submission_id: uuid.UUID | None
-    status: str  # none | in_review | approved | rejected
+    status: str = Field(
+        description="none | pending (still on the provider's page) | in_review | approved | "
+        "rejected (show the reason and 'Try again')"
+    )
+    method: str | None = Field(default=None, description="manual (ID photos) | hosted")
     id_type: str | None = None
     reject_reason: str | None = None
+    decided_by: str | None = Field(default=None, description="staff | auto")
+    checks: list[KycCheckOut] = Field(
+        default_factory=list, description="Hosted only: the result of each check, no scores"
+    )
     submitted_at: datetime | None = None
     decided_at: datetime | None = None
+
+
+class HostedStartResponse(BaseModel):
+    submission_id: uuid.UUID
+    status: str = Field(description="Always 'pending' here")
+    provider: str
+    verify_url: str = Field(
+        description="Open in the browser; the person comes back to KYC_RETURN_URL. "
+        "The result arrives by the provider's signed webhook: poll GET /v1/kyc/status."
+    )
 
 
 class PoliceCheckRequestBody(BaseModel):
@@ -74,7 +122,8 @@ class PoliceCheckResponse(BaseModel):
 class QueueItem(BaseModel):
     submission_id: uuid.UUID
     user_id: uuid.UUID
-    id_type: str
+    id_type: str | None
+    method: str = "manual"
     submitted_at: datetime | None
     age_minutes: int
 
@@ -87,9 +136,14 @@ class QueueResponse(BaseModel):
 class SubmissionDetail(BaseModel):
     submission_id: uuid.UUID
     user_id: uuid.UUID
-    id_type: str
-    id_last4: str
+    id_type: str | None
+    id_last4: str | None
     status: str
+    method: str = "manual"
+    provider: str | None = None
+    submitted_at: datetime | None = None
+    checks: list[AdminKycCheckOut] = Field(default_factory=list)
+    face_match_limits: FaceMatchLimits = Field(default_factory=FaceMatchLimits)
     image_urls: dict[str, str]
     urls_expire_in_seconds: int = REVIEW_URL_TTL_SECONDS
 
@@ -112,11 +166,31 @@ def _kyc_status(sub: KycSubmission | None) -> KycStatusResponse:
     return KycStatusResponse(
         submission_id=sub.id,
         status=sub.status.value,
-        id_type=sub.id_type.value,
+        method=sub.method.value,
+        id_type=sub.id_type.value if sub.id_type else None,
         reject_reason=sub.reject_reason.value if sub.reject_reason else None,
+        decided_by=sub.decided_by,
+        checks=_checks(sub),
         submitted_at=sub.submitted_at,
         decided_at=sub.decided_at,
     )
+
+
+def _checks(sub: KycSubmission) -> list[KycCheckOut]:
+    return [KycCheckOut(check_type=c.check_type.value, status=c.status.value) for c in sub.checks]
+
+
+def _admin_checks(sub: KycSubmission) -> list[AdminKycCheckOut]:
+    order = {"digilocker": 0, "liveness": 1, "face_match": 2}  # the order the provider runs them
+    return [
+        AdminKycCheckOut(
+            check_type=c.check_type.value,
+            status=c.status.value,
+            score=float(c.score) if c.score is not None else None,
+            result_code=c.result_code,
+        )
+        for c in sorted(sub.checks, key=lambda c: order.get(c.check_type.value, 9))
+    ]
 
 
 def _police(check: PoliceCheck | None) -> PoliceCheckResponse:
@@ -147,7 +221,84 @@ def submit_kyc(body: KycSubmissionBody, user_id: CurrentUser, trust: Trust) -> K
 
 @router.get("/kyc/status", response_model=KycStatusResponse)
 def get_kyc_status(user_id: CurrentUser, trust: Trust) -> KycStatusResponse:
+    """While a hosted check is pending, this also asks the provider (K4): the app's polling
+    finishes it even when the provider's webhook is late or never comes."""
+    trust.refresh_hosted_kyc()(user_id)
     return _kyc_status(trust.my_kyc()(user_id))
+
+
+@router.post("/kyc/hosted/start", status_code=201, response_model=HostedStartResponse)
+def start_hosted_kyc(user_id: CurrentUser, trust: Trust, request: Request) -> HostedStartResponse:
+    """ "Verify with DigiLocker": DigiLocker document + selfie liveness + face match on the
+    provider's page. Needs the ``kyc_processing`` consent first. Starting again replaces an
+    unfinished link. 409 ``KYC_ALREADY_VERIFIED`` / while a review is open; 503
+    ``VERIFICATION_UNAVAILABLE`` when no provider is set up (photo KYC still works)."""
+    started = trust.start_hosted_kyc()(user_id)
+    url = started.url
+    if url.startswith("/"):  # the mock page lives on this API: use the address the app used
+        url = str(request.base_url).rstrip("/") + url
+    return HostedStartResponse(
+        submission_id=started.submission.id,
+        status=started.submission.status.value,
+        provider=started.submission.provider or "",
+        verify_url=url,
+    )
+
+
+@router.post("/kyc/webhooks/{provider}")
+async def kyc_webhook(provider: str, request: Request, trust: Trust) -> dict[str, str]:
+    """The provider's signed result. Raw body: the signature is over the exact bytes.
+    Bad signature -> 400; unknown or repeated -> 200 with no change."""
+    body = await request.body()
+    outcome = trust.kyc_webhook()(provider, body, dict(request.headers))
+    return {"provider": provider, "status": outcome}
+
+
+# ---- the mock provider's page (KYC_PROVIDER=mock: local dev and tests only, not in the API docs)
+def _mock(trust: TrustServices) -> MockKycProvider:
+    if not isinstance(trust.kyc_provider, MockKycProvider):
+        raise NotFound("page")
+    return trust.kyc_provider
+
+
+def _page(title: str, inner: str) -> HTMLResponse:
+    return HTMLResponse(
+        "<!doctype html><html><head><meta name='viewport' content='width=device-width'>"
+        f"<title>{html.escape(title)}</title><style>body{{font-family:sans-serif;"
+        "max-width:420px;margin:24px auto;padding:0 16px}button{display:block;width:100%;"
+        "margin:8px 0;padding:14px;border-radius:24px;border:1px solid #999;font-size:16px}"
+        f"</style></head><body><h2>{html.escape(title)}</h2>{inner}</body></html>"
+    )
+
+
+@router.get("/kyc/mock-provider/{ref}", include_in_schema=False)
+def mock_provider_page(ref: str, trust: Trust) -> HTMLResponse:
+    _mock(trust)
+    buttons = "".join(
+        f"<button name='outcome' value='{o}'>{o.replace('_', ' ').capitalize()}</button>"
+        for o in MOCK_OUTCOMES
+    )
+    return _page(
+        "Test KYC provider",
+        "<p>Not a real check. Pick what the provider should report.</p>"
+        f"<form method='post'>{buttons}</form>",
+    )
+
+
+@router.post("/kyc/mock-provider/{ref}", include_in_schema=False)
+async def mock_provider_finish(ref: str, request: Request, trust: Trust) -> HTMLResponse:
+    mock = _mock(trust)
+    outcome = parse_qs((await request.body()).decode("utf-8")).get("outcome", [""])[0]
+    if outcome not in MOCK_OUTCOMES:
+        raise NotFound("outcome")
+    body, headers = mock.webhook_for(ref, outcome)
+    status = trust.kyc_webhook()(mock.name, body, headers)  # same path as a real webhook
+    back = html.escape(trust.kyc_return_url, quote=True)
+    return _page(
+        "Done",
+        f"<p>Reported <b>{html.escape(outcome)}</b>; Gigssy says: {html.escape(status)}.</p>"
+        f"<p><a href='{back}'>Back to Gigssy</a></p>",
+    )
 
 
 @router.post("/police-checks", status_code=201, response_model=PoliceCheckResponse)
@@ -175,7 +326,8 @@ def get_kyc_queue(
         QueueItem(
             submission_id=s.id,
             user_id=s.user_id,
-            id_type=s.id_type.value,
+            id_type=s.id_type.value if s.id_type else None,
+            method=s.method.value,
             submitted_at=s.submitted_at,
             age_minutes=queue_age_minutes(s, now),
         )
@@ -204,9 +356,13 @@ def view_kyc_submission(
     return SubmissionDetail(
         submission_id=sub.id,
         user_id=sub.user_id,
-        id_type=sub.id_type.value,
+        id_type=sub.id_type.value if sub.id_type else None,
         id_last4=sub.id_last4,
         status=sub.status.value,
+        method=sub.method.value,
+        provider=sub.provider,
+        submitted_at=sub.submitted_at,
+        checks=_admin_checks(sub),
         image_urls=urls,
     )
 

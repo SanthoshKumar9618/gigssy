@@ -313,6 +313,10 @@ class SignInWithEmailCode:
 _DUMMY_PASSWORD = "gigssy-timing-equaliser"
 
 
+def make_dummy_hash(hasher: PasswordHasher) -> str:
+    return hasher.hash(_DUMMY_PASSWORD)
+
+
 @dataclass
 class PasswordLogin:
     uow: PasswordUnitOfWork
@@ -321,9 +325,12 @@ class PasswordLogin:
     pepper: bytes
     tokens: AccessTokenIssuer
     hasher: PasswordHasher
+    # Made once by the caller and reused: this class is built for every request, and making
+    # the hash here doubled the cost of each sign-in.
+    dummy_hash: str = ""
 
     def __post_init__(self) -> None:
-        self._dummy_hash = self.hasher.hash(_DUMMY_PASSWORD)
+        self.dummy_hash = self.dummy_hash or make_dummy_hash(self.hasher)
 
     def __call__(self, identifier: str, password: str) -> TokenPairDTO:
         now = self.clock.now()
@@ -331,7 +338,7 @@ class PasswordLogin:
             user = _find_user(self.uow, identifier, self.pepper)
             creds = self.uow.credentials.get(user.id) if user else None
             if user is None or creds is None or creds.password_hash is None:
-                self.hasher.verify(self._dummy_hash, password)
+                self.hasher.verify(self.dummy_hash, password)
                 why = (
                     InvalidCredentials.NO_ACCOUNT
                     if user is None

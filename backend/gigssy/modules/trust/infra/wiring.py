@@ -13,10 +13,14 @@ from gigssy.modules.trust.application.use_cases import (
     ExpirePoliceClearances,
     GetMyKyc,
     GetMyPoliceCheck,
+    HandleKycWebhook,
+    KycProvider,
     KycReviewQueue,
     MediaLookup,
     PoliceReviewQueue,
+    RefreshHostedKyc,
     RequestPoliceCheck,
+    StartHostedKyc,
     SubmitKyc,
     ViewKycSubmission,
     ViewPoliceCheck,
@@ -40,12 +44,25 @@ class TrustServices:
     media: SignedReader
     has_consent: ConsentLookup
     clock: Clock = field(default_factory=SystemClock)
+    kyc_provider: KycProvider | None = None  # None: hosted KYC off (photo KYC only)
+    kyc_return_url: str = "gigssy://kyc/done"
 
     def _uow(self) -> SqlTrustUoW:
         return SqlTrustUoW(self.session_factory)
 
     def submit_kyc(self) -> SubmitKyc:
         return SubmitKyc(self._uow(), self.clock, self.media, self.has_consent)
+
+    def start_hosted_kyc(self) -> StartHostedKyc:
+        return StartHostedKyc(
+            self._uow(), self.clock, self.kyc_provider, self.has_consent, self.kyc_return_url
+        )
+
+    def refresh_hosted_kyc(self) -> RefreshHostedKyc:
+        return RefreshHostedKyc(self._uow(), self.clock, self.kyc_provider)
+
+    def kyc_webhook(self) -> HandleKycWebhook:
+        return HandleKycWebhook(self._uow(), self.clock, self.kyc_provider)
 
     def my_kyc(self) -> GetMyKyc:
         return GetMyKyc(self._uow())
@@ -89,8 +106,15 @@ class TrustServices:
 
             return {
                 "kyc_submissions": q(
-                    "SELECT id_type, id_last4, status, reject_reason, submitted_at, decided_at "
+                    "SELECT method, id_type, id_last4, status, reject_reason, decided_by, "
+                    "submitted_at, decided_at "
                     "FROM trust.kyc_submissions WHERE user_id = :u ORDER BY submitted_at"
+                ),
+                "verification_checks": q(
+                    "SELECT c.check_type, c.status, c.score, c.created_at "
+                    "FROM trust.verification_checks c "
+                    "JOIN trust.kyc_submissions k ON k.id = c.submission_id "
+                    "WHERE k.user_id = :u ORDER BY c.created_at"
                 ),
                 "police_checks": q(
                     "SELECT status, valid_until, requested_at, decided_at "
@@ -100,8 +124,18 @@ class TrustServices:
 
 
 def build_trust(
-    session_factory: sessionmaker[Session], media: SignedReader, has_consent: ConsentLookup
+    session_factory: sessionmaker[Session],
+    media: SignedReader,
+    has_consent: ConsentLookup,
+    kyc_provider: KycProvider | None = None,
+    kyc_return_url: str = "gigssy://kyc/done",
 ) -> TrustServices:
     """``media`` is Media's public gateway and ``has_consent`` Identity's consent check, both
-    passed in by the app's composition root."""
-    return TrustServices(session_factory=session_factory, media=media, has_consent=has_consent)
+    passed in by the app's composition root; ``kyc_provider`` comes from ``kyc_providers``."""
+    return TrustServices(
+        session_factory=session_factory,
+        media=media,
+        has_consent=has_consent,
+        kyc_provider=kyc_provider,
+        kyc_return_url=kyc_return_url,
+    )

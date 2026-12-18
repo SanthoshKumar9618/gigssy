@@ -6,7 +6,10 @@ The in-memory stores back fast unit tests; ``infra/postgres.py`` holds the produ
 from __future__ import annotations
 
 import sys
+import threading
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -284,6 +287,45 @@ class Argon2Passwords:
 
     def needs_rehash(self, password_hash: str) -> bool:
         return self._h.check_needs_rehash(password_hash)
+
+
+class ServerBusy(DomainError):
+    """Too many password checks at once. Nothing was checked or counted; try again."""
+
+    code = "SERVER_BUSY"
+    http_status = 503
+
+
+class LimitedPasswords:
+    """At most ``parallel`` password hashes at a time in this process: each needs 64 MB, so a
+    sign-in rush could otherwise use up the container's memory and stop it. The others wait.
+    The wait is shorter than Postgres' 10 s limit on an idle transaction, because signing in
+    keeps its transaction open meanwhile."""
+
+    def __init__(self, inner: Argon2Passwords, parallel: int, wait_seconds: float = 5.0) -> None:
+        self._inner = inner
+        self._slots = threading.BoundedSemaphore(parallel)
+        self._wait = wait_seconds
+
+    @contextmanager
+    def _slot(self) -> Iterator[None]:
+        if not self._slots.acquire(timeout=self._wait):
+            raise ServerBusy("the server is busy; please try again")
+        try:
+            yield
+        finally:
+            self._slots.release()
+
+    def hash(self, password: str) -> str:
+        with self._slot():
+            return self._inner.hash(password)
+
+    def verify(self, password_hash: str, password: str) -> bool:
+        with self._slot():
+            return self._inner.verify(password_hash, password)
+
+    def needs_rehash(self, password_hash: str) -> bool:
+        return self._inner.needs_rehash(password_hash)
 
 
 # ---------------------------------------------------------------- access tokens

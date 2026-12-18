@@ -1560,6 +1560,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/kyc/hosted/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Hosted Kyc
+         * @description "Verify with DigiLocker": DigiLocker document + selfie liveness + face match on the
+         *     provider's page. Needs the ``kyc_processing`` consent first. Starting again replaces an
+         *     unfinished link. 409 ``KYC_ALREADY_VERIFIED`` / while a review is open; 503
+         *     ``VERIFICATION_UNAVAILABLE`` when no provider is set up (photo KYC still works).
+         */
+        post: operations["start_hosted_kyc_v1_kyc_hosted_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/kyc/status": {
         parameters: {
             query?: never;
@@ -1567,7 +1590,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Kyc Status */
+        /**
+         * Get Kyc Status
+         * @description While a hosted check is pending, this also asks the provider (K4): the app's polling
+         *     finishes it even when the provider's webhook is late or never comes.
+         */
         get: operations["get_kyc_status_v1_kyc_status_get"];
         put?: never;
         post?: never;
@@ -1591,6 +1618,27 @@ export interface paths {
          * @description Step 3 of KYC: after uploading front/back/selfie via /media/upload-url.
          */
         post: operations["submit_kyc_v1_kyc_submissions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/kyc/webhooks/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Kyc Webhook
+         * @description The provider's signed result. Raw body: the signature is over the exact bytes.
+         *     Bad signature -> 400; unknown or repeated -> 200 with no change.
+         */
+        post: operations["kyc_webhook_v1_kyc_webhooks__provider__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2479,6 +2527,33 @@ export interface components {
             /** Urgency */
             urgency: string;
         };
+        /**
+         * AdminKycCheckOut
+         * @description K3: what a reviewer sees of one hosted check. Staff only: the person's own status has no
+         *     scores, so nobody can tune a retry against the threshold.
+         */
+        AdminKycCheckOut: {
+            /**
+             * Check Type
+             * @description digilocker | liveness | face_match
+             */
+            check_type: string;
+            /**
+             * Result Code
+             * @description the provider's code, e.g. FACE_MISMATCH
+             */
+            result_code?: string | null;
+            /**
+             * Score
+             * @description 0-100; face match and liveness
+             */
+            score?: number | null;
+            /**
+             * Status
+             * @description passed | failed | error
+             */
+            status: string;
+        };
         /** AdminUserDetailOut */
         AdminUserDetailOut: {
             /** Consents */
@@ -2935,6 +3010,23 @@ export interface components {
             /** Code */
             code: string;
         };
+        /**
+         * FaceMatchLimits
+         * @description The rule's face-score limits (``decide_hosted``), sent so the console never keeps
+         *     its own copy: at or above ``auto_approve`` a match, under ``auto_reject`` refused.
+         */
+        FaceMatchLimits: {
+            /**
+             * Auto Approve
+             * @default 80
+             */
+            auto_approve?: number;
+            /**
+             * Auto Reject
+             * @default 50
+             */
+            auto_reject?: number;
+        };
         /** FeedItemOut */
         FeedItemOut: {
             /** Area Label */
@@ -3026,6 +3118,26 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HostedStartResponse */
+        HostedStartResponse: {
+            /** Provider */
+            provider: string;
+            /**
+             * Status
+             * @description Always 'pending' here
+             */
+            status: string;
+            /**
+             * Submission Id
+             * Format: uuid
+             */
+            submission_id: string;
+            /**
+             * Verify Url
+             * @description Open in the browser; the person comes back to KYC_RETURN_URL. The result arrives by the provider's signed webhook: poll GET /v1/kyc/status.
+             */
+            verify_url: string;
         };
         /**
          * IdType
@@ -3175,6 +3287,19 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** KycCheckOut */
+        KycCheckOut: {
+            /**
+             * Check Type
+             * @description digilocker | liveness | face_match
+             */
+            check_type: string;
+            /**
+             * Status
+             * @description passed | failed | error
+             */
+            status: string;
+        };
         /** KycDecisionBody */
         KycDecisionBody: {
             /** Approve */
@@ -3185,13 +3310,31 @@ export interface components {
         };
         /** KycStatusResponse */
         KycStatusResponse: {
+            /**
+             * Checks
+             * @description Hosted only: the result of each check, no scores
+             */
+            checks?: components["schemas"]["KycCheckOut"][];
             /** Decided At */
             decided_at?: string | null;
+            /**
+             * Decided By
+             * @description staff | auto
+             */
+            decided_by?: string | null;
             /** Id Type */
             id_type?: string | null;
+            /**
+             * Method
+             * @description manual (ID photos) | hosted
+             */
+            method?: string | null;
             /** Reject Reason */
             reject_reason?: string | null;
-            /** Status */
+            /**
+             * Status
+             * @description none | pending (still on the provider's page) | in_review | approved | rejected (show the reason and 'Try again')
+             */
             status: string;
             /** Submission Id */
             submission_id: string | null;
@@ -4066,7 +4209,12 @@ export interface components {
             /** Age Minutes */
             age_minutes: number;
             /** Id Type */
-            id_type: string;
+            id_type: string | null;
+            /**
+             * Method
+             * @default manual
+             */
+            method?: string;
             /**
              * Submission Id
              * Format: uuid
@@ -4198,7 +4346,7 @@ export interface components {
          * RejectReason
          * @enum {string}
          */
-        RejectReason: "blurry" | "mismatch_face" | "mismatch_name" | "expired_id" | "tampered" | "other";
+        RejectReason: "blurry" | "mismatch_face" | "mismatch_name" | "expired_id" | "tampered" | "other" | "liveness_failed" | "document_not_verified";
         /** ReportBody */
         ReportBody: {
             /** Details */
@@ -4357,14 +4505,24 @@ export interface components {
         };
         /** SubmissionDetail */
         SubmissionDetail: {
+            /** Checks */
+            checks?: components["schemas"]["AdminKycCheckOut"][];
+            face_match_limits?: components["schemas"]["FaceMatchLimits"];
             /** Id Last4 */
-            id_last4: string;
+            id_last4: string | null;
             /** Id Type */
-            id_type: string;
+            id_type: string | null;
             /** Image Urls */
             image_urls: {
                 [key: string]: string;
             };
+            /**
+             * Method
+             * @default manual
+             */
+            method?: string;
+            /** Provider */
+            provider?: string | null;
             /** Status */
             status: string;
             /**
@@ -4372,6 +4530,8 @@ export interface components {
              * Format: uuid
              */
             submission_id: string;
+            /** Submitted At */
+            submitted_at?: string | null;
             /**
              * Urls Expire In Seconds
              * @default 60
@@ -7388,6 +7548,26 @@ export interface operations {
             };
         };
     };
+    start_hosted_kyc_v1_kyc_hosted_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedStartResponse"];
+                };
+            };
+        };
+    };
     get_kyc_status_v1_kyc_status_get: {
         parameters: {
             query?: never;
@@ -7428,6 +7608,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KycStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    kyc_webhook_v1_kyc_webhooks__provider__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */

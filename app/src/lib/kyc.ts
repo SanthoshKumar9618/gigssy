@@ -1,17 +1,25 @@
 /** KYC screen rules, kept pure so they are unit-tested. */
+import { ApiError, friendlyMessage } from "../api/errors";
 import { type StringKey, translate as tr } from "../i18n";
 
-/** The English consent text, kept as the reference the recorded version points to. Screens show
+/** Version of the KYC consent text the person agrees to (DPDP: consent is tied to the notice
+ * they saw). "2026-12b" (18 Dec 2026) covers both DigiLocker and ID photos; "2026-12" spoke only
+ * of photos. The server accepts any version: an older consent stays valid history, and the
+ * app records the new one each time the box is ticked. Change the version when the text changes.
+ *
+ * The English text is kept here as the reference the version points to; screens show
  * `kyc.consent` in the app's language (the same words, translated). */
-/** Version of the "use my photos to verify me" text the person agrees to (DPDP consent). */
-export const KYC_CONSENT_VERSION = "2026-12";
+export const KYC_CONSENT_VERSION = "2026-12b";
 export const KYC_CONSENT_TEXT =
-  "I agree that Gigssy may use these photos and the last 4 characters of my ID only to verify who I am. They are deleted 30 days after the decision.";
+  "I agree that Gigssy may verify who I am, either through DigiLocker and a live selfie on our verification partner's page, or with photos of my ID and a selfie. Gigssy keeps only the result and at most the last 4 characters of my ID number. ID photos are deleted 30 days after the decision.";
 
 /** Reviewer reason codes (trust RejectReason) -> what the person should do next. */
 const REJECT_TEXT: Record<string, StringKey> = {
   blurry: "kyc.rejBlurry",
   mismatch_face: "kyc.rejFace",
+  // K2: refusals from the hosted check (DigiLocker + live selfie + face match).
+  liveness_failed: "kyc.rejLiveness",
+  document_not_verified: "kyc.rejDocument",
   mismatch_name: "kyc.rejName",
   expired_id: "kyc.rejExpired",
   tampered: "kyc.rejTampered",
@@ -59,3 +67,45 @@ export function missingForSubmit(
 /** "Uploading photo 2 of 3…" */
 export const progressLabel = (done: number, total: number) =>
   done < total ? tr("kyc.uploading", { n: done + 1, total }) : tr("kyc.sending");
+
+// ---- K2: hosted KYC ("Verify with DigiLocker") -------------------------------------------
+
+/** The deep link the provider's page sends the person back to (backend default KYC_RETURN_URL
+ * is `gigssy://kyc/done`). Only closes the browser: the result comes from GET /v1/kyc/status. */
+export const KYC_RETURN_PATH = "kyc/done";
+
+/** Waits between status checks while the provider's result is on its way: quick at first,
+ * then slower. After the last one the screen stops asking and offers "Check again". */
+const POLL_DELAYS_MS = [2_000, 3_000, 5_000, 8_000, 13_000, 20_000, 30_000, 30_000];
+
+/** How long to wait before status check number `attempt` (0-based), or null to stop. */
+export function nextPollDelay(attempt: number): number | null {
+  return attempt >= 0 && attempt < POLL_DELAYS_MS.length ? POLL_DELAYS_MS[attempt] : null;
+}
+
+/** What the screen does when "Verify with DigiLocker" fails. */
+export interface HostedStartFailure {
+  message: string;
+  /** The provider can't be used: point to "Use ID photos instead". */
+  offerPhotos: boolean;
+  /** The server already has a newer state (verified, or a review is open): reload it. */
+  refresh: boolean;
+}
+
+export function hostedStartFailure(err: unknown): HostedStartFailure {
+  const code = err instanceof ApiError ? err.code : "";
+  const status = err instanceof ApiError ? err.status : 0;
+  if (code === "VERIFICATION_UNAVAILABLE") {
+    return { message: tr("kyc.hostedUnavailable"), offerPhotos: true, refresh: false };
+  }
+  if (code === "KYC_ALREADY_VERIFIED") {
+    return { message: tr("kyc.alreadyVerified"), offerPhotos: false, refresh: true };
+  }
+  if (code === "KYC_CONSENT_REQUIRED") {
+    return { message: tr("kyc.hostedConsent"), offerPhotos: false, refresh: false };
+  }
+  if (status === 409) {
+    return { message: tr("kyc.reviewOpen"), offerPhotos: false, refresh: true };
+  }
+  return { message: friendlyMessage(err), offerPhotos: false, refresh: false };
+}

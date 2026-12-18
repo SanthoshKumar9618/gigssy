@@ -416,7 +416,10 @@ def test_production_refuses_console_email_codes_but_not_unused_console_sms() -> 
         phone_pepper="p" * 40,
         pii_key_b64=KEY,
         payment_gateway="razorpay",
-        razorpay_webhook_secret="whsec_real",
+        razorpay_key_id="rzp_live_abc123",
+        razorpay_key_secret="k" * 24,
+        razorpay_webhook_secret="whsec_live_real_0001",
+        kyc_provider="none",  # K1: tests default to the local-only mock
         push_provider="fcm",
         storage_backend="gcs",
         cors_origins=("https://admin.gigssy.com",),

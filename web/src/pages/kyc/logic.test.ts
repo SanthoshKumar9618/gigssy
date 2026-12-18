@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { isStaff } from "../../auth/AuthContext";
 import { safeAdminRedirect } from "../AdminLoginPage";
-import { ageTone, formatAge, orderedSlots, rejectionIsValid, secondsLeft } from "./logic";
+import {
+  ageTone,
+  checkTone,
+  formatAge,
+  orderedSlots,
+  queueTitle,
+  rejectionIsValid,
+  secondsLeft,
+  whyInReview,
+} from "./logic";
 
 describe("KYC queue age vs the 2-hour promise (doc 9 SLO)", () => {
   it.each([
@@ -61,5 +70,41 @@ describe("access control helpers", () => {
     [undefined, "/admin"],
   ])("login redirect %s -> %s (no open redirect)", (from, expected) => {
     expect(safeAdminRedirect(from)).toBe(expected);
+  });
+});
+
+describe("K3 hosted check results", () => {
+  const limits = { auto_approve: 80, auto_reject: 50 };
+  const all = (face: number | null, faceStatus = "passed") => [
+    { check_type: "digilocker", status: "passed" },
+    { check_type: "liveness", status: "passed", score: 95 },
+    { check_type: "face_match", status: faceStatus, score: face },
+  ];
+
+  it("colours each check: failed coral, error or grey-zone face amber", () => {
+    expect(checkTone({ check_type: "liveness", status: "failed", score: 12 })).toBe("coral");
+    expect(checkTone({ check_type: "liveness", status: "error" })).toBe("amber");
+    expect(checkTone({ check_type: "face_match", status: "passed", score: 79 }, limits)).toBe("amber");
+    expect(checkTone({ check_type: "face_match", status: "passed", score: 80 }, limits)).toBe("teal");
+    // the limits come from the API: a changed rule changes the console with it
+    expect(checkTone({ check_type: "face_match", status: "passed", score: 80 }, { auto_approve: 85, auto_reject: 50 })).toBe("amber");
+    expect(checkTone({ check_type: "digilocker", status: "passed" })).toBe("teal");
+  });
+
+  it("says why the rule sent it to a person", () => {
+    expect(whyInReview(all(66), limits)).toMatch(/Face match 66 is between 50 and 80/);
+    expect(whyInReview(all(66), { auto_approve: 70, auto_reject: 40 })).toMatch(/between 40 and 70/);
+    expect(whyInReview(all(66))).toBeNull(); // no limits sent: no grey-zone claim
+    expect(whyInReview(all(null, "error"))).toMatch(/couldn't finish: Face match/);
+    expect(whyInReview(all(66).slice(0, 2))).toMatch(/No result for: Face match/);
+    expect(whyInReview(all(90), limits)).toBeNull();
+  });
+
+  it("titles queue rows by method", () => {
+    const base = { submission_id: "s", user_id: "u", submitted_at: null, age_minutes: 1 };
+    expect(queueTitle({ ...base, id_type: "pan" })).toBe("PAN");
+    expect(queueTitle({ ...base, id_type: null, method: "hosted" })).toBe("DigiLocker");
+    expect(queueTitle({ ...base, id_type: "aadhaar", method: "hosted" })).toBe("DigiLocker · Aadhaar");
+    expect(queueTitle({ ...base, id_type: null, method: "manual" })).toBe("ID");
   });
 });

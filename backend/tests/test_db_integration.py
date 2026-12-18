@@ -63,6 +63,8 @@ ADDED_BY_MIGRATIONS = {
     "0016_worker_plan": {
         "payments.plan_settings", "payments.plan_access", "payments.plan_grants"
     },
+    "0020_worker_heartbeats": {"ops.worker_heartbeats"},
+    "0021_hosted_kyc": {"trust.verification_checks"},
 }  # fmt: skip
 
 
