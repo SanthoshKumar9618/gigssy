@@ -1,6 +1,6 @@
 # Gigssy: development status
 
-**Last updated:** 22 Dec 2026, 09:31 IST · branch `feature/marketplace`, last commit `ee6d334` (S5; S1-S4, K1-K4 are in `ecc7e45`). S6-S9 NOT committed. Supabase at `0023` (owner, 18 Dec)
+**Last updated:** 22 Dec 2026 · branch `feature/marketplace`, last commit `d51e912` (S6-S9 + reconciliation fix), pushed; `master` and `main` fast-forwarded to it the same day (Railway not connected yet, so nothing deployed). Supabase at `0023`
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
@@ -8,7 +8,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
 
-- **S9 safe retries: code done 18 Dec 2026, NOT committed (guide 109). Next: S10 (load test on staging; needs S6 first).**
+- **S9 safe retries: code done 18 Dec 2026, NOT committed (guide 109), committed in `d51e912`. Next: S10 (load test on staging; needs S6 first).**
   D12: `POST /v1/jobs` takes `Idempotency-Key`; the key row in `ops.idempotency_keys` (in the schema since 0001, unused
   until now) commits with the gig (`shared/idempotency.py`, `PostJob`), so a retry returns the same gig and no second
   `JobPosted` alert; same key + other body = `422 IDEMPOTENCY_KEY_REUSED`. App (`app/jobs/new.tsx`): keeps the key after
