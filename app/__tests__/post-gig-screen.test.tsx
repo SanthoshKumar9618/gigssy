@@ -1,8 +1,10 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import PostGigScreen from "../app/jobs/new";
 
 const mockMutate = jest.fn();
+type MutationOpts = { mutationFn: () => Promise<unknown>; onError: (e: unknown) => void };
+const mockMutation: { opts?: MutationOpts } = {};
 const mockReplace = jest.fn();
 const mockBack = jest.fn();
 const mockPlaceFor = jest.fn();
@@ -19,7 +21,10 @@ jest.mock("react-native-safe-area-context", () => {
 });
 jest.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: jest.fn() }),
-  useMutation: () => ({ mutate: mockMutate, isPending: false }),
+  useMutation: (opts: unknown) => {
+    mockMutation.opts = opts as MutationOpts;
+    return { mutate: mockMutate, isPending: false };
+  },
 }));
 jest.mock("../src/api/instance", () => ({ api: { post: jest.fn() } }));
 jest.mock("../src/api/queries", () => ({
@@ -170,5 +175,26 @@ describe("When and where without typing (17 Dec 2026)", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Next: check and post" }));
     expect(screen.getByLabelText("Exact address (private)")).toBeOnTheScreen();
     expect(screen.getByText("Enter the full address.")).toBeOnTheScreen();
+  });
+});
+
+describe("One gig per Post tap, even on a weak network (S9)", () => {
+  const { api } = jest.requireMock("../src/api/instance") as { api: { post: jest.Mock } };
+  const { ApiError } = jest.requireActual("../src/api/errors");
+  const keyOf = (n: number) => (api.post.mock.calls[n][1] as { idempotencyKey: string }).idempotencyKey;
+
+  it("keeps the key after a lost answer and changes it after a real rejection", async () => {
+    await render(<PostGigScreen />);
+    const m = mockMutation.opts!;
+    await m.mutationFn();
+    await act(async () => m.onError(new ApiError(0, "TIMEOUT"))); // the gig may exist: the retry must reuse the key
+    await m.mutationFn();
+    expect(keyOf(1)).toBe(keyOf(0));
+    await act(async () => m.onError(new ApiError(503, "SERVICE_UNAVAILABLE")));
+    await m.mutationFn();
+    expect(keyOf(2)).toBe(keyOf(0));
+    await act(async () => m.onError(new ApiError(422, "CATEGORY_CLOSED"))); // the server said no: a fixed form is a new post
+    await m.mutationFn();
+    expect(keyOf(3)).not.toBe(keyOf(0));
   });
 });

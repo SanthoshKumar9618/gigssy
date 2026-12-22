@@ -1368,6 +1368,10 @@ export interface paths {
         /**
          * Post Job
          * @description Requires a verified client (BR-01). Nearby freelancers are alerted asynchronously.
+         *
+         *     Send an ``Idempotency-Key`` (one per "Post" tap): a retry with the same key and body gets
+         *     the same gig back, never a second gig or a second alert. Same key, different body:
+         *     ``422 IDEMPOTENCY_KEY_REUSED``. Keys are kept 24 hours.
          */
         post: operations["post_job_v1_jobs_post"];
         delete?: never;
@@ -2042,6 +2046,9 @@ export interface paths {
          * @description App start-up data. Categories come from the database (admins manage them in the
          *     console): active ones with an unlock price in force, in the admin's order, with that
          *     price, so the app always shows what the gateway will charge.
+         *
+         *     Cached for up to a minute and cleared when an admin changes prices, categories or
+         *     the plan (S8). ``ETag`` + ``If-None-Match``: an unchanged answer is ``304`` with no body.
          */
         get: operations["meta_v1_meta_get"];
         put?: never;
@@ -7128,7 +7135,9 @@ export interface operations {
     post_job_v1_jobs_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "idempotency-key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };

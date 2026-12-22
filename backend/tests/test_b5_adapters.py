@@ -330,6 +330,7 @@ def test_production_refuses_console_push_and_local_storage() -> None:
         razorpay_key_secret="k" * 24,
         razorpay_webhook_secret="whsec_live_real_0001",
         kyc_provider="none",  # K1: tests default to the local-only mock
+        redis_url="redis://redis:6379",  # S7: production needs rate limits
         cors_origins=("https://admin.gigssy.com",),
     )
     with pytest.raises(InsecureConfiguration) as err:
@@ -362,6 +363,7 @@ def test_production_refuses_wildcard_or_http_cors_origins() -> None:
         razorpay_key_secret="k" * 24,
         razorpay_webhook_secret="whsec_live_real_0001",
         kyc_provider="none",  # K1: tests default to the local-only mock
+        redis_url="redis://redis:6379",  # S7: production needs rate limits
         cors_origins=("https://admin.gigssy.com",),
     )
     safe.assert_safe_for_environment()

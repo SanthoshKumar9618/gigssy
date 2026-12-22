@@ -9,7 +9,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from gigssy.modules.payments.application.boosts import (
     BoostOptions,
@@ -53,6 +53,7 @@ from gigssy.modules.payments.infra.admin_read import SqlPaymentsAdminRead
 from gigssy.modules.payments.infra.postgres import SqlCatalog, SqlPaymentsUoW, SqlPriceBook
 from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
 from gigssy.shared.observability import get_logger
+from gigssy.shared.resilience import CircuitBreaker, Guarded
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
@@ -63,13 +64,36 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+# Connect, read (seconds). The SDK sets no timeout: without one a hung Razorpay call holds a
+# worker thread forever. Checked against razorpay-python's client.py (18 Dec 2026): it calls
+# ``self.session.get/post(...)``, so a default here covers every SDK call.
+RAZORPAY_TIMEOUT = (3.05, 10.0)
+
+
+def _timeout_session() -> Any:
+    import requests
+
+    class TimeoutSession(requests.Session):
+        def request(self, *args: Any, **kwargs: Any) -> Any:
+            kwargs.setdefault("timeout", RAZORPAY_TIMEOUT)
+            return super().request(*args, **kwargs)
+
+    return TimeoutSession()
+
+
 def _razorpay(settings: Settings) -> PaymentGateway:
     try:
         import razorpay  # type: ignore[import-not-found]
     except ImportError as exc:  # SDK not installed until you have Razorpay test keys
         raise RuntimeError("PAYMENT_GATEWAY=razorpay needs `pip install razorpay`") from exc
-    client = razorpay.Client(auth=(settings.razorpay_key_id, settings.razorpay_key_secret))
-    return RazorpayGateway(client, settings.razorpay_webhook_secret.encode())
+    client = razorpay.Client(
+        session=_timeout_session(),
+        auth=(settings.razorpay_key_id, settings.razorpay_key_secret),
+    )
+    # S9 (D13): 5 failures in a row -> fail fast for 30 s (the app shows "payments are busy,
+    # try again" via GatewayUnavailable) instead of every unlock waiting on a dead gateway.
+    guarded = Guarded(client, CircuitBreaker("razorpay"))
+    return RazorpayGateway(guarded, settings.razorpay_webhook_secret.encode())
 
 
 def build_gateway_factory(settings: Settings) -> GatewayFactory:

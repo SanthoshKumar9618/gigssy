@@ -20,6 +20,18 @@ services:
       interval: 5s
       retries: 10
 
+  # Shared rate-limit counters (S7). Port 6380 on the PC: 6379 is often another project's Redis.
+  #   docker compose up -d redis    then  REDIS_URL=redis://localhost:6380/0 in backend/.env
+  # Nothing in it needs keeping (counters live one minute), so no volume.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports: ["${GIGSSY_REDIS_PORT:-6380}:6379"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
   # Schema is applied by Alembic (migration 0001 = backend/sql/gigssy_schema.sql), never by hand
   # (doc 10, Phase 0 exit). Mirrors the Cloud Run 'migrate' job that runs before each deploy.
   migrate:
@@ -31,6 +43,7 @@ services:
       PAYMENT_GATEWAY: fake
       SMS_PROVIDER: console
       PUSH_PROVIDER: console
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       db: { condition: service_healthy }
 

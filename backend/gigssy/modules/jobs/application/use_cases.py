@@ -20,6 +20,7 @@ from gigssy.modules.jobs.domain.models import (
     area_label_too_exact,
 )
 from gigssy.shared.audit import AuditEntry, AuditWriter
+from gigssy.shared.idempotency import InMemoryRequestKeys, RequestKeys, request_hash
 from gigssy.shared.kernel import (
     Clock,
     DomainError,
@@ -51,6 +52,8 @@ class UnitOfWork(Protocol):
     def jobs(self) -> JobRepository: ...
     @property
     def outbox(self) -> EventOutbox: ...
+    @property
+    def keys(self) -> RequestKeys: ...
 
     def __enter__(self) -> UnitOfWork: ...
     def __exit__(self, *exc: object) -> None: ...
@@ -204,6 +207,8 @@ class PostJobCmd:
     location: GeoPoint | None = None
     address: str = ""
     pay_note: str | None = None
+    # S9: the phone's key for this one "Post" tap; a retry with it gets the same gig back.
+    idempotency_key: str | None = None
 
 
 class CategoryClosed(DomainError):
@@ -264,6 +269,14 @@ class PostJob:
             pay_note=cmd.pay_note,
         )
         with self.uow:
+            if cmd.idempotency_key:
+                # A retry waits here for the first request's transaction, then gets its gig:
+                # one gig, one JobPosted event, one alert to nearby workers (S9).
+                first = self.uow.keys.claim(
+                    cmd.client_id, cmd.idempotency_key, request_hash(cmd), {"job_id": str(job.id)}
+                )
+                if first is not None:
+                    return self.uow.jobs.get_for_update(uuid.UUID(str(first["job_id"])))
             self.uow.jobs.save(job)
             self.uow.outbox.add(
                 [
@@ -575,6 +588,7 @@ class InMemoryUoW:
     def __init__(self) -> None:
         self.jobs = InMemoryJobs()
         self.outbox = InMemoryOutbox()
+        self.keys = InMemoryRequestKeys()
         self.committed = False
 
     def __enter__(self) -> InMemoryUoW:

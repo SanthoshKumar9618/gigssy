@@ -3,7 +3,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Stack, useRouter } from "expo-router";
 import { BackHandler, Pressable, StyleSheet, View } from "react-native";
-import { friendlyMessage, isApiError, makeIdempotencyKey } from "../../src/api/client";
+import { ApiError, friendlyMessage, isApiError, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
 import { queryKeys, useMeta } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
@@ -117,7 +117,10 @@ export default function PostGigScreen() {
       router.replace({ pathname: "/jobs/posted", params: { id: created.job_id, title: form.title.trim() } });
     },
     onError: (err) => {
-      submitKey.current = makeIdempotencyKey(); // the server rejected it: a fixed form is a new post
+      // S9: keep the key after a lost answer (no network, timeout, busy server): the gig may
+      // already exist, and the same key gets it back instead of posting it twice. Only a real
+      // rejection (the server said no) makes the next tap a new post.
+      if (!(err instanceof ApiError && err.transient)) submitKey.current = makeIdempotencyKey();
       if (isApiError(err, "KYC_REQUIRED")) {
         router.push("/(auth)/kyc");
       } else {

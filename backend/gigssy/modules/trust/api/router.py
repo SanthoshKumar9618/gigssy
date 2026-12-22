@@ -12,6 +12,7 @@ from datetime import date, datetime
 from typing import Annotated
 from urllib.parse import parse_qs
 
+from anyio import to_thread
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
@@ -250,7 +251,10 @@ async def kyc_webhook(provider: str, request: Request, trust: Trust) -> dict[str
     """The provider's signed result. Raw body: the signature is over the exact bytes.
     Bad signature -> 400; unknown or repeated -> 200 with no change."""
     body = await request.body()
-    outcome = trust.kyc_webhook()(provider, body, dict(request.headers))
+    headers = dict(request.headers)
+    handle = trust.kyc_webhook()
+    # S9: blocking database work on a worker thread, never on the event loop.
+    outcome = await to_thread.run_sync(lambda: handle(provider, body, headers))
     return {"provider": provider, "status": outcome}
 
 

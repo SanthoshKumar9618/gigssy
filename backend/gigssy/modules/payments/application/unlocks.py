@@ -135,7 +135,12 @@ class PaymentsStore(Protocol):
     def mark_paid(self, order_id: uuid.UUID, at: datetime) -> None: ...
     def mark_failed(self, order_id: uuid.UUID) -> None: ...
     def expire(self, order_id: uuid.UUID) -> None: ...
-    def stale_created_orders(self, older_than: datetime, limit: int) -> list[Any]: ...
+    def stale_created_orders(
+        self,
+        older_than: datetime,
+        limit: int,
+        after: tuple[datetime, uuid.UUID] | None = None,
+    ) -> list[Any]: ...
     def record_webhook(
         self,
         event_uuid: uuid.UUID,
@@ -523,13 +528,31 @@ class Reconcile:
     batch: int = 100
     jobs: JobFactsLookup | None = None
     plan: AccessBook | None = None
+    # Up to 20 pages (2,000 orders) per run. Every unpaid order is under 24 h old (older ones
+    # expire here), so this covers 2,000 waiting checkouts a day before a run has to stop early.
+    max_pages: int = 20
 
     def __call__(self) -> dict[str, int]:
         now = self.clock.now()
-        with self.uow_factory() as uow:
-            stale = uow.payments.stale_created_orders(now - RECONCILE_AFTER, self.batch)
         counts = {"unlocked": 0, "boosted": 0, "plan_paid": 0, "expired": 0, "still_pending": 0}
-        for order in stale:
+        after: tuple[datetime, uuid.UUID] | None = None
+        for _ in range(self.max_pages):
+            with self.uow_factory() as uow:
+                page = uow.payments.stale_created_orders(now - RECONCILE_AFTER, self.batch, after)
+            self._check(page, now, counts)
+            if len(page) < self.batch:
+                break
+            after = (page[-1].created_at, page[-1].id)
+        else:
+            # Fixed 22 Dec 2026: this used to read only the 100 oldest, so 100 orders still
+            # waiting blocked every newer one until they expired a day later.
+            logger.warning(
+                "reconcile_stopped_early", extra={"checked": self.max_pages * self.batch}
+            )
+        return {k: v for k, v in counts.items() if v}
+
+    def _check(self, page: list[Any], now: datetime, counts: dict[str, int]) -> None:
+        for order in page:
             try:
                 captured = self.gateways.get(order.gateway).fetch_capture(order.gateway_order_id)
             except (GatewayUnavailable, KeyError):
@@ -546,4 +569,3 @@ class Reconcile:
                 else:
                     counts["still_pending"] += 1
                 uow.commit()
-        return {k: v for k, v in counts.items() if v}

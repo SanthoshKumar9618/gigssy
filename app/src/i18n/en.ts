@@ -122,6 +122,8 @@ export const en = {
   "err.ACCOUNT_EXISTS": "This number already has an account. Sign in instead.",
   "err.EMAIL_TAKEN": "This email is already used by another account.",
   "err.OTP_RATE_LIMITED": "Too many codes requested. Please wait a few minutes and try again.",
+  "err.RATE_LIMITED": "You're going a bit fast. Please wait a minute and try again.",
+  "err.IDEMPOTENCY_KEY_REUSED": "Your gig may already be posted. Check My Posts before posting again.",
   "err.SMS_UNAVAILABLE": "We couldn't send the SMS right now. Please try again shortly.",
   "err.PHONE_TAKEN": "This mobile number is already used by another account. Check it, or sign in.",
   "err.SMS_CODES_OFF": "Codes by SMS are off for now. Use your email address instead.",

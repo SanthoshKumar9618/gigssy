@@ -43,6 +43,7 @@ def _production() -> Settings:
         razorpay_webhook_secret="w" * 32,
         cors_origins=("https://admin.gigssy.com",),
         kyc_provider="none",  # K1: the mock is local-only; "none" = photo KYC only
+        redis_url="redis://redis.railway.internal:6379",  # S7: rate limits
     )
 
 
@@ -84,6 +85,13 @@ def test_get_settings_really_uses_the_railway_check(monkeypatch: pytest.MonkeyPa
 # ---------------------------------------------------------------- R2: secrets
 def test_good_production_settings_start() -> None:
     _production().assert_safe_for_environment()
+
+
+def test_production_without_redis_has_no_rate_limits_so_it_is_refused() -> None:
+    with pytest.raises(InsecureConfiguration, match="REDIS_URL"):
+        replace(_production(), redis_url="").assert_safe_for_environment()
+    staging = replace(_production(), app_env="staging", redis_url="")
+    staging.assert_safe_for_environment()  # staging may run without it (limits off)
 
 
 @pytest.mark.parametrize(

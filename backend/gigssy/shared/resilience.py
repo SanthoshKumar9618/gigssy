@@ -77,3 +77,26 @@ class CircuitBreaker:
         if self.state is BreakerState.HALF_OPEN or self.failures >= self.failure_threshold:
             self.state = BreakerState.OPEN
             self.opened_at = self.clock()
+
+
+class Guarded:
+    """Puts every call on a vendor SDK client through one circuit breaker (S9, D13).
+
+    ``Guarded(client, breaker).order.create(...)`` = ``breaker.call(lambda:
+    client.order.create(...))``: attribute access is passed through, each call is guarded,
+    and results come back as they are. When the vendor keeps failing, calls fail fast with
+    ``CircuitOpen`` for ``reset_after`` seconds instead of each waiting for a timeout.
+    """
+
+    def __init__(self, target: object, breaker: CircuitBreaker) -> None:
+        self._target = target
+        self._breaker = breaker
+
+    def __getattr__(self, name: str) -> Guarded:
+        return Guarded(getattr(self._target, name), self._breaker)
+
+    def __call__(self, *args: object, **kwargs: object) -> object:
+        target = self._target
+        if not callable(target):
+            raise TypeError(f"{target!r} is not callable")
+        return self._breaker.call(lambda: target(*args, **kwargs))

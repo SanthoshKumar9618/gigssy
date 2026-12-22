@@ -9430,8 +9430,28 @@
         ]
       },
       "post": {
-        "description": "Requires a verified client (BR-01). Nearby freelancers are alerted asynchronously.",
+        "description": "Requires a verified client (BR-01). Nearby freelancers are alerted asynchronously.\n\nSend an ``Idempotency-Key`` (one per \"Post\" tap): a retry with the same key and body gets\nthe same gig back, never a second gig or a second alert. Same key, different body:\n``422 IDEMPOTENCY_KEY_REUSED``. Keys are kept 24 hours.",
         "operationId": "post_job_v1_jobs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "minLength": 8,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -11122,7 +11142,7 @@
     },
     "/v1/meta": {
       "get": {
-        "description": "App start-up data. Categories come from the database (admins manage them in the\nconsole): active ones with an unlock price in force, in the admin's order, with that\nprice, so the app always shows what the gateway will charge.",
+        "description": "App start-up data. Categories come from the database (admins manage them in the\nconsole): active ones with an unlock price in force, in the admin's order, with that\nprice, so the app always shows what the gateway will charge.\n\nCached for up to a minute and cleared when an admin changes prices, categories or\nthe plan (S8). ``ETag`` + ``If-None-Match``: an unchanged answer is ``304`` with no body.",
         "operationId": "meta_v1_meta_get",
         "responses": {
           "200": {

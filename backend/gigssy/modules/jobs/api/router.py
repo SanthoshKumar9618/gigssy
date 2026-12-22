@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import BaseModel, Field
 
 from gigssy.modules.jobs.application.use_cases import ApplicationCmd, ApplyToJobCmd, PostJobCmd
@@ -356,8 +356,17 @@ def get_job_detail(job_id: uuid.UUID, user_id: CurrentUser, jobs: Jobs) -> JobDe
 
 # ---------------------------------------------------------------- client side
 @router.post("/jobs", status_code=201, response_model=JobCreated)
-def post_job(body: PostJobBody, user_id: CurrentUser, jobs: Jobs) -> JobCreated:
-    """Requires a verified client (BR-01). Nearby freelancers are alerted asynchronously."""
+def post_job(
+    body: PostJobBody,
+    user_id: CurrentUser,
+    jobs: Jobs,
+    idempotency_key: Annotated[str | None, Header(min_length=8, max_length=80)] = None,
+) -> JobCreated:
+    """Requires a verified client (BR-01). Nearby freelancers are alerted asynchronously.
+
+    Send an ``Idempotency-Key`` (one per "Post" tap): a retry with the same key and body gets
+    the same gig back, never a second gig or a second alert. Same key, different body:
+    ``422 IDEMPOTENCY_KEY_REUSED``. Keys are kept 24 hours."""
     job = jobs.post_job()(
         PostJobCmd(
             client_id=user_id,
@@ -375,6 +384,7 @@ def post_job(body: PostJobBody, user_id: CurrentUser, jobs: Jobs) -> JobCreated:
             location=GeoPoint(body.lat, body.lng),
             address=body.address,
             pay_note=body.pay_note,
+            idempotency_key=idempotency_key,
         )
     )
     return JobCreated(

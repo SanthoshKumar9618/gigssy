@@ -489,13 +489,25 @@ class SqlPayments:
             {"id": order_id},
         )
 
-    def stale_created_orders(self, older_than: datetime, limit: int) -> list[OrderRow]:
+    def stale_created_orders(
+        self,
+        older_than: datetime,
+        limit: int,
+        after: tuple[datetime, uuid.UUID] | None = None,
+    ) -> list[OrderRow]:
+        """Oldest first, one page. ``after`` = the last (created_at, id) of the page before
+        (keyset paging: orders still waiting can't hide the ones behind them)."""
+        where = "status = 'created' AND created_at < :t"
+        params: dict[str, Any] = {"t": older_than, "n": limit}
+        if after is not None:
+            where += " AND (created_at, id) > (:after_at, :after_id)"
+            params.update(after_at=after[0], after_id=after[1])
         rows = self._s.execute(
             text(
                 f"SELECT {_ORDER_COLS} FROM payments.orders "
-                "WHERE status = 'created' AND created_at < :t ORDER BY created_at LIMIT :n"
+                f"WHERE {where} ORDER BY created_at, id LIMIT :n"
             ),
-            {"t": older_than, "n": limit},
+            params,
         ).mappings()
         return [_order(r) for r in rows]
 

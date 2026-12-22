@@ -4047,6 +4047,171 @@ index fits. The test does exactly that for all 6.
 - *`CREATE INDEX` vs `CONCURRENTLY`:* plain blocks writes while it builds (fine on small tables);
   `CONCURRENTLY` doesn't, but can't run in a transaction and may leave an INVALID index if it fails.
 
+## 106. S6: staging on Railway, as code (18 Dec 2026)
+
+Files: `.railway/railway.ts`, `infra/railway/STAGING_RUNBOOK.md` (every command, in order),
+`backend/gigssy/workers/schema_gate.py`. Decision (owner, 18 Dec): Railway Postgres 16 in Singapore.
+
+| Piece | Where it runs | Why |
+|---|---|---|
+| `alembic upgrade head` | API **pre-deploy**, once per deploy, new image | fails -> deploy stops, old copies keep serving |
+| `/readyz` health check | Railway, during and after the deploy | new copy gets traffic only when DB answers and schema is current |
+| Worker schema gate | worker start-up, up to 10 min | a new worker never handles events before the migration |
+| Secrets | Railway dashboard only; `preserve()` in the file | the file is in git; secrets never are |
+
+**Commands you run** (full list in the runbook): `npm install -g @railway/cli`, `railway login`,
+`railway link`, `railway config plan`, `railway config apply`. Plan before apply, every time.
+
+**Interview points**
+- *Infrastructure as code:* services, branch, health check and domains are in git, reviewed like code, and
+  `plan` shows the difference before anything changes. Clicking in a dashboard leaves no history.
+- *Migrations before code (expand / contract):* run the migration first, then start new code. Old copies keep
+  running on the new schema during the deploy, so a migration only adds (columns, tables), never renames or drops
+  in the same release.
+- *Exactly one migrator:* two copies running `alembic upgrade` at once can both try the same DDL. One place
+  runs it (pre-deploy); everything else waits for it.
+- *Liveness vs readiness:* `/healthz` = the process is alive; `/readyz` = it can do real work (DB + schema).
+  Railway's check keeps running after deploy and restarts a failing copy, but a restart can't fix a down database.
+- *Private networking:* the database has no public address; API and worker reach it at `postgres.railway.internal`.
+  Smaller attack surface, no egress cost.
+- *Same region:* one request makes several queries; Singapore to Mumbai and back on each would add up.
+- *Backups are only real once restored:* S6 is done only after a restore into a new service has been checked.
+- *Secrets in config:* generated or typed once in the host, never in git, never in chat; the app names a
+  missing variable but never prints its value.
+
+## 107. S7: general rate limits in Redis (18 Dec 2026)
+
+`backend/gigssy/shared/rate_limit.py`, `REDIS_URL`, Redis in `docker-compose.yml` (port **6380**) and
+`.railway/railway.ts`. New package `redis` 8.2.1 (in `uv.lock`).
+
+| Who | Limit per minute | Counted by |
+|---|---|---|
+| Signed in, job feed / search `GET /v1/jobs` | 60 | user |
+| Signed in, other reads | 120 | user |
+| Signed in, writes (POST / PUT / PATCH / DELETE) | 30 | user |
+| Staff, `/admin/*` | 300 | user |
+| Sign-up, password and code endpoints `/v1/auth/*` | 60 | IP |
+| Anything else without a token | 600 | IP |
+| `/healthz`, `/readyz`, payment and KYC webhooks, CORS preflight | none | - |
+
+Over the limit: `429` `RATE_LIMITED` + `Retry-After: <seconds>`. The app shows "You're going a bit fast..."
+(en, hi, kn, te; the last three are drafts for the native-speaker review). The one-time-code and login limits
+still live in Postgres and still work without Redis.
+
+**Run it locally**
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle; docker compose up -d redis
+```
+Then `REDIS_URL=redis://localhost:6380/0` in `backend/.env` and restart the API. Without `REDIS_URL` there are no
+general limits (fine locally; production refuses to start without it). **Not 6379:** on this PC that port is another
+project's Redis (`ll-redis`).
+
+**Interview points**
+- *Why Redis, not memory?* Each API copy would count on its own: 2 copies = double the limit, 10 copies = 10x. One
+  shared counter makes the limit true for the whole service.
+- *Fixed window, atomic:* `INCR` + `EXPIRE` in one Lua script, so two copies can't both "start" a window, and
+  Redis' clock ends it, so the copies' clocks don't matter. Trade-off: up to 2x the limit across a window edge.
+  Sliding window or token bucket are smoother, cost more per request.
+- *Fail open:* if Redis is down, requests pass and the limiter pauses for 30 s (no timeout on every request).
+  An availability feature must not become the outage. Abuse that matters (codes, logins, money) has its own
+  limits in Postgres.
+- *Per user, not per IP:* Indian mobile networks put thousands of phones behind one IP (carrier-grade NAT). A
+  per-IP limit for signed-in users would block innocent people; IP limits are only for callers without a token.
+- *Don't limit health checks and webhooks:* a 429 on `/readyz` makes the host restart a healthy API; a 429 on a
+  payment webhook delays a paid unlock. Those are protected by signatures, not counts.
+- *Where in the stack:* inside CORS (the console can read the 429), inside the request log (every 429 has an id).
+
+## 108. S8: `/v1/meta` cached, cleared on admin changes, `ETag` (18 Dec 2026)
+
+`backend/gigssy/shared/meta_cache.py`. Every app start called `/v1/meta`, which ran 3 queries (cities, categories with
+the price in force, plan settings) for data that changes maybe once a week. Now:
+
+| What | How |
+|---|---|
+| Where it is kept | Redis key `meta:catalog:<migration head>`, shared by every API copy (same `REDIS_URL` as S7) |
+| How long | 60 s at most (a price an admin *scheduled* starts by itself; it shows within a minute) |
+| Cleared by | `POST /admin/v1/prices`, `.../prices/cancel-scheduled`, `POST/PATCH /admin/v1/categories`, `PATCH /admin/v1/plan` |
+| Cities | change only by migration; the key has the migration head, so a deploy starts empty |
+| Redis down / no `REDIS_URL` | read the database, as before (30 s pause after an error); never a failed request |
+| Phone | sends `If-None-Match`; unchanged = `304` with no body (`app/src/api/client.ts`, public GETs only, memory only) |
+| Console | the browser does the same by itself (`Cache-Control: public, no-cache`) |
+
+Not cached, on purpose: anything per person (addresses, KYC, money, plan status, the feed).
+
+**Check it yourself** (API running, PowerShell):
+```powershell
+$r = Invoke-WebRequest http://localhost:8000/v1/meta; $r.Headers.ETag
+```
+Why: shows the tag. Then send it back:
+```powershell
+Invoke-WebRequest http://localhost:8000/v1/meta -Headers @{"If-None-Match"=$r.Headers.ETag} -SkipHttpErrorCheck | Select-Object StatusCode
+```
+Why: `304` = nothing was downloaded. (Windows PowerShell 5.1 has no `-SkipHttpErrorCheck`; there the 304 shows as an error, which still proves it.)
+
+**Interview points**
+- *Cache-aside:* read the cache; on a miss read the database and fill the cache. Simple, and the database stays the truth.
+- *Invalidation:* delete the key on every admin write, so the change shows at once on **every** copy (an in-memory cache
+  per copy could only be cleared on the copy that took the request). The short expiry is the safety net for anything
+  that changes without a request: scheduled prices, a missed delete while Redis was down.
+- *Delete, don't update, on write:* writing the new value races with a slow reader writing the old one back; deleting
+  lets the next reader fill it from the database.
+- *Versioned key:* putting the migration head in the key means a deploy never serves a shape the new code doesn't expect.
+- *ETag vs expiry:* `Cache-Control: no-cache` means "always ask, but you may reuse what you have if I say 304". The phone
+  still asks every time, so a price change is never hidden, yet the answer is a few bytes instead of 130 cities.
+- *Strong tag from the content:* SHA-256 of the body with sorted keys, so two copies give the same tag for the same data.
+- *What never to cache:* per-person data and anything about money or permissions. A stale gig list is a nuisance; a stale
+  "you have paid" is a bug.
+- *Tests never use Redis:* `tests/conftest.py` sets `REDIS_URL=""`, so the suite can't be rate-limited or read a stale
+  cached category after changing a row by SQL.
+
+## 109. S9: safe retries (18 Dec 2026)
+
+Three findings from the scale audit, one theme: a retry or a slow vendor must never do harm.
+
+| Finding | Fix | File |
+|---|---|---|
+| D12: a retry of `POST /v1/jobs` could post the gig twice and alert everyone twice | `Idempotency-Key` header, stored in `ops.idempotency_keys` in the **same transaction** as the gig | `shared/idempotency.py`, `jobs/application/use_cases.py` `PostJob` |
+| D9: the payment webhook ran database work on the event loop | the work runs on a worker thread (`anyio.to_thread.run_sync`); the KYC webhook had the same problem and got the same fix | `payments/api/router.py`, `trust/api/router.py` |
+| D13: the Razorpay client had no timeout and no breaker | session with a default timeout (3 s connect, 10 s read) + every SDK call through `CircuitBreaker("razorpay")` | `payments/infra/wiring.py`, `shared/resilience.py` `Guarded` |
+
+**The app side:** `app/jobs/new.tsx` already kept one key per post screen, but made a new one after *any* error. Now it
+keeps the key after a lost answer (no network, timeout, 429, 5xx): that is exactly when the gig may already exist. Only a
+real rejection (422 etc.) makes the next tap a new post. Same key, changed form after the first one went through:
+`422 IDEMPOTENCY_KEY_REUSED`, "Your gig may already be posted. Check My Posts before posting again."
+
+**See it yourself** (local Docker DB at `0023`, as for every test run):
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; python -m pytest -q tests/test_safe_retries.py
+```
+Why: 9 tests, among them two API copies racing with one key against the real database: one gig, one `JobPosted` row.
+
+**Interview points**
+- *Idempotency key:* the client names the action ("this tap"), so the server can tell "same action again" from "new
+  action that looks the same". Retrying is only safe when the server can tell the two apart.
+- *Same transaction, not a cache:* the key row commits with the gig. If the gig rolls back, the key does too, so a retry
+  can't find a key for a gig that doesn't exist, or miss one for a gig that does.
+- *The race:* two copies insert the same `(user_id, key)` primary key; Postgres makes the second `INSERT` wait until the
+  first transaction ends, then `ON CONFLICT DO NOTHING` tells it to replay. No lock table, no `SELECT` then `INSERT` gap.
+- *Request hash:* same key + different body is a client bug; answering with the old gig would hide it, so `422`.
+- *Keep the key on transient errors only:* a timeout means "maybe it happened". A 422 means "it didn't".
+- *Why the event loop matters:* one `async def` that does a blocking query freezes every request and chat socket in that
+  process until it returns. Sync work goes in `def` routes (FastAPI uses a thread pool) or `to_thread`.
+- *Timeouts first, then a breaker:* a timeout bounds one call; a breaker stops piling 30 threads onto a gateway that is
+  down, fails fast (503 + `Retry-After`) and sends one trial call after 30 s (closed, open, half-open).
+- *The SDK sets no timeout* (checked in razorpay-python's `client.py`): it calls `session.get/post`, so a session with a
+  default covers every call without changing the adapter.
+
+**Found and fixed on 22 Dec: reconciliation could starve.** The 15-minute job that asks Razorpay "was this order paid?"
+read only the 100 **oldest** unpaid orders. Orders still waiting (under 24 h) stay at the front, so with 100 of them no
+newer order was ever checked: a person who paid, whose webhook was lost, waited up to a day for the unlock. Found
+because a test failed with 115 leftover test orders in the local DB. Now it pages through **all** of them oldest first,
+with a keyset cursor `(created_at, id) > (last one)`, up to 2,000 per run, and logs `reconcile_stopped_early` if
+there are more (`payments/application/unlocks.py` `Reconcile`).
+- *Interview point, starvation:* "take the first N" plus "items that stay" = the rest are never reached. Page past them,
+  or sort by "last checked".
+- *Keyset, not OFFSET:* rows change status while the job runs; an offset would skip or repeat them, a cursor on
+  `(created_at, id)` can't. The `id` breaks ties between orders made in the same microsecond.
+
 ## 10. Troubleshooting: real errors we hit
 
 **`cannot insert multiple commands into a prepared statement` on `alembic upgrade head` (18 Dec 2026, `0021`).**

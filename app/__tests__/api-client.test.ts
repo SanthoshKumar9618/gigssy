@@ -209,3 +209,40 @@ describe("errors", () => {
     expect(new ApiError(403, "KYC_REQUIRED").transient).toBe(false);
   });
 });
+
+describe("ETag (S8)", () => {
+  /** A server that tags /v1/meta and answers 304 when the phone sends the same tag. */
+  function metaServer() {
+    let price = 4900;
+    const calls: Record<string, string>[] = [];
+    const fetchImpl = (async (_url: string, init: RequestInit) => {
+      const headers = init.headers as Record<string, string>;
+      calls.push(headers);
+      const etag = `"v${price}"`;
+      const same = headers["If-None-Match"] === etag;
+      return {
+        status: same ? 304 : 200,
+        ok: !same,
+        headers: { get: (h: string) => (h.toLowerCase() === "etag" ? etag : null) },
+        text: async () => (same ? "" : JSON.stringify({ categories: [{ code: "x", unlock_paise: price }] })),
+      } as unknown as Response;
+    }) as typeof fetch;
+    return { calls, fetchImpl, setPrice: (p: number) => (price = p) };
+  }
+
+  it("sends the kept tag, uses the kept body on 304, and takes a changed answer", async () => {
+    const server = metaServer();
+    const api = createApiClient({ baseUrl: "http://api", store: memoryTokenStore(null), fetchImpl: server.fetchImpl });
+    const first = (await api.get("/v1/meta", { anonymous: true })) as { categories: { unlock_paise: number }[] };
+    expect(server.calls[0]["If-None-Match"]).toBeUndefined();
+
+    const again = (await api.get("/v1/meta", { anonymous: true })) as typeof first;
+    expect(server.calls[1]["If-None-Match"]).toBe('"v4900"');
+    expect(again).toEqual(first); // 304: nothing downloaded, same data
+
+    server.setPrice(5900);
+    const changed = (await api.get("/v1/meta", { anonymous: true })) as typeof first;
+    expect(changed.categories[0].unlock_paise).toBe(5900);
+  });
+
+});

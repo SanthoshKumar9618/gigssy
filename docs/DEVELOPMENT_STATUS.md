@@ -1,6 +1,6 @@
 # Gigssy: development status
 
-**Last updated:** 18 Dec 2026, 11:46 IST · branch `feature/marketplace`, last commit `ecc7e45` (S1-S4, K1-K4 are in it; check `git log origin/feature/marketplace` for what GitHub has)
+**Last updated:** 22 Dec 2026, 09:31 IST · branch `feature/marketplace`, last commit `ee6d334` (S5; S1-S4, K1-K4 are in `ecc7e45`). S6-S9 NOT committed. Supabase at `0023` (owner, 18 Dec)
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
@@ -8,8 +8,57 @@ of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
 
-- **S5 database indexes + daily clean-up: code done 18 Dec 2026, NOT committed (guide 105). Next Railway step: S6
-  (staging).** Migration **`0023_retention_indexes`**: indexes for codes by IP, unpaid orders, refunds by payment,
+- **S9 safe retries: code done 18 Dec 2026, NOT committed (guide 109). Next: S10 (load test on staging; needs S6 first).**
+  D12: `POST /v1/jobs` takes `Idempotency-Key`; the key row in `ops.idempotency_keys` (in the schema since 0001, unused
+  until now) commits with the gig (`shared/idempotency.py`, `PostJob`), so a retry returns the same gig and no second
+  `JobPosted` alert; same key + other body = `422 IDEMPOTENCY_KEY_REUSED`. App (`app/jobs/new.tsx`): keeps the key after
+  a lost answer, a new one only after a real rejection; message in 4 languages. D9: payment and KYC webhooks run on a
+  worker thread. D13: Razorpay session with a default timeout (3 s / 10 s) and every SDK call through
+  `CircuitBreaker("razorpay")` (`shared/resilience.py` `Guarded`). Contract: header + descriptions; types regenerated.
+  Checks: `test_safe_retries.py` **9 passed** (incl. two copies racing on one key against the DB: one gig, one alert);
+  backend **741 passed, 0 failed, 3 skipped** after the fix below (the 3 need Redis on 6380); ruff + format + mypy + import rules clean;
+  app jest **583 passed**, tsc + lint clean; console vitest **184 passed**, tsc + lint clean.
+  The 1 failure was NOT from S9 but a real bug, fixed 22 Dec: reconciliation read only the 100 oldest unpaid orders,
+  so 100 still waiting (115 leftover test orders here) blocked every newer one. Now it pages through all of them
+  (keyset `(created_at, id)`, up to 2,000 per run, `reconcile_stopped_early` warning past that), 2 new tests.
+  Not checked: a real Razorpay call (SDK not installed here, no keys).
+
+- **S8 `/v1/meta` cache + ETag: code done 18 Dec 2026, NOT committed (guide 108).**
+  `shared/meta_cache.py`: cities, categories with prices and plan kept in Redis 60 s (`meta:catalog:<migration head>`),
+  deleted by the 5 admin routes that change prices, categories or the plan (`payments/api/admin_router.py`).
+  `ETag` + `Cache-Control: public, no-cache`, `304` when unchanged; the app keeps the last public answer in memory and
+  sends `If-None-Match` (`app/src/api/client.ts`). Redis down or no `REDIS_URL` = database as before. Response shape
+  unchanged (contract: description only; `schema.d.ts` regenerated in app and web). Nothing per person is cached.
+  `tests/conftest.py` now sets `REDIS_URL=""` so the suite never uses Redis.
+  Checks: backend **730 passed, 0 failed, 3 skipped** (the 3 need Gigssy's own Redis on 6380); ruff + format + mypy +
+  import rules clean; app jest **582 passed**, tsc + lint clean; console vitest **184 passed**, tsc + lint clean.
+  The two-copies test ran on the local DB (admin price change on copy one seen by copy two at once).
+
+- **S7 rate limits in Redis: code done 18 Dec 2026, NOT committed (guide 107).** `shared/rate_limit.py`, per minute:
+  feed 60, reads 120, writes 30, staff 300 per user; sign-in endpoints 60 and other anonymous 600 per IP; health checks,
+  webhooks and CORS preflight never. `429 RATE_LIMITED` + `Retry-After`; app text in en/hi/kn/te (hi/kn/te drafts).
+  Redis down = requests pass (30 s pause, `rate_limit_store_down`). Production refuses to start without `REDIS_URL`.
+  New package `redis` 8.2.1 (`uv.lock`; pip-audit: no known vulnerabilities). Redis in `docker-compose.yml` on port
+  **6380** and in `.railway/railway.ts`. Found: port 6379 on the owner's PC is another project's Redis (`ll-redis`); the
+  first test run used it by mistake, so the tests now only use 6380. Error hit: 3 older tests built a "good production"
+  setup without `REDIS_URL` and failed the new check; added it to them. Full suite then **714 passed, 0 failed**.
+  **Owner, to see S7/S8 live locally:** `docker compose up -d redis`, add `REDIS_URL=redis://localhost:6380/0` to `backend/.env`, restart the API.
+
+- **S6 Railway staging: files done 18 Dec 2026, NOT committed, nothing created on Railway yet (guide 106).**
+  Owner chose Railway Postgres 16 in Singapore. `.railway/railway.ts` (Railway Infrastructure as Code; `railway.json`
+  is deprecated): services `postgres`, `api` (pre-deploy `alembic upgrade head`, health check `/readyz`,
+  `api.staging.gigssy.com`), `worker`; deploys `master`; secrets only as `preserve()`, typed in Railway.
+  Runbook with every command: **`infra/railway/STAGING_RUNBOOK.md`** (outside `docs/` so it is in git).
+  Code: the worker waits up to 10 min for the API's migration before handling events (`workers/schema_gate.py`,
+  5 tests). Google key on Railway: `GOOGLE_CREDENTIALS_JSON`, already in the code since `25dab4a` (11 Dec).
+  Found: `SMS_PROVIDER=console` on staging would print phone password-reset codes into the logs; the runbook says msg91.
+  Error hit (mine): I wrote a new `shared/google_credentials.py` over the existing one without reading it first;
+  `config.py`'s import then failed in the tests. Restored both files from git before any other change.
+  Checks (local DB at `0023`): backend **690 passed, 0 failed, 0 skipped**; ruff + format + mypy + import rules
+  clean. No API or contract change, no migration, no new package. Not checked: `railway config plan` (3 `CHECK` lines in the file).
+  **Owner (deferred 18 Dec and again 22 Dec, "later"; S10 and S11 wait on this):** follow the runbook from step 1; S6 is done only after `/readyz` says ready, a phone works and a backup restore worked.
+
+- **S5 database indexes + daily clean-up: done 18 Dec 2026, committed in `ee6d334` (guide 105). S6 in progress (above).** Migration **`0023_retention_indexes`**: indexes for codes by IP, unpaid orders, refunds by payment,
   sessions by expiry, read inbox by age, handled-event marks by age. Worker job "old rows removed (retention)", daily
   (`gigssy/workers/retention.py`): delivered outbox events 7 days, handled-event marks 30 days, idempotency keys 24 h,
   codes 7 days, sessions 7 days after expiry, read inbox 90 days; batches of 1,000 with `SKIP LOCKED`. Money, ledger,
@@ -17,7 +66,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   Checks (local DB at `0023`, applied by the owner): `test_retention.py` **11 passed** (EXPLAIN uses each new index;
   400-day-old money rows stay); backend **685 passed, 0 failed, 0 skipped**; ruff + format + mypy + import rules clean.
   Error hit: the owner's first `alembic upgrade head` did not reach the local DB (still `0022`; pytest's schema guard
-  said so); a fresh window with `DB_TARGET` / `DATABASE_URL` removed fixed it. **Owner:** `0023` on Supabase.
+  said so); a fresh window with `DB_TARGET` / `DATABASE_URL` removed fixed it. Supabase at `0023` (owner).
 
 - **S4 worker relay: code done 18 Dec 2026, committed in `ecc7e45` (guide 104). S5 done (above).**
   Events are claimed in a short transaction and handled with no transaction open, on 4 threads (`RELAY_THREADS`);
@@ -1087,6 +1136,7 @@ give the admin a strong password of its own before real staff use it.
 
 ## Found along the way (outside the current step)
 
+- 18 Dec 2026: payment reconciliation takes the 100 oldest unpaid orders each run; 100+ orders that are still unpaid but under 24 h old block every newer one (found when `test_unlocks.py` reconciliation test failed with 115 leftover test orders). **Fixed 22 Dec 2026** (S9 entry).
 - F2.2: there is no police-verification screen in the app yet (F4.3), so the police refusal
   can only point to other gigs. The apply-ban card can't say the end date: the API only
   returns a yes/no ban flag to Jobs.
@@ -1170,4 +1220,5 @@ Test commands are in `CLAUDE.md`.
 
 ## Architecture decisions log
 
+- 22 Dec 2026: Railway staging deploys **`master` only** (owner). Work stays on `feature/marketplace`; merging into `master` and pushing is the deploy. Only `backend/**` changes rebuild.
 See "Key decisions" in `docs/ARCHITECTURE.md`. Add new ones there with the date.

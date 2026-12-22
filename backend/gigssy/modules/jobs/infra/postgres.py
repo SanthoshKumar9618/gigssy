@@ -35,6 +35,7 @@ from gigssy.modules.jobs.domain.models import (
 )
 from gigssy.shared.audit import SqlAuditLog
 from gigssy.shared.db import like_contains
+from gigssy.shared.idempotency import SqlRequestKeys
 from gigssy.shared.kernel import DomainError, GeoPoint, Money, NotFound
 from gigssy.shared.sql_outbox import SqlOutbox
 
@@ -246,6 +247,7 @@ class SqlJobsUoW:
 
     jobs: SqlJobs
     outbox: SqlOutbox
+    keys: SqlRequestKeys  # S9: Idempotency-Key rows commit with the gig they made
     audit: SqlAuditLog  # staff actions commit together with the change they describe
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
@@ -259,6 +261,7 @@ class SqlJobsUoW:
         self._committed = False
         self.jobs = SqlJobs(self._session)
         self.outbox = SqlOutbox(self._session, aggregate_type="Job")
+        self.keys = SqlRequestKeys(self._session)
         self.audit = SqlAuditLog(self._session)
         return self
 

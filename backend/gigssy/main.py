@@ -8,7 +8,7 @@ from typing import TypedDict
 
 import structlog
 from anyio import to_thread
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -41,11 +41,13 @@ from gigssy.shared.db import (
 )
 from gigssy.shared.errors import problem_from_error
 from gigssy.shared.kernel import DomainError
+from gigssy.shared.meta_cache import PublicMeta, SharedCache, etag_for, matches
 from gigssy.shared.observability import (
     RequestLogMiddleware,
     configure_logging,
     init_error_tracking,
 )
+from gigssy.shared.rate_limit import RateLimitMiddleware, RedisCounter
 from gigssy.shared.resilience import CircuitOpen
 from gigssy.shared.schema_version import code_revisions, database_revision, is_ahead, schema_problem
 
@@ -105,7 +107,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             log.info(f"[gigssy] schema: up to date ({rev})")
 
     @asynccontextmanager
-    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(this_app: FastAPI) -> AsyncIterator[None]:
         # Say which database this API uses (host only, never the password): a window without
         # the Supabase DATABASE_URL silently uses the local one, and logins then fail with 401.
         log.info(f"[gigssy] database: {database_label(cfg.database_url)}")
@@ -117,6 +119,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await bridge.start()
         yield
         await bridge.stop()
+        if this_app.state.rate_counter is not None:
+            await this_app.state.rate_counter.close()
         await engine.dispose()
         container.dispose()
 
@@ -142,7 +146,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.safety = container.safety
     app.state.reviews = container.reviews
     app.state.token_verifier = container.identity.tokens  # used by shared.auth
+    # S7: shared counters in Redis; None = no general limits (local dev without Redis).
+    app.state.rate_counter = RedisCounter(cfg.redis_url) if cfg.redis_url else None
 
+    # Added before CORS = runs inside it, so a 429 still carries CORS headers for the console.
+    app.add_middleware(RateLimitMiddleware)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(cfg.cors_origins),
@@ -238,18 +246,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     cities = SqlCities(container.identity.session_factory)
-
-    @app.get("/v1/meta", tags=["kernel"])
-    def meta() -> dict[str, object]:
-        """App start-up data. Categories come from the database (admins manage them in the
-        console): active ones with an unlock price in force, in the admin's order, with that
-        price, so the app always shows what the gateway will charge."""
-        return {
-            "min_app_version": cfg.min_app_version,
+    revisions = code_revisions()
+    # S8: the database part of /v1/meta, shared by all API copies through Redis.
+    app.state.public_meta = PublicMeta(
+        lambda: {
             "cities": cities.public_list(),
             "categories": container.payments.public_categories(),
             # Worker plan (12 Dec 2026): which unlock model is on, and the plan price.
             "plan": container.payments.public_plan(),
+        },
+        SharedCache(cfg.redis_url) if cfg.redis_url else None,
+        version=revisions.head if revisions else "none",
+    )
+
+    @app.get("/v1/meta", tags=["kernel"], response_model=dict[str, object])
+    def meta(request: Request) -> Response:
+        """App start-up data. Categories come from the database (admins manage them in the
+        console): active ones with an unlock price in force, in the admin's order, with that
+        price, so the app always shows what the gateway will charge.
+
+        Cached for up to a minute and cleared when an admin changes prices, categories or
+        the plan (S8). ``ETag`` + ``If-None-Match``: an unchanged answer is ``304`` with no body."""
+        body = {
+            "min_app_version": cfg.min_app_version,
+            **app.state.public_meta.catalog(),
             # Where sign-up / sign-in / reset codes go: "email" until SMS (DLT) is approved.
             "auth": {"code_channel": cfg.otp_channel},
             # Play + DPDP: the texts people accept, and the no-app deletion page.
@@ -260,6 +280,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "delete_account_url": f"{cfg.public_web_url}/delete-account",
             },
         }
+        tag = etag_for(body)
+        # Same for everyone, so shared caches may keep it; "no-cache" = ask again each time
+        # (cheap: a 304 has no body), so a price change is never served stale from a phone.
+        headers = {"ETag": tag, "Cache-Control": "public, no-cache"}
+        if matches(request.headers.get("if-none-match"), tag):
+            return Response(status_code=304, headers=headers)
+        return JSONResponse(body, headers=headers)
 
     for router in (
         identity_router,

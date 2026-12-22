@@ -73,14 +73,24 @@ export function createApiClient(opts: ApiClientOptions) {
   let accessToken: string | null = null;
   let refreshing: Promise<string> | null = null;
 
+  /**
+   * S8: public GETs that send an ETag (today `/v1/meta`) are kept here with their tag. The next
+   * request sends `If-None-Match`; an unchanged answer is a `304` with no body, and the kept
+   * body is used. Memory only, public data only (never a signed-in user's answers).
+   */
+  const revalidated = new Map<string, { etag: string; body: unknown }>();
+
   /** One HTTP round trip: timeout, headers, JSON, errors. No auth logic here. */
   async function send(
     method: Method,
     url: string,
     body: unknown,
     headers: Record<string, string>,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    revalidate = false
   ): Promise<unknown> {
+    const kept = revalidate ? revalidated.get(url) : undefined;
+    if (kept) headers = { ...headers, "If-None-Match": kept.etag };
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const onAbort = () => ctrl.abort();
@@ -109,6 +119,7 @@ export function createApiClient(opts: ApiClientOptions) {
     }
     opts.onReachable?.(true);
     if (res.status === 204) return undefined;
+    if (res.status === 304 && kept) return kept.body;
     const text = await res.text();
     let json: unknown = undefined;
     if (text) {
@@ -119,6 +130,8 @@ export function createApiClient(opts: ApiClientOptions) {
       }
     }
     if (!res.ok) throw errorFromResponse(res.status, json);
+    const etag = revalidate ? res.headers?.get?.("etag") : null;
+    if (etag && json !== undefined) revalidated.set(url, { etag, body: json });
     return json;
   }
 
@@ -177,7 +190,7 @@ export function createApiClient(opts: ApiClientOptions) {
     if (method !== "get") headers["Idempotency-Key"] = o.idempotencyKey ?? makeIdempotencyKey();
 
     if (o.anonymous) {
-      return (await send(method, url, o.body, headers, o.signal)) as Response<P, M>;
+      return (await send(method, url, o.body, headers, o.signal, method === "get")) as Response<P, M>;
     }
 
     const token = accessToken ?? (await refreshAccessToken());

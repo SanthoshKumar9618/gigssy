@@ -40,6 +40,7 @@ from gigssy.shared.observability import configure_logging, get_logger, init_erro
 from gigssy.workers.heartbeat import BEAT_SECONDS, Heartbeat
 from gigssy.workers.relay import RELAY_THREADS
 from gigssy.workers.retention import Retention
+from gigssy.workers.schema_gate import SchemaBehind, wait_for_schema
 
 logger = get_logger("gigssy.workers")
 
@@ -95,6 +96,11 @@ def main() -> None:
     init_error_tracking(cfg.sentry_dsn, cfg.app_env, release=cfg.release or None)
     threads = positive_int(os.environ, "RELAY_THREADS", RELAY_THREADS)
     container = build_container(cfg, db_pool_max=worker_pool(threads), relay_threads=threads)
+    try:  # a deploy may start this before the API's pre-deploy migration has run
+        wait_for_schema(container.identity.session_factory)
+    except SchemaBehind as exc:
+        container.dispose()
+        raise SystemExit(f"[worker] stopped: schema still behind after 10 min: {exc}") from exc
     heartbeat = Heartbeat(container.identity.session_factory)
     jobs = [
         # First, so it runs at start-up; it is in the same loop, so a hang stops it too.

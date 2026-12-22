@@ -241,6 +241,8 @@ class Settings:
     log_format: str = "text"
     sentry_dsn: str = ""  # '' = error tracking off
     release: str = ""  # the git commit, when the host gives it (Railway does)
+    # Shared rate-limit counters (S7). '' = no general limits (local dev); production needs it.
+    redis_url: str = ""
     # Hosted KYC (K1): DigiLocker + liveness + face match on the provider's page.
     # "mock" = a local test page (local/test only); "none" = only photo KYC works.
     kyc_provider: str = "none"
@@ -325,6 +327,9 @@ class Settings:
             or len(self.kyc_webhook_secret.strip()) < MIN_WEBHOOK_SECRET_CHARS
         ):
             problems.append(f"KYC_WEBHOOK_SECRET (at least {MIN_WEBHOOK_SECRET_CHARS} characters)")
+        # Without Redis every API copy has no general limit: one bot can call the feed forever.
+        if self.app_env == "production" and not self.redis_url:
+            problems.append("REDIS_URL (rate limits)")
         if problems:
             raise InsecureConfiguration(
                 f"APP_ENV={self.app_env} has missing, weak or dev settings: {', '.join(problems)}"
@@ -401,6 +406,7 @@ def get_settings() -> Settings:
         database_direct_url=resolve_direct_database_url(os.environ),
         log_format=resolve_log_format(os.environ),
         sentry_dsn=os.getenv("SENTRY_DSN", "").strip(),
+        redis_url=os.getenv("REDIS_URL", "").strip(),
         release=os.getenv("RAILWAY_GIT_COMMIT_SHA", os.getenv("GIT_COMMIT", ""))[:12],
         kyc_provider=_kyc_provider(os.getenv("KYC_PROVIDER"), app_env),
         kyc_webhook_secret=os.getenv(

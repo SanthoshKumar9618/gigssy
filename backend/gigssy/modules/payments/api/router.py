@@ -10,6 +10,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
+from anyio import to_thread
 from fastapi import APIRouter, Depends, Header, Request
 from pydantic import BaseModel, Field
 
@@ -292,7 +293,10 @@ async def payment_webhook(
     """
     body = await request.body()
     # Razorpay puts the event id in a header, not in the body; it dedupes redeliveries.
-    outcome = payments.handle_webhook()(
-        provider, body, x_razorpay_signature, event_id=x_razorpay_event_id
+    # S9 (D9): the handler does blocking database work, so it runs on a worker thread; on the
+    # event loop it would stall every other request and chat socket in this process.
+    handle = payments.handle_webhook()
+    outcome = await to_thread.run_sync(
+        lambda: handle(provider, body, x_razorpay_signature, event_id=x_razorpay_event_id)
     )
     return {"provider": provider, "status": outcome}

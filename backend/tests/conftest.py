@@ -19,6 +19,10 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "db"}
 # switch to OTP_CHANNEL=email for their own app. Set before any Settings object is made.
 os.environ["OTP_CHANNEL"] = "sms"
 os.environ["EMAIL_PROVIDER"] = "console"
+# No Redis for the suite (S7/S8), whatever backend/.env says: hundreds of requests from one
+# test client would hit the rate limits, and a cached /v1/meta would hide rows tests change by
+# SQL. tests/test_rate_limit.py and tests/test_meta_cache.py give their own app a store.
+os.environ["REDIS_URL"] = ""
 
 
 def _refuse_remote_database() -> None:

@@ -18,6 +18,7 @@ from gigssy.modules.payments.application.refunds import RefundView
 from gigssy.modules.payments.infra.wiring import PaymentsServices
 from gigssy.shared.auth import Caller, CurrentStaff, current_staff
 from gigssy.shared.kernel import Forbidden
+from gigssy.shared.meta_cache import forget_public_meta
 
 admin_router = APIRouter(
     prefix="/admin/v1", tags=["admin: payments"], dependencies=[Depends(current_staff)]
@@ -163,7 +164,9 @@ def list_prices(payments: Payments) -> list[dict[str, Any]]:
 
 
 @admin_router.post("/prices", status_code=201, response_model=PriceChangeOut)
-def change_price(body: PriceChangeBody, staff: CurrentStaff, payments: Payments) -> PriceChangeOut:
+def change_price(
+    body: PriceChangeBody, staff: CurrentStaff, payments: Payments, request: Request
+) -> PriceChangeOut:
     """Admin only. Ends the current price and starts the new one (now or scheduled).
     Past orders keep the price they were charged. Audited as ``price.change``."""
     s = _admin(staff)
@@ -176,18 +179,22 @@ def change_price(body: PriceChangeBody, staff: CurrentStaff, payments: Payments)
         starts_at=body.starts_at,
         ip=s.ip,
     )
+    forget_public_meta(request)  # S8: the app sees a price that starts now at once
     return PriceChangeOut(
         kind=r.kind, categories=r.categories, amount_paise=r.amount_paise, starts_at=r.starts_at
     )
 
 
 @admin_router.post("/prices/cancel-scheduled", status_code=204)
-def cancel_scheduled_price(body: PriceCancelBody, staff: CurrentStaff, payments: Payments) -> None:
+def cancel_scheduled_price(
+    body: PriceCancelBody, staff: CurrentStaff, payments: Payments, request: Request
+) -> None:
     """Admin only. Drop a change that has not started; the current price runs on."""
     s = _admin(staff)
     payments.manage_prices().cancel_scheduled(
         s.user_id, body.kind, body.category_code, body.reason, s.ip
     )
+    forget_public_meta(request)
 
 
 # ---------------------------------------------------------------- categories (11 Dec 2026)
@@ -232,7 +239,7 @@ def list_categories(payments: Payments) -> list[CategoryOut]:
 
 @admin_router.post("/categories", status_code=201, response_model=CategoryOut)
 def create_category(
-    body: CategoryCreateBody, staff: CurrentStaff, payments: Payments
+    body: CategoryCreateBody, staff: CurrentStaff, payments: Payments, request: Request
 ) -> CategoryOut:
     """Admin only. A new category is created WITH its unlock and boost prices, so the app
     never shows a category nobody can pay in. Audited as ``category.create``.
@@ -250,12 +257,13 @@ def create_category(
         boost_wide_paise=body.boost_wide_paise,
         ip=s.ip,
     )
+    forget_public_meta(request)
     return CategoryOut(**row.__dict__)
 
 
 @admin_router.patch("/categories/{code}", response_model=CategoryOut)
 def update_category(
-    code: str, body: CategoryUpdateBody, staff: CurrentStaff, payments: Payments
+    code: str, body: CategoryUpdateBody, staff: CurrentStaff, payments: Payments, request: Request
 ) -> CategoryOut:
     """Admin only. Rename, change the police-check rule, turn on/off, reorder. The code never
     changes and a category is never deleted. Off: hidden in the app and no new gigs; running
@@ -272,6 +280,7 @@ def update_category(
         sort_order=body.sort_order,
         ip=s.ip,
     )
+    forget_public_meta(request)
     return CategoryOut(**row.__dict__)
 
 
@@ -371,7 +380,7 @@ def get_plan_settings(payments: Payments) -> PlanSettingsOut:
 
 @admin_router.patch("/plan", response_model=PlanSettingsOut)
 def change_plan_settings(
-    body: PlanSettingsBody, staff: CurrentStaff, payments: Payments
+    body: PlanSettingsBody, staff: CurrentStaff, payments: Payments, request: Request
 ) -> PlanSettingsOut:
     """Admin only, audited with before/after. Applies to new orders and new free days; a
     running auto-pay keeps the amount it was set up with. ``per_unlock`` switches back to a
@@ -379,6 +388,7 @@ def change_plan_settings(
     s = _admin(staff)
     changes = body.model_dump(exclude_none=True, exclude={"reason"})
     payments.manage_plan().change(s.user_id, changes, body.reason, s.ip)
+    forget_public_meta(request)
     return _plan_settings_out(payments)
 
 
