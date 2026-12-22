@@ -1,12 +1,28 @@
 # Gigssy: development status
 
-**Last updated:** 22 Dec 2026 · branch `feature/marketplace`, last commit `d51e912` (S6-S9 + reconciliation fix), pushed; `master` and `main` fast-forwarded to it the same day (Railway not connected yet, so nothing deployed). Supabase at `0023`
+**Last updated:** 22 Dec 2026, 10:35 IST · branch `feature/marketplace`, last commit `e0541fc` (S6-S9 + reconciliation fix in `d51e912`), pushed; `master` and `main` match. S10 tools NOT committed. Supabase at `0023`
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
 of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
+
+- **S10 load test: tools done 22 Dec 2026, NOT committed; the real run waits for staging (S6) (guide 110).**
+  `gigssy/seed_load_users.py`: fake users `+91900003xxxx` + gigs, refuses `APP_ENV=production`. `gigssy/loadtest.py`:
+  sign-in paced under the 60/min/IP limit, feed + job details + meta with think time, chat sockets with pings;
+  report p50/p95/p99; PASS = feed p95 < 300 ms and no 5xx; refuses any host but staging or this PC.
+  Local smoke run (20 users, 1 min, 10 sockets, local DB): sign-in p95 177 ms, feed p95 53 ms, job p95 32 ms,
+  chat ping p95 36 ms, 0 errors. Found: on Windows `localhost` adds ~2 s per new socket (IPv6 first); use 127.0.0.1.
+  Checks: `tests/test_loadtest.py` **14 passed**; backend **755 passed, 0 failed, 3 skipped** (one clean run); ruff +
+  format + mypy + import rules clean. Local DB has 23 load users (`+919000039970`-`9999`) from these runs.
+  Errors hit (mine): two full suites overlapped on the local DB and 1-3 tests failed (alone and in one clean run they
+  pass); and a status edit silently did nothing because this file is CRLF.
+  **GitHub CI failed 22 Dec on `d51e912` (`master`): tests passed, `pip-audit` failed.** New advisory
+  GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940) in Pillow 13.0.0: crash in `ImageMath` divide/modulo on a crafted TIFF. Gigssy
+  never calls `ImageMath` and accepts only JPEG/PNG/WebP (`media/infra/adapters.py`); no fixed Pillow exists yet.
+  Fixed 22 Dec with the owner's OK (NOT committed): `pip-audit --ignore-vuln GHSA-rr9w-vmjp-9cg9` in
+  `.github/workflows/backend.yml`, with the reason in a comment. **Remove the skip and upgrade Pillow when a fix ships.**
 
 - **S9 safe retries: code done 18 Dec 2026, NOT committed (guide 109), committed in `d51e912`. Next: S10 (load test on staging; needs S6 first).**
   D12: `POST /v1/jobs` takes `Idempotency-Key`; the key row in `ops.idempotency_keys` (in the schema since 0001, unused

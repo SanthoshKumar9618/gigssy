@@ -50,7 +50,12 @@ jobs:
         env: { DATABASE_URL: "postgresql+asyncpg://postgres:test@localhost:5432/gigssy" }
       - run: pytest -q --cov=gigssy --cov-fail-under=80
         env: { DATABASE_URL: "postgresql+asyncpg://postgres:test@localhost:5432/gigssy" }
-      - run: pip-audit
+      # Skipped advisories: each one with why it can't reach Gigssy and when it goes.
+      # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940, Pillow 13.0.0, found 22 Dec 2026): a crash in
+      # ImageMath divide/modulo on a crafted TIFF. Gigssy never calls ImageMath and accepts only
+      # JPEG/PNG/WebP uploads (media/infra/adapters.py rejects any other format before decoding
+      # pixels). No fixed Pillow exists yet: remove this skip and upgrade when one does.
+      - run: pip-audit --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
   build-and-deploy:
     needs: test

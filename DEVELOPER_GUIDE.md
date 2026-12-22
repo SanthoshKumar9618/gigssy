@@ -4212,6 +4212,42 @@ there are more (`payments/application/unlocks.py` `Reconcile`).
 - *Keyset, not OFFSET:* rows change status while the job runs; an offset would skip or repeat them, a cursor on
   `(created_at, id)` can't. The `id` breaks ties between orders made in the same microsecond.
 
+## 110. S10 tools: load test, ready for staging (22 Dec 2026)
+
+The tools are written and tried locally; **the real run waits for staging** (S6). Two commands:
+
+| Tool | What it does |
+|---|---|
+| `python -m gigssy.seed_load_users --users 200 --posters 10 --gigs 300` | fake users `+91900003xxxx` ("Load test 0001"...), one password you type; the first 10 are ID verified (audit row says "not a real review") and post 300 gigs around Bengaluru. **Refuses production.** |
+| `python -m gigssy.loadtest --base-url https://api.staging.gigssy.com --users 200 --minutes 5` | sign-in, then each user scrolls the feed every 2-4 s, opens gigs, and 20 hold chat sockets with pings; prints p50 / p95 / p99 and PASS when the feed p95 is under 300 ms with no 5xx. **Refuses any address but staging or this PC.** |
+
+**On staging, in order** (after S6):
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; railway ssh --service api
+```
+then inside: `python -m gigssy.seed_load_users --users 200 --posters 10 --gigs 300` (asks for a password and "yes").
+Why on the server: the database is only on Railway's private network.
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; python -m gigssy.loadtest --base-url https://api.staging.gigssy.com --users 200 --minutes 5 --json load-200.json
+```
+Why from your PC: that is the real path (internet, Railway's edge, HTTPS), like a phone. Then raise `--users`
+(400, 800) until p95 passes 300 ms: that number is the answer for section 3 of the plan.
+
+**Local smoke run (22 Dec 2026, one PC, local DB, 20 users, 1 minute, 10 chat sockets):** sign-in p95 177 ms
+(Argon2), feed p95 53 ms, job details p95 32 ms, chat ping p95 36 ms, 0 errors. These say the tool works, **not** what
+staging can take.
+
+**Interview points**
+- *Why pace sign-in:* one load machine is one IP, and the API allows 60 sign-ins a minute per IP (S7). Faster would
+  only measure the limiter. Real sign-in rushes come from many IPs.
+- *Think time:* a real person loads the feed every few seconds, not in a tight loop. Load without think time measures
+  something no user does and hits the per-user limits.
+- *p95, not average:* the average hides the slow tail; 1 in 20 people waiting a second is what they complain about.
+- *Measure from outside:* timing inside the server misses TLS, the edge proxy and the network the phone sees.
+- *Never on production, never real people:* fake users in a fixed phone range, tools that refuse the production host,
+  and gigs that expire by themselves.
+- *Found:* on Windows `localhost` costs about 2 s per new socket (IPv6 tried first). Use `127.0.0.1` locally.
+
 ## 10. Troubleshooting: real errors we hit
 
 **`cannot insert multiple commands into a prepared statement` on `alembic upgrade head` (18 Dec 2026, `0021`).**
