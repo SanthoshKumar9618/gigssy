@@ -9,9 +9,11 @@ import {
   Flag,
   Hourglass,
   IdCard,
+  IndianRupee,
   Inbox,
   LockKeyhole,
   RotateCcw,
+  Scale,
   Shield,
   ShoppingBag,
   TriangleAlert,
@@ -19,16 +21,21 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Link } from "react-router";
-import { gigssyWebApi } from "../api/client";
+import { formatPaise, gigssyWebApi } from "../api/client";
 import type { OpsKpiSnapshot } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { StatusBadge } from "../components/StatusBadge";
+import { MapUsageSection } from "./ops/MapUsageSection";
 import { formatAge, formatSeconds, greeting, kpiTone, needsAttention, type Tone } from "./ops/logic";
 
 type Key = keyof OpsKpiSnapshot;
 interface Metric {
   key: Key;
   label: string;
+  /** Small line under the number: its target or the days it covers. */
+  hint?: string;
+  /** Icon colour of a plain count; a queue takes the colour of its state instead. */
+  tint?: "violet" | "blue" | "teal" | "amber";
   icon: LucideIcon;
   format?: (v: number | null | undefined) => string;
   to?: string;
@@ -37,24 +44,26 @@ interface Metric {
 }
 
 const pct = (v: number | null | undefined) => (v === undefined || v === null ? "—" : `${v}%`);
+const rupees = (v: number | null | undefined) => (v === undefined || v === null ? "—" : formatPaise(v));
 const waited = (v: number | null | undefined) =>
   v === undefined || v === null ? "—" : v === 0 ? "nothing waiting" : formatSeconds(v).replace(" ago", "");
 
 const GROUPS: Array<{ title: string; metrics: Metric[] }> = [
   {
-    title: "Marketplace",
+    title: "Marketplace today",
     metrics: [
-      { key: "open_jobs", label: "Open jobs", icon: Briefcase, to: "/admin/jobs?status=open" },
-      { key: "applications_today", label: "Applications today (IST)", icon: ClipboardList },
-      { key: "unlocks_today", label: "Unlocks today (IST)", icon: LockKeyhole, to: "/admin/orders" },
-      { key: "unlock_to_hire_pct", label: "Unlock → completed (30 days)", icon: CircleCheck, format: pct },
+      { key: "open_jobs", label: "Open jobs", tint: "violet", icon: Briefcase, to: "/admin/jobs?status=open" },
+      { key: "applications_today", label: "Applications today", hint: "IST", tint: "blue", icon: ClipboardList },
+      { key: "unlocks_today", label: "Unlocks today", hint: "IST", tint: "teal", icon: LockKeyhole, to: "/admin/orders" },
+      { key: "plan_paid_today_paise", label: "Paid for plans today", hint: "IST", tint: "teal", icon: IndianRupee, format: rupees, to: "/admin/orders" },
+      { key: "unlock_to_hire_pct", label: "Unlock → completed", hint: "30 days", tint: "amber", icon: CircleCheck, format: pct },
     ],
   },
   {
     title: "Trust queues",
     metrics: [
       { key: "kyc_queue_depth", label: "KYC waiting", icon: IdCard, to: "/admin/kyc" },
-      { key: "oldest_kyc_minutes", label: "Oldest KYC wait (target < 2 h)", icon: IdCard, format: formatAge, to: "/admin/kyc", emptyWhen: "kyc_queue_depth" },
+      { key: "oldest_kyc_minutes", label: "Oldest KYC wait", hint: "target < 2 h", icon: IdCard, format: formatAge, to: "/admin/kyc", emptyWhen: "kyc_queue_depth" },
       { key: "police_checks_waiting", label: "Police checks waiting", icon: Shield, to: "/admin/police-checks" },
       {
         key: "oldest_police_minutes",
@@ -76,7 +85,15 @@ const GROUPS: Array<{ title: string; metrics: Metric[] }> = [
         to: "/admin/reports",
         emptyWhen: "open_reports",
       },
-      { key: "no_shows_7d", label: "No-shows (7 days)", icon: UserX, to: "/admin/no-shows" },
+      { key: "open_disputes", label: "Cases waiting for us", icon: Scale, to: "/admin/disputes" },
+      {
+        key: "oldest_dispute_minutes",
+        label: "Longest case wait", icon: Scale,
+        format: formatAge,
+        to: "/admin/disputes",
+        emptyWhen: "open_disputes",
+      },
+      { key: "no_shows_7d", label: "No-shows", hint: "7 days", icon: UserX, to: "/admin/no-shows" },
       { key: "apply_bans_active", label: "People who can't apply now", icon: UserX, to: "/admin/no-shows" },
     ],
   },
@@ -91,17 +108,17 @@ const GROUPS: Array<{ title: string; metrics: Metric[] }> = [
         to: "/admin/payments",
         emptyWhen: "refunds_waiting",
       },
-      { key: "refunds_failed", label: "Refunds failed (target 0)", icon: RotateCcw, to: "/admin/payments" },
-      { key: "stuck_unlocks", label: "Paid, not unlocked > 10 min (target 0)", icon: ShoppingBag, to: "/admin/orders" },
+      { key: "refunds_failed", label: "Refunds failed", hint: "target 0", icon: RotateCcw, to: "/admin/payments" },
+      { key: "stuck_unlocks", label: "Paid, not unlocked > 10 min", hint: "target 0", icon: ShoppingBag, to: "/admin/orders" },
     ],
   },
   {
     title: "Privacy and system",
     metrics: [
       { key: "deletions_pending", label: "Deletions waiting or running", icon: Eraser, to: "/admin/deletions" },
-      { key: "deletions_stuck", label: "Deletions stuck (target 0)", icon: Eraser, to: "/admin/deletions?show=stuck" },
-      { key: "dead_letters_count", label: "Dead letters (target 0)", icon: Inbox, to: "/admin/dead-letters" },
-      { key: "worker_last_seen_seconds", label: "Worker last seen (every 30 s)", icon: Activity, format: formatSeconds },
+      { key: "deletions_stuck", label: "Deletions stuck", hint: "target 0", icon: Eraser, to: "/admin/deletions?show=stuck" },
+      { key: "dead_letters_count", label: "Dead letters", hint: "target 0", icon: Inbox, to: "/admin/dead-letters" },
+      { key: "worker_last_seen_seconds", label: "Worker last seen", hint: "every 30 s", icon: Activity, format: formatSeconds },
       { key: "outbox_oldest_seconds", label: "Oldest event waiting for the worker", icon: Hourglass, format: waited },
     ],
   },
@@ -118,7 +135,7 @@ const BORDER: Record<Tone, string> = {
 
 export function AdminDashboardPage() {
   const { state } = useAuth();
-  const { data, isLoading, isError } = useQuery({
+  const { data, isError } = useQuery({
     queryKey: ["admin-kpis"],
     queryFn: gigssyWebApi.getAdminKpis,
     retry: false,
@@ -146,10 +163,7 @@ export function AdminDashboardPage() {
           <h1 style={{ marginBottom: "0.25rem" }}>{firstName ? `${greeting()}, ${firstName}` : greeting()}</h1>
           <p style={{ margin: 0, fontSize: "0.875rem", color: "var(--color-ink-muted)" }}>{summary}</p>
         </div>
-        <StatusBadge
-          label={isError ? "Can't load KPIs" : isLoading ? "Loading…" : "Live from database"}
-          tone={isError ? "coral" : "teal"}
-        />
+        {isError && <StatusBadge label="Can't load KPIs" tone="coral" />}
       </div>
 
       {attention && (
@@ -231,16 +245,17 @@ export function AdminDashboardPage() {
                 <>
                   <div className="kpi-tile-head">
                     {m.label}
-                    <span className={tone === "ink" ? "icon-tile" : `icon-tile ${tone}`} aria-hidden>
+                    <span className={`icon-tile ${tone === "ink" ? (m.tint ?? "") : tone}`} aria-hidden>
                       <Icon size={18} />
                     </span>
                   </div>
                   <div className={empty ? "kpi-value quiet" : "kpi-value"}>{text}</div>
+                  {m.hint && <div className="kpi-hint">{m.hint}</div>}
                 </>
               );
               const style = { borderColor: BORDER[tone] };
               return m.to ? (
-                <Link key={m.key} to={m.to} className="kpi-tile" style={style} aria-label={`${m.label}: ${text}`}>
+                <Link key={m.key} to={m.to} className="kpi-tile" style={style} aria-label={`${m.label}${m.hint ? ` (${m.hint})` : ""}: ${text}`}>
                   {body}
                 </Link>
               ) : (
@@ -252,6 +267,7 @@ export function AdminDashboardPage() {
           </div>
         </section>
       ))}
+      <MapUsageSection />
     </div>
   );
 }

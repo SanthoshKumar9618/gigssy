@@ -81,6 +81,23 @@ describe("AdminLayout menu (small screens)", () => {
     expect(screen.getByRole("link", { name: "KYC review" })).toBeTruthy();
   });
 
+  it("the bell says how many queues need a person and opens Overview", async () => {
+    api.kpis = async () => ({ open_reports: 3, refunds_waiting: 1 });
+    show();
+    const bell = await screen.findByRole("link", { name: "2 queues need a person: open Overview" });
+    expect(bell.getAttribute("href")).toBe("/admin");
+    expect(screen.getByRole("status").textContent).toBe("Live");
+  });
+
+  it("never says Live or 'nothing waiting' without numbers", async () => {
+    api.kpis = async () => {
+      throw new Error("down");
+    };
+    show();
+    expect(await screen.findByText("Can't load live numbers")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open Overview" })).toBeTruthy();
+  });
+
   it("still shows the menu when the counts can't load", async () => {
     let asked = false;
     api.kpis = async () => {
@@ -155,7 +172,7 @@ describe("search bar", () => {
 
   it("offers only what can be found", () => {
     const labels = (q: string) => searchOptions(q).map((o) => o.label);
-    expect(labels("")).toHaveLength(16);
+    expect(labels("")).toHaveLength(25);
     expect(labels("re").slice(0, 3)).toEqual(["Reports", "Refunds", "KYC review"]);
     expect(labels("98765")).toEqual([]); // part of a number is never searched
     expect(labels("98765 43210")).toEqual(["Find “98765 43210” in Users"]);

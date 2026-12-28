@@ -14,14 +14,22 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+from gigssy.modules.admin.domain.system import Integration, Rules
 from gigssy.modules.chat.infra.wiring import ChatServices, build_chat
-from gigssy.modules.identity.application.use_cases import decrypt_address
+from gigssy.modules.identity.application.deletion import UNDO_WINDOW
+from gigssy.modules.identity.application.use_cases import LEGAL_VERSION, decrypt_address
 from gigssy.modules.identity.infra.wiring import IdentityServices, build_identity
 from gigssy.modules.jobs.application.use_cases import ApplicantProfile
+from gigssy.modules.jobs.domain.models import GigFilter, StartsWhen
+from gigssy.modules.jobs.infra.drafts import KEEP_DAYS as DRAFT_DAYS
 from gigssy.modules.jobs.infra.wiring import JobsServices, build_jobs
+from gigssy.modules.maps.application.use_cases import MapsServices
+from gigssy.modules.maps.domain.models import CellCount, JobFilter, JobPin
+from gigssy.modules.maps.infra.wiring import build_maps
 from gigssy.modules.media import MediaFactsDTO
 from gigssy.modules.media.infra.wiring import MediaServices, build_media
 from gigssy.modules.notifications.application.dispatch import EventBus
+from gigssy.modules.notifications.domain.models import NotificationPreferences
 from gigssy.modules.notifications.infra.wiring import (
     NotificationsServices,
     build_notifications,
@@ -29,12 +37,23 @@ from gigssy.modules.notifications.infra.wiring import (
 from gigssy.modules.payments.application.boosts import JobFacts
 from gigssy.modules.payments.application.unlocks import ApplicationFacts
 from gigssy.modules.payments.infra.wiring import PaymentsServices, build_payments
+from gigssy.modules.reviews.domain.models import RATING_WINDOW
 from gigssy.modules.reviews.infra.wiring import ReviewsServices, build_reviews
+from gigssy.modules.safety.application.disputes import GigPeople
+from gigssy.modules.safety.application.safety import (
+    AUTO_HIDE_REPORTERS,
+    BAN_AFTER,
+    BAN_LENGTH,
+    NO_SHOW_WINDOW,
+)
+from gigssy.modules.safety.application.safety import WINDOW as REPORT_WINDOW
 from gigssy.modules.safety.infra.wiring import SafetyServices, build_safety
+from gigssy.modules.trust.api.router import REVIEW_URL_TTL_SECONDS
 from gigssy.modules.trust.infra.kyc_providers import CashfreeKycConfig, build_kyc_provider
 from gigssy.modules.trust.infra.wiring import TrustServices, build_trust
 from gigssy.shared.db import create_sync_db_engine, create_sync_session_factory
-from gigssy.shared.kernel import DomainEvent
+from gigssy.shared.kernel import DomainEvent, GeoPoint
+from gigssy.shared.map_grid import CellRange
 from gigssy.workers.maintenance import PartitionMaintenance
 from gigssy.workers.relay import DeadLetters, SqlOutboxRelay, SqlProcessedEvents, is_transient_db
 
@@ -56,21 +75,59 @@ class Container:
     chat: ChatServices
     safety: SafetyServices
     reviews: ReviewsServices
+    maps: MapsServices
     data_export: DataExporter
     bus: EventBus
     relay: SqlOutboxRelay
     partitions: PartitionMaintenance
     dead_letters: DeadLetters
+    rules: Rules  # the console's Settings page (6.10)
+    integrations: list[Integration]  # and its System health page
+    release: str
 
     def dispose(self) -> None:
         self.sync_engine.dispose()
 
 
 @dataclass
+class JobMapFromJobs:
+    """Maps' ``JobMapReader`` port, answered by Jobs with the feed's own filters (maps M5)."""
+
+    jobs: JobsServices
+
+    def _wanted(self, only: JobFilter) -> GigFilter:
+        when = StartsWhen(only.starts) if only.starts else None
+        return self.jobs.wanted(only.categories, only.search, when, only.min_pay_paise)
+
+    def counts(self, cells: CellRange, viewer: uuid.UUID, only: JobFilter) -> list[CellCount]:
+        found = self.jobs.read.map_counts(cells, self._wanted(only), self.jobs.hidden(viewer))
+        return [CellCount(*c) for c in found]
+
+    def pins(
+        self, cells: CellRange, viewer: uuid.UUID, only: JobFilter, limit: int
+    ) -> list[JobPin]:
+        found = self.jobs.read.map_pins(cells, self._wanted(only), self.jobs.hidden(viewer), limit)
+        return [
+            JobPin(
+                job_id=p.job_id,
+                title=p.title,
+                category=p.category,
+                pay_paise=p.pay_paise,
+                pay_unit=p.pay_unit,
+                urgency=p.urgency,
+                area_label=p.area_label,
+                approximate=GeoPoint(p.lat, p.lng),
+            )
+            for p in found
+        ]
+
+
+@dataclass
 class IdentityBackedApplicantDirectory:
     """Jobs' ``ApplicantDirectory`` port (doc 6 customer-supplier: Jobs says what it needs).
 
-    KYC / police / suspended come from Identity's badges, which Trust's decisions keep current.
+    KYC / police come from Identity's badges, which Trust's decisions keep current.
+    ``suspended`` is Identity's status or an active suspension in Safety.
     ``blocked_by_client`` comes from Safety (Phase 4a): a block in EITHER direction between
     the freelancer and the job's client stops the application.
     """
@@ -85,7 +142,8 @@ class IdentityBackedApplicantDirectory:
             user_id=user_id,
             kyc_verified=badges.kyc_verified,
             police_cleared=badges.police_cleared,
-            suspended=badges.suspended,
+            # The status alone would say "no" while a deletion is pending: ask Safety too.
+            suspended=badges.suspended or self.safety.is_suspended(user_id),
             blocked_by_client=user_id != client_id
             and self.safety.blocked_between(client_id, user_id),
             apply_banned=self.safety.apply_banned(user_id),
@@ -113,6 +171,16 @@ def _facts_from_jobs(jobs: JobsServices) -> Callable[[uuid.UUID], ApplicationFac
     return lookup
 
 
+def _gig_people_from_jobs(jobs: JobsServices) -> Callable[[uuid.UUID], GigPeople | None]:
+    """Safety asks who was on a gig; Jobs answers with its public DTO."""
+
+    def lookup(job_id: uuid.UUID) -> GigPeople | None:
+        people = jobs.gig_people(job_id)
+        return None if people is None else GigPeople(*people)
+
+    return lookup
+
+
 def _job_facts_from_jobs(jobs: JobsServices) -> Callable[[uuid.UUID], JobFacts | None]:
     """Payments' JobFacts port (boosts, BR-18), answered by Jobs."""
 
@@ -120,7 +188,9 @@ def _job_facts_from_jobs(jobs: JobsServices) -> Callable[[uuid.UUID], JobFacts |
         f = jobs.job_facts(job_id)
         if f is None:
             return None
-        return JobFacts(f.job_id, f.client_id, f.status, f.category, f.starts_at, f.ends_at)
+        return JobFacts(
+            f.job_id, f.client_id, f.status, f.category, f.starts_at, f.ends_at, f.public_from
+        )
 
     return lookup
 
@@ -261,6 +331,16 @@ def build_event_bus(
         "ApplicantAccepted", "notifications.tell_freelancer", notifications.on_applicant_accepted
     )
     bus.subscribe("JobExpired", "notifications.job_expired", notifications.on_job_expired)
+    bus.subscribe("SavedGigSoon", "notifications.saved_gig_soon", notifications.on_saved_gig_soon)
+    bus.subscribe("JobChanged", "notifications.job_changed", notifications.on_job_changed)
+    bus.subscribe("JobCancelled", "notifications.job_cancelled", notifications.on_job_cancelled)
+    bus.subscribe(
+        "ApplicationWithdrawn",
+        "notifications.worker_withdrew",
+        notifications.on_application_withdrawn,
+    )
+    bus.subscribe("GigInvited", "notifications.gig_invite", notifications.on_gig_invited)
+    bus.subscribe("WorkerArrived", "notifications.arrived", notifications.on_worker_arrived)
     # Phase 3a: Payments -> Jobs (reveal the address) and -> Notifications (tell the user)
     bus.subscribe("ContactUnlocked", "jobs.mark_unlocked", jobs.on_contact_unlocked)
     # Phase 3b: refunds (BR-12 saga 1) and telling the freelancer the money is back
@@ -280,6 +360,7 @@ def build_event_bus(
     bus.subscribe("UserWarned", "notifications.account_warning", notifications.on_user_warned)
     # Phase 4b: ratings, profile numbers, BR-15 no-shows
     bus.subscribe("RatingSubmitted", "identity.rating_summary", stats.on_rating_submitted)
+    bus.subscribe("RatingModerated", "identity.rating_summary", stats.on_rating_submitted)
     bus.subscribe("GigCompleted", "identity.jobs_done", stats.on_gig_completed)
     bus.subscribe("GigCompleted", "notifications.rate_gig", notifications.on_gig_completed)
     bus.subscribe("GigCompleted", "payments.referral_reward", payments.on_gig_completed)
@@ -287,6 +368,10 @@ def build_event_bus(
     bus.subscribe("NoShowRecorded", "notifications.no_show", notifications.on_no_show_recorded)
     bus.subscribe("ApplyBanned", "notifications.apply_banned", notifications.on_apply_banned)
     bus.subscribe("NoShowVoided", "notifications.no_show_voided", notifications.on_no_show_voided)
+    # Redesign 6.2: cases about a gig. Staff answers reach the person as an inbox item.
+    bus.subscribe("DisputeReplied", "notifications.case_reply", notifications.on_dispute_replied)
+    bus.subscribe("DisputeDecided", "notifications.case_decided", notifications.on_dispute_decided)
+    bus.subscribe("DisputeNoticeSent", "notifications.case_notice", notifications.on_dispute_notice)
     # B5: paid boosts (BR-18): Payments -> Jobs (URGENT stamp) -> Notifications (re-alert)
     bus.subscribe("JobBoosted", "jobs.apply_boost", jobs.on_job_boosted)
     bus.subscribe("JobPromoted", "notifications.boost_alert", notifications.on_job_promoted)
@@ -298,6 +383,7 @@ def build_event_bus(
     )
     bus.subscribe("KycSubmitted", "identity.badge_in_review", identity.on_kyc_submitted)
     bus.subscribe("KycDecided", "identity.badge_from_kyc", identity.on_kyc_decided)
+    bus.subscribe("KycDecided", "payments.referral_on_id", payments.on_kyc_decided)
     bus.subscribe("KycDecided", "media.kyc_retention", media.on_kyc_decided)
     bus.subscribe("KycDecided", "notifications.kyc_decided", notifications.on_kyc_decided)
     bus.subscribe(
@@ -328,6 +414,55 @@ class _AvatarFilesFromMedia:
         self.media.gateway.discard(media_id)
 
 
+def platform_rules(settings: Settings) -> Rules:
+    """Read from the constants the modules enforce, so the page can't drift from the code."""
+    return Rules(
+        no_show_limit=BAN_AFTER,
+        no_show_window_days=NO_SHOW_WINDOW.days,
+        apply_pause_days=BAN_LENGTH.days,
+        auto_hide_reporters=AUTO_HIDE_REPORTERS,
+        auto_hide_window_hours=int(REPORT_WINDOW.total_seconds() // 3600),
+        kyc_image_seconds=REVIEW_URL_TTL_SECONDS,
+        rating_window_hours=int(RATING_WINDOW.total_seconds() // 3600),
+        default_alert_km=NotificationPreferences.job_alert_radius_km,
+        draft_days=DRAFT_DAYS,
+        deletion_undo_days=UNDO_WINDOW.days,
+        terms_version=LEGAL_VERSION,
+        min_app_version=settings.min_app_version,
+        code_channel=settings.otp_channel,
+        support_email=settings.support_email or None,
+        support_phone=settings.support_phone or None,
+        support_reply_hours=settings.support_reply_hours or None,
+    )
+
+
+def integrations(s: Settings) -> list[Integration]:
+    """Names and states only, never a key. Test keys count as "test": they move no money and
+    check nobody's real ID."""
+    payments_live = (s.payment_gateway == "razorpay" and "_live_" in s.razorpay_key_id) or (
+        s.payment_gateway == "cashfree" and s.cashfree_pg_env == "production"
+    )
+    codes = s.email_provider if s.otp_channel == "email" else s.sms_provider
+    kyc_live = s.kyc_provider == "cashfree" and s.cashfree_kyc_env == "production"
+    maps = "graphhopper" in (s.map_geocoding_provider, s.map_routing_provider)
+    return [
+        Integration("payments", s.payment_gateway, "live" if payments_live else "test"),
+        Integration("codes", codes, "test" if codes == "console" else "live"),
+        Integration("push", s.push_provider, "test" if s.push_provider == "console" else "live"),
+        Integration(
+            "storage", s.storage_backend, "test" if s.storage_backend == "local" else "live"
+        ),
+        Integration(
+            "id_check",
+            s.kyc_provider,
+            "off" if s.kyc_provider == "none" else "live" if kyc_live else "test",
+        ),
+        Integration("maps", "graphhopper" if maps else "none", "live" if maps else "off"),
+        Integration("redis", "redis", "live" if s.redis_url else "off"),
+        Integration("error_tracking", "sentry", "live" if s.sentry_dsn else "off"),
+    ]
+
+
 def build_container(
     settings: Settings, db_pool_max: int | None = None, relay_threads: int = 1
 ) -> Container:
@@ -356,11 +491,15 @@ def build_container(
             else None,
         ),
         kyc_return_url=settings.kyc_return_url,
+        kyc_app_link=settings.kyc_app_link,
     )
     safety = build_safety(session_factory)
+    identity.is_suspended = safety.is_suspended
     jobs = build_jobs(
         settings, session_factory, IdentityBackedApplicantDirectory(identity, safety), media.gateway
     )
+    safety.gig_labels = jobs.gig_labels  # titles in the staff no-show list and in cases
+    safety.gig_parties = _gig_people_from_jobs(jobs)  # who may open a case about a gig
     notifications = build_notifications(
         settings,
         session_factory,
@@ -369,10 +508,17 @@ def build_container(
         forget_token=identity.devices.forget_token,
     )
     payments = build_payments(
-        settings, session_factory, _facts_from_jobs(jobs), jobs=_job_facts_from_jobs(jobs)
+        settings,
+        session_factory,
+        _facts_from_jobs(jobs),
+        phone_of=identity.phone_for_payment,
+        jobs=_job_facts_from_jobs(jobs),
     )
     payments.joined_at = identity.joined_at  # F5.5 referral rules
     payments.finished_gigs = jobs.finished_gigs_any_role
+    payments.id_approved = identity.id_approved  # referrals count on a checked ID
+    jobs.may_apply = payments.may_apply  # a plan is needed to apply
+    payments.gig_labels = jobs.gig_labels  # titles on the Money page
     chat = build_chat(session_factory, payments.is_unlocked, safety.blocked_between)
     # F4.2: blocked people (either way) disappear from the feed, applicants and chat list.
     jobs.hidden_from = safety.hidden_from
@@ -380,6 +526,11 @@ def build_container(
     notifications.hidden_from = safety.hidden_from  # no new-gig alerts across a block
     notifications.online = chat.is_online
     reviews = build_reviews(session_factory, jobs.rating_facts)
+    jobs.five_stars = reviews.five_stars_from  # favourites who can be invited first (6.8)
+    jobs.ratings_received = reviews.received_by  # "your performance" (6.9)
+    jobs.no_show_count = safety.no_show_count
+    jobs.free_today = notifications.free_today  # the green dot (6.9)
+    identity.free_today = notifications.free_today
     stats = PublicStatsUpdater(identity, reviews, jobs)
     erasure = ErasureSaga(identity, jobs, chat, notifications, safety, media, reviews)
     bus = build_event_bus(
@@ -403,9 +554,15 @@ def build_container(
         chat=chat,
         safety=safety,
         reviews=reviews,
+        maps=build_maps(
+            settings, session_factory, LEGAL_VERSION, JobMapFromJobs(jobs), jobs.destination_for
+        ),
         data_export=data_export,
         bus=bus,
         relay=SqlOutboxRelay(bus, session_factory, threads=relay_threads),
         partitions=PartitionMaintenance(session_factory),
         dead_letters=DeadLetters(bus, session_factory),
+        rules=platform_rules(settings),
+        integrations=integrations(settings),
+        release=settings.release,
     )

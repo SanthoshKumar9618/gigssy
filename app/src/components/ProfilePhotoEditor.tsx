@@ -4,8 +4,9 @@ import { friendlyMessage } from "../api/client";
 import { useRemoveAvatar, useSetAvatar } from "../api/profile";
 import { translate as tr, useT } from "../i18n";
 import { pickPhoto, UploadFailed } from "../media/upload";
-import { colors, radii, shadows, spacing } from "../theme/tokens";
+import { colors, spacing } from "../theme/tokens";
 import { Avatar, Button, Text } from "../ui";
+import { Camera } from "../ui/icons";
 
 function photoMessage(err: unknown): string {
   if (err instanceof UploadFailed) {
@@ -52,16 +53,16 @@ export function ProfilePhotoEditor({
   return (
     <View style={styles.photo}>
       <View style={styles.photoRow}>
-        <Avatar name={name} url={url} size={88} />
+        <Avatar name={name} url={url} size={76} />
         <View style={styles.photoText}>
-          <Text variant="heading">{t("edit.photo")}</Text>
+          <Text variant="bodyStrong">{t("edit.photo")}</Text>
           <Text variant="caption" color="inkMuted">
             {busy ? t("edit.savingPhoto") : t("edit.photoHint")}
           </Text>
         </View>
       </View>
       <View style={styles.photoButtons}>
-        <Button title={t("edit.takePhoto")} variant="secondary" grow disabled={busy} onPress={() => void choose("camera")} />
+        <Button title={t("edit.takePhoto")} variant="secondary" icon={<Camera color={busy ? colors.inkMuted : colors.ink} size={16} />} grow disabled={busy} onPress={() => void choose("camera")} />
         <Button title={t("edit.choosePhoto")} variant="secondary" grow disabled={busy} onPress={() => void choose("library")} />
         {url ? <Button title={t("pano.remove")} variant="ghost" grow disabled={busy} onPress={remove} /> : null}
       </View>
@@ -75,13 +76,7 @@ export function ProfilePhotoEditor({
 }
 
 const styles = StyleSheet.create({
-  photo: {
-    gap: spacing.sm,
-    padding: spacing.md,
-    backgroundColor: colors.surface,
-    borderRadius: radii.card,
-    ...shadows.card, // Visual system v2: same as Card
-  },
+  photo: { gap: spacing.sm + 4 },
   photoRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
   photoText: { flex: 1, gap: spacing.xxs },
   photoButtons: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },

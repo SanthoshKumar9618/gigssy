@@ -7,7 +7,6 @@ import { rupeesToPaise } from "../payments/logic";
  * everything again (pricing.py); these only stop an admin sending something it will refuse.
  */
 export const PRICE_KINDS: { value: PriceKind; label: string; what: string }[] = [
-  { value: "unlock", label: "Contact unlock", what: "A worker pays this to see the address and chat after being accepted." },
   { value: "boost_urgent", label: "URGENT boost", what: "A client pays this to tag a gig URGENT (gigs starting within 24 hours)." },
   { value: "boost_wide", label: "Wider reach boost", what: "A client pays this to alert workers 5 km further away for 24 hours." },
 ];

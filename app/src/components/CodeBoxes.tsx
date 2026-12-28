@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import { Pressable, StyleSheet, TextInput, View } from "react-native";
-import { colors, fonts, radii, spacing } from "../theme/tokens";
+import { useT } from "../i18n";
+import { colors, fonts, radii, spacing, touch } from "../theme/tokens";
 import { Text } from "../ui";
 
 export const CODE_LENGTH = 6;
@@ -10,6 +11,27 @@ export const RESEND_AFTER_S = 30;
 
 /** "0:07", for the resend countdown. */
 export const countdown = (s: number) => `0:${String(s).padStart(2, "0")}`;
+
+/** "Send a new code", or how long until it can be asked for. Its words stay readable while waiting. */
+export function ResendLink({ wait, busy, onPress }: { wait: number; busy: boolean; onPress: () => void }) {
+  const { t } = useT();
+  const title = wait > 0 ? t("auth.resendIn", { time: countdown(wait) }) : t("auth.resend");
+  const disabled = wait > 0 || busy;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={styles.resend}
+    >
+      <Text variant={wait > 0 ? "body" : "bodyStrong"} color={disabled ? "inkMuted" : "tealInk"}>
+        {title}
+      </Text>
+    </Pressable>
+  );
+}
 
 /**
  * Six boxes for an SMS code (U4). One real TextInput sits on top, invisible, so paste, the
@@ -81,10 +103,11 @@ export function CodeBoxes({
 }
 
 const styles = StyleSheet.create({
+  resend: { minHeight: touch.minHeight, justifyContent: "center", flexShrink: 1 },
   row: { flexDirection: "row", gap: spacing.sm, justifyContent: "space-between" },
   box: {
     flex: 1,
-    height: 56,
+    height: 58,
     maxWidth: 52,
     borderRadius: radii.md + 2,
     borderWidth: 1.5,
@@ -94,7 +117,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   filled: { borderColor: colors.ink },
-  active: { borderColor: colors.teal, borderWidth: 2 },
+  active: { borderColor: colors.amber, borderWidth: 2 },
   error: { borderColor: colors.coralInk },
   digit: { fontFamily: fonts.mono },
   hidden: { ...StyleSheet.absoluteFill, opacity: 0, color: "transparent" },

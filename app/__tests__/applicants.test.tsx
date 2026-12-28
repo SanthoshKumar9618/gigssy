@@ -11,6 +11,7 @@ import {
 } from "../src/lib/applicants";
 import type { Schemas } from "../src/api/types";
 
+jest.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock("../src/components/PosterAvatar", () => ({ PosterAvatar: () => null }));
 
 function applicant(over: Partial<Schemas["ApplicantOut"]> = {}): Schemas["ApplicantOut"] {
@@ -61,15 +62,17 @@ describe("applicant helpers", () => {
 });
 
 describe("ApplicantCard", () => {
-  const handlers = () => ({ onAccept: jest.fn(), onDecline: jest.fn(), onChat: jest.fn() });
+  const handlers = () => ({ onAccept: jest.fn(), onDecline: jest.fn(), onChat: jest.fn(), onOpen: jest.fn() });
 
   it("shows the person's details and both decisions", async () => {
     const h = handlers();
     await render(<ApplicantCard applicant={applicant()} acceptAllowed busy={null} disabled={false} {...h} />);
     expect(screen.getByText("Asha K")).toBeTruthy();
     expect(screen.getByText("★ 4.6 · 3 gigs done")).toBeTruthy();
-    expect(screen.getByText("ID verified")).toBeTruthy();
+    expect(screen.getByLabelText("ID verified")).toBeTruthy(); // step 4.6: a shield next to the name
     expect(screen.queryByText("Police verified")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "See Asha K's profile, ID verified" }));
+    expect(h.onOpen).toHaveBeenCalledTimes(1);
     await fireEvent.press(screen.getByText("Accept"));
     await fireEvent.press(screen.getByText("Decline"));
     expect(h.onAccept).toHaveBeenCalled();
@@ -108,20 +111,23 @@ describe("ApplicantCard", () => {
 describe("CancelGigCard", () => {
   it("needs a reason before it cancels, and sends that reason", async () => {
     const onConfirm = jest.fn();
-    await render(<CancelGigCard acceptedCount={1} loading={false} onConfirm={onConfirm} />);
+    await render(<CancelGigCard title="Stage crew" acceptedCount={1} loading={false} onConfirm={onConfirm} />);
     await fireEvent.press(screen.getByText("Cancel this gig"));
     expect(screen.getByText(/The person you accepted will be told/)).toBeTruthy();
     await fireEvent.press(screen.getByText("Cancel gig"));
     expect(onConfirm).not.toHaveBeenCalled();
-    await fireEvent.press(screen.getByText("My plans changed"));
+    expect(screen.getByText("Stage crew")).toBeTruthy(); // which gig
+    await fireEvent.press(screen.getByRole("radio", { name: "My plans changed" }));
+    expect(screen.getByRole("radio", { name: "My plans changed" })).toBeChecked();
     await fireEvent.press(screen.getByText("Cancel gig"));
     expect(onConfirm).toHaveBeenCalledWith("plans_changed");
   });
 
   it("can be closed without cancelling", async () => {
-    await render(<CancelGigCard acceptedCount={0} loading={false} onConfirm={jest.fn()} />);
+    await render(<CancelGigCard title="Stage crew" acceptedCount={0} loading={false} onConfirm={jest.fn()} />);
     await fireEvent.press(screen.getByText("Cancel this gig"));
     await fireEvent.press(screen.getByText("Keep it"));
+    expect(screen.queryByText("Why are you cancelling?")).toBeNull();
     expect(screen.getByText("Cancel this gig")).toBeTruthy();
   });
 });

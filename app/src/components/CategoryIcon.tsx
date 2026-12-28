@@ -1,6 +1,6 @@
 import React from "react";
 import { StyleSheet, View } from "react-native";
-import { categoryColors, type CategoryCode, radii } from "../theme/tokens";
+import { categoryColors, type CategoryCode, colors, radii } from "../theme/tokens";
 import {
   Book,
   Briefcase,
@@ -57,13 +57,13 @@ export function categoryStyle(code: string): { code: CategoryCode; bg: string; f
   return { code: known, ...categoryColors[known] };
 }
 
-const SIZES = { sm: { box: 24, icon: 14, radius: radii.sm - 1 }, md: { box: 32, icon: 18, radius: radii.sm + 2 }, lg: { box: 52, icon: 26, radius: radii.button } };
+const SIZES = { sm: { box: 24, icon: 14, radius: radii.sm - 1 }, md: { box: 32, icon: 18, radius: radii.sm + 2 }, lg: { box: 44, icon: 22, radius: 14 }, xl: { box: 52, icon: 26, radius: 18 } };
 
 /**
  * Coloured tile with the category's icon (Visual system v2, step V3). Decorative: the
  * category name is always written next to it, so screen readers skip the tile.
  */
-export function CategoryIcon({ code, size = "md" }: { code: string; size?: keyof typeof SIZES }) {
+export function CategoryIcon({ code, size = "md", active = false }: { code: string; size?: keyof typeof SIZES; /** Picked: in the action colour. */ active?: boolean }) {
   const c = categoryStyle(code);
   const s = SIZES[size];
   const Icon = ICONS[c.code];
@@ -72,9 +72,9 @@ export function CategoryIcon({ code, size = "md" }: { code: string; size?: keyof
       testID={`category-icon-${c.code}`}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
-      style={[styles.tile, { width: s.box, height: s.box, borderRadius: s.radius, backgroundColor: c.bg }]}
+      style={[styles.tile, { width: s.box, height: s.box, borderRadius: s.radius, backgroundColor: active ? colors.amber : c.bg }]}
     >
-      <Icon color={c.fg} size={s.icon} />
+      <Icon color={active ? colors.onPrimary : c.fg} size={s.icon} />
     </View>
   );
 }

@@ -8,7 +8,7 @@ import { useT } from "../i18n";
 /**
  * U6 (11 Dec 2026): one photo slot for ID and police checks. Empty: a dashed box you tap to
  * open the camera, with "choose from gallery" under it. Filled: the preview, "Added" and
- * "Retake". The caller does the picking, so permissions and errors stay where they were.
+ * "Retake", still with the gallery link. The caller does the picking, so permissions and errors stay where they were.
  */
 export function PhotoTile({
   label,
@@ -19,6 +19,7 @@ export function PhotoTile({
   icon,
   aspectRatio = 1.6,
   previewLabel,
+  compact = false,
 }: {
   label: string;
   hint?: string;
@@ -30,6 +31,8 @@ export function PhotoTile({
   aspectRatio?: number;
   /** What a screen reader says for the preview; default "Photo of <label>". */
   previewLabel?: string;
+  /** Half the page wide, next to another one: same shape empty and filled, the hint below. */
+  compact?: boolean;
 }) {
   const { t } = useT();
   return (
@@ -38,7 +41,7 @@ export function PhotoTile({
         {icon ? <View style={styles.icon}>{icon}</View> : null}
         <View style={styles.flex}>
           <Text variant="bodyStrong">{label}</Text>
-          {hint ? (
+          {hint && !compact ? (
             <Text variant="caption" color="inkMuted">
               {hint}
             </Text>
@@ -66,15 +69,20 @@ export function PhotoTile({
           accessibilityRole="button"
           accessibilityLabel={`${t("kyc.takePhoto")}: ${label}`}
           onPress={onCamera}
-          style={({ pressed }) => [styles.empty, { aspectRatio: Math.max(aspectRatio, 2.2) }, pressed && styles.pressed]}
+          style={({ pressed }) => [styles.empty, { aspectRatio: compact ? aspectRatio : Math.max(aspectRatio, 2.2) }, pressed && styles.pressed]}
         >
-          <Camera color={colors.tealInk} size={26} />
-          <Text variant="bodyStrong" color="tealInk">
+          <Camera color={colors.amberInk} size={26} />
+          <Text variant="bodyStrong" color="amberInk" style={styles.center}>
             {t("kyc.takePhoto")}
           </Text>
         </Pressable>
       )}
-      {!uri && onGallery ? <TextLink title={t("kyc.gallery")} onPress={onGallery} /> : null}
+      {hint && compact ? (
+        <Text variant="caption" color="inkMuted">
+          {hint}
+        </Text>
+      ) : null}
+      {onGallery ? <TextLink title={t("kyc.gallery")} onPress={onGallery} /> : null}
     </View>
   );
 }
@@ -96,13 +104,14 @@ const styles = StyleSheet.create({
     borderRadius: radii.card - 4,
     borderWidth: 2,
     borderStyle: "dashed",
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surfaceMuted,
+    borderColor: colors.amber,
+    backgroundColor: colors.amberSoft,
     alignItems: "center",
     justifyContent: "center",
     gap: spacing.xs,
   },
-  pressed: { backgroundColor: colors.tealSoft },
+  pressed: { opacity: 0.75 },
+  center: { textAlign: "center" },
   filled: { gap: spacing.sm },
   preview: { width: "100%", borderRadius: radii.card - 4 },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.xs + 2 },

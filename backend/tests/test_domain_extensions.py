@@ -27,11 +27,6 @@ from gigssy.modules.jobs.domain.models import ApplicationStatus, Job, JobStatus
 from gigssy.modules.media.application.use_cases import InProcessMediaGateway
 from gigssy.modules.media.infra.adapters import InMemoryMediaRepository, LocalObjectStore
 from gigssy.modules.notifications.application.dispatch import EventBus
-from gigssy.modules.payments.domain.models import (
-    RefundRequest,
-    build_unlock_ledger,
-    is_ledger_balanced,
-)
 from gigssy.modules.reviews.domain.models import Rating, assert_rating_window_open
 from gigssy.modules.safety.application.use_cases import ReportUser
 from gigssy.modules.safety.domain.models import ReportReason
@@ -75,7 +70,7 @@ def test_job_cancel_cascades_and_mark_unlocked_is_idempotent() -> None:
     job.mark_unlocked(a1.id, T0)  # idempotent second call
     assert a1.status is ApplicationStatus.UNLOCKED
 
-    job.cancel(client)
+    job.cancel(client, now=T0)
     assert job.status is JobStatus.CANCELLED
     assert a1.status is ApplicationStatus.CANCELLED
     assert a2.status is ApplicationStatus.CANCELLED
@@ -89,17 +84,6 @@ def test_event_bus_reports_a_short_failure_as_transient() -> None:
     ev = DomainEvent("JobPosted", new_id(), {})
     (failure,) = bus.deliver(ev)
     assert (failure.handler, failure.transient) == ("failing", True)
-
-
-def test_ledger_balance_and_two_person_refund_rule() -> None:
-    lines = build_unlock_ledger(new_id(), new_id(), 2900)
-    assert is_ledger_balanced(lines)
-    staff_a, staff_b = uuid.uuid4(), uuid.uuid4()
-    refund = RefundRequest(new_id(), new_id(), Money(2900), "client_cancelled", staff_a)
-    with pytest.raises(DomainError, match="two-person rule"):
-        refund.approve(staff_a)
-    refund.approve(staff_b)
-    assert refund.status == "approved"
 
 
 def test_chat_masks_phone_and_urls_until_unlocked() -> None:

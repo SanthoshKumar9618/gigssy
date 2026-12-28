@@ -241,6 +241,30 @@ def test_like_contains_escapes_wildcards() -> None:
 
 
 @needs_db
+def test_staff_can_list_everyone_and_filter_by_account_status() -> None:
+    with _client() as client:
+        first, second = _user(client, "List First"), _user(client, "List Second")
+        staff = _user(client, "Rev List", "reviewer")
+        _sql(
+            "update identity.users set status = 'suspended' where id = $1",
+            uuid.UUID(first["user_id"]),
+        )
+
+        def ids(**params: Any) -> list[str]:
+            r = client.get("/admin/v1/users", params=params, headers=staff["auth"])
+            assert r.status_code == 200, r.text
+            return [u["user_id"] for u in r.json()]
+
+        newest = [staff["user_id"], second["user_id"], first["user_id"]]
+        assert ids(limit=3) == newest  # no search text = everyone, newest first
+        assert ids(limit=1, offset=1) == [second["user_id"]]
+        assert ids(status="suspended", limit=1) == [first["user_id"]]
+        assert ids(q="List First", status="active", limit=100).count(first["user_id"]) == 0
+        plain = client.get("/admin/v1/users", headers=second["auth"])
+        assert plain.status_code == 403
+
+
+@needs_db
 def test_staff_user_search_treats_percent_and_underscore_literally() -> None:
     with _client() as client:
         tag = uuid.uuid4().hex[:6]

@@ -33,8 +33,8 @@ const data = (over: Record<string, unknown> = {}) => ({
   code: "ABCD2345",
   invited: 3,
   qualified: 1,
-  credits_available: 1,
-  credits_used: 0,
+  reward_days: 30,
+  plan_days_earned: 30,
   referred_by_code: null,
   can_enter_code: true,
   enter_code_until: "2026-12-17T04:30:00Z",
@@ -53,19 +53,27 @@ describe("referral helpers", () => {
     expect(displayCode("ABCD2345")).toBe("ABCD 2345");
     expect(codeProblem("abcd 2345")).toBeNull();
     expect(codeProblem("ABC")).toBe("A code has 8 letters and numbers.");
-    expect(shareMessage("ABCD2345")).toContain("ABCD 2345");
+    expect(shareMessage("ABCD2345", 30)).toMatch(/ABCD 2345.*when your ID is approved, we both get 30 free days/);
   });
 });
 
 describe("Invite screen", () => {
-  it("shows my code, free unlocks and counts, and shares the code", async () => {
+  it("shows my code, the days earned and counts, and shares the code", async () => {
     const share = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction" } as never);
     await render(wrap(<InviteScreen />));
     expect(screen.getByText("ABCD 2345")).toBeTruthy();
-    expect(screen.getByText(/Joined with your code: 3 · finished a gig: 1/)).toBeTruthy();
-    expect(screen.getByText(/Use one on the unlock screen/)).toBeTruthy();
+    expect(screen.getByLabelText("3 joined")).toBeTruthy();
+    expect(screen.getByLabelText("1 ID approved")).toBeTruthy();
+    expect(screen.getByLabelText("30 free plan days")).toBeTruthy();
+    expect(screen.getByText(/Already added to your plan\. It counts for up to 12 friends a year\./)).toBeTruthy();
     await fireEvent.press(screen.getByText("Share my code"));
     expect(share).toHaveBeenCalledWith({ message: expect.stringContaining("ABCD 2345") });
+  });
+
+  it("says what the first reward will be when there is none yet", async () => {
+    mockReferral = { isPending: false, isError: false, data: data({ qualified: 0, plan_days_earned: 0 }) };
+    await render(wrap(<InviteScreen />));
+    expect(screen.getByText(/^None yet\. You get 30 days each time a friend's ID is approved\./)).toBeTruthy();
   });
 
   it("checks the code length before sending, then sends the tidied code", async () => {
@@ -92,7 +100,7 @@ describe("Invite screen", () => {
     mockReferral = {
       isPending: false,
       isError: false,
-      data: data({ can_enter_code: false, referred_by_code: "WXYZ6789", credits_available: 0 }),
+      data: data({ can_enter_code: false, referred_by_code: "WXYZ6789", plan_days_earned: 0 }),
     };
     await render(wrap(<InviteScreen />));
     expect(screen.queryByText("Got a friend's code?")).toBeNull();

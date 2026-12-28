@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from "react";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import { StyleSheet, View } from "react-native";
 import { friendlyMessage, isApiError } from "../../src/api/client";
 import { useCodeChannel } from "../../src/api/queries";
 import { useSession } from "../../src/auth/SessionContext";
-import { countdown, RESEND_AFTER_S } from "../../src/components/CodeBoxes";
+import { CODE_LENGTH, CodeBoxes, RESEND_AFTER_S, ResendLink } from "../../src/components/CodeBoxes";
+import { PageIntro } from "../../src/components/PageIntro";
 import { passwordError, toLoginIdentifier } from "../../src/lib/identifier";
-import { Button, PasswordField, Screen, Text, TextField } from "../../src/ui";
+import { colors, radii, spacing } from "../../src/theme/tokens";
+import { BottomBar, Button, PasswordField, Screen, Text, TextField, TextLink } from "../../src/ui";
+import { ArrowRight, Lock, ShieldCheck } from "../../src/ui/icons";
 import { useT } from "../../src/i18n";
 
 /** Forgot password: a code goes to the account's email (email codes) or mobile, then pick a
@@ -84,7 +88,7 @@ export default function ForgotPasswordScreen() {
       if (isApiError(err, "WEAK_PASSWORD")) setError(friendlyMessage(err));
       else {
         setCodeError(friendlyMessage(err));
-        setCode("");
+        if (!(isApiError(err) && err.transient)) setCode(""); // no connection: the code is still good
       }
     } finally {
       setBusy(false);
@@ -93,107 +97,122 @@ export default function ForgotPasswordScreen() {
 
   if (step === "reset") {
     return (
-      <Screen scroll>
-        <Text variant="title">{t("auth.newPasswordTitle")}</Text>
-        <Text variant="body" color="inkMuted">
-          {t(sentBy === "email" ? "auth.newPasswordIntroEmail" : "auth.newPasswordIntro")}
-        </Text>
-        <TextField
-          label="OTP"
-          value={code}
-          onChangeText={(v) => setCode(v.replace(/\D/g, ""))}
-          keyboardType="number-pad"
-          autoComplete={sentBy === "email" ? "one-time-code" : "sms-otp"}
-          textContentType="oneTimeCode"
-          placeholder={t("auth.codePlaceholder")}
-          maxLength={6}
-          autoFocus
-          hint={t("auth.valid5")}
-          error={codeError}
-        />
-        <PasswordField
-          label={t("auth.newPassword")}
-          value={password}
-          onChangeText={setPassword}
-          autoComplete="new-password"
-          textContentType="newPassword"
-          editable={!busy}
-          error={error}
-          hint={t("auth.passwordHint")}
-        />
-        <PasswordField
-          label={t("auth.confirmPassword")}
-          value={confirm}
-          onChangeText={setConfirm}
-          autoComplete="new-password"
-          textContentType="newPassword"
-          editable={!busy}
-          error={confirmError}
-        />
-        <Button
-          title={t("auth.saveSignIn")}
-          block
-          loading={busy}
-          disabled={code.length !== 6}
-          onPress={() => void reset()}
-        />
-        <Button
-          title={wait > 0 ? t("auth.resendIn", { time: countdown(wait) }) : t("auth.newCode")}
-          variant="secondary"
-          block
-          disabled={wait > 0 || busy}
-          onPress={() => void sendCode()}
-        />
-        {/* The server never says "no such account", so a typo must be easy to correct. */}
-        <Button
-          title={t("auth.changeDetails")}
-          variant="ghost"
-          block
-          disabled={busy}
-          onPress={() => {
-            setStep("ask");
-            setCode("");
-            setError(null);
-            setCodeError(null);
-            setConfirmError(null);
-          }}
-        />
-      </Screen>
+      <View style={styles.page}>
+        <Screen scroll edges={[]}>
+          <PageIntro
+            Icon={Lock}
+            title={t("auth.newPasswordTitle")}
+            body={t(sentBy === "email" ? "auth.newPasswordIntroEmail" : "auth.newPasswordIntro")}
+          />
+          <CodeBoxes value={code} onChange={setCode} label="OTP" error={!!codeError} editable={!busy} />
+          {codeError ? (
+            <Text variant="caption" color="coralInk" role="alert">
+              {codeError}
+            </Text>
+          ) : (
+            <Text variant="caption" color="inkMuted">
+              {t("auth.valid5")}
+            </Text>
+          )}
+          <View style={styles.links}>
+            <ResendLink wait={wait} busy={busy} onPress={() => void sendCode()} />
+            {/* The server never says "no such account", so a typo must be easy to correct. */}
+            <TextLink
+              title={t("auth.changeDetails")}
+              disabled={busy}
+              onPress={() => {
+                setStep("ask");
+                setCode("");
+                setError(null);
+                setCodeError(null);
+                setConfirmError(null);
+              }}
+            />
+          </View>
+          <PasswordField
+            label={t("auth.newPassword")}
+            value={password}
+            onChangeText={setPassword}
+            autoComplete="new-password"
+            textContentType="newPassword"
+            editable={!busy}
+            error={error}
+            hint={t("auth.passwordHint")}
+          />
+          <PasswordField
+            label={t("auth.confirmPassword")}
+            value={confirm}
+            onChangeText={setConfirm}
+            autoComplete="new-password"
+            textContentType="newPassword"
+            editable={!busy}
+            error={confirmError}
+          />
+        </Screen>
+        <BottomBar>
+          <Button
+            title={t("auth.saveSignIn")}
+            block
+            loading={busy}
+            disabled={code.length !== CODE_LENGTH}
+            onPress={() => void reset()}
+          />
+        </BottomBar>
+      </View>
     );
   }
 
   return (
-    <Screen scroll>
-      <Text variant="title">{t("auth.forgotTitle")}</Text>
-      <Text variant="body" color="inkMuted">
-        {t(channel === "email" ? "auth.forgotIntroEmail" : "auth.forgotIntro")}
-      </Text>
-      <TextField
-        label={t("auth.idLabel")}
-        value={identifier}
-        onChangeText={setIdentifier}
-        autoCapitalize="none"
-        autoCorrect={false}
-        autoComplete="username"
-        keyboardType="email-address"
-        placeholder={t("auth.idPlaceholder")}
-        editable={!busy}
-        error={error}
-        onSubmitEditing={() => void sendCode()}
-      />
-      <Button
-        title={t("auth.sendCode")}
-        block
-        loading={busy}
-        onPress={() => void sendCode()}
-      />
-      <Button
-        title={t("auth.backToSignIn")}
-        variant="ghost"
-        block
-        disabled={busy}
-        onPress={() => router.back()}
-      />
-    </Screen>
+    <View style={styles.page}>
+      <Screen scroll edges={[]}>
+        <PageIntro
+          Icon={Lock}
+          title={t("auth.forgotTitle")}
+          body={t(channel === "email" ? "auth.forgotIntroEmail" : "auth.forgotIntro")}
+        />
+        <TextField
+          label={t("auth.idLabel")}
+          value={identifier}
+          onChangeText={setIdentifier}
+          autoCapitalize="none"
+          autoCorrect={false}
+          autoComplete="username"
+          keyboardType="email-address"
+          placeholder={t("auth.idPlaceholder")}
+          editable={!busy}
+          error={error}
+          onSubmitEditing={() => void sendCode()}
+        />
+        <View style={styles.note}>
+          <ShieldCheck color={colors.tealInk} size={18} />
+          <Text variant="caption" color="tealInk" style={styles.flex}>
+            {t("auth.forgotNote")}
+          </Text>
+        </View>
+      </Screen>
+      <BottomBar>
+        <Button
+          title={t("auth.sendCode")}
+          block
+          loading={busy}
+          iconAfter={<ArrowRight color={colors.onPrimary} size={18} />}
+          onPress={() => void sendCode()}
+        />
+        <Button title={t("auth.backToSignIn")} variant="ghost" block disabled={busy} onPress={() => router.back()} />
+      </BottomBar>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: colors.paper },
+  flex: { flex: 1 },
+  links: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: spacing.md },
+  note: {
+    flexDirection: "row",
+    gap: spacing.sm + 2,
+    padding: 14,
+    borderRadius: radii.button,
+    backgroundColor: colors.tealSoft,
+  },
+});

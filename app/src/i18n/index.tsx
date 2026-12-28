@@ -41,7 +41,6 @@ export const isLang = (v: unknown): v is Lang => v === "en" || v === "kn" || v =
 
 let current: Lang = "en";
 /** For code outside React (friendlyMessage). Screens should prefer useT(). */
-export const currentLanguage = () => current;
 export const translate = (key: StringKey, vars?: Vars) => translateIn(current, key, vars);
 
 /** Kannada and Hindi vowel signs sit above and below the line: give them more room. */
@@ -50,6 +49,8 @@ export const LINE_HEIGHT_SCALE: Record<Lang, number> = { en: 1, kn: 1.3, hi: 1.2
 interface LanguageValue {
   lang: Lang;
   setLang: (lang: Lang) => void;
+  /** Nothing saved on this phone yet: ask once, before sign-in. Null while the phone is being read. */
+  mustChoose: boolean | null;
   t: (key: StringKey, vars?: Vars) => string;
 }
 
@@ -57,6 +58,7 @@ const LanguageContext = createContext<LanguageValue | null>(null);
 
 export function LanguageProvider({ children, initial }: { children: React.ReactNode; initial?: Lang }) {
   const [lang, setLangState] = useState<Lang>(initial ?? "en");
+  const [mustChoose, setMustChoose] = useState<boolean | null>(initial ? false : null);
   current = lang;
 
   useEffect(() => {
@@ -64,24 +66,26 @@ export function LanguageProvider({ children, initial }: { children: React.ReactN
     SecureStore.getItemAsync(KEY)
       .then((saved) => {
         if (isLang(saved)) setLangState(saved);
+        setMustChoose(!isLang(saved));
       })
-      .catch(() => undefined); // can't read it: English, the safe default
+      .catch(() => setMustChoose(false)); // can't read it: English, the safe default
   }, [initial]);
 
   const setLang = useCallback((next: Lang) => {
     current = next;
     setLangState(next);
+    setMustChoose(false);
     void SecureStore.setItemAsync(KEY, next).catch(() => undefined);
   }, []);
 
   const value = useMemo<LanguageValue>(
-    () => ({ lang, setLang, t: (key, vars) => translateIn(lang, key, vars) }),
-    [lang, setLang],
+    () => ({ lang, setLang, mustChoose, t: (key, vars) => translateIn(lang, key, vars) }),
+    [lang, setLang, mustChoose],
   );
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }
 
-const FALLBACK: LanguageValue = { lang: "en", setLang: () => undefined, t: (key, vars) => translateIn("en", key, vars) };
+const FALLBACK: LanguageValue = { lang: "en", setLang: () => undefined, mustChoose: false, t: (key, vars) => translateIn("en", key, vars) };
 
 /** Outside a provider (a unit test of one component) this is English and changes nothing. */
 export function useT(): LanguageValue {

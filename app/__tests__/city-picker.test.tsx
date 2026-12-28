@@ -4,7 +4,8 @@ import { CityPicker } from "../src/components/CityPicker";
 import { nearestCity, searchCities, type City } from "../src/lib/cities";
 
 const mockLocate = jest.fn();
-jest.mock("../src/lib/location", () => ({ locateOnce: () => mockLocate() }));
+const mockAllowed = jest.fn(); // where the phone is, only if location is already allowed
+jest.mock("../src/lib/location", () => ({ locateOnce: () => mockLocate(), positionIfAllowed: () => mockAllowed() }));
 
 const CITIES: City[] = [
   { code: "BLR", name: "Bengaluru", state: "Karnataka", is_live: true, lat: 12.9716, lng: 77.5946 },
@@ -19,7 +20,10 @@ function Host({ start = null, auto = false }: { start?: string | null; auto?: bo
   return <CityPicker cities={CITIES} value={v} onChange={setV} autoLocate={auto} />;
 }
 
-beforeEach(() => mockLocate.mockReset());
+beforeEach(() => {
+  mockLocate.mockReset();
+  mockAllowed.mockReset().mockResolvedValue(null);
+});
 
 describe("city helpers", () => {
   it("finds the nearest open city, and none outside India", () => {
@@ -39,9 +43,19 @@ describe("city helpers", () => {
 });
 
 describe("CityPicker", () => {
-  it("picks the city from the phone's location on first sign-up", async () => {
+  it("picks the city by itself on first sign-up when location is already allowed", async () => {
+    mockAllowed.mockResolvedValue(ANDHERI);
+    await render(<Host auto />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Mumbai" })).toBeSelected());
+    expect(mockLocate).not.toHaveBeenCalled();
+  });
+
+  it("never opens the phone's question by itself: it says why, and the button asks", async () => {
     mockLocate.mockResolvedValue(ANDHERI);
     await render(<Host auto />);
+    expect(screen.getByText("Your location is used here only to find your city.")).toBeOnTheScreen();
+    expect(mockLocate).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Use my location" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Mumbai" })).toBeSelected());
     expect(mockLocate).toHaveBeenCalledTimes(1);
   });
@@ -55,6 +69,7 @@ describe("CityPicker", () => {
   it("lets someone type their city when location is refused", async () => {
     mockLocate.mockResolvedValue("denied");
     await render(<Host auto />);
+    await fireEvent.press(screen.getByRole("button", { name: "Use my location" }));
     await waitFor(() => expect(screen.getByText(/Location is off/)).toBeOnTheScreen());
     await fireEvent.changeText(screen.getByLabelText("Search city or state"), "mysore");
     await fireEvent.press(screen.getByRole("button", { name: "Mysuru, Karnataka" }));
@@ -64,7 +79,7 @@ describe("CityPicker", () => {
 
   it("keeps a city picked by hand when the location answers late", async () => {
     let answer: (v: unknown) => void = () => undefined;
-    mockLocate.mockReturnValue(new Promise((r) => (answer = r)));
+    mockAllowed.mockReturnValue(new Promise((r) => (answer = r)));
     await render(<Host auto />);
     await fireEvent.changeText(screen.getByLabelText("Search city or state"), "mysuru");
     await fireEvent.press(screen.getByRole("button", { name: "Mysuru, Karnataka" }));

@@ -6,7 +6,7 @@ import { Text } from "./Text";
 export type BadgeTone = "neutral" | "amber" | "teal" | "coral";
 
 const tones: Record<BadgeTone, { bg: string; text: ColorName }> = {
-  neutral: { bg: colors.surfaceMuted, text: "inkMuted" },
+  neutral: { bg: colors.neutralSoft, text: "neutralInk" },
   amber: { bg: colors.amberSoft, text: "amberInk" },
   teal: { bg: colors.tealSoft, text: "tealInk" },
   coral: { bg: colors.coralSoft, text: "coralInk" },

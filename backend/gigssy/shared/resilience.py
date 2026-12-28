@@ -54,12 +54,16 @@ class CircuitBreaker:
     failures: int = 0
     opened_at: float = field(default=0.0)
 
+    @property
+    def refusing(self) -> bool:
+        """A call made now would fail fast (so don't pay for it first)."""
+        return self.state is BreakerState.OPEN and self.clock() - self.opened_at < self.reset_after
+
     def call[T](self, fn: Callable[[], T]) -> T:
+        if self.refusing:
+            raise CircuitOpen(self.name)
         if self.state is BreakerState.OPEN:
-            if self.clock() - self.opened_at >= self.reset_after:
-                self.state = BreakerState.HALF_OPEN
-            else:
-                raise CircuitOpen(self.name)
+            self.state = BreakerState.HALF_OPEN
         try:
             result = fn()
         except Exception:

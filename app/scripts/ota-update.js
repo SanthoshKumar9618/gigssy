@@ -72,9 +72,21 @@ function otaPlan(easJson, argv, baseEnv) {
     }
   }
 
+  // Not in eas.json because it holds a key. Without it an update would take the map away from
+  // phones that have one now (src/config/env.ts mapStyleFrom).
+  if (!/^https:\/\/\S+$/.test(baseEnv.EXPO_PUBLIC_MAP_STYLE_URL ?? "")) {
+    throw new Error("EXPO_PUBLIC_MAP_STYLE_URL (the MapTiler style address) must be set: in app/.env, or as a CI secret");
+  }
+
   const args = ["update", "--channel", channel, "--message", message, "--non-interactive"];
   if (rollout !== undefined) args.push("--rollout-percentage", String(rollout));
   return { channel, env: { ...baseEnv, ...profile.env }, args, rollout: rollout ?? 100, dryRun };
+}
+
+/** One value from app/.env; this script runs before Expo reads that file. */
+function fromDotEnv(text, name) {
+  const line = text.split(/\r?\n/).find((l) => l.startsWith(`${name}=`));
+  return line ? line.slice(name.length + 1).trim().replace(/^["']|["']$/g, "") : undefined;
 }
 
 /** cmd.exe needs quotes around arguments with spaces (Node only runs .cmd through a shell). */
@@ -87,7 +99,12 @@ function main() {
   const easJson = JSON.parse(fs.readFileSync(path.join(root, "eas.json"), "utf8"));
   let plan;
   try {
-    plan = otaPlan(easJson, process.argv.slice(2), process.env);
+    const env = { ...process.env };
+    const dotEnv = path.join(root, ".env");
+    if (!env.EXPO_PUBLIC_MAP_STYLE_URL && fs.existsSync(dotEnv)) {
+      env.EXPO_PUBLIC_MAP_STYLE_URL = fromDotEnv(fs.readFileSync(dotEnv, "utf8"), "EXPO_PUBLIC_MAP_STYLE_URL");
+    }
+    plan = otaPlan(easJson, process.argv.slice(2), env);
   } catch (e) {
     console.error(`ota-update: ${e.message}`);
     process.exit(2);
@@ -111,6 +128,6 @@ function main() {
   process.exit(result.status ?? 1);
 }
 
-module.exports = { otaPlan, quoteForCmd, CHANNELS, DEFAULT_PRODUCTION_ROLLOUT };
+module.exports = { otaPlan, fromDotEnv, quoteForCmd, CHANNELS, DEFAULT_PRODUCTION_ROLLOUT };
 
 if (require.main === module) main();

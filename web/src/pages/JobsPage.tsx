@@ -6,7 +6,7 @@ import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
-import { JOB_STATUSES, isJobStatus, jobTone, totalCount } from "./jobs/logic";
+import { JOB_STATUSES, isJobStatus, jobTone, showingLine, totalCount } from "./jobs/logic";
 import { label, when } from "./users/logic";
 
 function describeError(err: unknown): string {
@@ -53,129 +53,115 @@ export function JobsPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <PageTitle icon={Briefcase} title="Jobs">
-        Every gig posted in the pilot. Filter by status or search a title or area.
+        Every gig posted in the pilot. Open one for its applicants, history and staff actions.
       </PageTitle>
 
-      <div className="card" style={{ display: "grid", gap: "0.75rem" }}>
+      <div className="panel">
         <div className="tabs" role="group" aria-label="Status">
-          <button
-            type="button"
-            className="tab"
-            aria-pressed={status === ""}
-            onClick={() => setFilter({ status: "" })}
-          >
-            All{jobs.data ? ` (${totalCount(counts)})` : ""}
-          </button>
-          {JOB_STATUSES.map((s) => (
-            <button
-              key={s}
-              type="button"
-              className="tab"
-              aria-pressed={status === s}
-              onClick={() => setFilter({ status: s })}
-            >
-              {label(s)}
-              {jobs.data ? ` (${counts[s] ?? 0})` : ""}
+          {["", ...JOB_STATUSES].map((s) => (
+            <button key={s} type="button" className="tab" aria-pressed={status === s} onClick={() => setFilter({ status: s })}>
+              {s ? label(s) : "All"}
+              {jobs.data && <span className="tab-count mono">{s ? (counts[s] ?? 0) : totalCount(counts)}</span>}
             </button>
           ))}
         </div>
-        <form onSubmit={submit} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-          <input
-            id="job-search"
-            aria-label="Title or area"
-            style={{
-              flex: "1 1 260px",
-              padding: "0.6rem",
-              borderRadius: "var(--radius-sm)",
-              border: "1px solid var(--color-border)",
-            }}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            maxLength={80}
-            autoComplete="off"
-            placeholder="Title or area, e.g. Indiranagar"
-          />
-          <button type="submit" className="btn btn-primary">
-            <Search size={16} /> Search
-          </button>
-          {q && (
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={() => {
-                setDraft("");
-                setFilter({ q: "" });
-              }}
-            >
-              Clear
-            </button>
-          )}
-        </form>
-      </div>
 
-      <div className="card" style={{ overflowX: "auto" }}>
+        <div className="panel-bar">
+          <form className="panel-search" onSubmit={submit} role="search" aria-label="Jobs">
+            <input
+              type="search"
+              aria-label="Title or area"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              maxLength={80}
+              autoComplete="off"
+              placeholder="Title or area, e.g. Indiranagar"
+            />
+            <button type="submit" className="btn btn-primary">
+              <Search size={16} /> Search
+            </button>
+            {q && (
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => {
+                  setDraft("");
+                  setFilter({ q: "" });
+                }}
+              >
+                Clear
+              </button>
+            )}
+          </form>
+          <span>newest first</span>
+        </div>
+
         {jobs.isError ? (
-          <p role="alert" style={{ margin: 0 }}>
+          <p role="alert" className="panel-line">
             {describeError(jobs.error)}
           </p>
         ) : jobs.isLoading ? (
-          <p style={{ margin: 0 }}>Loading jobs…</p>
+          <p className="panel-line">Loading jobs…</p>
         ) : rows.length === 0 ? (
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
+          <p className="panel-line">
             {q || status ? "No job matches these filters." : "No jobs have been posted yet."}
           </p>
         ) : (
           <>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Title</th>
-                  <th>Status</th>
-                  <th>Area</th>
-                  <th>Client</th>
-                  <th>Slots</th>
-                  <th>Applied</th>
-                  <th>Starts</th>
-                  <th>Posted</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((j) => (
-                  <tr key={j.job_id}>
-                    <td>
-                      <Link to={`/admin/jobs/${j.job_id}`} style={{ fontWeight: 600 }}>
-                        {j.title}
-                      </Link>
-                      <div style={{ color: "var(--color-ink-muted)", fontSize: "0.85em" }}>{label(j.category)}</div>
-                    </td>
-                    <td>
-                      <StatusBadge label={label(j.status)} tone={jobTone(j.status)} />
-                    </td>
-                    <td>{j.area_label}</td>
-                    <td>
-                      <Link to={`/admin/users/${j.client_id}`}>{j.client_name ?? "Client"}</Link>
-                    </td>
-                    <td>
-                      {j.filled_slots}/{j.slots}
-                    </td>
-                    <td>{j.applications_count}</td>
-                    <td>{when(j.starts_at)}</td>
-                    <td>{when(j.created_at)}</td>
+            <div className="table-scroll">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Gig</th>
+                    <th>Status</th>
+                    <th>Area</th>
+                    <th>Client</th>
+                    <th className="num">Filled</th>
+                    <th className="num">Applied</th>
+                    <th>Starts</th>
+                    <th>Posted</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            {jobs.hasNextPage && (
-              <button
-                type="button"
-                className="btn btn-outline"
-                style={{ marginTop: "0.75rem" }}
-                disabled={jobs.isFetchingNextPage}
-                onClick={() => void jobs.fetchNextPage()}
-              >
-                {jobs.isFetchingNextPage ? "Loading…" : "Load more"}
-              </button>
-            )}
+                </thead>
+                <tbody>
+                  {rows.map((j) => (
+                    <tr key={j.job_id}>
+                      <td>
+                        <Link to={`/admin/jobs/${j.job_id}`} style={{ fontWeight: 600 }}>
+                          {j.title}
+                        </Link>
+                        <div className="split-row-sub">{label(j.category)}</div>
+                      </td>
+                      <td>
+                        <StatusBadge label={label(j.status)} tone={jobTone(j.status)} />
+                      </td>
+                      <td>{j.area_label}</td>
+                      <td>
+                        <Link to={`/admin/users/${j.client_id}`}>{j.client_name ?? "Client"}</Link>
+                      </td>
+                      <td className="num mono">
+                        {j.filled_slots}/{j.slots}
+                      </td>
+                      <td className="num mono">{j.applications_count}</td>
+                      <td className="mono">{when(j.starts_at)}</td>
+                      <td className="mono">{when(j.created_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="panel-foot">
+              <span>{showingLine(rows.length, status ? (counts[status] ?? 0) : totalCount(counts), !!q, jobs.hasNextPage)}</span>
+              {jobs.hasNextPage && (
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  disabled={jobs.isFetchingNextPage}
+                  onClick={() => void jobs.fetchNextPage()}
+                >
+                  {jobs.isFetchingNextPage ? "Loading…" : "Load more"}
+                </button>
+              )}
+            </div>
           </>
         )}
       </div>

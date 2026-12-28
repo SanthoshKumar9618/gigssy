@@ -4,7 +4,7 @@ import { changedMessage, priceFormProblem, priceRequest, priceSummary, rowsFor, 
 
 const NOW = new Date("2026-12-09T10:00:00Z");
 const form = (over: Partial<PriceForm> = {}): PriceForm => ({
-  kind: "unlock",
+  kind: "boost_urgent",
   category: "",
   amount: "39",
   when: "now",
@@ -36,7 +36,7 @@ describe("priceFormProblem", () => {
 
 describe("priceRequest", () => {
   it("sends paise, leaves out category for 'every category' and starts_at for 'now'", () => {
-    expect(priceRequest(form({ amount: "19.50" }), NOW)).toEqual({ kind: "unlock", amount_paise: 1950, reason: "Pilot pricing review" });
+    expect(priceRequest(form({ amount: "19.50" }), NOW)).toEqual({ kind: "boost_urgent", amount_paise: 1950, reason: "Pilot pricing review" });
   });
 
   it("includes the category and an ISO start when scheduled", () => {
@@ -52,11 +52,11 @@ describe("priceRequest", () => {
 
 describe("rowsFor", () => {
   const prices: PriceItem[] = [
-    { kind: "unlock", category: "tuition", current: { amount_paise: 4900, valid_from: "2026-12-01T00:00:00Z", valid_to: null }, scheduled: null },
+    { kind: "boost_urgent", category: "tuition", current: { amount_paise: 4900, valid_from: "2026-12-01T00:00:00Z", valid_to: null }, scheduled: null },
     { kind: "boost_wide", category: "tuition", current: { amount_paise: 2900, valid_from: "2026-12-01T00:00:00Z", valid_to: null }, scheduled: null },
   ];
   it("lists every category for the kind, priced or not, by name", () => {
-    const rows = rowsFor("unlock", prices, [
+    const rows = rowsFor("boost_urgent", prices, [
       { code: "tuition", name: "Tuition" },
       { code: "delivery", name: "Delivery" },
     ]);
@@ -70,7 +70,7 @@ describe("rowsFor", () => {
 describe("messages", () => {
   it("says what will happen before saving", () => {
     expect(priceSummary(form({ category: "tuition", amount: "29" }), () => "Tuition")).toBe(
-      "Contact unlock for Tuition becomes ₹29, starting now. Orders already made keep the price they were charged.",
+      "URGENT boost for Tuition becomes ₹29, starting now. Orders already made keep the price they were charged.",
     );
     expect(priceSummary(form(), (c) => c)).toMatch(/for every category becomes ₹39/);
   });
@@ -79,8 +79,8 @@ describe("messages", () => {
     expect(changedMessage({ kind: "boost_urgent", categories: ["a", "b"], amount_paise: 5900, starts_at: NOW.toISOString() }, NOW)).toBe(
       "URGENT boost is now ₹59 in 2 categories.",
     );
-    expect(changedMessage({ kind: "unlock", categories: ["a"], amount_paise: 3900, starts_at: "2026-12-20T10:00:00Z" }, NOW)).toMatch(
-      /^Contact unlock will be ₹39 in 1 category from /,
+    expect(changedMessage({ kind: "boost_wide", categories: ["a"], amount_paise: 3900, starts_at: "2026-12-20T10:00:00Z" }, NOW)).toMatch(
+      /^Wider reach boost will be ₹39 in 1 category from /,
     );
   });
 });

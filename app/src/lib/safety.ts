@@ -30,6 +30,11 @@ export function refreshAfterBlock(queryClient: Pick<QueryClient, "invalidateQuer
   }
 }
 
+/** Someone's public page. `jobId` goes on to a report made from there. */
+export function personHref(userId: string, jobId?: string | null): string {
+  return `/people/${userId}${jobId ? `?${new URLSearchParams({ jobId }).toString()}` : ""}`;
+}
+
 /** Route to the report screen, with what it needs to say who and which gig. */
 export function reportHref(userId: string, name: string | null | undefined, jobId?: string | null): string {
   const q = new URLSearchParams({ name: name ?? "" });

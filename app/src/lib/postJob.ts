@@ -48,6 +48,30 @@ export interface PostJobForm {
   mapAddress: string;
 }
 
+/** A new, empty form. */
+export const emptyPostJob: PostJobForm = {
+  category: null,
+  title: "",
+  description: "",
+  pay: "",
+  payUnit: "fixed",
+  payNote: "",
+  slots: "1",
+  dayOffset: 0,
+  startTime: "",
+  hours: "4",
+  areaLabel: "",
+  address: "",
+  mapAddress: "",
+};
+
+/** The days a gig can start on. */
+export const POST_DAYS: { offset: number; label: StringKey }[] = [
+  { offset: 0, label: "day.today" },
+  { offset: 1, label: "day.tomorrow" },
+  { offset: 2, label: "day.after" },
+];
+
 export type PostJobErrors = Partial<Record<keyof PostJobForm | "pin", string>>;
 
 // Server limits (backend jobs/api/router.py PostJobBody).
@@ -62,7 +86,7 @@ export function fullAddress(form: Pick<PostJobForm, "address" | "mapAddress">): 
   return [form.address.trim(), form.mapAddress.trim()].filter(Boolean).join(", ").slice(0, MAX_ADDRESS);
 }
 
-function startIso(form: PostJobForm, now: Date): string | null {
+export function startIso(form: PostJobForm, now: Date): string | null {
   const start = parseHhMm(form.startTime);
   if (!start) return null;
   return istIso(istDateKey(form.dayOffset, now), start.h, start.m);
@@ -125,9 +149,13 @@ export const JOB_STATUS: Record<string, { key: StringKey; tone: StatusTone }> = 
   expired: { key: "jobStatus.expired", tone: "neutral" },
 };
 
-/** Words in the app's language (read at call time, so a language switch re-labels). */
-export function jobStatusInfo(status: string): { label: string; tone: StatusTone } {
-  const s = JOB_STATUS[status];
+/**
+ * Words in the app's language (read at call time, so a language switch re-labels). With the start
+ * time, a full gig that has begun reads "In progress": the server keeps it "filled" until it is done.
+ */
+export function jobStatusInfo(status: string, startsAt?: string, now = new Date()): { label: string; tone: StatusTone } {
+  const begun = status === "filled" && !!startsAt && now.getTime() >= Date.parse(startsAt);
+  const s = JOB_STATUS[begun ? "in_progress" : status];
   return s ? { label: translate(s.key), tone: s.tone } : { label: status.replace(/_/g, " "), tone: "neutral" };
 }
 
@@ -185,9 +213,13 @@ export function firstStepWithError(errors: PostJobErrors): number | null {
   return null;
 }
 
-/** People-needed stepper: whole numbers 1..MAX_SLOTS, starting again from 1 if the text is junk. */
-export function stepSlots(slots: string, by: 1 | -1): string {
+/** People needed: a whole number 1..MAX_SLOTS; 1 if the text is junk. */
+export function parseCount(slots: string): number {
   const n = Number(slots);
-  const base = Number.isInteger(n) ? n : 1;
-  return String(Math.min(MAX_SLOTS, Math.max(1, base + by)));
+  return Number.isInteger(n) ? Math.min(MAX_SLOTS, Math.max(1, n)) : 1;
+}
+
+/** One more or one fewer. */
+export function stepSlots(slots: string, by: 1 | -1): string {
+  return String(parseCount(String(parseCount(slots) + by)));
 }

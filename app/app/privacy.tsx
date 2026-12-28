@@ -1,23 +1,24 @@
 import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Alert, Linking, Share, StyleSheet, View } from "react-native";
+import { useRouter, type Href } from "expo-router";
+import { Alert, Share, StyleSheet, View } from "react-native";
+import { openLink } from "../src/lib/links";
 import { friendlyMessage } from "../src/api/client";
 import { api } from "../src/api/instance";
 import { queryKeys, useConsents, useMe, useMeta } from "../src/api/queries";
+import { DeletionPending, useDeletion } from "../src/components/DeletionPending";
+import { MenuCard } from "../src/components/MenuRow";
 import { useSession } from "../src/auth/SessionContext";
 import { failedToLoad } from "../src/api/queryState";
 import { formatUtcToIst } from "../src/lib/format";
 import {
   consentRows,
-  DELETE_WORD,
-  deleteConfirmed,
-  deletionErrorMessage,
   exportSummary,
   UNDO_DAYS,
 } from "../src/lib/privacy";
-import { colors, radii, spacing } from "../src/theme/tokens";
+import { colors, spacing } from "../src/theme/tokens";
 import { Download, FileText, LogOut, Trash2 } from "../src/ui/icons";
-import { Badge, Button, Card, ErrorState, LoadingState, Screen, Text, TextField, TextLink } from "../src/ui";
+import { Badge, Button, Card, ErrorState, LoadingState, Screen, Text, TextLink } from "../src/ui";
 import { useT } from "../src/i18n";
 
 /**
@@ -28,6 +29,7 @@ export default function PrivacyScreen() {
   const { t } = useT();
   const me = useMe();
   const consents = useConsents();
+  const deletion = useDeletion();
 
   if (me.isPending || consents.isPending) return <LoadingState label={t("common.loading")} />;
   if (failedToLoad(me) || failedToLoad(consents)) {
@@ -49,7 +51,7 @@ export default function PrivacyScreen() {
       <ConsentsCard rows={consentRows(consents.data)} />
       <LegalCard />
       <SignOutEverywhereCard />
-      <DeleteCard pending={me.data.status === "deletion_pending"} />
+      {me.data.status === "deletion_pending" ? <DeletionPending deletion={deletion} /> : <DeleteCard message={deletion.message} />}
     </Screen>
   );
 }
@@ -62,8 +64,8 @@ function LegalCard() {
   return (
     <Card>
       <CardHead icon={<FileText color={colors.tealInk} size={18} />} title={t("privacy.legalTitle")} />
-      <TextLink title={t("terms.readTerms")} onPress={() => void Linking.openURL(legal.terms_url)} />
-      <TextLink title={t("terms.readPrivacy")} onPress={() => void Linking.openURL(legal.privacy_url)} />
+      <TextLink title={t("terms.readTerms")} onPress={() => openLink(legal.terms_url)} />
+      <TextLink title={t("terms.readPrivacy")} onPress={() => openLink(legal.privacy_url)} />
     </Card>
   );
 }
@@ -112,44 +114,50 @@ function ConsentsCard({ rows }: { rows: ReturnType<typeof consentRows> }) {
   }
 
   return (
-    <Card>
-      <CardHead icon={<FileText color={colors.tealInk} size={18} />} title={t("privacy.agreedTitle")} />
+    <>
+      <Text variant="label" color="inkMuted">
+        {t("privacy.agreedTitle")}
+      </Text>
       {rows.length === 0 ? (
         <Text variant="caption" color="inkMuted">
           {t("privacy.noConsents")}
         </Text>
       ) : null}
-      {rows.map((r) => (
-        <View key={r.purpose} style={styles.consent}>
-          <View style={styles.row}>
-            <Text variant="bodyStrong" style={styles.flex}>
-              {r.label}
-            </Text>
-            <Badge label={r.active ? t("privacy.agreed") : t("privacy.withdrawn")} tone={r.active ? "teal" : "neutral"} />
-          </View>
-          {r.about ? (
-            <Text variant="caption" color="inkMuted">
-              {r.about}
-            </Text>
-          ) : null}
-          <Text variant="caption" color="inkMuted">
-            {t(r.active ? "privacy.agreedLine" : "privacy.withdrawnLine", { when: formatUtcToIst(r.since), version: r.version })}
-          </Text>
-          {r.canWithdraw ? (
-            <Button
-              title={t("apps.withdraw")}
-              variant="ghost"
-              loading={withdraw.isPending && withdraw.variables === r.purpose}
-              onPress={() => confirmWithdraw(r.purpose, r.label, r.afterWithdraw)}
-            />
-          ) : r.active ? (
-            <Text variant="caption" color="inkMuted">
-              {t("privacy.required")}
-            </Text>
-          ) : null}
-        </View>
-      ))}
-    </Card>
+      {rows.length > 0 ? (
+        <MenuCard>
+          {rows.map((r) => (
+            <View key={r.purpose} style={styles.consent}>
+              <View style={styles.row}>
+                <Text variant="bodyStrong" style={styles.flex}>
+                  {r.label}
+                </Text>
+                <Badge label={r.active ? t("privacy.agreed") : t("privacy.withdrawn")} tone={r.active ? "teal" : "neutral"} />
+              </View>
+              {r.about ? (
+                <Text variant="caption" color="inkMuted">
+                  {r.about}
+                </Text>
+              ) : null}
+              <Text variant="caption" color="inkMuted">
+                {t(r.active ? "privacy.agreedLine" : "privacy.withdrawnLine", { when: formatUtcToIst(r.since), version: r.version })}
+              </Text>
+              {r.canWithdraw ? (
+                <Button
+                  title={t("apps.withdraw")}
+                  variant="ghost"
+                  loading={withdraw.isPending && withdraw.variables === r.purpose}
+                  onPress={() => confirmWithdraw(r.purpose, r.label, r.afterWithdraw)}
+                />
+              ) : r.active ? (
+                <Text variant="caption" color="inkMuted">
+                  {t("privacy.required")}
+                </Text>
+              ) : null}
+            </View>
+          ))}
+        </MenuCard>
+      ) : null}
+    </>
   );
 }
 
@@ -177,94 +185,40 @@ function ExportCard() {
           {info}
         </Text>
       ) : null}
-      <Button title={t("privacy.download")} variant="secondary" block loading={download.isPending} onPress={() => download.mutate()} />
+      <Button title={t("privacy.prepare")} variant="secondary" block loading={download.isPending} onPress={() => download.mutate()} />
     </Card>
   );
 }
 
-function DeleteCard({ pending }: { pending: boolean }) {
+/** The way out: a page of its own asks for the confirmation. */
+function DeleteCard({ message }: { message: string | null }) {
   const { t } = useT();
-  const queryClient = useQueryClient();
-  const [typed, setTyped] = useState("");
-  const [eraseAfter, setEraseAfter] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-
-  const request = useMutation({
-    mutationFn: () => api.post("/v1/me/deletion-request") as Promise<{ erase_after: string }>,
-    onSuccess: (res) => {
-      setEraseAfter(res.erase_after);
-      setTyped("");
-      setMessage(null);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.me });
-    },
-    onError: (err) => setMessage(friendlyMessage(err)),
-  });
-  const undo = useMutation({
-    mutationFn: () => api.post("/v1/me/deletion-request/cancel"),
-    onSuccess: () => {
-      setEraseAfter(null);
-      setMessage(t("privacy.cancelled"));
-      void queryClient.invalidateQueries({ queryKey: queryKeys.me });
-    },
-    onError: (err) => setMessage(deletionErrorMessage(err, friendlyMessage)),
-  });
-
-  if (pending || eraseAfter) {
-    return (
-      <Card>
-        <Badge label={t("privacy.requested")} tone="coral" />
-        <Text variant="heading">{t("privacy.willDelete")}</Text>
-        <Text variant="body" color="inkMuted">
-          {eraseAfter
-            ? t("privacy.erasedAfter", { when: formatUtcToIst(eraseAfter) })
-            : t("privacy.erasedDays", { days: UNDO_DAYS })}
-        </Text>
-        {message ? (
-          <Text variant="caption" color="coralInk" role="alert">
-            {message}
-          </Text>
-        ) : null}
-        <Button title={t("privacy.undo")} variant="accent" block loading={undo.isPending} onPress={() => undo.mutate()} />
-      </Card>
-    );
-  }
-
+  const router = useRouter();
   return (
-    <Card>
-      <CardHead icon={<Trash2 color={colors.coralInk} size={18} />} title={t("privacy.delete")} danger />
-      <Text variant="caption" color="inkMuted">
-        {t("privacy.deleteBody", { days: UNDO_DAYS })}
-      </Text>
+    <Card style={styles.leave}>
+      <View style={styles.row}>
+        <Trash2 color={colors.coralInk} size={18} />
+        <Text variant="bodyStrong" color="coralInk" style={styles.flex}>
+          {t("privacy.delete")}
+        </Text>
+      </View>
+      <Text variant="caption">{t("privacy.deleteShort", { days: UNDO_DAYS })}</Text>
       {message ? (
-        <Text variant="caption" color={message === t("privacy.cancelled") ? "tealInk" : "coralInk"} role="alert">
+        <Text variant="caption" color="tealInk" role="alert">
           {message}
         </Text>
       ) : null}
-      <TextField
-        label={t("privacy.typeToConfirm", { word: DELETE_WORD })}
-        value={typed}
-        onChangeText={setTyped}
-        autoCapitalize="characters"
-        autoCorrect={false}
-      />
-      <Button
-        title={t("privacy.delete")}
-        variant="danger"
-        block
-        disabled={!deleteConfirmed(typed)}
-        loading={request.isPending}
-        onPress={() => request.mutate()}
-      />
+      <Button title={t("privacy.delete")} variant="danger" block onPress={() => router.push("/delete-account" as Href)} />
     </Card>
   );
 }
 
-/** U6: an icon tile + heading for each privacy card (coral for the irreversible one). */
-function CardHead({ icon, title, danger = false }: { icon: React.ReactNode; title: string; danger?: boolean }) {
+/** An icon tile + heading for a card. */
+function CardHead({ icon, title }: { icon: React.ReactNode; title: string }) {
   return (
     <View style={styles.row}>
-      <View style={[styles.icon, { backgroundColor: danger ? colors.coralSoft : colors.tealSoft }]}>{icon}</View>
-      <Text variant="heading" style={styles.flex}>
+      <View style={styles.icon}>{icon}</View>
+      <Text variant="bodyStrong" style={styles.flex}>
         {title}
       </Text>
     </View>
@@ -272,8 +226,16 @@ function CardHead({ icon, title, danger = false }: { icon: React.ReactNode; titl
 }
 
 const styles = StyleSheet.create({
-  icon: { width: 36, height: 36, borderRadius: radii.pill, alignItems: "center", justifyContent: "center" },
-  consent: { gap: 2, paddingVertical: spacing.sm },
-  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  icon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.tealSoft,
+  },
+  consent: { gap: 2, padding: spacing.md },
+  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm + 2 },
   flex: { flex: 1 },
+  leave: { backgroundColor: colors.coralSoft },
 });

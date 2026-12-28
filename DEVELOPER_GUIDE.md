@@ -1118,7 +1118,7 @@ flowchart LR
 | `LoadingState` / `EmptyState` / `ErrorState` | Every data screen shows exactly one of these or its data; error has "Try again" |
 | `icons.ts` | The only place icons are imported (see bundle size below) |
 
-**Fonts:** Space Grotesk (headings), Inter (text), IBM Plex Mono (money), loaded with `expo-font` in `app/_layout.tsx`. The splash screen stays up until they're loaded, so text doesn't flash in the system font. If a font fails, the app still opens with the system font.
+**Fonts:** Anek Latin (headings; Space Grotesk until 22 Dec 2026), Inter (text), IBM Plex Mono (money), loaded with `expo-font` in `app/_layout.tsx`. The splash screen stays up until they're loaded, so text doesn't flash in the system font. If a font fails, the app still opens with the system font.
 
 **Bundle size, a real catch:** after adding fonts and icons the Android bundle went from 2.6 MB to **5.4 MB**. Two causes:
 1. `import { Inter_400Regular } from "@expo-google-fonts/inter"` bundles *every* weight and italic of the family. Fix: `@expo-google-fonts/inter/400Regular`.
@@ -2493,22 +2493,22 @@ enter a friend's code (only while allowed). Unlock screen: "Use a free unlock (n
 payment/ledger rows, cancel returns the credit, pending order blocks), `invite.test.tsx` (5),
 3 new unlock-screen tests.
 
-### 67.1 Demo database for client screenshots
+### 67.1 Demo database (rewritten 26 Dec 2026)
 
-`python -m gigssy.seed_demo` fills a **separate** local DB `gigssy_demo` through the real API
-in-process (TestClient), so every rule runs: KYC gate refused an unverified applicant, a full
-slot refused a second accept (both found while writing the seed). Direct SQL only for ID badges
-(audited `kyc.verified_for_testing`) and to move finished gigs into past weeks.
-Safety: it exits unless the database name is `gigssy_demo` on localhost and the DB is empty;
-the password is generated, written to `backend/.env.demo` (git-ignored), never printed.
+`python -m gigssy.seed_demo --reset` empties and refills the **local** DB `gigssy_demo`: 41 invented
+people and 60 gigs, with an open and a finished gig in all 21 categories, and something on every
+app screen and console page. The content is in `seed_demo_data.py`. Everything goes through the
+real API in-process (TestClient); direct SQL only moves rows back in time, so there is a history.
+Emails end in `.test`; the password is new on every run, in `backend/.env.demo` (git-ignored).
 
-Commands (PowerShell, from `backend/`):
-```powershell
-cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; Remove-Item Env:DB_TARGET -ErrorAction SilentlyContinue; $env:DATABASE_URL = ((Select-String -Path .env -Pattern '^DATABASE_URL=').Line -replace '^DATABASE_URL=','') -replace '/[^/?]+$','/gigssy_demo'
-```
-then `python -m alembic upgrade head`, `python -m gigssy.seed_demo`, and start the API in the same
-window. To start again: drop and recreate the database (`docker compose exec db psql -U <user>
--c "DROP DATABASE gigssy_demo WITH (FORCE)"` then `CREATE DATABASE gigssy_demo`).
+`python -m gigssy.run_demo` (and `run_demo worker`) starts the normal code on that database with
+texts, emails, pushes, payments and ID checks replaced by local stand-ins.
+
+- *Why the API and not plain INSERTs?* The data then obeys every rule (a clash shows a bug), and
+  events, chats, alerts and the audit log appear by themselves.
+- *Why swap the senders?* An invented phone number may belong to a real person.
+- *Why build the database address in code?* A forgotten `DB_TARGET=supabase` can't send demo data
+  to the shared database: any host that isn't this PC is refused.
 
 **Interview points**
 - *Why a credit as an order, not a flag on the unlock?* One path to "unlocked": the same
@@ -3457,6 +3457,12 @@ Code: `identity/application/passwords.py` (`RequestEmailCode`, `SignInWithEmailC
   used up, so fixing a typo needs no new code.
 - **Vendor calls after commit**, short timeouts, one retry on 5xx, never log the address or code
   (only the domain). Production refuses `EMAIL_PROVIDER=console` when codes go by email.
+- **Log why the vendor refused (23 Dec 2026).** `email_rejected` carries MSG91's `apiError` as
+  `msg91_error`, plus a plain `reason` for known codes. *Why only the number?* The vendor's free
+  text could repeat the address we sent, and logs must hold no personal data.
+- **IPv4 only for MSG91 email (23 Dec 2026).** The PC reached MSG91 over IPv6, whose address Windows
+  changes about daily, so whitelisting it would not last. `HTTPTransport(local_address="0.0.0.0")`
+  forces IPv4. The SMS sender is unchanged. On a server, whitelist its fixed outgoing IP.
 - **JWT + roles (tests in `tests/test_auth_security.py`):** HS256 pinned (alg `none` and other
   algorithms refused), `sub`/`exp`/`aud` required, 15-minute life, unique `jti`, app and console
   audiences separate. Roles: `freelancer`/`client` (user may switch), `reviewer`/`admin` (staff,
@@ -3843,9 +3849,8 @@ The KYC screen (`app/app/(auth)/kyc.tsx`) now starts with a choice, after the sa
 **Try it locally** (`KYC_PROVIDER=mock`): open KYC, tick the box, Verify with DigiLocker, tap an outcome on the test
 page. On a phone the API address must be the PC's LAN address, so the test page opens. The return link is the app's
 own scheme: `gigssy://` in a production build, `gigssy-dev://` in a dev build and `exp://…/--/kyc/done` in Expo Go.
-The backend's `KYC_RETURN_URL` decides where the page sends the person; if it doesn't match, the browser just stays
-open until it is closed, and the app still asks the server. Set `KYC_RETURN_URL` to the app's link to make it close
-by itself.
+The backend's `KYC_APP_LINK` decides which app link is opened at the end; if it doesn't match, the browser just stays
+open until it is closed, and the app still asks the server. With Cashfree see 148 (`KYC_RETURN_URL` must be https).
 
 **Interview points**
 - *Never trust the redirect:* the return link only closes the browser. A deep link can be opened by anyone, so the
@@ -4248,7 +4253,861 @@ staging can take.
   and gigs that expire by themselves.
 - *Found:* on Windows `localhost` costs about 2 s per new socket (IPv6 tried first). Use `127.0.0.1` locally.
 
+## 111. Mobile screens audit (22 Dec 2026)
+
+Every screen in `app/app/` was read against the backend and the installed libraries. The main finds:
+
+| Problem | Cause | Fix |
+|---|---|---|
+| No chat message could be sent | `client_msg_id` was `makeIdempotencyKey()` text; the server parses a UUID | `src/lib/uuid.ts` `makeUuid()` |
+| "From gallery" did nothing on Android 12 and older | asked for storage permissions that `app.json` blocks, so always refused | `pickPhoto` asks only for the camera |
+| Endless "Loading" after the session ended on a pushed page | the tabs' `<Redirect>` runs only when a tab is on screen; signed-out queries stay pending | `useSessionGate` in the root layout |
+| Sender saw their own hidden number | the ack has no text, so the typed text was cached and the server's masked copy dropped as a duplicate | the server's copy replaces it |
+| Refresh spinner dropped down by itself | `isRefetching` is also true for polls | `usePullRefresh` |
+| One tap withdrew for good; paid unlock offered on a cancelled gig | the job page had its own status rules | same `trackerView` and question as the applications page |
+
+**Interview points**
+- *How did 583 green tests miss a broken chat?* The test mocked the id generator, so it only proved "sends whatever the
+  mock returns". Mock the network, not the value whose format the server checks. The test now checks the UUID shape.
+- *Two ids, two jobs:* the `Idempotency-Key` header is free text; `client_msg_id` is a typed column. Same purpose
+  (safe retries), different contract. TypeScript sees both as `string`, so it can't catch the mix-up.
+- *Is `Math.random` fine for a UUID?* Here yes: it only has to differ from this sender's other messages. Never for tokens.
+- *Ask for the fewest permissions:* the system photo picker runs outside the app and hands over one photo.
+- *The server's copy wins:* an optimistic row is a placeholder; replace it when the real one arrives.
+
+## 112. Maps M0 + M1: audit and architecture (22 Dec 2026)
+
+Design only; no code yet. Details: `docs/MAPS_PLAN.md`, `docs/MAPS_ARCHITECTURE.md`.
+
+**Interview points**
+
+- *Why does the route request take a job id and not a destination?* The server looks up the pin itself, so it can check
+  who may see the address, and nobody can use our paid key as a free routing service.
+- *Why a fixed grid for worker clusters?* If clusters followed the requested box, someone could move the edge a little,
+  subtract the two counts and find one person. Fixed cells, a minimum of 3 and count bands stop that.
+- *How do you change a privacy rule safely?* Owner decision: the address becomes visible before payment. Old gigs keep the
+  promise their client was given (a start date in the settings), texts and policy change first, and a new field
+  `address_visible` is added instead of changing `address_revealed`, because installed apps read that one as "paid".
+- *Why snap a job's position on the map and not add a random offset?* Random offsets average out over many requests. Snapping
+  always gives the same answer. Distances must use the snapped point too, or three distances give the place away.
+- *Straight-line or road distance?* PostGIS gives straight-line, good for "nearby". Road distance and time come only from
+  the routing provider, and the app labels them differently.
+- *Why limit provider calls to 3 at once?* The API has 10 threads. A slow vendor could hold them all and stop sign-in and chat.
+
+## 113. Maps M3, API part: address search (22 Dec 2026)
+
+`GET /v1/geocoding/autocomplete?q=` gives up to 5 addresses in India; `GET /v1/geocoding/reverse?lat=&lng=` gives the
+address at a pin. Code: `backend/gigssy/modules/maps/`; only `infra/graphhopper.py` knows the vendor.
+
+**Interview points**
+
+- *Why send searches through our API and not straight from the phone?* The key would be readable inside the app. Our API
+  also checks sign-in, limits each user and can switch vendor without a new app release.
+- *Ports and adapters in one example:* the use case knows only `GeocodingProvider` (`search`, `reverse`). GraphHopper is one
+  adapter, "none" is another, and the tests use a third.
+- *Why is a search never retried but a reverse lookup is?* While typing, the next letter replaces the search anyway.
+- *Bulkhead:* `CallSlots` lets a vendor hold at most 3 of the 10 API threads. Timeouts limit how long one call waits;
+  the bulkhead limits how many wait at once. You need both.
+- *Why translate every vendor error?* An open circuit breaker used to mean "payments are busy" for the whole API. The maps
+  adapter turns it into `MAPS_UNAVAILABLE`, so an address outage never looks like a payment problem.
+- *Why `raise ... from None`?* The original network error can carry the request URL, and the key is in that URL.
+
+## 114. Maps M2: the map in the app (22 Dec 2026)
+
+MapLibre draws the map, MapTiler serves the OpenStreetMap tiles. `src/components/maps/MapScreen.tsx` is the one map every
+screen will use; `src/lib/mapKit.ts` is the one place that loads MapLibre. Developer page: Profile > "Map check (dev)"
+(`app/map-check.tsx`, not in store builds).
+
+**See it on a phone:** put the MapTiler style address in `app/.env` (`EXPO_PUBLIC_MAP_STYLE_URL`), make a dev build
+(`eas init` first, section on `eas init` above), run `npx expo start --dev-client`, open Profile > Map check.
+
+**Interview points**
+
+- *Why does Expo Go not work any more for maps?* A native library is compiled code inside the app. Expo Go is somebody else's
+  finished app without MapLibre, so we need our own development build. JavaScript changes still reload live in it.
+- *Why ask for the native module before `require`?* MapLibre's first line throws when its native half is missing, and in React
+  Native an error while loading a module closes the app. Asking first turns a crash into "this version can't draw a map".
+- *Is the MapTiler key a secret?* No. Every map key inside an app can be read out of it. So we limit what it can do (allowed
+  user agent, spending limit at MapTiler) and keep it out of git and logs. GraphHopper's key is different: it stays on the server.
+- *Why a timer for missing tiles?* The library reports a broken style, not missing tiles. "Not fully drawn after 15 seconds"
+  is something we can measure ourselves.
+- *Why does a retry change the React `key`?* A new key makes React throw away the old native map and build a new one.
+
+## 115. Maps M3: choosing where the gig is (22 Dec 2026)
+
+Post a gig > step 2 > "Choose on map". The pin stays in the middle, the map moves under it, and the sheet at the bottom names
+the address. Files: `src/components/PlacePicker.tsx`, `src/components/maps/LocationSearch.tsx`, `src/lib/addresses.ts`.
+
+**Interview points**
+
+- *Debounce and cancel, why both?* Debounce (400 ms) saves requests while typing. Cancelling stops a race: a slow answer for
+  "ind" must not overwrite the answer for "indiranagar".
+- *Graceful degradation:* our API first, then the phone's own search, then the bare pin. If all fail, the message gives the real
+  reason, because "nothing found" would be untrue.
+- *What did real data teach us that mocks could not?* The nearest known object to a pin is often a shop, so a home would have been
+  called "Cafe Coffee Day". A fake answers what you expect; try the real service early.
+- *Stable sort:* places within 50 km come first, but inside each group the vendor's ranking stays, because Python's sort is stable.
+- *Data minimisation:* search sends the position rounded to about 1 km. It ranks results just as well.
+
+## 116. Maps M4: how many workers are around (22 Dec 2026)
+
+A client opens "See workers near you" and sees circles such as `5+`. The hard part is not drawing them, it is
+making sure nobody can work out where one worker is.
+
+**Path:** map stops -> `mapQuery()` rounds the box -> `GET /v1/maps/clusters` -> `cells_in()` picks whole squares ->
+one SQL query -> `worker_area()` turns a count into a band and the middle of the square -> `ClusterLayer` draws it.
+
+**Interview points**
+- *Why a fixed grid and not k-means or clusters inside the requested box?* If the box shapes the groups, someone can slide
+  its edge and compare counts until one person drops out. A fixed square is always counted whole.
+- *Why bands and a minimum of 3?* k-anonymity: a group must be big enough to hide in. Exact numbers could be subtracted.
+- *Why the middle of the square, not the average?* An average moves when one person moves, and so gives them away.
+- *Why is the SQL box wider than asked?* `geography` box edges are great circles, not straight lines on the map, so points near
+  the edge fall outside. The wide box only feeds the GiST index; the row and column test decides. A test fails without it.
+- *How was it made fast?* `EXPLAIN ANALYZE` with 50,000 rows showed the blocks table scanned once per worker, because the
+  subquery named the outer row. An uncorrelated `NOT IN` ran once: city view from 0.8-1.6 s to about 0.25 s. (The check
+  was removed later that day, see the last point.)
+- *Why does the cache skip some viewers?* A viewer who may be counted gets a different answer. Theirs is
+  never stored or read from the shared copy.
+- *Why raise the privacy notice version?* The alert spot got a second purpose. Under the DPDP Act people are told first, so only
+  workers who accepted the new notice are counted.
+
+- *Why are blocked people still counted?* Leaving them out was the first design, and it leaked: block someone, watch a circle
+  shrink, and you know their area. An anonymous count must not depend on anything the viewer can switch.
+
+## 117. Maps M5: gigs on the map, without giving the address away (22 Dec 2026)
+
+Workers switch Find work from List to Map. From afar a circle counts gigs; from zoom 14 a circle is a spot, and a tap lists
+its gigs. The place shown is never the exact one.
+
+**The attack (trilateration).** The feed accepts any `lat`/`lng`. Ask from three places, draw three circles with the
+returned distances, and they cross at the client's door. Rounding to 0.1 km does not help much, and hiding the number
+does not help at all while other answers still depend on the pin:
+
+| What leaked | How |
+|---|---|
+| `distance_km` | three circles |
+| `radius_km` filter | move until the gig drops out of the list: that is the edge of a circle |
+| Sort order | which of two gigs is nearer |
+| `next_cursor` | base64 is not encryption: it held the unrounded distance in metres |
+
+**The fix.** One function, `approximate()`, moves the pin to the middle of a fixed square about 550 m wide, and everything above uses it.
+
+**Interview points**
+- *Why a fixed point and not a random shift?* Random noise averages out after enough requests. A fixed point gives the
+  same answer for ever.
+- *How do you test "nothing leaks"?* Move the pin inside its square and compare every answer a stranger can get: feeds from
+  12 places with 3 radii, cursors, map at 5 zooms, gig page. All must stay equal. Putting the exact pin back in the
+  distance or in the radius makes the test fail.
+- *Two radius checks in the SQL?* The first uses the stored pin with 500 m extra, so the GiST index works. The second, on the
+  approximate point, decides. An index can't be used on a computed point without a new index.
+- *Why one filter text for list and map?* Copies drift. `_FINDABLE` holds "open, not over, not blocked, category, words" once.
+- *How do modules stay apart?* Maps defines the port `JobMapReader`; the composition root answers it with the jobs module.
+- *Why no cache?* Measured first: 6-100 ms with 50,000 gigs. A cache would add stale gigs and a rule for blocked people.
+
+## 118. Maps M6a: the address before the unlock (22 Dec 2026)
+
+ID-verified workers can see a gig's exact address before paying, but only on gigs posted after a start date, because
+earlier clients were promised a private address. `ADDRESS_VISIBLE_FROM` is empty, so nothing changes until the owner sets it.
+
+**The trap.** Installed apps read `address_revealed: true` as "this contact is paid" and skip the payment. Reusing that field
+would have made every unlock free. So it keeps its meaning and a new field, `address_visible`, says whether the address is shown.
+
+**Interview points**
+- *Why a date and not on/off?* On/off would also open old gigs. Comparing the date with `created_at` keeps each client's promise
+  without a new column. A date without a time zone stops the start-up: 09:00 UTC and 09:00 IST are 5.5 hours apart.
+- *Why does the server say why the address is hidden?* The app can then say "verify your ID" instead of guessing. A blocked worker
+  gets the ordinary answer, because telling them would reveal the block.
+- *Why count views in Postgres and not Redis?* Our rate limiter fails open: when Redis is down, requests pass. That is right for load,
+  wrong for a limit that protects homes.
+- *Race condition:* eight parallel requests could each read "59 so far" and all pass. `pg_advisory_xact_lock` per worker makes
+  them queue; a test fires 24 at once with a limit of 5 and gets exactly 5.
+- *Why no new table?* `ops.audit_log` already has an index on `(entity_type, entity_id, created_at)`. With the worker as the entity it
+  answers "this worker, last 24 hours", and the same row is the audit record.
+- *Edge case:* accepting the only worker fills the gig, so "open gigs only" would hide the address from the person hired. The rule
+  therefore follows the hired worker until the gig is finished, and the daily limit does not count against their own job.
+- *Feature flag and wording:* the text must be true in both states. The form follows the planned date, the gig page follows that gig.
+
+## 119. Maps M6b: the way to a gig (22 Dec 2026)
+
+A worker who may see a gig's address also sees the way: a small map, kilometres by road, minutes by car, and Navigate.
+
+Flow: `RoutePreview` -> `POST /v1/maps/routes` -> `MapsServices.route_to_job` -> **jobs: may this person see the place?** ->
+GraphHopper -> line, distance, time.
+
+**Interview points**
+- *Why send `job_id` and not a destination?* With free coordinates, anyone signed in could use our paid key as their routing service.
+  The server knows the place, so the client can't choose it and can't learn it when it is locked.
+- *Why check the rule before the provider call?* A refused caller costs nothing, and the refusal can't leak a distance.
+- *Why POST for something that only reads?* The worker's position is in the body. URLs end up in access logs and proxies.
+- *Same rule twice?* No: `destination_for` calls the gig page's `job_detail`. Two copies of a privacy rule drift apart.
+- *"No road" is not a breakdown.* The provider answers 400 for a point in the sea and also for our own mistakes. We read the error kind:
+  no road = 422 for the user; anything else = logged for us. The circuit breaker counts only timeouts and 5xx.
+- *Separate circuit breakers* for routes and address search: one failing must not switch off the other.
+- *Undocumented behaviour:* the docs don't list the "no road" errors, so we asked the live service once and wrote tests in that shape.
+- *Graceful degradation:* no map, no provider or no permission each still leaves the address and Navigate, a plain link to the phone's maps app.
+- *Asking for permission:* only after a tap that needs it. Opening a gig never shows a permission question.
+
+## 120. Maps M7: a shared budget for a paid service (22 Dec 2026)
+
+**Problem:** GraphHopper sells us 1 request per second and 500 credits a day for ALL users. Per-user limits don't protect that: 100 polite
+users can still use it up by noon. And each API copy counting alone would allow the limit once per copy.
+
+**What we built** (`maps/infra/allowance.py`)
+- *One Lua script in Redis* checks the day's credits, takes a turn and pays, in one step. Two API copies can't both take the last credit.
+- *Turns instead of a counter:* Redis stores when the next call may start. A new call takes that moment and moves it on by one second.
+  The caller waits exactly that long, or is refused at once when the wait is too long.
+- *Shares of the day:* search stops at 70 %, lookup at 85 %, routes at 95 %. The phone can search by itself; it can't draw a route.
+- *Order:* circuit breaker first, then pay, then call. A provider that is down costs no credits. Our own "busy" is raised outside the breaker,
+  or our limit would look like a provider outage.
+- *Redis down = calls pass.* A limiter must not take the feature down. The console then says "not counted", never 0.
+
+**Interview questions**
+- *Why Lua and not GET then INCR?* Between the two commands another copy can read the same number (a race). Redis runs a script as one step.
+- *Whose clock?* Redis' own (`TIME`), so API servers with different clocks can't disagree.
+- *Why tenths of a credit?* A search costs 0.3. Adding 0.3 many times drifts in floating point; whole numbers don't.
+- *Fail open or fail closed?* Open here, because the worst case is a refused call or a used-up day. For money or login attempts: closed.
+- *Why is the answer cache off?* The provider's terms allow keeping answers on the phone and say nothing about servers. Ask first.
+
+## 120. Redesign step 1: colours and fonts, and the "Before you start" page (22 Dec 2026)
+
+Step 1 changes only tokens: terracotta `#C2521D` for the main action, a warmer page, Anek Latin headings, the same values on the web.
+"Before you start" (`app/terms.tsx`) is the first page rebuilt to its board.
+
+**Interview points**
+- *How can one edit restyle every screen?* Screens use names (`colors.amber`, `fonts.display`), never hex values. Only the token's value changed.
+- *Why a new `onPrimary` token?* White on terracotta is 4.6:1; navy on it would fail. Naming "text on the main colour" means the
+  next colour change can't leave unreadable text behind. A test calculates the contrast of every pair we draw text with.
+- *Why not one shared token file for app and web?* The app needs a TypeScript object, the web needs CSS variables. A generator is more
+  machinery than 15 values deserve, so a test compares the two files instead and fails when they drift.
+- *Why does the box start empty when the design shows it ticked?* Consent must be a clear, active choice (DPDP Act). A pre-ticked box is not one.
+- *Same endpoint, same rule:* the page still sends the version the person saw, and the server refuses an old one (`TERMS_OUTDATED`).
+- *A dashed line on one side of a box* does not draw on phones, so a fully dashed box is clipped to its top edge.
+
+## 121. Redesign step 2: shared building blocks (22 Dec 2026)
+
+Changed once in `app/src/ui`, seen on every screen: Button, Badge, Avatar, empty and error pages. New: `TicketDivider`, `SkeletonList`.
+
+**Interview points**
+- *Why shared parts before screens?* About 60 buttons show a spinner. Fixing "the busy button is only a dot" in `Button` fixed all of them, with no screen edited.
+- *Skeleton or spinner?* A skeleton only helps when its shape is the shape that will arrive. So lists of gig cards get it and forms keep the spinner.
+- *Why does it move?* On a slow network a still grey box looks like a crash. It runs on the native thread, stops when the page closes,
+  and stays still for people who turned motion off.
+- *Accessibility:* a screen reader hears one "Finding gigs near you", not nine empty boxes. The tear line and icon tiles are skipped.
+- *Avatar colour from the name:* a small hash picks the pair, so nothing is stored and a person looks the same on every page.
+  The colour never means anything; the initials and the written name do the work.
+- *Trade-off:* the ticket's cut-outs are page-coloured circles, not real holes. Cheap on slow phones, but the card must sit on the paper background.
+
+## 122. Redesign step 3: tab bar, header, role switch (22 Dec 2026)
+
+The bar follows the side: Jobs, Applied, (Nearby), Chat, Profile for work; My gigs, (Post), Chat, Profile for help. This replaces the
+"same four tabs for everyone" choice of section 92. `RoleSwitch` sits in the header of both home tabs.
+
+**Interview points**
+- *Why is the middle circle a button and not a tab?* Post opens a form, which is not a place you stay. A screen reader should say "button", not "tab 3 of 5".
+- *Why is Nearby not a screen of its own?* It is the Jobs page with `?view=map`, so search, category and location are shared, and the list keeps its state.
+- *One source of truth for "list or map":* it is in the address, not in component state, because two places (the bar and the page) can change it.
+- *An alert can open the other side's tab.* `useSide()` on focus picks that side, so the bar never shows tabs that don't include the open page.
+- *Android and raised buttons:* a child that sticks out of its parent gets no touches there, so the circle is a sibling placed over the bar, with a higher elevation.
+- *Why no Insights tab yet?* There is no performance page or API. A tab that leads nowhere, or to made-up numbers, costs more trust than a missing tab.
+- *Bug a real-router test caught:* the library's tab switch reuses the route params from before the press. A mocked navigator would never have shown it.
+
+## 123. Redesign step 4.2: jobs feed and job card (22 Dec 2026)
+
+**Interview points**
+- *Why does the category row scroll away?* Logo, switch, search, row and title together fill half of a small phone. Only the search stays; the rest is the list's
+  header (`ListHeaderComponent`), so whole cards fit.
+- *Which categories get a tile?* There are too many for one row. The person's own skills come first, then the server's order, 10 at most. The picked one is always added, or a
+  filter would be on with nothing showing it.
+- *"Today" by whose clock?* The Indian day, not the phone's and not UTC: 18:30 UTC is already tomorrow in India. The function takes `now`, so a test can stand on that border.
+- *Why not copy the design's pay and start-time filters?* The API pages through gigs on the server. Filtering only the loaded page in the app would say "no gigs" while page 2 has some.
+- *A list cuts off what sticks out of it.* The row and the card shadows go to the screen edge, so the list itself is full width and the padding is inside it.
+
+## 124. Redesign step 4.3: the gig page (22 Dec 2026)
+
+**Interview points**
+- *A page that draws its own header* must draw it in every state. Turning the shared header off would have left the loading and error states without a back button,
+  so both show `AppHeader`, and a test checks each one.
+- *Back with no history:* a notification can open the page first. `canGoBack()` decides: go back, or replace with the jobs list. A dead back button closes the app on Android.
+- *Why does only the top bar stay, not the whole hero?* The panel is about 200 px. Pinned, it would leave half a small phone for the gig itself.
+- *Two pieces, one surface:* the pinned bar is flat and the panel is a gradient. They only join without a line if the gradient runs straight down, so its top edge is one colour.
+- *Numbers the design shows but the API doesn't have* ("12 gigs posted") are left out. A made-up number about a person is worse than none.
+- *Redesign without risk:* no request, rule or button condition changed, so the older tests of this page still had to pass. One changed, for the new wording of the pay line.
+
+## 125. Redesign step 4.4: the apply sheet (22 Dec 2026)
+
+**Interview points**
+- *Why a second tap to apply?* Applying is one per gig and tells the client at once. The sheet shows the gig, the note and the cost first; opening it sends nothing.
+- *Can the sheet be closed while sending?* No. The request can't be called back, so closing would look like cancelling. The request times out after 15 seconds, so nobody gets stuck.
+- *Two kinds of failure, two places:* no internet keeps the form and the same retry key; a refusal ("paused for now") replaces the form, because sending again can't help.
+- *One sentence for the price:* "How this gig works" and the sheet call the same `unlockLine()`, so price, plan and open-address wording can't disagree.
+- *Test leak:* `jest.clearAllMocks()` keeps unused `mockResolvedValueOnce` answers. One wrong test made two later tests fail, so fix the first failure first.
+
+## 126. Redesign step 4.5: the unlock screen (22 Dec 2026)
+
+**Interview points**
+- *After checkout, who says the payment worked?* Our server, not the phone. The app asks for the order every 2 seconds for 30 seconds; the server learns it from the signed webhook.
+- *Why does the Pay button disappear while waiting?* "No answer yet" is not "failed". A Pay button there invites a second payment. The page offers only "Check again", on the same order.
+- *And if someone does pay twice?* One live order per application, and a second captured payment is refunded. The screen's promise is only allowed because the server keeps it.
+- *Don't promise what you don't know:* the design says "Pay with UPI", but the person picks UPI or card inside Razorpay, so the button says what they get instead.
+- *Shared at the third copy:* the round back button was in two files and needed in a third, so it became `RoundButton`. Two copies can be chance; three are a part.
+
+### 127. Redesign step 4.6: applicants page, and finishing a gig in the right order
+
+- **Why its own page?** Choosing a person is the client's main job. A page can be opened straight from My
+  gigs or an alert, and the gig page stays short.
+- **Two requests for one tap.** "Mark done" sends each no-show first, then `complete`. The other order
+  can't work: completing closes the applications, and a no-show needs an unlocked one. If a request fails,
+  we stop, show the error and reload; recorded no-shows leave the list, so a retry only sends the rest.
+- **Nobody came?** Then the gig is not done. The button is off, and the text says to mark no-shows on the
+  Applicants page, which opens the gig for someone else.
+- **One `Sheet` component.** Apply, cancel and mark done share the keyboard, safe-area and closing rules.
+- **Debugging story: "Failed to download remote update".** The PC answered, but in 14 to 23 s; the phone
+  gives up at 10 s. Timing the request with `curl`, then the fingerprint alone (17 s), found the cause.
+  *Interview:* measure each part before changing one; "works on the PC" doesn't mean "in time".
+- **Flaky test.** It passed alone and failed on a busy PC. The page was right and the wait was too short, so
+  the wait changed and not the check. Proved by running the suite twice at once.
+
+### 128. Redesign step 4.7: post a gig, and paying for a boost safely
+
+- **Tiles and search together.** Five common categories are one tap; the other sixteen stay behind "All
+  categories". If the server closes one of the five, the next category takes its tile.
+- **The review is the worker's view.** The client checks the same ticket a worker reads, so a wrong area or
+  pay is seen before it is public. Facts the app can't know are not shown: the design said "within 5 km",
+  but each worker chooses their own alert distance.
+- **One pay button.** Choosing (radio cards) and paying (button) are separate taps. After a payment the
+  choice is cleared; otherwise the button would offer the other boost where "pay" just was.
+- **"Boost after publishing" is only navigation.** The gig must exist before an order can name it, and the
+  person sees the price before paying. *Interview:* never hide a payment behind a switch.
+
+### 129. Redesign step 4.8: applications, and rating one person at a time
+
+- **Where state lives.** The rating form is made new for each person (`key={rateeId}`), so an error can't
+  move to the next one. The stars and comments live one level up, so switching between workers keeps them.
+- **An answer is not always a success.** "Window closed" and "already rated" both take the person off the
+  list, like a sent rating does. The old screen then thanked them. Now the result carries its own text and
+  a `sent` flag, and only a sent rating says thanks. *Interview:* "done" and "worked" are two facts.
+- **A failing test found a design fault.** It expected one "1 to 5" sentence and found two. The screen
+  repeated itself, so the screen changed: the line under the stars turns red and is read out.
+- **No invented data.** The design shows pay and the unlock price; the list endpoint doesn't send them, so
+  they wait for step 6.
+
+### 130. Redesign step 4.9: chat list, chat and alerts
+
+- **Days are Indian days.** Messages are stored in UTC. `withDays` groups them by IST date, so 00:30 IST
+  starts a new day although UTC is still on the day before. The list is newest first (inverted), so the
+  day line comes *after* the oldest message of its day.
+- **No request per row.** The chat list API sends no gig title. Asking for each gig would be 50 more
+  requests (the N+1 problem), so the list leaves it out until the API sends it. The chat page asks for one.
+- **Read, but still marked.** Opening Alerts marks them read, and the refetch used to remove the "New" sign
+  a moment later. The page now remembers what was new when you came.
+- **An icon is a claim.** `kyc_decided` is also sent for a refusal, so a green tick was wrong; it is a shield.
+- **The address stays the server's decision.** The chat shows it only when the gig response contains it.
+
+### 131. Redesign step 4.10: profile, settings, edit profile, invite and alert settings
+
+- **A menu line must be true.** "Alerts within 5 km" is wrong when no alert spot is set, because the server
+  then sends no gig alerts. `alertsSummary` checks that first. One function feeds both pages.
+- **Don't guess a state.** `police_status` is "none" before a request and also while one is being checked.
+  The row says "Needed for some kinds of gigs", never "Not started".
+- **Name a place without sending it.** The alert spot shows its city from the list already on the phone
+  (`nearestCity`). No address lookup, so the person's spot goes to nobody.
+- **Read a permission without asking.** `useLocationAllowed` uses `getForegroundPermissionsAsync` (never
+  `request...`) and looks again when the app comes back from the phone's settings.
+- **One control, one meaning for screen readers.** The whole alert row is a `switch`; the drawn switch in it
+  is hidden from them, so it isn't read twice.
+
+## 127. Maps M8: proving it before release (22 Dec 2026)
+
+- *Load test with maps:* fake people now also open both maps at three zooms. A kind of request that was never answered fails the test:
+  a p95 of nothing is not a pass.
+- *Paid calls are a separate switch* (`--provider-calls`, at most 60), so nobody spends the day's credits by accident. They use the
+  test user's own gigs, because the address rule would refuse other people's.
+- *Log check:* run the API, use it, then search its own log for positions, phone numbers and names. We log the route pattern
+  (`/maps/clusters`), never the real address with its query.
+- *Build guard:* `EXPO_PUBLIC_*` values are baked in while bundling. If the map address is missing on the build machine, nothing fails
+  until a user opens a map. `app.config.ts` now stops the build there (`EAS_BUILD`), but not on a PC.
+
+**Interview questions**
+- *Why p95 and not the average?* An average hides the slow requests; p95 says what 1 in 20 people waits at least.
+- *Why is a local run not enough?* No network, no second API copy, little data and other CPU. It finds slow queries, not capacity.
+- *Fail at build time or at run time?* As early as someone who can fix it is looking: at build time.
+
+### 132. Redesign step 4.11: ID check, safety, privacy, delete account, suspended
+
+- **Ask the server before stating a status.** An "on hold" alert can be days old, so the Suspended page
+  refetches `/v1/me` first and may say "Your account is active".
+- **Show only what the API knows.** No reason or end date is sent for a suspension, so none is shown.
+- **One hook for one process.** `useDeletion` holds the request and the undo; Privacy and Delete account
+  both use it, so the two pages can't disagree.
+- **Confirm big steps on their own page.** What is erased, and what stays, is written above the DELETE box.
+
+### 133. Redesign step 4.12: sign-in pages and the first-start language page
+
+- **A new page must pass the route guard.** `/language` was first missing from `isPublicRoute`, so the guard would have
+  sent it to sign-in at once. The page's own tests passed, because they mock the router; reading the guard found it. Now the
+  guard has a test for this route too.
+- **Three states, not two.** `mustChoose` is `null` while storage is read, then true or false. With only true/false the
+  start page would flash the wrong screen before the answer arrives.
+- **If storage can't be read, don't ask every time.** The app falls back to English and goes on to sign-in.
+- **A form that looks like a page must behave like one.** The password form is a mode of the sign-in page, so the phone's
+  back button is caught and returns to the code form instead of closing the app.
+
+### 134. Redesign step 5.1: admin console menu, top bar, sign-in, overview
+
+- **One source for one fact.** The bell, the menu counts and the overview list all use the same query and `needsAttention`,
+  so they can't show different numbers and only one request a minute is sent.
+- **"Live" has to be earned.** The dot has three states: loading, live, can't load. A label that always said Live would hide an outage.
+- **CSS: the more specific rule wins, not the later one.** The search box kept its border because
+  `input:not([type]):not([type])` is more specific than a class plus `input`. Looking at the page found it; the tests can't.
+
+### 135. Bug fix: asking for account deletion ended a suspension (23 Dec 2026)
+
+- **One column held two facts.** `status` is either `suspended` or `deletion_pending`, so asking for deletion erased the
+  suspension. The gate saw "not suspended" (a gig was posted, 201) and the undo set `active`.
+- **Ask the owner of the fact.** Safety's suspension rows are the truth; Identity's status is a copy. The gate and the undo
+  now ask Safety, through a function passed in by the composition root, so the modules still don't import each other.
+- **Why not save the old status and put it back?** It would be stale: staff can suspend or reinstate during the 7 days.
+- **Races.** The undo loads the user first, then asks Safety. If a suspension is handled in between, the user's `version`
+  has changed and the save is refused with 409 (optimistic locking).
+- **Test first.** Two of the three new tests failed before the fix, which proved the bug. The third protects the opposite
+  case: a suspension that was lifted must not come back.
+
+### 136. Redesign step 5.2: trust and safety pages (23 Dec 2026)
+
+- **Choosing a person and opening their ID are two actions.** Opening writes a `pii.view` audit row, so it is a button (a
+  mutation), never part of moving through the list or a query that can re-run by itself.
+- **Slow answers.** Click person 1, then person 2: person 1's certificate must not appear under person 2. A ref keeps the
+  last id asked for, and an answer for any other id is dropped.
+- **A refresh must not swap the person.** If another reviewer decides the one on screen, the page keeps them, and the
+  server answers 409. The server protects the data; the page protects the reviewer from a mistake.
+- **`object-fit: contain`, not `cover`.** `cover` crops the edges, and on an ID the edges can hold the number or the signs
+  of tampering.
+- **Honest gaps.** The API gives only ids in three lists. Asking for every name separately is N+1 requests; the right fix
+  is to add the name to the list endpoint.
+
+### 137. Names in the staff lists without N+1 (23 Dec 2026)
+
+- **One extra query per list, not one per row.** The endpoint collects the ids and asks once with `WHERE id = ANY(:ids)`.
+  100 rows cost 2 queries, not 101.
+- **Two ways to cross a module boundary.** Names come from the view `identity.public_profiles`, the one shared read model.
+  Gig titles belong to Jobs, so Safety declares what it needs (`GigLabels`) and the composition root plugs Jobs in.
+- **Why the view and not `identity.users`?** The view has only public columns and only active people, so a suspended
+  person's name can't leak. The console shows the id instead.
+- **Safe contract change.** A new field that may be null breaks no old client.
+
+### 138. Users and jobs pages in the console (23 Dec 2026)
+
+- **"Could not read it" is not "none".** "No suspensions or apply ban" shows only after BOTH requests succeed. If no-shows
+  fail to load, the page says so: a wrong "all clear" is worse than no answer. A test covers it.
+- **Dangerous actions take steps.** "Suspend…" opens a form, the form needs a reason. Cancelling a gig also asks to confirm.
+  Hiding the button from reviewers is only comfort; the server checks the role again.
+- **`key={userId}` resets a page.** React keeps state when only the route parameter changes, so a half-written note for one
+  person could be sent about another. A new key makes React start fresh.
+- **Don't promise a total you don't have.** The tab counts ignore the search text, so with a search the page says
+  "2+ jobs found", not "2 of 7".
+- **A failing test is not always a bug.** A one-line query hit the statement timeout because the laptop was overloaded.
+  Read the error, run the test alone, then run the whole suite again without the extra load.
+
+### 139. Orders, refunds and prices pages (23 Dec 2026)
+
+- **Maker-checker (two-person rule).** One admin asks for a refund, a different one approves. The page hides the button on
+  your own request, but the server is what refuses it: hiding a button is not security.
+- **One search box, two jobs.** Typing filters the rows already loaded (instant, no request). A full user id plus Enter is a
+  new server query, because the person's orders may be older than the 200 on screen. The page says it searches only the newest 200.
+- **Filters belong in the address.** `?status=failed` can be shared, and Back works. State kept only in React loses both.
+- **"Automatic" is a fact, not a guess.** A refund the system starts has `source = system` and no requester, so the page can
+  say so. An admin's request shows the end of their id, because the API doesn't send staff names.
+
+### 140. Charts and system pages in the console (23 Dec 2026)
+
+- **No chart library.** Three small bar charts are about 150 lines of HTML and CSS. A library adds weight to every page load and
+  its own look. Zoom, long time series or many chart types would change that answer.
+- **A chart is never the only way to read a number.** The same data is one click away as a table, and one chart is one Tab stop:
+  the arrow keys move from week to week. Hover only would shut out keyboard and touch users.
+- **Colours are tested, not guessed.** A script checked the three series colours for colour blindness and contrast. Each series
+  keeps its colour when the range changes.
+- **Stack only parts of a total.** Unlock, boost and plan money add up to revenue, so they stack. Gigs and applications don't add
+  up to anything, so they stand side by side.
+- **Keep the old picture while loading.** `placeholderData: keepPreviousData` leaves the charts in place, dimmed, when the range
+  changes, so the page doesn't jump.
+- **A rate needs matching top and bottom.** This week's hires can come from last week's applications, so "hires / applications this
+  week" could pass 100%. We left that number out.
+- **Copy must match the code.** The design said a retry is picked up "within a minute". Ours runs at once and answers 409 with the reason
+  if it fails again, so the page says that.
+
+### 141. Public profile, forced update and permission reasons (23 Dec 2026)
+
+- **Force an update in one place.** The server answers 426 to an old app on every request. The API client sees it once and a cover
+  opens over the whole app, so no screen needs its own check. Only a good answer removes it: a 500 says nothing about the version.
+- **A cover, not a route.** The pages underneath keep their state, and no link or push tap can get around it.
+- **Two versions that must match.** The number sent to the server is in `client.ts`, the store's number is in `app.json`. If only one
+  is raised, new installs are locked out too, so a test compares them.
+- **Reason first, then the permission question.** After a refusal or two, Android stops asking and only the phone's settings help.
+  So reading the permission and asking for it are separate calls, and only a button asks.
+- **Skip a question that can't help.** The notification page isn't shown when push can't work on this phone or build.
+- **Don't draw part of the data as all of it.** The API sends at most 50 ratings. With more than that, the star bars are left out.
+- **Your own profile uses the public page.** People see exactly what others see, and there is one page to keep correct.
+
+### 142. Gig map after the first phone look (23 Dec 2026)
+
+The owner opened the map on a phone: it works. Three things were unclear or off, all app only.
+
+- **Nearby button in the middle.** It was placed with `left: "50%"` inside a box with 12 px of side padding. React Native
+  measures that percentage of the width without the padding, so it stood 12 px to the left. It is now a row from edge to edge that centres
+  the button (`FloatingDock.tsx`); `pointerEvents="box-none"` lets touches beside it reach the tabs.
+- **The filter says what it filters** (`WorkFilter.tsx`): All work, "My skills: Delivery, Tuition +1" (from the profile), then
+  every category. An empty map with a filter on says so and offers "Show all work".
+- **The map says more:** one gig alone shows its pay ("₹800", "₹12.5k", rounded down), the tapped circle turns dark, the list
+  names the distance ("~4.7 km"), and the phone's own dot is there from the start.
+
+**Interview points**
+- *"Why did tests not catch the off-centre button?"* Jest has no layout engine: it knows styles, not pixels. Some things need a real phone.
+- *"Does the distance leak the exact place?"* No. It is worked out on the phone from the approximate point the API already sent.
+- *"Why is the dot allowed without asking?"* This page only opens once location is allowed; other maps still wait for the tap.
+
+### 143. Help and disputes (23 Dec 2026)
+
+A person reports a problem with one gig, follows the case in the app, and an admin answers it in the console.
+
+- **The database keeps "one running case per gig".** A partial unique index (`where status <> 'resolved'`) refuses the second one, even when
+  two taps arrive together. A check in code alone has a gap between looking and writing.
+- **Deciding moves no money.** Refunds and no-shows have their own audited actions. One button doing both would need one transaction across
+  two modules, and a failed refund would leave a case that says "paid back". The console links to the right page instead.
+- **Modules stay apart.** Safety must know who took part in a gig, but it doesn't read the `jobs` tables. `composition.py` passes in a function.
+- **A retry can't send a message twice.** The app makes the message id; the same id again changes nothing.
+- **The other person isn't told by default.** A complaint can put someone at risk. The admin has to choose it and write separate words.
+- **Nobody judges their own case.** An admin who is part of it gets 403.
+- **No invented promises.** Contact and reply time are settings; empty means the app shows nothing.
+
+**Interview points**
+- *"How do you stop duplicate disputes?"* A partial unique index, and the API turns the violation into a 409 with its own code.
+- *"What happens to a case when an account is deleted?"* The person's words are replaced; the decision stays as a record without them.
+- *"Why is waiting time its own column?"* The queue is sorted by how long someone waits for us, not by the last change. A question from staff clears it.
+
+### 144. Audit log and staff roles (23 Dec 2026)
+
+Admins can read who did what, and decide who reviews.
+
+- **Append-only is enforced by the database.** A trigger refuses UPDATE and DELETE on `ops.audit_log`, so a bug in our code can't rewrite history.
+- **Paging by id, not by page number.** "Older than id 812" never repeats or skips a row while new ones arrive. OFFSET does both, and gets slower.
+- **Pick the rows first, then the names.** The query takes the newest 50 ids and only then joins people, cases and gigs.
+- **The export is a POST.** It writes an entry of its own ("who took a copy"), in the same transaction as the read.
+- **A day is an Indian day.** 00:10 in Bengaluru is still yesterday in UTC, so the filter converts the day, not the column.
+- **The console can't make admins.** Otherwise one stolen admin session could create more, or lock the real ones out. That needs access to the server.
+- **Roles live inside the access token.** A removed reviewer keeps access until it expires: 15 minutes at most. Checking the database on every
+  request would close the gap, at the price of one more query each time.
+
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; python -m gigssy.staff_role --phone 98XXXXXXXX --give admin
+```
+It shows which database it will change and asks before writing.
+
+**Interview points**
+- *"How do you make an audit log trustworthy?"* Written in the same transaction as the action, append-only by trigger, and exports are logged too.
+- *"Keyset or offset paging?"* Keyset for a list that grows at the top; offset only when people need to jump to page 7.
+- *"What is privilege escalation, and how do you limit it?"* A lower or stolen account gaining more rights. Here the strongest role is never given over HTTP.
+
+### 145. Drafts and editing a gig (23 Dec 2026)
+
+A client can save the post form half way, and change a posted gig until they accept someone.
+
+- **Drafts have their own table.** `jobs.jobs` demands a title, a place and an end after the start. A draft may break all of that, and loosening
+  those rules for drafts would loosen them for real gigs.
+- **The whole form is one encrypted value.** It can hold a street address, and the server never searches inside a draft.
+- **The phone makes the id, and saving is a PUT.** A retry after a lost answer writes the same draft again instead of a second one.
+- **Publishing deletes the draft in the same transaction.** A refused post keeps the draft; a gig never leaves its draft behind.
+- **The day is saved as a date.** "Tomorrow" means something else tomorrow. A day that is over comes back as today with no time, so the form asks.
+- **At most 10 drafts, under a lock per person.** Two saves at once would otherwise both count nine and both be allowed.
+- **Edit stops at the first accept.** From then on someone counts on the terms, and may have paid to unlock the contact.
+- **Only new pay or a new time is announced**, to people still waiting. A corrected spelling isn't worth a push.
+- **The audit log keeps the old and new pay and time, not the texts.** That log can never be erased, and people write personal things in them.
+
+**Interview points**
+- *"PUT, PATCH or POST?"* PUT replaces a thing whose id the caller knows (a draft). PATCH changes some fields (a gig). POST creates, so it needs an idempotency key.
+- *"Two requests, one limit: how?"* Count and insert under one lock (`pg_advisory_xact_lock`), because neither sees the other's uncommitted row.
+- *"A client edits while another request accepts an applicant?"* Both lock the gig's row. If the accept wins, the edit then sees one accepted person and gets 409.
+
+### 146. Saved gigs and feed filters (23 Dec 2026)
+
+A worker keeps a gig for later with a heart, is reminded before it starts, and narrows the feed by start time and pay.
+
+- **The pair (person, gig) is the primary key.** Saving twice can't make two rows, so `PUT` and `DELETE` are safe to repeat.
+- **The list and the map share one filter text** (`_FINDABLE` in `jobs/infra/postgres.py`). A new filter is one line there, and both agree.
+- **"Today" is worked out on the server, in Indian time.** The database runs in UTC, where a gig at 1 am in Bengaluru is still "yesterday".
+- **Hourly pay counts all the hours.** Otherwise a 5-hour gig at ₹150 (₹750) would lose to a fixed ₹400.
+- **A filter works on the gig's approximate place only.** None of the new filters looks at the pin, so they can't be used to find a locked address.
+- **The reminder remembers which start time it was for** (`reminded_for`). The 5-minute job says nothing twice, but speaks again if the client moves the start.
+- **Mark and event in one transaction.** A crash between the two would lose the reminder or send it twice. `SKIP LOCKED` lets several workers run it.
+- **A closed gig stays for a day.** Vanishing at once looks like a bug; "Cancelled" or "Filled" answers the question.
+- **No switch that does nothing.** The design has "Only ID-verified clients", but nobody can post without that check, so the sheet says so instead.
+
+**Interview points**
+- *"How do you avoid sending a reminder twice?"* Store what was announced on the row, and change it in the transaction that writes the outbox event. The handler also skips an event id it has seen.
+- *"Why not a boolean `reminded`?"* It can't tell a moved start from the old one. Keeping the time makes the rule `reminded_for IS DISTINCT FROM starts_at`.
+- *"The button says 'Show 12 gigs'. An extra count query?"* No: the sheet runs the real feed query with the new filters. When the person presses the button, the list is already in the cache.
+
+### 147. The Money page (24 Dec 2026)
+
+A worker sees what they earned each month and ticks what they got; everybody sees what they paid Gigssy and what came back.
+
+- **Two kinds of money, never mixed.** Gig pay goes from the client straight to the worker, so Gigssy has no proof of it: "received" is a note on the
+  application (`pay_received_at`). Fees come from `payments.payments`, written only by the signed webhook. The ledger never reads the note.
+- **The database refuses a tick on unfinished work.** `CHECK (pay_received_at IS NULL OR status = 'completed')`. It is safe because no status follows `completed`.
+- **A free unlock has an order but no payment.** The page starts from `payments`, so plan and credit unlocks can't appear as money paid.
+- **A refund is shown once it is decided.** One that staff only asked for may be rejected, so it isn't promised. One the bank refused says "Delayed".
+- **Fees are less their refunds, by the month of the payment.** A January refund of a December fee lowers December, so no month goes below zero.
+- **Somebody else's payment is 404, not 403.** 403 would confirm that the id exists.
+- **Payments asks Jobs for gig titles through a function wired in `composition.py`,** as Safety does. No module reads another's tables for this.
+- **A sum that didn't load is a dash.** ₹0 would be a false statement about money.
+
+**Interview points**
+- *"When does 31 March end?"* At 18:30 UTC. The server turns "2026-03" into two moments in Indian time and compares with `>=` and `<`, so an index can be used and no gig falls between months.
+- *"Why PUT and DELETE for the tick, not a toggle?"* A toggle sent twice on a bad network undoes itself. PUT twice is still "received", and the first time is kept.
+- *"Why isn't the receipt a tax invoice?"* That needs a GSTIN, a serial number and a tax split, so the shared text says it isn't one.
+
+### 148. Coming back from DigiLocker: the return page (24 Dec 2026)
+
+The first try with real sandbox keys showed that Cashfree refuses an app link as `redirect_url` ("should start with https"), so
+`gigssy://kyc/done` could never work. Now: Cashfree -> `https://<api>/v1/kyc/return` -> `gigssy://kyc/done` -> the browser closes.
+
+- **Two settings.** `KYC_RETURN_URL` is what Cashfree gets: our https page. `KYC_APP_LINK` is what that page opens; its default follows
+  `APP_ENV` (`gigssy-dev://`, `gigssy-staging://`, `gigssy://`). For Expo Go set `exp://<PC-IP>:8081/--/kyc/done`.
+- **The page opens the app by itself and also has a button,** because some phones don't open an app without a tap.
+- **It fails early.** A server with `KYC_PROVIDER=cashfree` and no https `KYC_RETURN_URL` doesn't start. Locally the start call answers 503,
+  the terminal names the setting, and nothing is sent to Cashfree.
+- **Tests pin the mock provider in `conftest.py`.** With `KYC_PROVIDER=cashfree` in `backend/.env`, five tests failed because they used it.
+- **On a phone in local dev** the page needs an https address that reaches the API (a tunnel, or Railway).
+
+**Interview points**
+- *"Isn't a redirect page an open redirect?"* No: the target comes from our settings, only our own app schemes are allowed, and the page reads nothing from the address.
+- *"Can someone open the page to get verified?"* No. It changes nothing; the result comes only from Cashfree, by signed webhook or status call.
+
+### 149. Console: approved, rejected and everyone (24 Dec 2026)
+
+A review queue only shows what waits, so a decided KYC or police check vanished from the console. Now each queue has a "Decided" panel
+below it, and Users lists everyone with a tab per account status.
+
+- **The list and the documents are separate calls.** `/admin/v1/kyc/decided` sends names, the reason and who decided, never images or ID digits. Only
+  opening a submission writes `pii.view`, so reading the list doesn't fill the audit log.
+- **One shared part, `DecidedPanel`,** used by both pages. A page gives it the tabs, the call and the cells.
+- **`/kyc/decided` is declared before `/kyc/{submission_id}`.** FastAPI takes the first route that matches; the other way round, "decided" is read as an id and answers 422.
+- **Offset paging, 50 rows.** A new decision can move a row to the next page while someone reads, so the page shows each id once.
+
+**Interview points**
+- *"Offset or cursor?"* Offset is simple and fine for a few thousand rows. It gets slow deep in a big table, because the database still walks the skipped rows; then a cursor on `(decided_at, id)` with an index is better.
+- *"Why sort by id too?"* Two rows can have the same time. Without a second key their order may change between pages and a row can be missed.
+
+### 150. The day of the gig, and "I've arrived" (24 Dec 2026)
+
+The worker's page for the day: how long until the start, the address and directions, what is next, a message, help, and one button that tells the client they are there.
+
+- **It is a statement, not a proof.** `arrived_at` is what the worker said. The client can still record a no-show; staff see both when they decide a dispute. The texts say "says they arrived".
+- **No location is asked for or stored.** Checking the position would mean asking every worker for it, and a phone inside a building is often wrong by 50 m or more. We keep one time.
+- **It is not a status.** A new status `arrived` between `unlocked` and `completed` would change every place that reads `unlocked` (address, chat, refunds, no-shows). A nullable time next to it changes none.
+- **The rule lives in the `Job` aggregate** (`Job.arrive`): only that worker, only with an unlocked contact, from 2 hours before the start until the end. The app repeats the hours only to decide what to show.
+- **`PUT`, and the first time is kept.** A second tap on a bad network sends no second notification, because the event is recorded only when the time is first set.
+- **Time and event are saved in one transaction** (outbox), so the client can't be told about an arrival that wasn't saved.
+- **"Running late" passes a word, not a text.** The link says `?say=late` and the chat fills in our sentence. With free text in the link, anybody could prepare words in somebody's box.
+- **The route appears only if location is already allowed.** Opening the page never asks for a permission.
+
+**Interview points**
+- *"Why not verify the arrival with GPS?"* It can be faked, it fails indoors, and it needs personal data for little gain. The person who decides is the client, who can see the worker.
+- *"When is a new state better than a timestamp?"* When it changes what is allowed next. Arriving allows nothing new, so a timestamp is enough and the state machine stays small.
+- *"Client and server both know '2 hours'. Isn't that duplication?"* The server decides; the app's copy only hides a button. If they differ, the server refuses with `409 ARRIVAL_CLOSED` and the app says why.
+
+### 151. Payments go through Cashfree (24 Dec 2026)
+
+**What changed.** The old `CashfreeGateway` was an unused draft that could not have worked. The new one is `payments/infra/cashfree.py`,
+written from Cashfree's docs (API `2026-01-01`). Razorpay's adapter stays, switched off. Turn Cashfree on with `PAYMENT_GATEWAY=cashfree`.
+
+| Setting | Meaning |
+|---|---|
+| `CASHFREE_PG_CLIENT_ID`, `CASHFREE_PG_CLIENT_SECRET` | the **Payment Gateway** key pair; the KYC (Secure ID) pair does not work here |
+| `CASHFREE_PG_ENV` | `sandbox` (default) or `production` |
+| `AUTOPAY_ENABLED` | `false` (default): the app hides auto-pay and the API refuses it |
+
+**How it works**
+- **Rupees at the edge, paise inside.** Cashfree wants `29.00`, we store `2900`. Conversion uses `Decimal`; `57.82 * 100` in floats is not 5782.
+- **Our order id is the shared key.** The webhook and all of Cashfree's URLs carry it, so `gateway_order_id` = our id. `cf_order_id` is not stored.
+- **The webhook signature covers a timestamp header plus the raw body**, base64, with the client secret. There is no separate webhook secret.
+  The body has no event id, so we use `payment.success:<cf_payment_id>`: a repeated delivery is a duplicate.
+- **`payment_session_id` opens the checkout.** It comes with a new order; for a resumed order we ask Cashfree again instead of storing it.
+- **A refund can stay pending.** Then it keeps the status `approved` ("on the way"), with Cashfree's id. A worker job asks every 15 minutes.
+  The ledger, the order status and the "refund issued" message wait for the real end. If Cashfree cancels it, it goes to the admins, who make a new request.
+- **A refund is never sent twice.** Before sending we ask Cashfree if it already knows our refund id: the first answer may have been lost.
+- **The app checkout** (`app/src/payments/checkout.ts`) opens Cashfree's own page with `payment_session_id` and waits until it closes. Closing says nothing about money:
+  the screen then asks our API. Page closed or failed = "wasn't finished", never "nothing was charged", because a UPI app can still complete it. A retry asks the server for the same order again.
+  The package is loaded only when its native part is in the build (Expo Go has none). Production builds use Cashfree's live page, all others the sandbox. If one setting appears twice in `.env`, the first wins.
+- **The phone number goes to Cashfree** because it is required. Payments asks Identity for it only at that moment, and errors never include it.
+
+**Interview points**
+- *"Why not mark the refund done when the gateway accepts it?"* Accepted is not paid. We would tell someone their money is back, and book it, while the bank can still refuse.
+- *"How do you make a retry safe when the vendor doesn't document duplicates?"* Look first, then send, with our own id and an idempotency key.
+- *"How did you add a second gateway without changing the unlock logic?"* The use cases know only the `PaymentGateway` port. What only some gateways can do (auto-pay, sessions, pending refunds) are small separate ports.
+- *"Why does the circuit breaker ignore a 400?"* A 400 means our request is wrong; the vendor is fine. Only timeouts, 429 and 5xx count.
+
+### 152. Favourites, inviting them first, and comparing applicants (24 Dec 2026)
+
+A client can invite people they rated 5 stars. Only those people see the gig for 30 minutes; then everyone nearby does. Two or three waiting applicants can be compared side by side.
+
+- **Favourites are computed, not stored.** Finished a gig for me, and my newest rating for them is 5 stars. A lower rating later, a block or a suspension removes them with no clean-up code.
+- **`public_from` is a time, not a status.** Every query that finds gigs asks "is it public by now?", so the gig opens on time even if the worker is down. Only the alerts wait for the worker.
+- **`announced` makes the alerts go out once.** The worker sets it and records `JobPosted` in one transaction (outbox), so a crash can't lose the alert or repeat it.
+- **Hidden means 404 everywhere**: feed, map, gig page, save and apply. One place that forgets the rule leaks the gig, so the rule is one shared SQL condition and one test checks every way in.
+- **People who aren't favourites are left out silently.** The list may be a day old in a draft; failing the whole post for that would be worse.
+- **A gig that starts within the hour is public at once.** Half an hour of silence could leave it empty.
+- **Compare shows only what the client could already see.** Green marks the highest number; nobody is green when all are equal, and "New" is not a low rating.
+
+**Interview points**
+- *"Why not a status `invite_only`?"* Then something must flip it, and if that job fails the gig stays hidden. A time needs nobody to act.
+- *"How do you make sure a hidden row stays hidden?"* One condition reused by all queries, and a test that goes through every endpoint as a stranger.
+- *"Why compute favourites on each request?"* The source of truth is the ratings. A copy must be kept in step; the query only reads one client's own gigs.
+
+### 153. Your performance, a monthly goal, and when you can work (24 Dec 2026)
+
+Three new pages: "Your performance" (my work / my hiring), "Your goal" (goal, weeks in a row, badges) and "When can you work?" (free today, usual week, a break).
+
+- **The numbers are computed on each request.** Only the goal and the availability are stored. A gig that changes, a withdrawn no-show or a new rating is right at once, with no counters to repair.
+- **Weeks and months are Indian.** `date_trunc('week', completed_at AT TIME ZONE 'Asia/Kolkata')`: in UTC, a gig finished at 3 am on Monday would land in the week before.
+- **Last month is compared up to the same day and time.** A half month against a full one always looks bad.
+- **The median, not the average**, for "time to the first applicant" and "time to fill": one gig that waited four days would spoil an average.
+- **Each module answers for its own data.** Jobs asks Reviews for ratings and Safety for no-shows through functions set in `composition.py`; no module reads another's tables.
+- **A date, not a switch, for "available today".** `free_on = 2026-12-24` stops being true at midnight by itself. A yes/no column would need a nightly job, and would lie whenever that job failed.
+- **The usual week is a 21-bit number** (7 days x 3 parts). 0 means any time, so people who never open the page get every alert as before.
+- **Availability only narrows the new-gig alerts.** Applying, chat, invitations and news about your own gigs don't change.
+- **The green dot is only the person's own word.** The app never guesses "busy".
+
+**Interview points**
+- *"Why not store the statistics?"* One person has few gigs, so counting is fast and never wrong. Store them when the query gets slow, and measure first.
+- *"How do you expire a daily flag without a cron job?"* Store the date it is valid for and compare it with today.
+- *"Why a bitmask?"* It is small, fixed and always read as a whole. If we had to search "who can work on Friday evening", a table or an array with an index would be better.
+
+### 154. The last admin pages: health, boosts, growth, feedback, fraud signals, settings (24 Dec 2026)
+
+Six pages in the console and one new tile ("Paid for unlocks today").
+
+- **Reports only read.** Boosts, Growth and Fraud signals are SQL over several modules' tables, in `admin/infra`, like the weekly metrics. Changes still go through the module that owns the data: hiding a rating is Reviews, dismissing a signal is Safety.
+- **A signal blocks nobody.** It is computed on each request from what already happened (pay-outside reports by two or more people, no-shows after an unlock, cancelling after workers paid). Only a dismissal is stored, with its time: something newer brings the signal back.
+- **Hiding is a decision on the rating, not a delete.** `ratings.moderation` is empty, `kept`, `comment_hidden` or `hidden`. The words are never edited, and an admin can change the decision. Hiding a whole rating sends an event, so the average is worked out again.
+- **Nobody judges their own case.** The API refuses (403) an admin who is part of the rating or the signal.
+- **System health shows only what we measure**: database time, worker heartbeat, waiting and failed events. For outside services it says "set up", "test mode" or "not set up", because we don't call them from the page. There is no uptime number: nobody records one.
+- **Settings is read-only.** The app and the terms promise the same numbers (72 hours to rate, 7 days' pause). Changing one in the console would make the other two lie.
+- **An unfinished month has no "came back" number.** It shows a dash, not 0%.
+
+**Interview points**
+- *"How do you detect fraud without punishing honest people?"* Rules find patterns, a person decides, the decision and its reason are in the audit log.
+- *"Why a status column and not DELETE for a bad review?"* It can be undone, it proves what was there, and the average is always recomputed from the same rows.
+- *"What is a cohort table?"* People grouped by the month they joined, and the share that was active in each later month. It shows whether the product keeps people, which a growing total hides.
+
+### 155. Three plans instead of a fee per contact (24 Dec 2026)
+
+A worker now needs an active plan to **apply**. Looking at gigs is free, and so is opening the contact after being accepted.
+The fee per contact, the free-unlock credits and the switch between the two models are gone. Plan: `docs/SUBSCRIPTION_BUILD_GUIDE.md`.
+
+| Plan | Days | Price | GST inside |
+|---|---|---|---|
+| 1 month | 30 | ₹59 | ₹9.00 |
+| 6 months | 182 | ₹299 | ₹45.61 |
+| 1 year | 365 | ₹529 | ₹80.69 |
+
+A new account gets 30 free days. An invite gives both people 30 days when the new person's ID is approved, at most 12 rewards a year.
+
+- **The migration `0032_plan_options` changes settings, not history.** Old orders, payments, refunds, ledger and credit rows stay: they are the accounts.
+- **GST is taken out of the price, not added.** `price * rate / (100 + rate)`, rounded half up in whole paise. The console repeats the sum to show "You keep".
+- **The plan is checked last**, after the gig's own rules and the ID check. Nobody is sent to pay for a gig they can't have.
+- **Contact stays free after the plan ends.** The person had a plan when applying; asking again after "accepted" would be a trap.
+- **Paying early loses nothing.** New days start when the last ones end.
+
+**Problems found while building**
+- Two quick taps on different plans could return the other plan's checkout. The order now has to match the chosen plan.
+- Money paid on an order that a newer one replaced could be missed if the webhook was lost. The reconciliation job now looks at those too, one day back.
+- Two approvals at the same moment could both pass the limit of 12. The inviter's row is locked while counting.
+
+**Interview points**
+- *"Why keep rows for a feature you removed?"* Refunds, tax and disputes need them. Remove the code that creates them, keep the code that reads them.
+- *"Why check access when applying and not when opening the contact?"* Charge before the promise, not after it.
+- *"How do you stop two transactions both seeing 11 of 12?"* `SELECT ... FOR UPDATE` on the inviter: the second waits, then counts 12.
+- *"A test passes alone and fails with others: what do you do?"* Find out why first. Here five page tests ran out of time because six heavy jobs ran at once; alone all 275 pass.
+
+### 156. A refunded plan takes its days back (24 Dec 2026)
+
+Before, a person could get their money back and keep the plan. Now a **full** refund removes the days that were not used yet. Migration `0033_plan_refunds`.
+
+- **It happens when the money has gone back**, not when an admin asks. A refund that the bank refuses must not cost someone their plan.
+- **Used days stay used, and later days move forward.** Refund plan A after 10 of 30 days, with plan B booked behind it: B starts today and keeps all its days. Free days stay.
+- **A part refund is goodwill** and changes no days. If the rest is refunded later, the days go then.
+- **The row is marked, not deleted** (`plan_grants.refunded_at`), so staff can see what happened. The person's message says until when they can apply.
+
+**Two bugs found on the way**
+- Someone paid twice and got the extra payment back: the order said "refunded" although the first payment still counted. An order is now judged by all its money.
+- A second payment that arrived after a refund was kept, without days. It now goes back too, and extra payments are booked in the ledger before their refund.
+
+**Interview points**
+- *"Why not calculate access from the rows each time?"* One stored end date is a fast, clear answer when applying. The price is that every change must move it under a row lock.
+- *"What makes taking days back safe to repeat?"* The row is marked in the same transaction as the refund. A second run finds no unmarked row and does nothing.
+
+### 157. A gig falls through: the other side is told (28 Dec 2026)
+
+Found by the audit of 26 Dec: cancelling a gig, or a hired worker withdrawing, told nobody. Before
+24 Dec the refund message told the worker by accident; since contacts are free there is no refund.
+
+- `JobCancelled` now also carries `hired_freelancer_ids`, `waiting_freelancer_ids`, `starts_at`.
+  Hired (accepted or contact open): "will not take place. Please don't go there". Waiting: "your
+  application is closed". It covers a cancel by the client, by staff and by a deleted account.
+- `ApplicationWithdrawn` tells the client only when the worker held a place (`held_slot`).
+- The app opens the gig, or the list of applicants so the client can accept somebody else.
+- No migration: `notify.inbox.type` is plain text. Tests: `test_cancel_withdraw_notices.py`.
+
+**Interview points**
+- *Why add fields to the event and not look the people up in the handler?* When the handler runs,
+  every application already says `cancelled`: who was hired is known only at the moment of the change.
+- *Why is adding fields safe?* It is additive: old events without them simply notify nobody.
+- *Why isn't the reason shown?* A staff reason ("fake post") is for the audit log, not for users.
+- *What if the event is delivered twice?* The inbox is unique per person and event, so one message.
+
+### 158. How a gig ends, a boost paid twice, a lost sign-in answer (28 Dec 2026)
+
+The other five bugs of the 26 Dec audit. No migration and no change in the API contract.
+
+- **Credit.** Marking done completes everybody hired, `accepted` or `unlocked`. Opening the contact
+  became free on 24 Dec, so it says nothing about who worked. The same workers can now be a no-show.
+- **When.** Done before the start: `409 GIG_NOT_STARTED`. A client's cancel after the end of a gig
+  with hired people: `409 GIG_OVER`. Staff can still cancel. A deleted client's worked gig is
+  completed, not cancelled.
+- **Forgotten gigs.** The worker process runs `CompleteForgottenJobs` every 15 minutes: hired people,
+  ended more than 24 hours ago (`AUTO_DONE_AFTER`) -> completed, and both sides are asked to rate.
+- **"In progress"** is worked out from the clock (full gig, start passed) in the app
+  (`jobStatusInfo`) and in the admin query (`_ADMIN_STATUS_SQL`). The row stays `filled`.
+- **Boost.** A second payment on a paid order, or a late one while the same boost runs, is refunded.
+- **Refresh.** An old refresh token is accepted again for 10 minutes, as long as the token that
+  replaced it was never used. Otherwise it is theft, as before: the whole family is signed out.
+
+**Interview points**
+- *Why isn't "in progress" stored?* A stored state needs a job that flips it on time, and `in_progress`
+  can't go back to `open`, so a no-show could no longer reopen the place for a replacement.
+- *Why 24 hours before closing by itself?* The client needs time to say who didn't come; the worker
+  should not lose credit because the client forgot.
+- *How does the server tell a retry from a stolen token?* By whether the newer token was used. If the
+  app got the answer, it uses the new one; the old one coming back after that can only be a copy.
+- *What is the risk?* A thief has at most 10 minutes with a copied old token, and when the real app
+  comes back later with its own token, that reuse signs both out.
+- *Why an advisory lock?* A retry touches two rows of the family. Two row locks taken in a different
+  order can deadlock; one lock per family can't.
+- *Why refund the payment and not the order?* The order stays paid (its boost runs); only the extra
+  payment goes back.
+
 ## 10. Troubleshooting: real errors we hit
+
+### A test fails only when the PC is busy: `canceling statement due to statement timeout` (22 Dec 2026)
+
+It looked like "the PC is slow", but repeating the test under the same load showed the same query both times. The admin categories
+page had a correlated subquery: for each category, count its open gigs. `EXPLAIN ANALYZE` showed `loops=97`, one full read of the gigs
+table per category (562 ms). Joining one `GROUP BY` result reads it once (8 ms).
+
+**Interview point:** a flaky test is often a real slow query near its limit. Look for `loops=` in the plan: a cheap step times many loops is
+the N+1 problem inside one SQL statement. It grows with categories x gigs, so production would have hit it as gigs grew.
+
 
 **`cannot insert multiple commands into a prepared statement` on `alembic upgrade head` (18 Dec 2026, `0021`).**
 Several SQL statements were in one `op.execute(...)`; asyncpg allows one per call. Nothing was changed (the
@@ -4271,6 +5130,7 @@ start-up line says it: "the database is at 0017...; this code needs 0019...". Re
 
 | Error | Cause | Fix |
 |---|---|---|
+| Sign-up says "We couldn't send the email right now"; API log `email_rejected status=401` | MSG91 answers 401 for several problems. The log now adds its code: `msg91_error=418` = this computer's IP is not whitelisted for the key; `201`/`207` = wrong auth key | 418: add this computer's **IPv4** address (`curl.exe -4 https://ifconfig.me`) to the key's Whitelisted IPs; the API always uses IPv4 for MSG91 email. Home IPs change, so this can come back. Wrong key: fix `MSG91_AUTH_KEY` and restart the API |
 | `column "voided_at" does not exist` / pytest stops with "Local test database is behind" | The DB is at an older migration than the code (9 Dec: `0012` vs `0013`) | In a **fresh** window (no `$env:DATABASE_URL`): `alembic upgrade head`; `/readyz` and the API's startup line show the schema state |
 | `IndeterminateDatatype: could not determine data type of parameter $N` | A bare `:param` used where Postgres can't infer a type (inside `CASE WHEN`, `jsonb_build_object`) | Add `CAST(:param AS boolean/text/...)` |
 | `value too long for type character varying(32)` on `alembic upgrade` | Revision id longer than 32 chars | Shorten the `revision` string (and the file name) |

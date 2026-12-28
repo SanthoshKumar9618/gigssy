@@ -1,17 +1,30 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { Linking } from "react-native";
 import PlanScreen from "../app/plan";
 import { ApiError } from "../src/api/errors";
-import { autopayLine, needsPlan, planErrorMessage, planIsOn, priceLine, statusLine } from "../src/lib/plan";
+import { CheckoutUnavailable } from "../src/payments/checkout";
+import { applyRefusal, planBlock } from "../src/lib/applyGate";
+import { type Plan, autopayLine, perMonth, planErrorMessage, savedPercent, statusLine } from "../src/lib/plan";
 
 const mockPost = jest.fn();
 const mockGet = jest.fn();
 const mockDelete = jest.fn();
 const mockSetData = jest.fn();
+const mockCheckout = jest.fn();
+const mockPush = jest.fn();
+const mockBack = jest.fn();
+let mockParams: { jobId?: string } = {};
 let mockPlan: Record<string, unknown>;
 
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }) }));
+jest.mock("expo-router", () => ({
+  useRouter: () => ({ push: mockPush, replace: jest.fn(), back: mockBack, canGoBack: () => true }),
+  useLocalSearchParams: () => mockParams,
+}));
+jest.mock("../src/payments/checkout", () => ({
+  ...jest.requireActual("../src/payments/checkout"),
+  openCheckout: (o: unknown) => mockCheckout(o),
+}));
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
@@ -27,43 +40,59 @@ jest.mock("../src/api/instance", () => ({
   },
 }));
 jest.mock("../src/api/queries", () => ({
-  queryKeys: { plan: ["me", "plan"] },
+  queryKeys: { plan: ["me", "plan"], payments: ["me", "payments"] },
+  useJob: (id?: string) => ({ data: id ? { title: "Stage crew" } : undefined }),
   usePlan: () => ({ isPending: false, isError: false, data: mockPlan }),
 }));
 
-const PLAN = {
-  unlock_model: "plan",
+const PLAN: Plan = {
   active: true,
   access_until: "2027-01-11T10:00:00Z",
   days_left: 30,
   in_free_period: true,
-  base_paise: 4900,
-  gst_paise: 882,
-  total_paise: 5782,
+  options: [
+    { code: "month", period_days: 30, price_paise: 5900, gst_paise: 900 },
+    { code: "half_year", period_days: 182, price_paise: 29900, gst_paise: 4561 },
+    { code: "year", period_days: 365, price_paise: 52900, gst_paise: 8069 },
+  ],
   gst_bps: 1800,
-  period_days: 30,
   welcome_days: 30,
   referral_days: 30,
-  can_pay_now: false,
-  pay_opens_at: "2027-01-06T10:00:00Z",
+  can_pay_now: true,
   autopay_status: "none",
   autopay_url: null,
+  autopay_available: false,
   autopay_amount_paise: null,
   autopay_next_charge_at: null,
   pending_order_id: null,
 };
+const ORDER = {
+  order_id: "o1",
+  gateway: "cashfree",
+  gateway_order_id: "o1",
+  payment_session_id: "session_1",
+  amount_paise: 52900,
+  tax_paise: 8069,
+  period_days: 365,
+  currency: "INR",
+  status: "created",
+  access_until: null,
+};
+const PAID = { ...ORDER, status: "paid", access_until: "2028-01-11T10:00:00Z" };
 
 beforeEach(() => {
-  mockPost.mockReset();
-  mockGet.mockReset();
-  mockDelete.mockReset();
-  mockSetData.mockReset();
+  for (const m of [mockPost, mockGet, mockDelete, mockSetData, mockCheckout, mockPush, mockBack]) m.mockReset();
   mockPlan = { ...PLAN };
+  mockParams = {};
 });
 
 describe("plan helpers", () => {
-  it("words the price with GST on top", () => {
-    expect(priceLine(PLAN)).toBe("₹49 + ₹8.82 GST = ₹57.82 for 30 days");
+  it("words the longer plans per month and never promises more than they save", () => {
+    const [month, half, year] = PLAN.options;
+    expect([month, half, year].map(perMonth)).toEqual([null, "₹49.83 a month", "₹44.08 a month"]);
+    expect([month, half, year].map((o) => savedPercent(o, PLAN.options))).toEqual([0, 15, 25]);
+    // the admin made the long plan dearer: no "Save -10%"
+    expect(savedPercent({ ...year, price_paise: 80000 }, PLAN.options)).toBe(0);
   });
 
   it("says free / active / ended", () => {
@@ -73,44 +102,119 @@ describe("plan helpers", () => {
   });
 
   it("books auto-pay's first charge for when the current days end", () => {
-    expect(autopayLine(PLAN)).toMatch(/The first charge is on 11 Jan 2027/);
-    expect(autopayLine({ ...PLAN, autopay_status: "active", autopay_amount_paise: 5782, autopay_next_charge_at: "2027-01-11T10:00:00Z" })).toBe(
-      "Next charge: ₹57.82 on 11 Jan 2027.",
+    expect(autopayLine(PLAN)).toBe(
+      "Renew every 30 days by UPI, card or bank. The first charge is on 11 Jan 2027, when your current days end.",
+    );
+    expect(autopayLine({ ...PLAN, autopay_status: "active", autopay_amount_paise: 5900, autopay_next_charge_at: "2027-01-11T10:00:00Z" })).toBe(
+      "Next charge: ₹59 on 11 Jan 2027.",
     );
   });
 
-  it("knows the plan model and explains each refusal", () => {
-    expect(planIsOn({ unlock_model: "plan" } as never)).toBe(true);
-    expect(planIsOn({ unlock_model: "per_unlock" } as never)).toBe(false);
-    expect(planIsOn(null)).toBe(false); // an older server: fee per unlock
-    expect(planErrorMessage(new ApiError(409, "RENEW_TOO_EARLY", "x"))).toMatch(/last 5 days/);
+  it("explains each refusal", () => {
+    expect(planErrorMessage(new ApiError(409, "PLAN_CHANGED", "x"))).toMatch(/Another plan was chosen/);
     expect(planErrorMessage(new ApiError(503, "AUTOPAY_UNAVAILABLE", "x"))).toMatch(/isn't available/);
     expect(planErrorMessage(new Error("boom"))).toBe("");
-    expect(needsPlan(new ApiError(402, "PLAN_REQUIRED", "x"))).toBe(true);
+  });
+
+  it("blocks applying only when the days ran out, with the lowest price", () => {
+    expect(planBlock(undefined)).toBeNull(); // not loaded: the server is the judge
+    expect(planBlock(PLAN)).toBeNull();
+    const block = planBlock({ ...PLAN, active: false })!;
+    expect(block.title).toBe("Your plan ended on 11 Jan 2027");
+    expect(block.message).toMatch(/Plans start at ₹59 for 30 days\.$/);
+    expect(block.action).toEqual({ label: "Choose a plan to apply", fix: "plan" });
+    expect(applyRefusal("PLAN_REQUIRED")?.action?.fix).toBe("plan");
   });
 });
 
 describe("My plan screen", () => {
-  it("during free days: no pay button, says nothing is charged", async () => {
+  it("shows the three plans, 1 year chosen, and that GST is inside the price", async () => {
     await render(<PlanScreen />);
     expect(screen.getByText("Free until 11 Jan 2027")).toBeTruthy();
-    expect(screen.getByText("₹49 + ₹8.82 GST = ₹57.82 for 30 days")).toBeTruthy();
-    expect(screen.getByText("You won't be asked to pay during your free days.")).toBeTruthy();
-    expect(screen.getByText(/You can renew from 6 Jan 2027/)).toBeTruthy();
-    expect(screen.queryByText(/^Pay /)).toBeNull();
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    expect(screen.getByRole("radio", { name: "1 year, ₹529, 365 days, ₹44.08 a month, Save 25%" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "1 month, ₹59, 30 days" })).not.toBeChecked();
+    expect(screen.getByText("GST included in the price")).toBeTruthy();
+    expect(screen.getByText("Pay early and the new days are added after your free days.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pay ₹529 for 1 year" })).toBeTruthy();
   });
 
-  it("when paying is open, pays through the server's order (checkout not on yet: honest refusal)", async () => {
-    mockPlan = { ...PLAN, in_free_period: false, can_pay_now: true, pay_opens_at: null };
-    mockPost.mockResolvedValue({ order_id: "o1", gateway: "razorpay", gateway_order_id: "order_1", amount_paise: 5782, currency: "INR", status: "created" });
+  it("pays for the plan chosen, through the server's order; an honest refusal keeps the page", async () => {
+    mockPost.mockResolvedValue(ORDER);
+    mockCheckout.mockRejectedValue(new CheckoutUnavailable());
     await render(<PlanScreen />);
-    await fireEvent.press(screen.getByText("Pay ₹57.82 for 30 days"));
-    expect(mockPost).toHaveBeenCalledWith("/v1/plan/orders", expect.objectContaining({ idempotencyKey: expect.any(String) }));
+    await fireEvent.press(screen.getByRole("radio", { name: /^6 months/ }));
+    await fireEvent.press(screen.getByRole("button", { name: "Pay ₹299 for 6 months" }));
+    expect(mockPost).toHaveBeenCalledWith("/v1/plan/orders", { body: { plan: "half_year" }, idempotencyKey: expect.any(String) });
     expect(await screen.findByText(/Online payment isn't switched on yet/)).toBeTruthy();
     expect(mockGet).not.toHaveBeenCalled(); // no polling for a payment that never started
   });
 
+  it("retries one plan with the same key, and never reuses a key after another plan", async () => {
+    mockPost.mockRejectedValue(new ApiError(0, "NETWORK_ERROR", "x"));
+    await render(<PlanScreen />);
+    const pay = async (name: RegExp) => fireEvent.press(await screen.findByRole("button", { name }));
+    const pick = (name: RegExp) => fireEvent.press(screen.getByRole("radio", { name }));
+    await pay(/for 1 year/);
+    await pay(/for 1 year/);
+    await pick(/^1 month/);
+    await pay(/for 1 month/);
+    await pick(/^1 year/); // the month order closed the first year order on the server
+    await pay(/for 1 year/);
+    const keys = mockPost.mock.calls.map((c) => c[1].idempotencyKey);
+    expect(keys[1]).toBe(keys[0]);
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  it("after paying: until when, the GST, and back to the gig it came from", async () => {
+    mockParams = { jobId: "j1" };
+    mockPlan = { ...PLAN, active: false, in_free_period: false, days_left: 0 };
+    mockPost.mockResolvedValue(ORDER);
+    mockGet.mockResolvedValue(PAID);
+    await render(<PlanScreen />);
+    expect(screen.getByText("Choose a plan to keep applying")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Pay ₹529 for 1 year" }));
+    expect(await screen.findByText("You can apply again")).toBeTruthy();
+    expect(screen.getByText("Paid. Your plan now runs until 11 Jan 2028.")).toBeTruthy();
+    expect(screen.getByText("₹80.69")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "See the receipt" }));
+    expect(mockPush).toHaveBeenCalledWith("/money");
+    await fireEvent.press(screen.getByRole("button", { name: "Back to Stage crew" }));
+    expect(mockBack).toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "See my plan" }));
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+  });
+
+  it("waits for the bank without offering to pay again, then asks to check again", async () => {
+    jest.useFakeTimers();
+    try {
+      mockPost.mockResolvedValue(ORDER);
+      mockGet.mockResolvedValue(ORDER);
+      await render(<PlanScreen />);
+      await fireEvent.press(screen.getByRole("button", { name: "Pay ₹529 for 1 year" }));
+      expect(await screen.findByText("Confirming your payment")).toBeTruthy();
+      expect(screen.getByText(/You won't pay twice/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /^Pay/ })).toBeNull();
+      await act(async () => jest.advanceTimersByTimeAsync(32_000));
+      expect(screen.getByText(/your days are added by themselves/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Get help" })).toBeTruthy();
+      mockGet.mockResolvedValue(PAID);
+      await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
+      expect(await screen.findByText("Your plan is active")).toBeTruthy();
+      expect(mockPost).toHaveBeenCalledTimes(1); // one order, however long the bank takes
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("hides auto-pay while the server doesn't offer it", async () => {
+    await render(<PlanScreen />);
+    expect(screen.queryByText("Auto-pay")).toBeNull();
+    expect(screen.queryByText("Turn on auto-pay")).toBeNull();
+  });
+
   it("turns on auto-pay and opens the bank's approval page", async () => {
+    mockPlan = { ...PLAN, autopay_available: true };
     const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
     mockPost.mockResolvedValue({ ...PLAN, autopay_status: "pending", autopay_url: "https://rzp.io/i/abc" });
     await render(<PlanScreen />);
@@ -121,17 +225,12 @@ describe("My plan screen", () => {
   });
 
   it("with auto-pay on: shows the next charge and can turn it off", async () => {
-    mockPlan = { ...PLAN, autopay_status: "active", autopay_amount_paise: 5782, autopay_next_charge_at: "2027-01-11T10:00:00Z" };
+    mockPlan = { ...PLAN, can_pay_now: false, autopay_status: "active", autopay_amount_paise: 5900, autopay_next_charge_at: "2027-01-11T10:00:00Z" };
     mockDelete.mockResolvedValue({ ...PLAN, autopay_status: "cancelled" });
     await render(<PlanScreen />);
-    expect(screen.getByText("Next charge: ₹57.82 on 11 Jan 2027.")).toBeTruthy();
+    expect(screen.getByText("Next charge: ₹59 on 11 Jan 2027.")).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull(); // it renews by itself: nothing to pay
     await fireEvent.press(screen.getByText("Turn off auto-pay"));
     expect(mockDelete).toHaveBeenCalledWith("/v1/plan/autopay", {});
-  });
-
-  it("says so when the admin has the fee-per-unlock model on", async () => {
-    mockPlan = { ...PLAN, unlock_model: "per_unlock" };
-    await render(<PlanScreen />);
-    expect(screen.getByText(/there is no plan to buy/)).toBeTruthy();
   });
 });

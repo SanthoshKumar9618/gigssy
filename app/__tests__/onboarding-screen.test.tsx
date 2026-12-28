@@ -45,8 +45,8 @@ jest.mock("../src/api/queries", () => ({
     data: {
       cities: [{ code: "BLR", name: "Bengaluru", is_live: true }],
       categories: [
-        { code: "delivery", name: "Delivery", requires_police_check: false, unlock_paise: 2900 },
-        { code: "tuition", name: "Tuition", requires_police_check: true, unlock_paise: 4900 },
+        { code: "delivery", name: "Delivery", requires_police_check: false },
+        { code: "tuition", name: "Tuition", requires_police_check: true },
       ],
     },
   }),
@@ -78,7 +78,7 @@ describe("Onboarding screen", () => {
   it("asks for a real name before saving", async () => {
     await render(<OnboardingScreen />);
     await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
-    expect(screen.getByText(/at least 2 letters/)).toBeOnTheScreen();
+    expect(screen.getAllByText(/at least 2 letters/)).toHaveLength(2); // at the field and next to the button
     expect(mockMutate).not.toHaveBeenCalled();
   });
 
@@ -110,7 +110,7 @@ describe("Onboarding screen", () => {
     await render(<OnboardingScreen />);
     await fireEvent.changeText(screen.getByLabelText("Your name"), "Asha Rao");
     await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
-    expect(mockReplace).toHaveBeenCalledWith("/(tabs)/feed");
+    expect(mockReplace).toHaveBeenCalledWith("/allow-notifications");
   });
 
   it("takes an optional address from anywhere in India, and checks the PIN code", async () => {

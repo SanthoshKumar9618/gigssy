@@ -29,7 +29,7 @@ const APP_ENV: AppEnv = (() => {
  * shell or a GitHub secret) because EAS's cloud build machines read this file too.
  * Until then EAS builds and OTA updates are off; Expo Go still works.
  */
-const EAS_PROJECT_ID_FROM_INIT = "";
+const EAS_PROJECT_ID_FROM_INIT = "2e18ba91-4439-40f2-8858-5b791c6ecce0";
 const EAS_PROJECT_ID: string | undefined =
   process.env.EAS_PROJECT_ID || EAS_PROJECT_ID_FROM_INIT || undefined;
 
@@ -45,6 +45,21 @@ function googleServicesFile(projectRoot: string): string | undefined {
   if (fromEas) return fromEas;
   const local = path.join(projectRoot, "google-services.json");
   return fs.existsSync(local) ? "./google-services.json" : undefined;
+}
+
+/**
+ * On Expo's build machines, a test or store build without the MapTiler address would come out with no
+ * maps and no warning, and people would only notice after installing it. So stop the build.
+ * (EAS_BUILD is set on those machines only; on your PC and in Expo Go a missing address just hides maps.)
+ */
+if (process.env.EAS_BUILD === "true" && APP_ENV !== "development") {
+  const style = process.env.EXPO_PUBLIC_MAP_STYLE_URL ?? "";
+  if (!/^https:\/\/\S+$/.test(style) || /YOUR_KEY/i.test(style)) {
+    throw new Error(
+      `EXPO_PUBLIC_MAP_STYLE_URL (the MapTiler style address) is missing for the ${APP_ENV} build. ` +
+        `Add it once: npx eas-cli env:set --environment ${APP_ENV} --name EXPO_PUBLIC_MAP_STYLE_URL --visibility sensitive`
+    );
+  }
 }
 
 /** "Maps SDK for Android" key, set on EAS (`eas env:create`), never in git. */
@@ -69,6 +84,10 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
       package: VARIANT.id,
       ...(firebase ? { googleServicesFile: firebase } : {}),
     },
+    // On your PC a fixed value: Expo works out the fingerprint again each time a phone connects (14 s
+    // or more on Windows), and the phone gives up after 10 s with "Failed to download remote
+    // update" (22 Dec 2026). OTA updates only go to preview and production, which keep it.
+    ...(APP_ENV === "development" ? { runtimeVersion: "development" } : {}),
     // OTA updates: each build only takes updates from its own channel (set in eas.json),
     // and only for the same native code (runtimeVersion "fingerprint" in app.json).
     // ON_LOAD + 0 ms: the app opens at once with what it has, downloads a new update in the

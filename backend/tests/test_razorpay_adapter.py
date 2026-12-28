@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import uuid
 from typing import Any
 
 from gigssy.modules.payments.domain.models import RazorpayGateway
@@ -83,6 +84,8 @@ class _Client:
 
 def test_orders_ask_for_automatic_capture() -> None:
     client = _Client()
-    RazorpayGateway(client=client, webhook_secret=SECRET).create_order(Money(4900), "rcpt")
+    RazorpayGateway(client=client, webhook_secret=SECRET).create_order(
+        Money(4900), "rcpt", uuid.uuid4()
+    )
     assert client.order.sent["payment_capture"] == 1
     assert client.order.sent["amount"] == 4900

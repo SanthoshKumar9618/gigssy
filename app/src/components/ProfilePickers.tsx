@@ -5,6 +5,7 @@ import { MAX_SKILLS, toggleSkill } from "../lib/profile";
 import { spacing } from "../theme/tokens";
 import { Chip, Text } from "../ui";
 import { useT } from "../i18n";
+import { CategoryIcon } from "./CategoryIcon";
 import { CategorySelect } from "./CategorySelect";
 
 /** Skills = the categories a freelancer gets job alerts for. None picked = every category. */
@@ -40,6 +41,7 @@ export function SkillPicker({
               key={c.code}
               label={`${c.name}  ×`}
               accessibilityLabel={t("cat.remove", { name: c.name })}
+              icon={<CategoryIcon code={c.code} size="sm" />}
               selected
               onPress={() => onChange(toggleSkill(value, c.code))}
             />

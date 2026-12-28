@@ -26,6 +26,12 @@ from gigssy.modules.notifications.application.use_cases import (
     application_accepted_handler,
     application_new_handler,
     apply_banned_handler,
+    case_decided_handler,
+    case_notice_handler,
+    case_reply_handler,
+    gig_invite_handler,
+    job_cancelled_handler,
+    job_changed_handler,
     job_expired_handler,
     kyc_decided_handler,
     no_show_handler,
@@ -34,8 +40,12 @@ from gigssy.modules.notifications.application.use_cases import (
     police_decided_handler,
     rate_gig_handler,
     refund_issued_handler,
+    saved_gig_soon_handler,
     unlock_granted_handler,
+    worker_arrived_handler,
+    worker_withdrew_handler,
 )
+from gigssy.modules.notifications.domain.availability import Availability
 from gigssy.modules.notifications.infra.adapters import ConsolePushChannel, FcmPushChannel
 from gigssy.modules.notifications.infra.postgres import SqlNotifyStore
 from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
@@ -78,6 +88,14 @@ class NotificationsServices:
     def update_prefs(self) -> UpdatePreferences:
         return UpdatePreferences(self.store)
 
+    def availability(self, user_id: uuid.UUID) -> Availability:
+        return self.store.availability_for([user_id]).get(user_id) or Availability(user_id)
+
+    def free_today(self, user_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        """For the green dot on profiles and favourites (composition root)."""
+        now = self.clock.now()
+        return {u for u, a in self.store.availability_for(user_ids).items() if a.free_today(now)}
+
     # -- outbox event handlers (run by the worker's relay)
     def on_job_posted(self, event: DomainEvent) -> None:
         NotifyNearbyFreelancers(
@@ -110,6 +128,40 @@ class NotificationsServices:
     def on_job_expired(self, event: DomainEvent) -> None:
         handler: NotifyOneUser = job_expired_handler(self.store, self.push, self.clock)
         handler(event)
+
+    def on_job_changed(self, event: DomainEvent) -> None:
+        """One item for each person still waiting; the inbox dedupes per (user, event)."""
+        handler = job_changed_handler(self.store, self.push, self.clock)
+        for person in filter(None, str(event.payload.get("freelancer_ids") or "").split(",")):
+            handler(
+                DomainEvent(
+                    event.type,
+                    event.aggregate_id,
+                    {**event.payload, "user_id": person},
+                    event.version,
+                    event.event_id,
+                )
+            )
+
+    def on_job_cancelled(self, event: DomainEvent) -> None:
+        """One item for each person who was hired or still waiting."""
+        handler = job_cancelled_handler(self.store, self.push, self.clock)
+        for key, hired in (("hired_freelancer_ids", "true"), ("waiting_freelancer_ids", "false")):
+            for person in filter(None, str(event.payload.get(key) or "").split(",")):
+                handler(
+                    DomainEvent(
+                        event.type,
+                        event.aggregate_id,
+                        {**event.payload, "user_id": person, "hired": hired},
+                        event.version,
+                        event.event_id,
+                    )
+                )
+
+    def on_application_withdrawn(self, event: DomainEvent) -> None:
+        """Someone who was only waiting may leave quietly; a hired one leaves a gap to fill."""
+        if event.payload.get("held_slot") == "true":
+            worker_withdrew_handler(self.store, self.push, self.clock)(event)
 
     def on_contact_unlocked(self, event: DomainEvent) -> None:
         handler: NotifyOneUser = unlock_granted_handler(self.store, self.push, self.clock)
@@ -153,6 +205,15 @@ class NotificationsServices:
     def on_no_show_voided(self, event: DomainEvent) -> None:
         no_show_voided_handler(self.store, self.push, self.clock)(event)
 
+    def on_dispute_replied(self, event: DomainEvent) -> None:
+        case_reply_handler(self.store, self.push, self.clock)(event)
+
+    def on_dispute_decided(self, event: DomainEvent) -> None:
+        case_decided_handler(self.store, self.push, self.clock)(event)
+
+    def on_dispute_notice(self, event: DomainEvent) -> None:
+        case_notice_handler(self.store, self.push, self.clock)(event)
+
     def on_apply_banned(self, event: DomainEvent) -> None:
         apply_banned_handler(self.store, self.push, self.clock)(event)
 
@@ -174,6 +235,18 @@ class NotificationsServices:
         handler: NotifyOneUser = refund_issued_handler(self.store, self.push, self.clock)
         handler(event)
 
+    def on_saved_gig_soon(self, event: DomainEvent) -> None:
+        handler: NotifyOneUser = saved_gig_soon_handler(self.store, self.push, self.clock)
+        handler(event)
+
+    def on_worker_arrived(self, event: DomainEvent) -> None:
+        handler: NotifyOneUser = worker_arrived_handler(self.store, self.push, self.clock)
+        handler(event)
+
+    def on_gig_invited(self, event: DomainEvent) -> None:
+        handler: NotifyOneUser = gig_invite_handler(self.store, self.push, self.clock)
+        handler(event)
+
     def on_plan_ending_soon(self, event: DomainEvent) -> None:
         handler: NotifyOneUser = plan_ending_handler(self.store, self.push, self.clock)
         handler(event)
@@ -186,6 +259,7 @@ class NotificationsServices:
         with self.session_factory.begin() as s:
             s.execute(text("DELETE FROM notify.inbox WHERE user_id = :u"), {"u": user_id})
             s.execute(text("DELETE FROM notify.preferences WHERE user_id = :u"), {"u": user_id})
+            s.execute(text("DELETE FROM notify.availability WHERE user_id = :u"), {"u": user_id})
 
     def export_for(self, user_id: uuid.UUID) -> dict[str, object]:
         from sqlalchemy import text
@@ -203,8 +277,15 @@ class NotificationsServices:
             ]
         prefs = self.store.get_prefs(user_id)
         loc = prefs.alert_location
+        can_work = self.availability(user_id)
         return {
             "inbox": inbox,
+            "availability": {
+                "usual_week": sorted(can_work.week),
+                "available_on": can_work.free_on,
+                "break_from": can_work.paused_from,
+                "break_to": can_work.paused_to,
+            },
             "notification_preferences": {
                 "push_enabled": prefs.push_enabled,
                 "job_alert_radius_km": prefs.job_alert_radius_km,

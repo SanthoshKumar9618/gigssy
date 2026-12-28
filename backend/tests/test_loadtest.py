@@ -15,7 +15,25 @@ from dataclasses import replace
 
 import pytest
 
-from gigssy.loadtest import allowed_target, percentile, report, run_test, verdict, ws_url
+from gigssy.loadtest import (
+    MAPS,
+    PROVIDER,
+    allowed_target,
+    ask_the_provider,
+    main,
+    map_query,
+    percentile,
+    report,
+    run_test,
+    verdict,
+    ws_url,
+)
+from gigssy.modules.maps.domain.models import (
+    BoundingBox,
+    cells_in,
+    job_cell_size,
+    worker_cell_size,
+)
 from gigssy.seed_load_users import MAX_USERS, load_phone, refuse_production, spread_point
 from tests.test_unlocks import _db_ready
 
@@ -89,6 +107,62 @@ def test_pass_needs_a_fast_feed_and_no_server_errors() -> None:
     assert "feed" in report({"feed": _row(10, 120.0)})
 
 
+def test_maps_and_the_provider_have_their_own_limits() -> None:
+    fast = {"feed": _row(10, 120.0), "map_work": _row(5, 90.0), "map_gigs": _row(5, 90.0)}
+    assert verdict(fast, 300, need=MAPS)[0] is True
+    assert verdict({**fast, "map_work": _row(5, 310.0)}, 300, need=MAPS)[0] is False
+    assert verdict({**fast, "route": _row(5, 1400.0)}, 300)[0] is True
+    assert verdict({**fast, "route": _row(5, 1600.0)}, 300)[0] is False
+
+
+def test_the_map_screens_it_asks_for_are_never_too_large() -> None:
+    rnd = random.Random(3)
+    for name in MAPS * 40:
+        query = map_query(name, *spread_point(12.9716, 77.5946, 8.0, rnd), rnd)
+        box = BoundingBox(*map(float, query["bbox"].split(",")))
+        size = worker_cell_size if query["kind"] == "workers" else job_cell_size
+        cells_in(box, size(query["zoom"]))  # raises MapAreaTooLarge if a phone would get a 422
+
+
+def test_a_test_that_measured_nothing_does_not_pass() -> None:
+    feed = {"feed": _row(10, 120.0)}
+    assert verdict(feed, 300, need=MAPS)[0] is False
+    refused = {**feed, "route": _row(4, float("nan"), {"403": 4})}
+    passed, why = verdict(refused, 300, need=("route",))
+    assert passed is False and "nothing was measured" in why
+
+
+def test_paid_calls_are_capped() -> None:
+    with pytest.raises(SystemExit, match="cost real credits"):
+        main(["--base-url", "http://localhost:1", "--provider-calls", "500"])
+
+
+def test_the_provider_part_measures_only_the_users_own_gigs() -> None:
+    import httpx
+
+    from gigssy.loadtest import Stats
+
+    bodies: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/me/jobs":
+            return httpx.Response(200, json=[{"job_id": "mine"}])
+        if request.url.path == "/v1/maps/routes":
+            bodies.append(request.content.decode())
+        return httpx.Response(200, json={})
+
+    async def go() -> Stats:
+        stats = Stats()
+        transport = httpx.MockTransport(answer)
+        async with httpx.AsyncClient(base_url="http://testserver", transport=transport) as client:
+            await ask_the_provider(client, stats, "t", 6, (12.97, 77.59), gap=0)
+        return stats
+
+    summary = asyncio.run(go()).summary(1.0)
+    assert {name: summary[name]["count"] for name in PROVIDER} == dict.fromkeys(PROVIDER, 2)
+    assert len(bodies) == 2 and all('"mine"' in b for b in bodies)
+
+
 def test_chat_address_follows_the_api_address() -> None:
     assert ws_url("https://api.staging.gigssy.com") == "wss://api.staging.gigssy.com/v1/ws"
     assert ws_url("http://localhost:8090") == "ws://localhost:8090/v1/ws"
@@ -118,6 +192,7 @@ def test_a_short_run_signs_in_and_uses_the_feed() -> None:
     app = create_app(replace(settings, app_env="test", redis_url=""))
     args = argparse.Namespace(
         base_url="http://testserver", users=3, minutes=0.08, sockets=0, signin_per_min=60,
+        provider_calls=0,
         lat=12.9716, lng=77.5946, spread_km=8.0,
     )  # fmt: skip
     import gigssy.loadtest as lt

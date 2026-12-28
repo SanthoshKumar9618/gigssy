@@ -22,8 +22,8 @@ const META = {
   min_app_version: "1.0.0",
   cities: [],
   categories: [
-    { code: "tuition", name: "Tuition", requires_police_check: true, unlock_paise: 4900 },
-    { code: "delivery", name: "Delivery", requires_police_check: false, unlock_paise: 2900 },
+    { code: "tuition", name: "Tuition", requires_police_check: true },
+    { code: "delivery", name: "Delivery", requires_police_check: false },
   ],
 };
 let PRICES: PriceItem[] = [];
@@ -61,9 +61,9 @@ beforeEach(() => {
   calls = [];
   auth.roles = ["admin"];
   PRICES = [
-    { kind: "unlock", category: "tuition", current: { amount_paise: 4900, valid_from: "2026-12-01T00:00:00Z", valid_to: null }, scheduled: null },
+    { kind: "boost_urgent", category: "tuition", current: { amount_paise: 4900, valid_from: "2026-12-01T00:00:00Z", valid_to: null }, scheduled: null },
     {
-      kind: "unlock",
+      kind: "boost_urgent",
       category: "delivery",
       current: { amount_paise: 2900, valid_from: "2026-12-01T00:00:00Z", valid_to: "2027-01-01T00:00:00Z" },
       scheduled: { amount_paise: 3500, valid_from: "2027-01-01T00:00:00Z", valid_to: null },
@@ -82,29 +82,30 @@ describe("Prices page", () => {
     show();
     const tuition = (await screen.findByText("Tuition")).closest("tr")!;
     expect(within(tuition).getByText("₹49")).toBeTruthy();
+    expect(within(tuition).getByText("needed")).toBeTruthy(); // the police check
     const delivery = screen.getByText("Delivery").closest("tr")!;
     expect(within(delivery).getByText(/₹35 from/)).toBeTruthy();
     // a category with a scheduled change can't get a second one until it's cancelled
     expect((within(delivery).getByRole("button", { name: "Change the price for Delivery" }) as HTMLButtonElement).disabled).toBe(true);
 
-    fireEvent.click(screen.getByRole("tab", { name: "URGENT boost" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Wider reach boost" }));
     expect(await screen.findAllByText("Not priced")).toHaveLength(2);
   });
 
   it("changes one category now and sends exactly that", async () => {
-    post = () => ({ kind: "unlock", categories: ["tuition"], amount_paise: 3900, starts_at: new Date().toISOString() });
+    post = () => ({ kind: "boost_urgent", categories: ["tuition"], amount_paise: 3900, starts_at: new Date().toISOString() });
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Change the price for Tuition" }));
     const form = screen.getByRole("form", { name: "Change price" });
     fireEvent.change(within(form).getByLabelText(/New price/), { target: { value: "39" } });
     fireEvent.change(within(form).getByLabelText(/Why\?/), { target: { value: "Lower for the pilot" } });
-    expect(within(form).getByText(/Contact unlock for Tuition becomes ₹39, starting now/)).toBeTruthy();
+    expect(within(form).getByText(/URGENT boost for Tuition becomes ₹39, starting now/)).toBeTruthy();
     fireEvent.click(within(form).getByRole("button", { name: "Save price" }));
 
-    expect(await screen.findByText("Contact unlock is now ₹39 in 1 category.")).toBeTruthy();
+    expect(await screen.findByText("URGENT boost is now ₹39 in 1 category.")).toBeTruthy();
     const sent = calls.find((c) => c.method === "POST")!;
     expect(sent.url).toMatch(/\/admin\/v1\/prices$/);
-    expect(sent.body).toEqual({ kind: "unlock", amount_paise: 3900, category_code: "tuition", reason: "Lower for the pilot" });
+    expect(sent.body).toEqual({ kind: "boost_urgent", amount_paise: 3900, category_code: "tuition", reason: "Lower for the pilot" });
   });
 
   it("won't send a form the server would refuse, and says why", async () => {
@@ -118,7 +119,7 @@ describe("Prices page", () => {
   });
 
   it("shows the server's refusal when a change is already scheduled", async () => {
-    post = () => problem(409, "PRICE_CHANGE_PENDING", "unlock/delivery already has a scheduled change; cancel it first");
+    post = () => problem(409, "PRICE_CHANGE_PENDING", "boost_urgent/delivery already has a scheduled change; cancel it first");
     show();
     fireEvent.click(await screen.findByRole("button", { name: "Change for every category…" }));
     const form = screen.getByRole("form", { name: "Change price" });
@@ -137,7 +138,7 @@ describe("Prices page", () => {
     fireEvent.change(within(form).getByLabelText(/Why\?/), { target: { value: "Decided against it" } });
     fireEvent.click(go);
     await waitFor(() => expect(calls.some((c) => c.url.endsWith("/prices/cancel-scheduled"))).toBe(true));
-    expect(calls.find((c) => c.method === "POST")!.body).toEqual({ kind: "unlock", category_code: "delivery", reason: "Decided against it" });
+    expect(calls.find((c) => c.method === "POST")!.body).toEqual({ kind: "boost_urgent", category_code: "delivery", reason: "Decided against it" });
     expect(await screen.findByText(/scheduled change for Delivery was cancelled/)).toBeTruthy();
   });
 

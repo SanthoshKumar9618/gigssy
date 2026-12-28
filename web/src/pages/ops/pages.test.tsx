@@ -60,12 +60,15 @@ const KPIS: OpsKpiSnapshot = {
   open_jobs: 12,
   applications_today: 30,
   unlocks_today: 4,
+  plan_paid_today_paise: 7600,
   unlock_to_hire_pct: 25,
   kyc_queue_depth: 3,
   oldest_kyc_minutes: 150,
   dead_letters_count: 0,
   open_reports: 2,
   oldest_report_minutes: 45,
+  open_disputes: 0,
+  oldest_dispute_minutes: 0,
   police_checks_waiting: 1,
   oldest_police_minutes: 3000,
   no_shows_7d: 5,
@@ -110,8 +113,8 @@ describe("KPI page", () => {
     serve(() => ({ ...KPIS, police_checks_waiting: 0, oldest_police_minutes: 0 }));
     show(<AdminDashboardPage />);
     expect(await screen.findByRole("link", { name: "Oldest police check: none waiting" })).toBeTruthy();
-    expect(screen.getByText("Live from database")).toBeTruthy();
-    expect(calls.map((c) => c.url)).toEqual([expect.stringMatching(/\/admin\/v1\/kpis$/)]);
+    expect(screen.queryByText("Can't load KPIs")).toBeNull();
+    expect(calls.map((c) => new URL(c.url).pathname).sort()).toEqual(["/admin/v1/kpis", "/admin/v1/maps/usage"]);
   });
 
   it("shows dashes, not zeros, when the numbers can't load", async () => {
@@ -146,7 +149,7 @@ describe("KPI page", () => {
     expect(first.textContent).toMatch(/background worker is not running/);
     expect(first.textContent).toMatch(/No running worker/);
     expect(within(first).queryByRole("link")).toBeNull();
-    const seen = screen.getByText("Worker last seen (every 30 s)").closest(".kpi-tile") as HTMLElement;
+    const seen = screen.getByText("Worker last seen").closest(".kpi-tile") as HTMLElement;
     expect(seen.textContent).toMatch(/not running/);
     expect(seen.style.borderColor).toBe("var(--color-coral)");
     const waiting = screen.getByText("Oldest event waiting for the worker").closest(".kpi-tile") as HTMLElement;
@@ -175,6 +178,9 @@ describe("KPI page", () => {
 const STRIKE: NoShowItem = {
   strike_id: "s-1",
   user_id: "00000000-0000-0000-0000-0000000000a1",
+  user_name: "Kiran P.",
+  job_title: "Ushers for a wedding",
+  client_name: "Sneha K.",
   job_id: "j-1",
   application_id: "a-1",
   created_at: "2026-12-08T10:00:00Z",
@@ -184,6 +190,40 @@ const STRIKE: NoShowItem = {
   strikes_30d: 2,
   ban_until: "2026-12-15T10:00:00Z",
 };
+
+describe("Maps on the KPI page", () => {
+  const USAGE = {
+    search_on: true, routes_on: true, counted: true, credits_used: 360.3, credits_limit: 500,
+    calls: [
+      { kind: "search", ok: 900, busy: 12, failed: 0 },
+      { kind: "reverse", ok: 40, busy: 0, failed: 0 },
+      { kind: "route", ok: 78, busy: 0, failed: 2 },
+    ],
+  };
+  const withUsage = (usage: unknown) =>
+    serve((url) => (url.endsWith("/admin/v1/maps/usage") ? usage : KPIS));
+
+  it("shows credits and calls, and flags a day that is running out", async () => {
+    withUsage(USAGE);
+    show(<AdminDashboardPage />);
+    const credits = await screen.findByRole("group", { name: "Map credits used" });
+    expect(credits.textContent).toContain("360.3 of 500");
+    expect(credits.style.borderColor).toBe("var(--color-amber)");
+    const search = screen.getByRole("group", { name: "Address searches" });
+    expect(search.textContent).toContain("12 refused (limit) · 0 failed");
+  });
+
+  it.each([
+    [{ ...USAGE, counted: false, credits_used: null, credits_limit: null, calls: [] }, /not counted or limited/],
+    [{ ...USAGE, search_on: false, routes_on: false }, /not switched on/],
+    [problem(500, "SERVER_ERROR", "x"), /can't be loaded/],
+  ])("never shows a made-up zero (%#)", async (usage, text) => {
+    withUsage(usage);
+    show(<AdminDashboardPage />);
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Map credits used" })).toBeNull();
+  });
+});
 
 describe("No-shows page", () => {
   it("lets an admin void one with a note and says the ban ended", async () => {
@@ -197,8 +237,8 @@ describe("No-shows page", () => {
     });
     show(<NoShowsPage />, "/admin/no-shows");
 
-    expect(await screen.findByText("2 in 30 days · can't apply")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open the gig" }).getAttribute("href")).toBe("/admin/jobs/j-1");
+    expect(await screen.findByText("until 15 Dec")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Ushers for a wedding" }).getAttribute("href")).toBe("/admin/jobs/j-1");
     fireEvent.click(screen.getByRole("button", { name: "Void…" }));
 
     const form = screen.getByRole("form", { name: "Void no-show" });
@@ -215,11 +255,27 @@ describe("No-shows page", () => {
     expect(await screen.findByText("No counted no-shows.")).toBeTruthy(); // list refreshed
   });
 
+  it("searches by worker, gig or client, and falls back to ids for hidden people", async () => {
+    const hidden = { ...STRIKE, strike_id: "s-2", user_name: null, client_name: null, job_title: "Mall kiosk" };
+    serve(() => [STRIKE, hidden]);
+    show(<NoShowsPage />, "/admin/no-shows");
+    expect((await screen.findByRole("link", { name: "Kiran P." })).getAttribute("href")).toBe(`/admin/users/${STRIKE.user_id}`);
+    expect(screen.getByRole("link", { name: "…000000a1" })).toBeTruthy();
+    const box = screen.getByRole("searchbox", { name: "Worker or gig" });
+    fireEvent.change(box, { target: { value: " KIOSK " } });
+    expect(screen.queryByText("Kiran P.")).toBeNull();
+    expect(screen.getByText("1 no-show")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "sneha" } });
+    expect(screen.getByText("Kiran P.")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "nobody" } });
+    expect(screen.getByText("Nothing here matches “nobody”.")).toBeTruthy();
+  });
+
   it("reviewers can read but not void", async () => {
     auth.roles = ["reviewer"];
     serve(() => [STRIKE]);
     show(<NoShowsPage />, "/admin/no-shows");
-    expect(await screen.findByText("2 in 30 days · can't apply")).toBeTruthy();
+    expect(await screen.findByText("until 15 Dec")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Void…" })).toBeNull();
     expect(screen.getByText(/Only admins can void/)).toBeTruthy();
   });
@@ -230,7 +286,7 @@ describe("No-shows page", () => {
     expect(await screen.findByText("mix-up")).toBeTruthy();
     expect(calls[0].url).toContain("status=voided");
     expect(calls[0].url).toContain(`user_id=${STRIKE.user_id}`);
-    expect(screen.getByRole("button", { name: "Voided after a dispute" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Voided" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("explains a conflict instead of failing silently", async () => {
@@ -280,6 +336,8 @@ describe("Deletions page", () => {
     // "In progress" = waiting + running, not the completed one
     expect(screen.getAllByRole("row")).toHaveLength(3);
     expect(screen.getByText("reviews")).toBeTruthy(); // the module that didn't finish
+    expect(screen.getByText("waiting for the 7 days to end")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stuck (1)" })).toBeTruthy();
   });
 
   it("the Stuck tab shows only stuck requests", async () => {
@@ -287,7 +345,7 @@ describe("Deletions page", () => {
     show(<DeletionsPage />, "/admin/deletions?show=stuck");
     expect(await screen.findByText("stuck")).toBeTruthy();
     expect(screen.getAllByRole("row")).toHaveLength(2);
-    expect(screen.getByRole("button", { name: "Stuck (1)" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Stuck" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   it("asks the API only for completed ones on that tab", async () => {

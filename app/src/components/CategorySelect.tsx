@@ -16,6 +16,8 @@ export interface CategorySelectProps {
   /** Skills: the list stays open after a pick, and the box never shows one name. */
   multiple?: boolean;
   error?: string;
+  /** Show the list at once: the person just asked for it. */
+  startOpen?: boolean;
 }
 
 /**
@@ -23,9 +25,9 @@ export interface CategorySelectProps {
  * arrow. It replaces 21 chips on post a gig, the profile step and edit profile.
  * The list opens inside the page, not in a pop-up, so the keyboard and the list work together.
  */
-export function CategorySelect({ categories, selected, onPick, multiple = false, error }: CategorySelectProps) {
+export function CategorySelect({ categories, selected, onPick, multiple = false, error, startOpen = false }: CategorySelectProps) {
   const { t } = useT();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
   const [query, setQuery] = useState("");
 
   const current = multiple ? undefined : categories.find((c) => c.code === selected[0]);
@@ -104,14 +106,11 @@ export function CategoryList({
   categories,
   selected,
   onPick,
-  onAll,
   note,
-}: Pick<CategorySelectProps, "categories" | "selected" | "onPick"> & { /** First row "All categories" (the feed's filter). */ onAll?: () => void; note?: string }) {
-  const { t } = useT();
+}: Pick<CategorySelectProps, "categories" | "selected" | "onPick"> & { note?: string }) {
   return (
     <View style={styles.list}>
       <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={styles.scroll}>
-        {onAll ? <Row label={t("cat.all")} selected={selected.length === 0} onPress={onAll} /> : null}
         {note ? (
           <Text variant="caption" color="inkMuted" accessibilityLiveRegion="polite" style={styles.none}>
             {note}

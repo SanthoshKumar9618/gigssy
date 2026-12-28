@@ -180,6 +180,16 @@ class SqlKycRepository:
         ).mappings()
         return [_kyc(r) for r in rows]
 
+    def decided(self, status: KycStatus, limit: int, offset: int) -> list[KycSubmission]:
+        rows = self._s.execute(
+            text(
+                f"SELECT {_KYC_COLUMNS} FROM trust.kyc_submissions WHERE status = :st "
+                "ORDER BY decided_at DESC NULLS LAST, id LIMIT :n OFFSET :o"
+            ),
+            {"st": status.value, "n": limit, "o": offset},
+        ).mappings()
+        return [_kyc(r) for r in rows]
+
     def save(self, sub: KycSubmission) -> None:
         params = {
             "id": sub.id,
@@ -298,6 +308,16 @@ class SqlPoliceRepository:
         ).mappings()
         return [_police(r) for r in rows]
 
+    def decided(self, status: PoliceCheckStatus, limit: int, offset: int) -> list[PoliceCheck]:
+        rows = self._s.execute(
+            text(
+                f"SELECT {_POLICE_COLUMNS} FROM trust.police_checks WHERE status = :st "
+                "ORDER BY decided_at DESC NULLS LAST, id LIMIT :n OFFSET :o"
+            ),
+            {"st": status.value, "n": limit, "o": offset},
+        ).mappings()
+        return [_police(r) for r in rows]
+
     def due_for_expiry(self, today: date, limit: int) -> list[PoliceCheck]:
         """Uses the partial index ``police_expiry`` (cleared rows by valid_until)."""
         rows = self._s.execute(
@@ -356,6 +376,20 @@ class SqlPoliceRepository:
             if "police_one_open" in str(exc.orig):
                 raise Conflict("police check already open") from exc
             raise
+
+
+def display_names(
+    session_factory: sessionmaker[Session], user_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    """Names for a review queue, in one query. Someone hidden or suspended is left out."""
+    if not user_ids:
+        return {}
+    with session_factory() as s:
+        rows = s.execute(
+            text("SELECT id, display_name FROM identity.public_profiles WHERE id = ANY(:ids)"),
+            {"ids": user_ids},
+        ).all()
+    return {r.id: r.display_name for r in rows}
 
 
 class SqlTrustUoW:

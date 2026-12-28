@@ -1,6 +1,7 @@
 import React from "react";
 import { Alert, Share } from "react-native";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import DeleteAccountScreen from "../app/delete-account";
 import PrivacyScreen from "../app/privacy";
 import { ApiError } from "../src/api/errors";
 import { consentRows, deleteConfirmed, deletionErrorMessage, exportSummary } from "../src/lib/privacy";
@@ -12,6 +13,11 @@ const mockInvalidate = jest.fn();
 let mockMe: Record<string, unknown>;
 let mockConsents: unknown[];
 
+const mockPush = jest.fn();
+const mockBack = jest.fn();
+jest.mock("expo-router", () => ({
+  useRouter: () => ({ push: mockPush, back: mockBack, replace: jest.fn(), canGoBack: () => true }),
+}));
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
@@ -61,7 +67,7 @@ const c = (purpose: string, granted_at: string, withdrawn_at: string | null = nu
 });
 
 beforeEach(() => {
-  [mockGet, mockPost, mockDelete, mockInvalidate, mockSignOutEverywhere].forEach((m) => m.mockReset());
+  [mockPush, mockBack, mockGet, mockPost, mockDelete, mockInvalidate, mockSignOutEverywhere].forEach((m) => m.mockReset());
   mockMe = { status: "active" };
   mockConsents = [c("location", "2026-11-01T05:00:00Z"), c("terms", "2026-11-01T04:00:00Z")];
 });
@@ -115,7 +121,7 @@ describe("privacy screen", () => {
     const share = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction", activityType: undefined });
     mockGet.mockResolvedValue({ identity: { name: "A" }, jobs: [] });
     await render(withClient(<PrivacyScreen />));
-    await fireEvent.press(screen.getByRole("button", { name: "Download my data" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Prepare my file" }));
     await waitFor(() => expect(share).toHaveBeenCalled());
     expect(mockGet).toHaveBeenCalledWith("/v1/me/data-export");
     expect(screen.getByText(/2 sections/)).toBeTruthy();
@@ -123,7 +129,7 @@ describe("privacy screen", () => {
 
   it("deletes only after DELETE is typed, then offers Undo", async () => {
     mockPost.mockResolvedValueOnce({ erase_after: "2026-12-13T05:00:00Z" }).mockResolvedValueOnce(undefined);
-    await render(withClient(<PrivacyScreen />));
+    await render(withClient(<DeleteAccountScreen />));
     await fireEvent.press(screen.getByRole("button", { name: "Delete my account" }));
     expect(mockPost).not.toHaveBeenCalled();
     await fireEvent.changeText(screen.getByLabelText(/Type DELETE/), "delete");
@@ -133,6 +139,28 @@ describe("privacy screen", () => {
     await fireEvent.press(screen.getByText("Undo: keep my account"));
     await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/v1/me/deletion-request/cancel"));
     expect(await screen.findByText(/Deletion cancelled/)).toBeTruthy();
+  });
+
+  it("sends to the delete page from Privacy, and Keep my account goes back", async () => {
+    const { rerender } = await render(withClient(<PrivacyScreen />));
+    await fireEvent.press(screen.getByRole("button", { name: "Delete my account" }));
+    expect(mockPush).toHaveBeenCalledWith("/delete-account");
+    expect(mockPost).not.toHaveBeenCalled();
+    await rerender(withClient(<DeleteAccountScreen />));
+    // What stays after deletion is told before the person confirms.
+    expect(screen.getByText(/Payment records, safety reports and star ratings stay/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Keep my account" }));
+    expect(mockBack).toHaveBeenCalled();
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it("says why when the request fails, and keeps the account", async () => {
+    mockPost.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR", "offline"));
+    await render(withClient(<DeleteAccountScreen />));
+    await fireEvent.changeText(screen.getByLabelText(/Type DELETE/), "DELETE");
+    await fireEvent.press(screen.getByRole("button", { name: "Delete my account" }));
+    expect(await screen.findByText(/No internet connection/)).toBeTruthy();
+    expect(screen.queryByText("Undo: keep my account")).toBeNull();
   });
 
   it("shows the pending state when the account is already waiting to be erased", async () => {

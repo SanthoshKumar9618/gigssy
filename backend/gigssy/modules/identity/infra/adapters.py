@@ -5,6 +5,7 @@ The in-memory stores back fast unit tests; ``infra/postgres.py`` holds the produ
 
 from __future__ import annotations
 
+import re
 import sys
 import threading
 import uuid
@@ -151,6 +152,25 @@ class EmailUnavailable(DomainError):
 
 
 MSG91_EMAIL_URL = "https://control.msg91.com/api/v5/email/send"
+# MSG91 answers 401 "Unauthorized" for several different problems; only ``apiError`` tells them
+# apart. The ones seen or documented, in words for whoever reads the log.
+_MSG91_REASONS = {
+    "201": "auth key not recognised",
+    "207": "auth key not recognised",
+    "418": "this server's IP is not whitelisted for the auth key in MSG91",
+}
+
+
+def _msg91_reason(body: dict[str, object]) -> dict[str, str]:
+    """Log fields for a refusal. Only the numeric code is taken from the answer: MSG91's
+    free text could repeat the address we sent."""
+    number = str(body.get("apiError") or "")
+    if not re.fullmatch(r"[0-9]{1,6}", number):
+        return {}
+    fields = {"msg91_error": number}
+    if number in _MSG91_REASONS:
+        fields["reason"] = _MSG91_REASONS[number]
+    return fields
 
 
 @dataclass
@@ -188,7 +208,12 @@ class Msg91EmailCodeSender:
         if self.http is None:
             import httpx
 
-            self.http = httpx.Client(timeout=httpx.Timeout(5.0, connect=3.0))
+            # IPv4 only: MSG91 allows calls by whitelisted IP. A PC's IPv6 address changes about
+            # daily, so a whitelisted one soon stops working (error 418, 23 Dec 2026).
+            self.http = httpx.Client(
+                timeout=httpx.Timeout(5.0, connect=3.0),
+                transport=httpx.HTTPTransport(local_address="0.0.0.0"),
+            )
 
     def send(self, email: str, code: str) -> None:
         import httpx
@@ -230,9 +255,14 @@ class Msg91EmailCodeSender:
                 or body.get("status") not in (None, "success")
             )
             if failed:
-                # Bad key, unverified domain, unknown template: retrying won't help.
+                # Bad key, IP not allowed, unverified domain, unknown template: retrying won't help.
                 logger.error(
-                    "email_rejected", extra={"status": resp.status_code, "to_domain": domain}
+                    "email_rejected",
+                    extra={
+                        "status": resp.status_code,
+                        "to_domain": domain,
+                        **_msg91_reason(body),
+                    },
                 )
                 raise EmailUnavailable("could not send the code by email; try again shortly")
 

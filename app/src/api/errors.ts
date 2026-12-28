@@ -78,6 +78,7 @@ export function errorFromResponse(status: number, body: unknown): ApiError {
 
 /** Codes with a sentence of their own; the words live in src/i18n (en, kn, hi). */
 export const KNOWN_ERROR_CODES = new Set([
+  "MAP_AREA_TOO_LARGE",
   "NETWORK_ERROR",
   "TIMEOUT",
   "SERVER_ERROR",
@@ -101,6 +102,17 @@ export const KNOWN_ERROR_CODES = new Set([
   "SESSION_INVALID",
   "SESSION_REVOKED",
   "ACCOUNT_SUSPENDED",
+  "DISPUTE_OPEN",
+  "DRAFTS_FULL",
+  "SAVED_FULL",
+  "GIG_NOT_FINISHED",
+  "NOT_ON_GIG",
+  "ARRIVAL_CLOSED",
+  "GIG_LOCKED",
+  "GIG_NOT_STARTED",
+  "GIG_OVER",
+  "START_PASSED",
+  "TOO_MANY_DISPUTES",
   "FORBIDDEN",
   "KYC_REQUIRED",
   "TERMS_REQUIRED",
@@ -136,8 +148,12 @@ export const KNOWN_ERROR_CODES = new Set([
   "REFERRAL_OWN_CODE",
   "REFERRAL_ALREADY_SET",
   "REFERRAL_TOO_LATE",
-  "NO_UNLOCK_CREDIT",
-  "PAYMENT_PENDING",
+  "PLAN_REQUIRED",
+  "PLAN_CHANGED",
+  "MAPS_UNAVAILABLE",
+  "MAPS_BUSY",
+  "ADDRESS_LOCKED",
+  "NO_ROUTE",
 ]);
 
 function messageFor(code: string): string | null {

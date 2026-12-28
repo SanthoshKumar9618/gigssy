@@ -74,23 +74,22 @@ def _post_gig(client: Any, who: dict[str, Any], category: str) -> Any:
     )
 
 
-def test_meta_lists_the_21_seeded_categories_with_their_unlock_price() -> None:
+def test_meta_lists_the_21_seeded_categories_in_order() -> None:
     with _client() as client:
         meta = client.get("/v1/meta").json()
     by_code = {c["code"]: c for c in meta["categories"]}
     assert set(SEEDED) <= set(by_code)
     for code, police in SEEDED.items():
         assert by_code[code]["requires_police_check"] is police, code
-        assert by_code[code]["unlock_paise"] == (4900 if police else 2900), code
     seeded_order = [c["code"] for c in meta["categories"] if c["code"] in SEEDED]
     assert seeded_order[:3] == ["driving", "tuition", "event_staff"]
     assert seeded_order[-1] == "other"  # the fallback stays last
     assert by_code["lifeguard"]["name"] == "Lifeguard (swimming pools)"
     assert "baby_care" not in by_code  # owner: no child care on the platform
-    # every seeded category is fully priced, boosts too
+    # every seeded category has its boost prices
     unpriced = _sql(
         "select c.code, k.kind from kernel.categories c cross join "
-        "(values ('unlock'), ('boost_urgent'), ('boost_wide')) k(kind) "
+        "(values ('boost_urgent'), ('boost_wide')) k(kind) "
         "where c.code = any($1::text[]) and not exists (select 1 from payments.price_book p "
         "where p.category_code = c.code and p.kind = k.kind)",
         list(SEEDED),
@@ -111,16 +110,12 @@ def test_admin_adds_a_category_with_prices_and_it_works_at_once(made: list[str])
         assert r.status_code == 201, r.text
         c = r.json()
         code = c["code"]
-        assert (c["unlock_paise"], c["boost_urgent_paise"], c["boost_wide_paise"]) == (
-            4900,
-            4900,
-            2900,
-        )
+        assert (c["boost_urgent_paise"], c["boost_wide_paise"]) == (4900, 2900)
         assert c["is_active"] and c["open_jobs"] == 0
 
-        # in the app's list right away, with its price
+        # in the app's list right away
         meta = {x["code"]: x for x in client.get("/v1/meta").json()["categories"]}
-        assert meta[code]["unlock_paise"] == 4900
+        assert meta[code]["requires_police_check"] is True
 
         # a gig can be posted in it right away (the 5-minute cache refreshes on a miss)
         posted = _post_gig(client, client_user, code)
@@ -149,17 +144,11 @@ def test_admin_adds_a_category_with_prices_and_it_works_at_once(made: list[str])
 def test_given_prices_are_used(made: list[str]) -> None:
     with _client() as client:
         admin = _user(client, "Cat Admin Two", "admin")
-        r = _create(
-            client, admin, made, unlock_paise=3900, boost_urgent_paise=5900, boost_wide_paise=1900
-        )
+        r = _create(client, admin, made, boost_urgent_paise=5900, boost_wide_paise=1900)
         assert r.status_code == 201, r.text
         c = r.json()
-        assert (c["unlock_paise"], c["boost_urgent_paise"], c["boost_wide_paise"]) == (
-            3900,
-            5900,
-            1900,
-        )
-        bad = _create(client, admin, made, unlock_paise=50)
+        assert (c["boost_urgent_paise"], c["boost_wide_paise"]) == (5900, 1900)
+        bad = _create(client, admin, made, boost_wide_paise=50)
         assert bad.status_code == 422
 
 

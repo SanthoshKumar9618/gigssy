@@ -1,6 +1,6 @@
 import React from "react";
 import { Text as RNText } from "react-native";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { fireEvent, render, screen, within } from "@testing-library/react-native";
 import { FloatingDock } from "../src/components/FloatingDock";
 import { colors } from "../src/theme/tokens";
 
@@ -79,6 +79,24 @@ describe("FloatingDock (Visual system v2, V2)", () => {
     await fireEvent.press(screen.getByRole("tab", { name: "Post a gig" }));
     expect(emit).toHaveBeenCalled();
     expect(navigateToTab).not.toHaveBeenCalled();
+  });
+
+  it("puts the round button in the middle: the last two tabs right of it, the rest left", async () => {
+    const onPress = jest.fn();
+    const { props, emit } = setup(0, WORKER);
+    const action = { label: "Nearby", accessibilityLabel: "Gigs near me on a map", icon: null, onPress };
+    const { rerender } = await render(<FloatingDock {...props} action={action} />);
+    expect(screen.getAllByRole("tab")).toHaveLength(4); // a button, not a fifth tab
+    expect(within(screen.getByTestId("dock-left")).getAllByRole("tab")).toHaveLength(2);
+    // Edge to edge and centred: a "50%" position stood 12 px left of the middle on a phone.
+    expect(screen.getByTestId("dock-action-row")).toHaveStyle({ left: 0, right: 0, alignItems: "center" });
+    await fireEvent.press(screen.getByRole("button", { name: "Gigs near me on a map" }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(emit).not.toHaveBeenCalled();
+    // What it opened is on screen: the tab underneath must not look active too.
+    await rerender(<FloatingDock {...props} action={{ ...action, selected: true }} />);
+    expect(screen.getByRole("tab", { name: "Jobs" })).not.toBeSelected();
+    expect(screen.getByRole("button", { name: "Gigs near me on a map" })).toBeSelected();
   });
 
   it("does not re-navigate when the active tab is pressed again", async () => {

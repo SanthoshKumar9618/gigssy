@@ -4,17 +4,18 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
-from gigssy.modules.jobs import ApplicationSummaryDTO, JobSummaryDTO
 from gigssy.modules.jobs.domain.models import (
+    AUTO_DONE_AFTER,
     Application,
     AreaTooExact,
     BoostRequired,
     IllegalTransition,
     Job,
+    JobEdit,
     PayUnit,
     Urgency,
     area_label_too_exact,
@@ -28,6 +29,7 @@ from gigssy.shared.kernel import (
     GeoPoint,
     Money,
     NotFound,
+    SystemClock,
     new_id,
 )
 from gigssy.shared.observability import get_logger
@@ -45,6 +47,10 @@ class JobRepository(Protocol):
     def job_id_for_application(self, application_id: uuid.UUID) -> uuid.UUID: ...
 
     def save(self, job: Job) -> None: ...
+
+    def delete_draft(self, draft_id: uuid.UUID, client_id: uuid.UUID) -> None:
+        """The draft this gig was made from (6.4); nothing happens when it is gone already."""
+        ...
 
 
 class UnitOfWork(Protocol):
@@ -104,6 +110,11 @@ class PoliceCheckRequired(NotEligible):
 
 class AccountSuspended(NotEligible):
     code = "ACCOUNT_SUSPENDED"
+
+
+class PlanRequiredToApply(NotEligible):
+    code = "PLAN_REQUIRED"
+    http_status = 402
 
 
 class TermsRequired(NotEligible):
@@ -175,20 +186,6 @@ def default_apply_rules(rules: CategoryRules) -> list[EligibilityRule]:
     ]
 
 
-# ---------------------------------------------------------------- Strategy: FeedRanker (doc 7)
-class FeedRanker(Protocol):
-    def sort_key(self, job: Job, distance_km: float) -> tuple[int, float, float]: ...
-
-
-class UrgentFirstFeedRanker:
-    """Ranks URGENT first, then TODAY, then closest distance, then soonest start."""
-
-    _WEIGHT = {Urgency.URGENT: 0, Urgency.TODAY: 1, Urgency.NORMAL: 2}
-
-    def sort_key(self, job: Job, distance_km: float) -> tuple[int, float, float]:
-        return (self._WEIGHT[job.urgency], distance_km, job.starts_at.timestamp())
-
-
 # ---------------------------------------------------------------- use cases (Command)
 @dataclass(frozen=True)
 class PostJobCmd:
@@ -209,6 +206,8 @@ class PostJobCmd:
     pay_note: str | None = None
     # S9: the phone's key for this one "Post" tap; a retry with it gets the same gig back.
     idempotency_key: str | None = None
+    draft_id: uuid.UUID | None = None  # 6.4: deleted together with the gig's creation
+    invite: tuple[uuid.UUID, ...] = ()  # 6.8: favourites who hear about it first
 
 
 class CategoryClosed(DomainError):
@@ -225,6 +224,8 @@ class PostJob:
     cipher: AddressCipher | None = None
     categories: CategoryRules | None = None
     nearest_city: Callable[[float, float], str | None] | None = None
+    favourites: Callable[[uuid.UUID], frozenset[uuid.UUID]] | None = None
+    clock: Clock = field(default_factory=SystemClock)
 
     def _city(self, cmd: PostJobCmd) -> str:
         code = cmd.city_code
@@ -268,6 +269,10 @@ class PostJob:
             address_enc=self.cipher.encrypt(cmd.address) if self.cipher and cmd.address else b"",
             pay_note=cmd.pay_note,
         )
+        # Somebody who stopped being a favourite since (blocked, suspended, deleted, rated lower)
+        # is left out: the gig is worth more than an error about one name.
+        known = self.favourites(cmd.client_id) if cmd.invite and self.favourites else frozenset()
+        job.publish(known & frozenset(cmd.invite), self.clock.now())
         with self.uow:
             if cmd.idempotency_key:
                 # A retry waits here for the first request's transaction, then gets its gig:
@@ -278,27 +283,9 @@ class PostJob:
                 if first is not None:
                     return self.uow.jobs.get_for_update(uuid.UUID(str(first["job_id"])))
             self.uow.jobs.save(job)
-            self.uow.outbox.add(
-                [
-                    DomainEvent(
-                        "JobPosted",
-                        job.id,
-                        {
-                            "job_id": str(job.id),
-                            "client_id": str(job.client_id),
-                            "title": job.title,
-                            "category": job.category,
-                            "city": job.city_code,
-                            "area_label": job.area_label,
-                            "starts_at": job.starts_at.isoformat(),
-                            "urgency": job.urgency.value,
-                            # Doc 6: rounded to 3 decimals (~100 m), never the exact pin.
-                            "lat": round(job.location.lat, 3) if job.location else None,
-                            "lng": round(job.location.lng, 3) if job.location else None,
-                        },
-                    )
-                ]
-            )
+            if cmd.draft_id:
+                self.uow.jobs.delete_draft(cmd.draft_id, cmd.client_id)
+            self.uow.outbox.add(job.pull_events())
             self.uow.commit()
             return job
 
@@ -315,14 +302,22 @@ class ApplyToJob:
     uow: UnitOfWork
     directory: ApplicantDirectory
     rules: list[EligibilityRule]
+    clock: Clock = field(default_factory=SystemClock)
+    may_apply: Callable[[uuid.UUID], bool] | None = None  # Payments: an active plan?
 
     def __call__(self, cmd: ApplyToJobCmd) -> Application:
         with self.uow:
             job = self.uow.jobs.get_for_update(cmd.job_id)
+            if not job.can_be_seen_by(cmd.freelancer_id, self.clock.now()):
+                raise NotFound("job")  # the same answer as its page
             who = self.directory.profile_for(cmd.freelancer_id, job.client_id)
             for rule in self.rules:
                 rule.check(who, job)
             app = job.add_application(new_id(), cmd.freelancer_id, cmd.note)
+            # Asked last, after the gig itself said yes: nobody pays for a plan and is then
+            # told the gig is full. Nothing has been saved yet.
+            if self.may_apply is not None and not self.may_apply(cmd.freelancer_id):
+                raise PlanRequiredToApply("choose a plan to apply to gigs")
             self.uow.jobs.save(job)
             self.uow.outbox.add(job.pull_events())
             self.uow.commit()
@@ -413,15 +408,30 @@ class WithdrawApplication(_JobCommand):
 
 
 @dataclass
+class MarkArrived(_JobCommand):
+    def __call__(self, cmd: ApplicationCmd) -> None:
+        self._run(
+            self._job_of(cmd.application_id),
+            lambda j: j.arrive(cmd.application_id, cmd.by_user, self.clock.now()),
+        )
+
+
+@dataclass
 class CancelJob(_JobCommand):
     def __call__(self, job_id: uuid.UUID, by_user: uuid.UUID, reason: str) -> Job:
-        return self._run(job_id, lambda j: j.cancel(by_user, reason))
+        return self._run(job_id, lambda j: j.cancel(by_user, reason, self.clock.now()))
+
+
+@dataclass
+class CloseForDeletedClient(_JobCommand):
+    def __call__(self, job_id: uuid.UUID) -> Job:
+        return self._run(job_id, lambda j: j.close_for_deleted_client(self.clock.now()))
 
 
 @dataclass
 class CompleteJob(_JobCommand):
     def __call__(self, job_id: uuid.UUID, by_user: uuid.UUID) -> Job:
-        return self._run(job_id, lambda j: j.complete(by_user))
+        return self._run(job_id, lambda j: j.complete(by_user, self.clock.now()))
 
 
 @dataclass
@@ -454,6 +464,55 @@ class MarkUnlocked(_JobCommand):
 class AuditedUnitOfWork(UnitOfWork, Protocol):
     @property
     def audit(self) -> AuditWriter: ...
+
+
+@dataclass
+class EditJob:
+    """The client changes a posted gig (6.4). The old and new pay, hours and people needed go to
+    the audit log, so "the gig was different" can be checked later. The texts don't: that log can
+    never be erased, and people write personal things in them."""
+
+    uow: AuditedUnitOfWork
+    directory: ApplicantDirectory
+    clock: Clock
+
+    def __call__(self, job_id: uuid.UUID, by_user: uuid.UUID, change: JobEdit) -> Job:
+        who = self.directory.profile_for(by_user, by_user)
+        if who.suspended:
+            raise AccountSuspended()
+        with self.uow:
+            job = self.uow.jobs.get_for_update(job_id)
+            changed = job.edit(by_user, change, self.clock.now())
+            if not changed:
+                return job  # a retry, or nothing was touched: no event, no audit row
+            self.uow.jobs.save(job)
+            self.uow.outbox.add(job.pull_events())
+            before, after = ({k: _plain(v[i]) for k, v in changed.items()} for i in (0, 1))
+            for side in (before, after):
+                if "pay" in side:
+                    side["pay_paise"] = side.pop("pay")
+            texts = [k for k in ("title", "description") if k in changed]
+            for k in texts:
+                before.pop(k)
+                after.pop(k)
+            self.uow.audit.append(
+                AuditEntry(
+                    actor_id=by_user,
+                    actor_kind="user",
+                    action="job.edit",
+                    entity_type="job",
+                    entity_id=job.id,
+                    data={"before": before, "after": after, "texts_changed": texts},
+                )
+            )
+            self.uow.commit()
+            return job
+
+
+def _plain(value: object) -> object:
+    if isinstance(value, Money):
+        return value.paise
+    return value.isoformat() if isinstance(value, datetime) else value
 
 
 @dataclass(frozen=True)
@@ -530,36 +589,65 @@ class ExpireDueJobs:
         return expired
 
 
+class ForgottenJobFinder(Protocol):
+    def ended_before(self, ended: datetime, limit: int) -> list[uuid.UUID]: ...
+
+
 @dataclass
-class InProcessJobsGateway:
-    jobs: JobRepository
+class CompleteForgottenJobs:
+    """Gigs with hired people that nobody marked as done, 24 hours after the end: without this
+    the workers never get their credit or rating. Same shape as the expiry sweep: the SELECT is
+    a hint, the aggregate decides under the row lock, one transaction per gig."""
 
-    def get_job(self, job_id: uuid.UUID) -> JobSummaryDTO:
-        job = self.jobs.get_for_update(job_id)
-        return JobSummaryDTO(
-            job_id=job.id,
-            client_id=job.client_id,
-            category=job.category,
-            city_code=job.city_code,
-            title=job.title,
-            area_label=job.area_label,
-            pay_paise=job.pay.paise,
-            slots=job.slots,
-            filled_slots=job.filled_slots,
-            status=job.status.value,
-            urgency=job.urgency.value,
-            starts_at=job.starts_at,
-            ends_at=job.ends_at,
-        )
+    uow_factory: Callable[[], UnitOfWork]
+    finder: ForgottenJobFinder
+    clock: Clock
+    batch_size: int = 200
 
-    def application_for(
-        self, job_id: uuid.UUID, freelancer_id: uuid.UUID
-    ) -> ApplicationSummaryDTO | None:
-        job = self.jobs.get_for_update(job_id)
-        for app in job.applications.values():
-            if app.freelancer_id == freelancer_id:
-                return ApplicationSummaryDTO(app.id, job.id, app.freelancer_id, app.status.value)
-        return None
+    def __call__(self) -> int:
+        now = self.clock.now()
+        closed = 0
+        for job_id in self.finder.ended_before(now - AUTO_DONE_AFTER, self.batch_size):
+            uow = self.uow_factory()
+            with uow:
+                job = uow.jobs.get_for_update(job_id)
+                if not job.auto_complete(now):
+                    continue
+                uow.jobs.save(job)
+                uow.outbox.add(job.pull_events())
+                uow.commit()
+                closed += 1
+        return closed
+
+
+class HeldJobFinder(Protocol):
+    def due_to_announce(self, now: datetime, limit: int) -> list[uuid.UUID]: ...
+
+
+@dataclass
+class AnnounceDueJobs:
+    """6.8, every minute: gigs whose invited people had their 30 minutes. One locked transaction
+    per gig, like the expiry sweep, so two workers can't send the alert twice."""
+
+    uow_factory: Callable[[], UnitOfWork]
+    finder: HeldJobFinder
+    clock: Clock
+    batch_size: int = 200
+
+    def __call__(self) -> int:
+        now = self.clock.now()
+        done = 0
+        for job_id in self.finder.due_to_announce(now, self.batch_size):
+            uow = self.uow_factory()
+            with uow:
+                job = uow.jobs.get_for_update(job_id)
+                if not job.announce(now):
+                    continue
+                uow.jobs.save(job)
+                uow.outbox.add(job.pull_events())
+                uow.commit()
+                done += 1
+        return done
 
 
 # ---------------------------------------------------------- in-memory adapters (tests / local)
@@ -582,6 +670,9 @@ class InMemoryJobs:
         job.version += 1
         job.pull_status_path()
         self.rows[job.id] = job
+
+    def delete_draft(self, draft_id: uuid.UUID, client_id: uuid.UUID) -> None:
+        pass  # drafts only exist in Postgres
 
 
 class InMemoryUoW:

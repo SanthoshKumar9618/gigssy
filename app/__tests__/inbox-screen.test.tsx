@@ -1,8 +1,6 @@
 import React from "react";
-import { StyleSheet } from "react-native";
 import { render, screen } from "@testing-library/react-native";
 import InboxScreen from "../app/inbox";
-import { colors } from "../src/theme/tokens";
 
 const mockPost = jest.fn(() => Promise.resolve({}));
 let mockItems: unknown[];
@@ -39,18 +37,13 @@ const item = (id: string, read: boolean) => ({
 
 beforeEach(() => mockPost.mockClear());
 
-it("marks unread alerts with a New pill and a soft teal fill (cards have no border in v2)", async () => {
+it("marks new alerts with a dot, and keeps it for this visit after the server has them as read", async () => {
   mockItems = [item("a", false), item("b", true)];
-  await render(<InboxScreen />);
-  expect(screen.getAllByText("New")).toHaveLength(1);
-  // The card is the nearest ancestor with a background; walk up from the title.
-  const cardBg = (title: string) => {
-    let node = screen.getByText(title).parent;
-    while (node && !StyleSheet.flatten(node.props.style)?.backgroundColor) node = node.parent;
-    return StyleSheet.flatten(node?.props.style).backgroundColor;
-  };
-  expect(cardBg("Alert a")).toBe(colors.tealSoft);
-  expect(cardBg("Alert b")).toBe(colors.surface);
+  const { rerender } = await render(<InboxScreen />);
+  expect(screen.getAllByLabelText("New")).toHaveLength(1);
+  mockItems = [item("a", true), item("b", true)];
+  await rerender(<InboxScreen />);
+  expect(screen.getAllByLabelText("New")).toHaveLength(1);
 });
 
 it("tells the server which alerts were seen", async () => {

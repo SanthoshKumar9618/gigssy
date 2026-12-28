@@ -90,6 +90,7 @@ source_modules = [
     "gigssy.modules.notifications.domain",
     "gigssy.modules.media.domain",
     "gigssy.modules.admin.domain",
+    "gigssy.modules.maps.domain",
 ]
 forbidden_modules = [
     "fastapi",
@@ -113,6 +114,7 @@ modules = [
     "gigssy.modules.safety",
     "gigssy.modules.notifications",
     "gigssy.modules.admin",
+    "gigssy.modules.maps",
 ]
 ignore_imports = [
     "gigssy.modules.chat.application.use_cases -> gigssy.modules.jobs",

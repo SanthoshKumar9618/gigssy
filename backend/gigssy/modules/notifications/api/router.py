@@ -6,14 +6,15 @@ Thin routers (doc 2): validate shape, call one use case, map to a response.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, time
+from datetime import date, datetime, time
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field, model_validator
 
 from gigssy.modules.notifications import InboxItemDTO
-from gigssy.modules.notifications.domain.models import NotificationPreferences
+from gigssy.modules.notifications.domain.availability import SLOTS, Availability
+from gigssy.modules.notifications.domain.models import IST, NotificationPreferences
 from gigssy.modules.notifications.infra.wiring import NotificationsServices
 from gigssy.shared.auth import CurrentUser
 from gigssy.shared.kernel import GeoPoint
@@ -97,6 +98,28 @@ class PreferencesOut(PreferencesBody):
         )
 
 
+Slot = Annotated[str, Field(pattern=r"^(mon|tue|wed|thu|fri|sat|sun)_(morning|afternoon|evening)$")]
+
+
+class AvailabilityBody(BaseModel):
+    available_today: bool = Field(description="Shown on my profile; ends by itself at midnight")
+    week: list[Slot] = Field(
+        max_length=len(SLOTS),
+        description="Times I usually work: morning 6-12, afternoon 12-17, evening 17-22 (IST). "
+        "Empty = any time. New-gig alerts come only for gigs that start in these",
+    )
+    paused_from: date | None = Field(default=None, description="No new-gig alerts from this day")
+    paused_to: date | None = Field(default=None, description="... to this day, included")
+
+    @model_validator(mode="after")
+    def _break(self) -> AvailabilityBody:
+        if (self.paused_from is None) != (self.paused_to is None):
+            raise ValueError("send both paused_from and paused_to, or neither")
+        if self.paused_from and self.paused_to and self.paused_to < self.paused_from:
+            raise ValueError("paused_to is before paused_from")
+        return self
+
+
 # ---------------------------------------------------------------- endpoints
 @router.get("/inbox", response_model=InboxOut)
 def get_inbox(
@@ -142,3 +165,37 @@ def update_notification_prefs(
         alert_location=loc,
     )
     return PreferencesOut.of(svc.update_prefs()(prefs))
+
+
+def _availability_out(a: Availability, now: datetime) -> AvailabilityBody:
+    over = a.paused_to is not None and a.paused_to < now.astimezone(IST).date()
+    return AvailabilityBody(
+        available_today=a.free_today(now),
+        week=[slot for slot in SLOTS if slot in a.week],
+        paused_from=None if over else a.paused_from,
+        paused_to=None if over else a.paused_to,
+    )
+
+
+@router.get("/me/availability", response_model=AvailabilityBody)
+def get_availability(user_id: CurrentUser, svc: Notifications) -> AvailabilityBody:
+    return _availability_out(svc.availability(user_id), svc.clock.now())
+
+
+@router.put("/me/availability", response_model=AvailabilityBody)
+def set_availability(
+    body: AvailabilityBody, user_id: CurrentUser, svc: Notifications
+) -> AvailabilityBody:
+    """Only new-gig alerts follow it: I can still apply to any gig, and messages, invitations and
+    news about my own gigs still come."""
+    now = svc.clock.now()
+    today = now.astimezone(IST).date()
+    a = Availability(
+        user_id,
+        frozenset(body.week),
+        today if body.available_today else None,
+        body.paused_from,
+        body.paused_to,
+    )
+    svc.store.save_availability(a)
+    return _availability_out(a, now)

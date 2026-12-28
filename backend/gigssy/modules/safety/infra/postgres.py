@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
+from gigssy.modules.safety.infra.disputes import SqlDisputes
 from gigssy.shared.audit import SqlAuditLog
 from gigssy.shared.sql_outbox import SqlOutbox
 
@@ -262,6 +263,25 @@ class SqlSafety:
         )
         return [_susp(r) for r in rows]
 
+    def dismiss_signal(
+        self, kind: str, user_id: uuid.UUID, note: str, by: uuid.UUID, at: datetime
+    ) -> bool:
+        """False = there is no such person."""
+        row = self._s.execute(
+            text(
+                """
+                INSERT INTO safety.signal_dismissals
+                  (kind, user_id, note, dismissed_by, dismissed_at)
+                SELECT :kind, id, :note, :by, :at FROM identity.users WHERE id = :u
+                ON CONFLICT (kind, user_id) DO UPDATE SET note = EXCLUDED.note,
+                  dismissed_by = EXCLUDED.dismissed_by, dismissed_at = EXCLUDED.dismissed_at
+                RETURNING kind
+                """
+            ),
+            {"kind": kind, "u": user_id, "note": note, "by": by, "at": at},
+        ).first()
+        return row is not None
+
     def suspensions_of(self, user_id: uuid.UUID) -> list[dict[str, Any]]:
         return [
             dict(r)
@@ -393,12 +413,13 @@ class SqlStrikes:
         self, voided: bool, user_id: uuid.UUID | None, limit: int, now: datetime, since: datetime
     ) -> list[dict[str, Any]]:
         """Counted no-shows newest first (or voided ones, newest decision first), with the
-        worker's count in the last 30 days and any running apply ban. Safety's own tables
-        only: the console links to the job and the user for the rest."""
+        worker's count in the last 30 days and any running apply ban. ``user_name`` is NULL
+        once the worker is hidden or suspended. Gig titles come from Jobs (``GigLabels``)."""
         rows = self._s.execute(
             text(
                 """
-                SELECT s.id AS strike_id, s.user_id, s.job_id, s.application_id, s.created_at,
+                SELECT s.id AS strike_id, s.user_id, p.display_name AS user_name,
+                       s.job_id, s.application_id, s.created_at,
                        s.voided_at, s.voided_by, s.void_note,
                        (SELECT count(*) FROM safety.strikes c
                          WHERE c.user_id = s.user_id AND c.voided_at IS NULL
@@ -407,6 +428,7 @@ class SqlStrikes:
                          WHERE b.user_id = s.user_id AND b.lifted_at IS NULL
                            AND b.until > :now) AS ban_until
                 FROM safety.strikes s
+                LEFT JOIN identity.public_profiles p ON p.id = s.user_id
                 WHERE (s.voided_at IS NOT NULL) = :voided
                   AND (CAST(:u AS uuid) IS NULL OR s.user_id = CAST(:u AS uuid))
                 ORDER BY COALESCE(s.voided_at, s.created_at) DESC, s.id DESC
@@ -421,6 +443,7 @@ class SqlStrikes:
 class SqlSafetyUoW:
     safety: SqlSafety
     strikes: SqlStrikes
+    disputes: SqlDisputes
     outbox: SqlOutbox
     audit: SqlAuditLog
 
@@ -435,6 +458,7 @@ class SqlSafetyUoW:
         self._committed = False
         self.safety = SqlSafety(self._session)
         self.strikes = SqlStrikes(self._session)
+        self.disputes = SqlDisputes(self._session)
         self.outbox = SqlOutbox(self._session, aggregate_type="Safety")
         self.audit = SqlAuditLog(self._session)
         return self

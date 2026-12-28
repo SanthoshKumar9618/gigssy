@@ -13,7 +13,6 @@ from __future__ import annotations
 import asyncio
 import random
 import uuid
-from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -50,21 +49,6 @@ def _db_ready() -> bool:
 
 
 pytestmark = pytest.mark.skipif(not _db_ready(), reason="no Postgres at migration 0007")
-
-
-@pytest.fixture(autouse=True)
-def _price_in_force() -> Iterator[None]:
-    """Seeded prices start 2026-12-01; this keeps the unlock test independent of the date."""
-    _sql(
-        "insert into payments.price_book (kind, category_code, amount_paise, valid_from, "
-        "valid_to) values ('unlock', 'delivery', 2900, '2026-01-01', '2026-12-01') "
-        "on conflict do nothing"
-    )
-    yield
-    _sql(
-        "delete from payments.price_book where kind = 'unlock' and category_code = 'delivery' "
-        "and valid_from = '2026-01-01' and valid_to = '2026-12-01'"
-    )
 
 
 def _client() -> Any:
@@ -167,12 +151,8 @@ def test_contacts_masked_before_unlock_and_shown_after() -> None:
         )
         assert "[link hidden until unlock]" in before["body"]
 
-        order = client.post(
-            "/v1/unlocks", json={"application_id": app_id}, headers=worker["auth"]
-        ).json()
-        gw = client.app.state.payments.gateways.get("fake")
-        body, sig = gw.capture(order["gateway_order_id"], order["amount_paise"])
-        client.post("/v1/webhooks/fake", content=body, headers={"X-Razorpay-Signature": sig})
+        opened = client.post("/v1/unlocks", json={"application_id": app_id}, headers=worker["auth"])
+        assert opened.json()["unlocked"] is True, opened.text
         after = _send(client, owner, conv, "Call me on 9876543210").json()
         assert "9876543210" in after["body"]
 

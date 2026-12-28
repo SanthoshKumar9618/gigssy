@@ -42,6 +42,10 @@ class KycRepository(Protocol):
         ...
 
     def review_queue(self, limit: int) -> list[KycSubmission]: ...
+    def decided(self, status: KycStatus, limit: int, offset: int) -> list[KycSubmission]:
+        """Approved or rejected ones, newest decision first."""
+        ...
+
     def save(self, sub: KycSubmission) -> None: ...
 
 
@@ -81,6 +85,7 @@ class PoliceCheckRepository(Protocol):
     def latest_for_user(self, user_id: uuid.UUID) -> PoliceCheck | None: ...
     def save(self, check: PoliceCheck) -> None: ...
     def review_queue(self, limit: int) -> list[PoliceCheck]: ...
+    def decided(self, status: PoliceCheckStatus, limit: int, offset: int) -> list[PoliceCheck]: ...
     def due_for_expiry(self, today: date, limit: int) -> list[PoliceCheck]: ...
     def has_other_valid(self, user_id: uuid.UUID, exclude: uuid.UUID, today: date) -> bool: ...
 
@@ -418,6 +423,17 @@ class KycReviewQueue:
 
 
 @dataclass
+class KycDecided:
+    """The console's Approved and Rejected lists. No images, so no ``pii.view`` row."""
+
+    uow: TrustUnitOfWork
+
+    def __call__(self, status: KycStatus, limit: int, offset: int = 0) -> list[KycSubmission]:
+        with self.uow:
+            return self.uow.kyc.decided(status, limit, offset)
+
+
+@dataclass
 class GetMyKyc:
     uow: TrustUnitOfWork
 
@@ -533,6 +549,17 @@ class PoliceReviewQueue:
     def __call__(self, limit: int = 50) -> list[PoliceCheck]:
         with self.uow:
             return self.uow.police.review_queue(limit)  # oldest first, like KYC
+
+
+@dataclass
+class PoliceDecided:
+    """The console's Approved, Rejected and Expired lists. No certificate, so not audited."""
+
+    uow: TrustUnitOfWork
+
+    def __call__(self, status: PoliceCheckStatus, limit: int, offset: int = 0) -> list[PoliceCheck]:
+        with self.uow:
+            return self.uow.police.decided(status, limit, offset)
 
 
 @dataclass

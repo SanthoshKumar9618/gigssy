@@ -25,7 +25,10 @@ function serve() {
       const method = init?.method ?? "GET";
       const body = init?.body ? JSON.parse(String(init.body)) : null;
       calls.push({ url, method, body });
-      if (method === "PATCH") PLAN = { ...PLAN, ...(body as object), gst_paise: 1062, total_paise: 6962 };
+      if (method === "PATCH") {
+        const [month, ...rest] = PLAN.options;
+        PLAN = { ...PLAN, options: [{ ...month!, price_paise: body.month_paise, gst_paise: 1053 }, ...rest] };
+      }
       return new Response(JSON.stringify(PLAN), { status: 200, headers: { "Content-Type": "application/json" } });
     }),
   );
@@ -46,12 +49,13 @@ beforeEach(() => {
   calls = [];
   auth.roles = ["admin"];
   PLAN = {
-    unlock_model: "plan",
-    base_paise: 4900,
+    options: [
+      { code: "month", period_days: 30, price_paise: 5900, gst_paise: 900 },
+      { code: "half_year", period_days: 182, price_paise: 29900, gst_paise: 4561 },
+      { code: "year", period_days: 365, price_paise: 52900, gst_paise: 8069 },
+    ],
     gst_bps: 1800,
-    gst_paise: 882,
-    total_paise: 5782,
-    period_days: 30,
+    gstin: null,
     welcome_days: 30,
     referral_days: 30,
     updated_at: null,
@@ -65,38 +69,43 @@ afterEach(() => {
 });
 
 describe("PlanPage", () => {
-  it("shows the price with GST and the live numbers", async () => {
+  it("shows the three prices, the GST inside them, what is kept, and the live numbers", async () => {
     show();
-    expect(await screen.findByText("₹49 + ₹8.82 GST (18%) = ₹57.82 for 30 days")).toBeTruthy();
+    const month = (await screen.findByText("1 month")).closest("tr")!;
+    expect([...month.cells].map((c) => c.textContent)).toEqual(["1 month (30 days)", "₹59", "₹9", "₹48.85"]);
+    const year = screen.getByText("1 year").closest("tr")!;
+    expect([...year.cells].map((c) => c.textContent)).toEqual(["1 year (365 days)", "₹529", "₹80.69", "₹437.99"]);
+    expect(screen.getByText(/not set/)).toBeTruthy();
     expect(screen.getByText("₹231.28")).toBeTruthy();
-    expect(screen.getByText("Monthly plan")).toBeTruthy();
   });
 
-  it("an admin changes the price: only the price and the reason are sent", async () => {
+  it("an admin changes one price: only that and the reason are sent", async () => {
     show();
-    fireEvent.click(await screen.findByText("Change the plan…"));
-    fireEvent.change(screen.getByLabelText(/Plan price in rupees/), { target: { value: "59" } });
+    fireEvent.click(await screen.findByText("Change prices or GST…"));
+    fireEvent.change(screen.getByLabelText(/1 month, in rupees/), { target: { value: "69" } });
+    expect(screen.getByText("You keep about ₹57.12")).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/Why\?/), { target: { value: "pilot price" } });
-    expect(screen.getByText(/Workers will be charged ₹59 \+ ₹10.62 GST/)).toBeTruthy();
-    fireEvent.click(screen.getByText("Save the plan"));
+    fireEvent.click(screen.getByText("Save changes"));
     await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
     const patch = calls.find((c) => c.method === "PATCH")!;
     expect(patch.url).toMatch(/\/admin\/v1\/plan$/);
-    expect(patch.body).toEqual({ base_paise: 5900, reason: "pilot price" });
-    expect(await screen.findByText(/Saved\. Workers now see ₹59/)).toBeTruthy();
+    expect(patch.body).toEqual({ month_paise: 6900, reason: "pilot price" });
+    expect(await screen.findByText(/Saved\. Workers now see ₹69 for 1 month, ₹299 for 6 months/)).toBeTruthy();
   });
 
-  it("warns before switching back to a fee per unlock", async () => {
+  it("won't save a wrong GST number", async () => {
     show();
-    fireEvent.click(await screen.findByText("Change the plan…"));
-    fireEvent.click(screen.getByLabelText(/Fee per unlock/));
-    expect(screen.getByRole("note").textContent).toMatch(/every unlock costs the category price again/);
+    fireEvent.click(await screen.findByText("Change prices or GST…"));
+    fireEvent.change(screen.getByLabelText(/GST number/), { target: { value: "12345" } });
+    fireEvent.click(screen.getByText("Save changes"));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/isn't a GST number/);
+    expect(calls.some((c) => c.method === "PATCH")).toBe(false);
   });
 
   it("staff who aren't admins can only read", async () => {
     auth.roles = ["reviewer"];
     show();
-    expect(await screen.findByText(/Only admins can change it/)).toBeTruthy();
-    expect(screen.queryByText("Change the plan…")).toBeNull();
+    expect(await screen.findByText(/Only admins can change them/)).toBeTruthy();
+    expect(screen.queryByText("Change prices or GST…")).toBeNull();
   });
 });

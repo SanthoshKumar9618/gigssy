@@ -8,10 +8,15 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
+from gigssy.shared.audit import SqlAuditLog
 from gigssy.shared.sql_outbox import SqlOutbox
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
+
+# Staff decisions (6.10). Every read that shows or counts ratings uses these two.
+SHOWN = "moderation IS DISTINCT FROM 'hidden'"
+WORDS = "CASE WHEN moderation = 'comment_hidden' THEN NULL ELSE comment END"
 
 
 class SqlRatings:
@@ -55,7 +60,7 @@ class SqlRatings:
             self._s.execute(
                 text(
                     "SELECT round(avg(stars)::numeric, 2) AS avg, count(*) AS n "
-                    "FROM reviews.ratings WHERE ratee_id = :u"
+                    "FROM reviews.ratings WHERE ratee_id = :u AND " + SHOWN
                 ),
                 {"u": user_id},
             )
@@ -69,16 +74,56 @@ class SqlRatings:
             dict(r)
             for r in self._s.execute(
                 text(
-                    """
-                    SELECT r.stars, r.comment, r.created_at, p.display_name AS rater_name
+                    f"""
+                    SELECT r.stars, {WORDS} AS comment, r.created_at, p.display_name AS rater_name
                     FROM reviews.ratings r
                     LEFT JOIN identity.public_profiles p ON p.id = r.rater_id
-                    WHERE r.ratee_id = :u ORDER BY r.created_at DESC LIMIT :n
+                    WHERE r.ratee_id = :u AND {SHOWN} ORDER BY r.created_at DESC LIMIT :n
                     """
                 ),
                 {"u": user_id, "n": limit},
             ).mappings()
         ]
+
+    def received_by(self, user_id: uuid.UUID) -> list[tuple[uuid.UUID, int]]:
+        """(gig, stars) of every rating this person got."""
+        rows = self._s.execute(
+            text("SELECT job_id, stars FROM reviews.ratings WHERE ratee_id = :u AND " + SHOWN),
+            {"u": user_id},
+        ).all()
+        return [(r.job_id, r.stars) for r in rows]
+
+    def five_stars_from(self, rater_id: uuid.UUID) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        """(gig, person) where the newest rating this person got from ``rater_id``
+        is 5 stars. Newest per person: a lower one later counts."""
+        rows = self._s.execute(
+            text(
+                "SELECT job_id, ratee_id FROM ("
+                "  SELECT DISTINCT ON (ratee_id) job_id, ratee_id, stars FROM reviews.ratings"
+                f"  WHERE rater_id = :r AND {SHOWN} ORDER BY ratee_id, created_at DESC, id) newest "
+                "WHERE stars = 5"
+            ),
+            {"r": rater_id},
+        ).all()
+        return [(r.job_id, r.ratee_id) for r in rows]
+
+    def for_update(self, rating_id: uuid.UUID) -> Any:
+        return self._s.execute(
+            text(
+                "SELECT rater_id, ratee_id, stars, moderation FROM reviews.ratings "
+                "WHERE id = :id FOR UPDATE"
+            ),
+            {"id": rating_id},
+        ).first()
+
+    def moderate(self, rating_id: uuid.UUID, decision: str, by: uuid.UUID, at: datetime) -> None:
+        self._s.execute(
+            text(
+                "UPDATE reviews.ratings SET moderation = :d, moderated_by = :by, "
+                "moderated_at = :at WHERE id = :id"
+            ),
+            {"id": rating_id, "d": decision, "by": by, "at": at},
+        )
 
     def mine_for_job(self, job_id: uuid.UUID, rater_id: uuid.UUID) -> list[uuid.UUID]:
         return list(
@@ -92,6 +137,7 @@ class SqlRatings:
 class SqlReviewsUoW:
     ratings: SqlRatings
     outbox: SqlOutbox
+    audit: SqlAuditLog
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._factory = session_factory
@@ -104,6 +150,7 @@ class SqlReviewsUoW:
         self._committed = False
         self.ratings = SqlRatings(self._session)
         self.outbox = SqlOutbox(self._session, aggregate_type="Rating")
+        self.audit = SqlAuditLog(self._session)
         return self
 
     def __exit__(self, *exc: object) -> None:

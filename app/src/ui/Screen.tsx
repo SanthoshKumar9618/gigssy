@@ -23,6 +23,7 @@ export function Screen({ children, scroll = false, edges = ["bottom"], style }: 
         <ScrollView
           contentContainerStyle={[styles.content, style]}
           keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets // iPhone: the field being typed in stays above the keyboard
         >
           {children}
         </ScrollView>

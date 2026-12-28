@@ -450,11 +450,18 @@ class SqlSessionStore:
     Each method runs in its own short transaction. Rotating marks the old row ``revoked_at``
     and inserts a new row in the same family. Presenting an already-revoked token means it
     was stolen or replayed, so the whole family is revoked and the caller gets SESSION_REVOKED.
+
+    One exception: the answer to a refresh can get lost on a bad network, and then the app asks
+    again with the token it still has. Within ``retry_window``, while the token that replaced it
+    was never used, that is a retry: the unused one is revoked and a new one is issued. It gets
+    the ``revoked_at`` of the token asked with, so "something was revoked later" always means
+    "the newer token was really used" (or signed out), and that stays theft.
     """
 
     session_factory: sessionmaker[Session]
     clock: Clock = field(default_factory=SystemClock)
     ttl: timedelta = REFRESH_TOKEN_TTL
+    retry_window: timedelta = timedelta(minutes=10)
 
     def create_session(
         self, user_id: uuid.UUID, family_id: uuid.UUID, token_hash: bytes
@@ -483,6 +490,14 @@ class SqlSessionStore:
         now = self.clock.now()
         reused_family: uuid.UUID | None = None
         with self.session_factory.begin() as s:
+            # One refresh per family at a time. A row lock is not enough: a retry touches two rows.
+            s.execute(
+                text(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(family_id::text, 0)) "
+                    "FROM identity.sessions WHERE refresh_token_hash = :h"
+                ),
+                {"h": old_hash},
+            )
             row = (
                 s.execute(
                     text(
@@ -498,19 +513,15 @@ class SqlSessionStore:
             )
             if row is None:
                 raise SessionInvalid("unknown refresh token")
-            if row["revoked_at"] is not None:
+            revoked_at = row["revoked_at"]
+            if revoked_at is not None and not self._is_retry(s, row["family_id"], revoked_at, now):
                 reused_family = row["family_id"]
                 self._revoke_family(s, row["family_id"], now)
             elif row["expires_at"] <= now:
                 raise SessionInvalid("refresh token expired; log in again")
             else:
-                s.execute(
-                    text(
-                        "UPDATE identity.sessions SET revoked_at = :now "
-                        "WHERE refresh_token_hash = :h"
-                    ),
-                    {"now": now, "h": old_hash},
-                )
+                # The one live token of the family: the one asked with, or its unused successor.
+                self._revoke_family(s, row["family_id"], revoked_at or now)
                 s.execute(
                     text(
                         """
@@ -530,6 +541,22 @@ class SqlSessionStore:
                 return row["user_id"], row["family_id"]
         # Raised only after the family revocation above has committed.
         raise RefreshTokenReused(f"refresh token reuse detected (family {reused_family})")
+
+    def _is_retry(
+        self, s: Session, family_id: uuid.UUID, revoked_at: datetime, now: datetime
+    ) -> bool:
+        if now - revoked_at > self.retry_window:
+            return False
+        return bool(
+            s.execute(
+                text(
+                    "SELECT count(*) FILTER (WHERE revoked_at IS NULL) = 1 "
+                    "AND count(*) FILTER (WHERE revoked_at > :r) = 0 "
+                    "FROM identity.sessions WHERE family_id = :f"
+                ),
+                {"r": revoked_at, "f": family_id},
+            ).scalar_one()
+        )
 
     def revoke_family(self, family_id: uuid.UUID) -> None:
         with self.session_factory.begin() as s:

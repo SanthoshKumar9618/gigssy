@@ -7,6 +7,7 @@ import { ApiError, gigssyWebApi } from "../api/client";
 import type { ReportAction, SafetyReportItem } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { initials } from "../components/initials";
+import { ListTabs } from "../components/ListTabs";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { neighbour } from "../components/shortcuts";
@@ -21,6 +22,8 @@ import {
   resolvedMessage,
   suspensionLabel,
 } from "./safety/logic";
+import { formatAge } from "./ops/logic";
+import { minutesSince } from "./police/logic";
 import { when } from "./users/logic";
 
 const KEY = ["admin", "reports"] as const;
@@ -116,104 +119,90 @@ export function ReportsModerationPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-        <PageTitle icon={Flag} title="Safety reports">
+        <PageTitle icon={Flag} title="Reports">
           Open reports are oldest first, decided ones newest first. An account reported by {AUTO_HIDE_AT} different people in 24 hours
-          is hidden automatically until an admin decides (BR-20).
+          is hidden automatically until an admin decides (BR-20). Reviewers read; admins decide.
         </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void reports.refetch()}>
           <RefreshCw size={16} /> Refresh
         </button>
       </div>
 
-      <div className="tabs">
-        {REPORT_TABS.map((t) => (
-          <button
-            key={t.value}
-            type="button"
-            className="tab"
-            aria-pressed={t.value === status}
-            onClick={() => show(t.value, userId)}
-          >
-            {t.label}
-          </button>
-        ))}
-        {userId && (
-          <span>
-            Only about{" "}
-            <Link to={`/admin/users/${encodeURIComponent(userId)}`} className="mono">
-              {userId.slice(0, 8)}…
-            </Link>{" "}
-            <button type="button" className="btn btn-outline" onClick={() => show(status)}>
-              Show everyone
-            </button>
-          </span>
-        )}
-      </div>
       {!isAdmin && (
         <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>You can read reports. Only admins can decide them.</p>
       )}
 
       {notice && <Notice value={notice} onClose={() => setNotice(null)} />}
 
-      {reports.isError && (
-        <p role="alert" className="card" style={{ margin: 0 }}>
-          {describeError(reports.error)}
-        </p>
-      )}
+      <div className="panel">
+        <ListTabs
+          tabs={REPORT_TABS}
+          value={status}
+          count={reports.data && (rows.length === LIMIT ? `${LIMIT}+` : String(rows.length))}
+          onChange={(next) => show(next, userId)}
+          userId={userId}
+          onShowEveryone={() => show(status)}
+        />
 
-      {reports.isLoading ? (
-        <p className="card" style={{ margin: 0 }}>
-          Loading reports…
-        </p>
-      ) : current ? (
-        <div className="split">
-          <section className="split-list" aria-label="Reports">
-            <div className="split-rows">
-              {rows.map((r) => (
-                <button
-                  key={r.report_id}
-                  type="button"
-                  className="split-row"
-                  aria-current={r.report_id === current.report_id ? "true" : undefined}
-                  disabled={resolve.isPending}
-                  onClick={() => pick(r)}
-                >
-                  <span className="split-row-top">
-                    <strong>{r.reported_name ?? <em>Hidden user</em>}</strong>
-                    {r.suspended_by && <StatusBadge label={suspensionLabel(r.suspended_by) ?? ""} tone="coral" />}
-                  </span>
-                  <span className="split-reason">{reasonText(r)}</span>
-                  <span className="split-row-sub">
-                    {when(r.created_at)} · {reportersLabel(r.reporters_24h)}
-                  </span>
-                </button>
-              ))}
-            </div>
-            {rows.length === LIMIT && (
-              <p className="split-keys">
-                Showing the {status === "open" ? "oldest" : "newest"} {LIMIT}.
-              </p>
-            )}
-          </section>
+        {reports.isError && (
+          <p role="alert" className="panel-line">
+            {describeError(reports.error)}
+          </p>
+        )}
 
-          {/* Touching the form picks this report, so a refresh can't move on to another one. */}
-          <section className="split-detail" aria-label="Report" onFocusCapture={() => !mine && pick(current)}>
-            <ReportDetail report={current} onlyThisUser={userId !== undefined} />
-            {status === "open" && isAdmin && (
-              <ResolveForm
-                key={current.report_id}
-                saving={resolve.isPending}
-                onSkip={rows.length > 1 ? skip : undefined}
-                onSubmit={(action, note, days) => resolve.mutate({ report: current, action, note, days })}
-              />
-            )}
-          </section>
-        </div>
-      ) : reports.data ? (
-        <p className="card" style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-          {tab.empty}
-        </p>
-      ) : null}
+        {reports.isLoading ? (
+          <p className="panel-line">Loading reports…</p>
+        ) : current ? (
+          <div className="split">
+            <section className="split-list" aria-label="Reports">
+              <div className="split-rows">
+                {rows.map((r) => (
+                  <button
+                    key={r.report_id}
+                    type="button"
+                    className="split-row"
+                    aria-current={r.report_id === current.report_id ? "true" : undefined}
+                    disabled={resolve.isPending}
+                    onClick={() => pick(r)}
+                  >
+                    <span className="split-row-top">
+                      <strong>{r.reported_name ?? <em>Hidden user</em>}</strong>
+                      <span className="mono age" title={when(r.created_at)}>
+                        {formatAge(minutesSince(r.created_at))}
+                      </span>
+                    </span>
+                    <span className="split-reason">{reasonText(r)}</span>
+                    <span className="split-row-sub">
+                      {reportersLabel(r.reporters_24h)}
+                      {r.suspended_by && <> · {suspensionLabel(r.suspended_by)}</>}
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {rows.length === LIMIT && (
+                <p className="split-keys">
+                  Showing the {status === "open" ? "oldest" : "newest"} {LIMIT}.
+                </p>
+              )}
+            </section>
+
+            {/* Touching the form picks this report, so a refresh can't move on to another one. */}
+            <section className="split-detail" aria-label="Report" onFocusCapture={() => !mine && pick(current)}>
+              <ReportDetail report={current} onlyThisUser={userId !== undefined} />
+              {status === "open" && isAdmin && (
+                <ResolveForm
+                  key={current.report_id}
+                  saving={resolve.isPending}
+                  onSkip={rows.length > 1 ? skip : undefined}
+                  onSubmit={(action, note, days) => resolve.mutate({ report: current, action, note, days })}
+                />
+              )}
+            </section>
+          </div>
+        ) : reports.data ? (
+          <p className="panel-line">{tab.empty}</p>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -244,7 +233,7 @@ function ReportDetail({ report: r, onlyThisUser }: { report: SafetyReportItem; o
 
       <div className="split-quote">
         <span className="split-row-sub">
-          Reported {when(r.created_at)}
+          Reported {formatAge(minutesSince(r.created_at))} ago, {when(r.created_at)}
           {r.resolved_at && ` · decided ${when(r.resolved_at)}`}
         </span>
         <strong className="split-reason">{reasonText(r)}</strong>
@@ -305,7 +294,7 @@ function ResolveForm({
       </fieldset>
 
       {action === "suspend" && (
-        <label style={{ display: "grid", gap: "0.3rem", maxWidth: 260 }}>
+        <label className="field-label" style={{ maxWidth: 260 }}>
           Days (1-365, empty = until lifted)
           <input
             value={days}
@@ -313,21 +302,19 @@ function ResolveForm({
             inputMode="numeric"
             aria-invalid={!daysValid}
             disabled={saving}
-            style={{ padding: "0.5rem" }}
           />
         </label>
       )}
 
-      <label style={{ display: "grid", gap: "0.3rem" }}>
+      <label className="field-label">
         Note for the audit log (required)
         <textarea
           value={note}
           onChange={(e) => setNote(e.target.value)}
           maxLength={300}
-          rows={3}
+          rows={2}
           required
           disabled={saving}
-          style={{ padding: "0.5rem", font: "inherit" }}
         />
       </label>
 

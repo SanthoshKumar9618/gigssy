@@ -65,6 +65,13 @@ ADDED_BY_MIGRATIONS = {
     },
     "0020_worker_heartbeats": {"ops.worker_heartbeats"},
     "0021_hosted_kyc": {"trust.verification_checks"},
+    "0024_disputes": {"safety.disputes", "safety.dispute_messages"},
+    "0025_job_drafts": {"jobs.job_drafts"},
+    "0026_saved_jobs": {"jobs.saved_jobs"},
+    "0032_plan_options": {"payments.plan_options"},
+    "0029_gig_invites": {"jobs.invites"},
+    "0030_goals_availability": {"jobs.goals", "notify.availability"},
+    "0031_rating_moderation": {"safety.signal_dismissals"},
 }  # fmt: skip
 
 
@@ -136,7 +143,7 @@ def test_seed_data_and_postgis_are_present() -> None:
         _fetch(
             "select (select count(*) from kernel.cities where code = 'BLR') as blr, "
             "(select count(*) from kernel.categories where code = any($1)) as categories, "
-            "(select count(*) from payments.price_book where kind = 'unlock' "
+            "(select count(*) from payments.price_book where kind = 'boost_wide' "
             " and category_code = any($1)) as prices, "
             "postgis_lib_version() as postgis",
             list(SEEDED),  # the 21 migrated categories; tests may add their own beside them

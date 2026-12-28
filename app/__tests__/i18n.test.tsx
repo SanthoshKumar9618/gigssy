@@ -2,6 +2,7 @@ import React from "react";
 import { StyleSheet } from "react-native";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import ProfileScreen from "../app/(tabs)/profile";
+import SettingsScreen from "../app/settings";
 import FeedScreen from "../app/(tabs)/feed";
 import { ApiError, KNOWN_ERROR_CODES, friendlyMessage } from "../src/api/errors";
 import { LanguageProvider, LANGUAGES, translateIn, type StringKey } from "../src/i18n";
@@ -17,7 +18,12 @@ jest.mock("expo-secure-store", () => ({
   getItemAsync: () => Promise.resolve(mockSaved),
   setItemAsync: (k: string, v: string) => mockSetItem(k, v),
 }));
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }) }));
+const mockNavigation = { setOptions: jest.fn() };
+jest.mock("expo-router", () => ({
+  useNavigation: () => mockNavigation,
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useLocalSearchParams: () => ({}),
+}));
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
@@ -25,9 +31,11 @@ jest.mock("react-native-safe-area-context", () => {
 jest.mock("../src/auth/SessionContext", () => ({ useSession: () => ({ status: "signedIn", signOut: jest.fn() }) }));
 jest.mock("../src/state/RoleContext", () => ({ useRoleMode: () => ({ mode: "freelancer", setMode: jest.fn() }) }));
 jest.mock("../src/lib/location", () => ({
+  useLocationAllowed: () => true,
   useCurrentLocation: () => ({ state: { status: "ready", coords: { lat: 12.97, lng: 77.6 } }, retry: jest.fn() }),
 }));
 jest.mock("../src/api/queries", () => ({
+  useNotificationPrefs: () => ({ data: undefined }),
   usePlan: () => ({ isPending: false, data: undefined }),
   FEED_RADII_KM: [2, 5, 10, 25],
   DEFAULT_FEED_RADIUS_KM: 10,
@@ -114,6 +122,7 @@ describe("language setting", () => {
   it("starts in English, and tapping ಕನ್ನಡ switches the screen and remembers it", async () => {
     await render(
       <LanguageProvider>
+        <SettingsScreen />
         <ProfileScreen />
       </LanguageProvider>,
     );
@@ -131,6 +140,7 @@ describe("language setting", () => {
   it("tapping తెలుగు switches to Telugu", async () => {
     await render(
       <LanguageProvider>
+        <SettingsScreen />
         <ProfileScreen />
       </LanguageProvider>,
     );
@@ -143,6 +153,7 @@ describe("language setting", () => {
     mockSaved = "hi";
     await render(
       <LanguageProvider>
+        <SettingsScreen />
         <ProfileScreen />
       </LanguageProvider>,
     );
@@ -153,6 +164,7 @@ describe("language setting", () => {
     mockSaved = "fr";
     await render(
       <LanguageProvider>
+        <SettingsScreen />
         <ProfileScreen />
       </LanguageProvider>,
     );
@@ -167,7 +179,7 @@ describe("language setting", () => {
       </LanguageProvider>,
     );
     expect(screen.getByText("आपके आस-पास अभी कोई काम नहीं")).toBeTruthy();
-    expect(screen.getByText("आपसे 10 किमी")).toBeTruthy(); // distance now in the location button
+    expect(screen.getByText("10 किमी के अंदर")).toBeTruthy(); // distance now in the location button
   });
 
   it("gives Kannada taller lines so vowel signs aren't clipped", async () => {

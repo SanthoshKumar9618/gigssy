@@ -20,6 +20,7 @@ import pytest
 from gigssy.config import get_settings
 from gigssy.modules.jobs.application.use_cases import ApplicationCmd
 from gigssy.modules.jobs.domain.models import SlotsFull
+from tests.gig_time import begin
 from tests.legal_helper import accept_terms
 
 
@@ -190,11 +191,12 @@ def test_feed_shows_nearby_jobs_today_first_without_address() -> None:
     assert ids == [far_today, near_normal]  # TODAY outranks distance; 22 km is excluded
     assert out_of_range not in ids
     item = next(i for i in feed["items"] if i["job_id"] == near_normal)
-    assert item["distance_km"] == pytest.approx(0.2, abs=0.1)
+    # Measured from the gig's approximate point (maps M5), up to 0.4 km from the pin.
+    assert item["distance_km"] == pytest.approx(0.2, abs=0.45)
     assert item["client_name"] == "Kavya Client" and item["client_verified"] is True
     # F2.1: the poster's id, so the app can load their public card (photo) once per poster
     assert item["client_id"] == owner["user_id"]
-    assert "address" not in item and "lat" not in item  # area_label only in the feed
+    assert "address" not in item and "lat" not in item  # no position in the feed at all
 
 
 def test_feed_search_looks_in_title_details_area_and_category() -> None:
@@ -494,6 +496,7 @@ def test_withdraw_reopens_filled_job_and_complete_passes_db_trigger() -> None:
 
         # complete() goes open -> in_progress -> completed; the trigger only allows single
         # steps, so the repository must replay both.
+        begin(job_id)
         done = client.post(f"/v1/jobs/{job_id}/complete", headers=owner["auth"])
         assert done.status_code == 200 and done.json()["status"] == "completed"
 

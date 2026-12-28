@@ -22,13 +22,17 @@ interface Plan {
 const ota = require("../scripts/ota-update") as {
   otaPlan: (easJson: unknown, argv: string[], env: Record<string, string | undefined>) => Plan;
   quoteForCmd: (arg: string) => string;
+  fromDotEnv: (text: string, name: string) => string | undefined;
 };
+
+const MAP = { EXPO_PUBLIC_MAP_STYLE_URL: "https://api.maptiler.com/maps/streets-v2/style.json?key=test-key" };
 
 /** What a developer's PC has from app/.env: the local API. */
 const DEV_SHELL = {
   PATH: "/usr/bin",
   EXPO_PUBLIC_API_URL: "http://localhost:8080",
   EXPO_PUBLIC_WS_URL: "ws://localhost:8080/v1/ws",
+  ...MAP,
 };
 
 function configFor(env: string, projectId?: string): Record<string, unknown> {
@@ -86,12 +90,22 @@ describe("OTA channels and runtime version", () => {
   });
 
   it("an update only reaches builds with the same native code (fingerprint)", () => {
-    expect(appJson.runtimeVersion).toEqual({ policy: "fingerprint" });
+    for (const env of ["preview", "production"]) {
+      expect(configFor(env).runtimeVersion).toEqual({ policy: "fingerprint" });
+    }
     expect(appJson.plugins).toContain("expo-updates");
   });
 
-  it("updates stay off until eas init gives a project id", () => {
-    expect(configFor("production").updates).toEqual({ enabled: false });
+  it("on a PC the version is fixed, so a phone gets its answer before it gives up (10 s)", () => {
+    expect(configFor("development").runtimeVersion).toBe("development");
+  });
+
+  it("belongs to Gigssy's own Expo project, and app.json holds no computed copy (eas init wrote one)", () => {
+    const { eas: project } = configFor("production").extra as { eas: { projectId: string } };
+    expect(project.projectId).toBe("2e18ba91-4439-40f2-8858-5b791c6ecce0");
+    expect(configFor("production").updates).toMatchObject({ url: `https://u.expo.dev/${project.projectId}` });
+    expect(appJson.owner).toBe("santhosh6");
+    expect(appJson.extra).toBeUndefined();
   });
 
   it("with a project id: Expo's update server, checked on launch, never blocking the start", () => {
@@ -101,6 +115,50 @@ describe("OTA channels and runtime version", () => {
       checkAutomatically: "ON_LOAD",
       fallbackToCacheTimeout: 0,
     });
+  });
+});
+
+describe("maps in release builds (M8)", () => {
+  const before = { EAS_BUILD: process.env.EAS_BUILD, STYLE: process.env.EXPO_PUBLIC_MAP_STYLE_URL };
+  const on = (easBuild: string | undefined, style: string | undefined) => {
+    if (easBuild) process.env.EAS_BUILD = easBuild;
+    else delete process.env.EAS_BUILD;
+    if (style) process.env.EXPO_PUBLIC_MAP_STYLE_URL = style;
+    else delete process.env.EXPO_PUBLIC_MAP_STYLE_URL;
+  };
+  afterEach(() => on(before.EAS_BUILD, before.STYLE));
+
+  it("Expo's build machine refuses a test or store build that would have no maps", () => {
+    for (const style of [undefined, "http://x.test/style.json", "https://x.test/style.json?key=YOUR_KEY"]) {
+      on("true", style);
+      expect(() => configFor("production")).toThrow(/EXPO_PUBLIC_MAP_STYLE_URL/);
+      expect(() => configFor("preview")).toThrow(/EXPO_PUBLIC_MAP_STYLE_URL/);
+    }
+    on("true", MAP.EXPO_PUBLIC_MAP_STYLE_URL);
+    expect(configFor("production").name).toBe("Gigssy");
+  });
+
+  it("the message never repeats the address: it holds a key", () => {
+    on("true", "http://x.test/style.json?key=secret-key");
+    expect(() => configFor("production")).toThrow(expect.objectContaining({ message: expect.not.stringContaining("secret-key") }));
+  });
+
+  it("a PC without the address still starts, and so does a development build", () => {
+    on(undefined, undefined);
+    expect(configFor("production").name).toBe("Gigssy");
+    on("true", undefined);
+    expect(configFor("development").name).toBe("Gigssy Dev");
+  });
+
+  it("each build reads its own EAS variables", () => {
+    for (const name of ["development", "preview", "production"]) expect(eas.build[name].environment).toBe(name);
+  });
+
+  it("asks for location only while the app is used, never in the background", () => {
+    const [, location] = appJson.plugins.find((p: unknown) => Array.isArray(p) && p[0] === "expo-location");
+    expect(location.isAndroidBackgroundLocationEnabled).toBe(false);
+    expect(location.isIosBackgroundLocationEnabled).toBe(false);
+    expect(JSON.stringify(appJson.android.permissions ?? [])).not.toMatch(/BACKGROUND_LOCATION/);
   });
 });
 
@@ -153,9 +211,9 @@ describe("ota-update script", () => {
   });
 
   it("production: an explicit percentage, or --full for everyone", () => {
-    const half = ota.otaPlan(eas, ["production", "-m", "x", "--rollout-percentage", "50"], {});
+    const half = ota.otaPlan(eas, ["production", "-m", "x", "--rollout-percentage", "50"], MAP);
     expect(half.args.slice(-2)).toEqual(["--rollout-percentage", "50"]);
-    const full = ota.otaPlan(eas, ["production", "-m", "x", "--full"], {});
+    const full = ota.otaPlan(eas, ["production", "-m", "x", "--full"], MAP);
     expect(full.args).not.toContain("--rollout-percentage");
     expect(full.rollout).toBe(100);
   });
@@ -171,15 +229,23 @@ describe("ota-update script", () => {
       [["production", "-m", "x", "--full", "--rollout-percentage", "5"], /either/],
       [["production", "-m", "x", "--branch", "main"], /Unknown option/],
     ];
-    for (const [argv, why] of bad) expect(() => ota.otaPlan(eas, argv, {})).toThrow(why);
+    for (const [argv, why] of bad) expect(() => ota.otaPlan(eas, argv, MAP)).toThrow(why);
   });
 
   it("refuses an eas.json whose release URL is not an https/wss Gigssy domain", () => {
     const broken = JSON.parse(JSON.stringify(eas));
     broken.build.production.env.EXPO_PUBLIC_API_URL = "http://localhost:8080";
-    expect(() => ota.otaPlan(broken, ["production", "-m", "x"], {})).toThrow(/https\/wss/);
+    expect(() => ota.otaPlan(broken, ["production", "-m", "x"], MAP)).toThrow(/https\/wss/);
     broken.build.production.env.EXPO_PUBLIC_API_URL = "https://abc.supabase.co";
-    expect(() => ota.otaPlan(broken, ["production", "-m", "x"], {})).toThrow(/https\/wss/);
+    expect(() => ota.otaPlan(broken, ["production", "-m", "x"], MAP)).toThrow(/https\/wss/);
+  });
+
+  it("refuses to publish without the map address: an update would remove the map from live phones", () => {
+    for (const env of [{}, { EXPO_PUBLIC_MAP_STYLE_URL: "" }, { EXPO_PUBLIC_MAP_STYLE_URL: "http://x.in/style.json" }]) {
+      expect(() => ota.otaPlan(eas, ["preview", "-m", "x"], env)).toThrow(/EXPO_PUBLIC_MAP_STYLE_URL/);
+    }
+    expect(ota.fromDotEnv("# note\r\nA=1\r\nMAP='https://x/y?key=1'\r\n", "MAP")).toBe("https://x/y?key=1");
+    expect(ota.fromDotEnv("A=1", "MAP")).toBeUndefined();
   });
 
   it("quotes Windows arguments that contain spaces", () => {

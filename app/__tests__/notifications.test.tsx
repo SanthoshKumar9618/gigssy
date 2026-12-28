@@ -1,7 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import NotificationSettingsScreen from "../app/notification-settings";
-import { hhmm, inboxKind, inboxSections, inboxTarget, parseQuietHours, shortWhen } from "../src/lib/notifications";
+import { alertsSummary, dayLabel, hhmm, inboxKind, inboxSections, inboxTarget, parseQuietHours, shortWhen } from "../src/lib/notifications";
 
 const mockMutate = jest.fn();
 let mockPrefs: Record<string, unknown>;
@@ -27,18 +27,26 @@ jest.mock("../src/lib/push", () => ({
 jest.mock("../src/api/queries", () => ({
   queryKeys: { notificationPrefs: ["me", "notification-prefs"] },
   useNotificationPrefs: () => mockPrefs,
+  useMeta: () => ({ data: { cities: [{ code: "BLR", name: "Bengaluru", is_live: true, lat: 12.97, lng: 77.59 }] } }),
 }));
+
+it("names the day of a chat message", () => {
+  const now = new Date("2026-12-11T09:30:00Z");
+  expect(dayLabel("2026-12-11T05:00:00Z", now)).toBe("Today");
+  expect(dayLabel("2026-12-10T05:00:00Z", now)).toBe("Yesterday");
+});
 
 describe("inboxTarget", () => {
   it("opens the gig, the unlock screen or KYC depending on the alert", () => {
     expect(inboxTarget({ type: "job_nearby", data: { job_id: "j1" } })).toBe("/jobs/j1");
-    expect(inboxTarget({ type: "application_new", data: { job_id: "j1", application_id: "a1" } })).toBe("/jobs/j1");
+    expect(inboxTarget({ type: "application_new", data: { job_id: "j1", application_id: "a1" } })).toBe("/applicants/j1");
     expect(inboxTarget({ type: "application_accepted", data: { job_id: "j1", application_id: "a1" } })).toBe(
       "/unlock/a1?jobId=j1",
     );
     expect(inboxTarget({ type: "kyc_decided", data: {} })).toBe("/(auth)/kyc");
     expect(inboxTarget({ type: "police_decided", data: {} })).toBe("/police-check");
     expect(inboxTarget({ type: "account_warning", data: {} })).toBe("/(tabs)/profile");
+    expect(inboxTarget({ type: "account_suspended", data: {} })).toBe("/suspended");
     expect(inboxTarget({ type: "apply_banned", data: {} })).toBe("/applications");
     // F4.7: a voided no-show opens the gig it was about, else the Applications tab.
     expect(inboxTarget({ type: "no_show_voided", data: { job_id: "j1" } })).toBe("/jobs/j1");
@@ -51,6 +59,14 @@ describe("inboxTarget", () => {
     expect(inboxTarget({ type: "job_nearby", data: null })).toBeNull();
     expect(inboxTarget({ type: "job_nearby", data: { job_id: "" } })).toBeNull();
   });
+});
+
+it("sums up the alert settings, and says when no gig alert can come", () => {
+  const p = { push_enabled: true, job_alert_radius_km: 5, quiet_from: null, quiet_to: null, alert_lat: 12.9, alert_lng: 77.6 };
+  expect(alertsSummary(p)).toBe("Alerts within 5 km");
+  expect(alertsSummary({ ...p, quiet_from: "22:00:00", quiet_to: "07:00:00" })).toBe("Alerts within 5 km · quiet 22:00 to 07:00");
+  expect(alertsSummary({ ...p, alert_lat: null })).toMatch(/No alert spot yet/);
+  expect(alertsSummary({ ...p, push_enabled: false })).toBe("New gig alerts are off");
 });
 
 describe("quiet hours", () => {
@@ -96,6 +112,17 @@ describe("Notification settings screen", () => {
     });
   });
 
+  it("the whole alert row is a switch, and Save sends what it shows", async () => {
+    mockPrefs = { isPending: false, isError: false, data: prefs };
+    await render(<NotificationSettingsScreen />);
+    const alerts = () => screen.getByRole("switch", { name: "Alert me about new gigs nearby" });
+    expect(alerts()).toBeChecked();
+    await fireEvent.press(alerts());
+    expect(alerts()).not.toBeChecked();
+    await fireEvent.press(screen.getByText("Save settings"));
+    expect(mockMutate).toHaveBeenCalledWith({ ...prefs, push_enabled: false });
+  });
+
   it("refuses half-filled quiet hours without calling the server", async () => {
     mockPrefs = { isPending: false, isError: false, data: prefs };
     await render(<NotificationSettingsScreen />);
@@ -132,7 +159,8 @@ describe("Notification settings screen", () => {
   it("alert spot: says there are no job alerts until one is set", async () => {
     mockPrefs = { isPending: false, isError: false, data: { ...prefs, alert_lat: 12.97, alert_lng: 77.64 } };
     await render(<NotificationSettingsScreen />);
-    expect(screen.getByText(/Your alert spot/)).toBeTruthy();
+    expect(screen.getByText("Your alert spot")).toBeTruthy();
+    expect(screen.getByText("Bengaluru · 12.9700, 77.6400")).toBeTruthy();
     expect(screen.queryByText(/no new-gig alerts/)).toBeNull();
     await fireEvent.press(screen.getByText("Remove spot"));
     expect(screen.getByText("Not set yet")).toBeTruthy();
@@ -167,6 +195,7 @@ describe("U5 inbox and chat list helpers", () => {
 
   it("gives each real server alert type an icon family; unknown ones stay general", () => {
     expect(inboxKind("application_accepted")).toBe("good");
+    expect(inboxKind("kyc_decided")).toBe("id"); // may be a refusal: never a tick
     expect(inboxKind("rate_gig")).toBe("rate");
     expect(inboxKind("account_suspended")).toBe("warning");
     expect(inboxKind("job_nearby")).toBe("general");

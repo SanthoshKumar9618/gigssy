@@ -2,10 +2,10 @@ import React from "react";
 import { StyleSheet, View } from "react-native";
 import type { Schemas } from "../api/types";
 import { BadgeCheck, Clock, MapPin } from "../ui/icons";
-import { formatRupeesFromPaise, formatUtcToIst, payUnitLabel } from "../lib/format";
+import { formatRupeesFromPaise, formatStart, payUnitLabel } from "../lib/format";
 import { colors, fonts, radii, spacing } from "../theme/tokens";
-import { Badge, Card, Text } from "../ui";
-import { CategoryIcon } from "./CategoryIcon";
+import { Badge, Card, Text, TicketDivider } from "../ui";
+import { CategoryIcon, categoryStyle } from "./CategoryIcon";
 import { PosterAvatar } from "./PosterAvatar";
 import { translate, useT } from "../i18n";
 
@@ -14,7 +14,7 @@ export interface JobTicketItem {
   title: string;
   category: string;
   areaLabel: string;
-  /** Kilometres from the worker; null where the list has no distance. */
+  /** Kilometres to the gig's approximate place (up to 0.4 km off); null where the list has none. */
   distanceKm: number | null;
   payPaise: number;
   payUnit: string;
@@ -29,12 +29,14 @@ export interface JobTicketItem {
   clientId: string | null;
 }
 
+const PADDING = spacing.md;
+
 interface JobTicketCardProps {
   job: JobTicketItem;
   onPress: () => void;
 }
 
-/** One `GET /v1/jobs` item -> the ticket's props. Distance sits at the top right of the ticket. */
+/** One `GET /v1/jobs` item -> the ticket's props. Distance stands next to the area. */
 export function feedItemToTicket(j: Schemas["FeedItemOut"]): JobTicketItem {
   return {
     id: j.job_id,
@@ -65,8 +67,10 @@ export function JobTicketCard({ job, onPress }: JobTicketCardProps) {
   const filledShare = job.slots > 0 ? Math.min(job.filledSlots / job.slots, 1) : 0;
   const pay = formatRupeesFromPaise(job.payPaise);
   const unit = payUnitLabel(job.payUnit);
-  const when = formatUtcToIst(job.startsAt);
-  const distance = job.distanceKm != null ? t("ticket.distance", { km: job.distanceKm.toFixed(1) }) : null;
+  const when = formatStart(job.startsAt);
+  const slotsLeft = job.slots === 1 && left === 1 ? t("ticket.oneSlotLeft") : t("ticket.slotsLeft", { left, slots: job.slots });
+  // Closer than the place itself is known would be a made-up precision.
+  const distance = job.distanceKm != null ? t("ticket.distance", { km: Math.max(job.distanceKm, 0.5).toFixed(1) }) : null;
   return (
     <Card
       onPress={onPress}
@@ -78,7 +82,7 @@ export function JobTicketCard({ job, onPress }: JobTicketCardProps) {
         `${pay} ${unit}`,
         distance ? `${job.areaLabel}, ${distance}` : job.areaLabel,
         when,
-        t("ticket.slotsLeft", { left, slots: job.slots }),
+        slotsLeft,
         t("ticket.postedBy", { name: job.clientName }),
         job.clientVerified ? t("profile.kycVerified") : null,
         job.clientRating != null ? t("ticket.rated", { rating: job.clientRating.toFixed(1) }) : null,
@@ -86,52 +90,53 @@ export function JobTicketCard({ job, onPress }: JobTicketCardProps) {
         .filter(Boolean)
         .join(", ")}
     >
-      <View style={styles.tags}>
-        {/* Colour-coded work (Visual system v2, V3): the tile tells categories apart at a glance;
-            the name is still written, so colour never carries the meaning alone. */}
-        <CategoryIcon code={job.category} />
-        <Text variant="label" color="inkMuted">
-          {categoryLabel(job.category)}
-        </Text>
-        {job.urgency === "urgent" ? (
-          <Badge label={t("job.urgent")} tone="coral" />
-        ) : job.urgency === "today" ? (
-          <Badge label={t("job.today")} tone="amber" />
-        ) : null}
-        {distance ? (
-          <Text variant="caption" color="inkMuted" style={styles.distance}>
-            {distance}
+      <View style={styles.top}>
+        {/* Colour-coded work: the tile tells categories apart at a glance; the name is still
+            written, so colour never carries the meaning alone. */}
+        <CategoryIcon code={job.category} size="lg" />
+        <View style={styles.words}>
+          <View style={styles.tags}>
+            <Text variant="label" style={[styles.category, { color: categoryStyle(job.category).fg }]}>
+              {categoryLabel(job.category)}
+            </Text>
+            {job.urgency === "urgent" ? (
+              <Badge label={t("job.urgent")} tone="coral" />
+            ) : job.urgency === "today" ? (
+              <Badge label={t("job.today")} tone="amber" />
+            ) : null}
+          </View>
+          <Text variant="heading" style={styles.title}>
+            {job.title}
           </Text>
-        ) : null}
+          <View style={styles.meta}>
+            <View style={styles.metaItem}>
+              <MapPin color={colors.inkMuted} size={14} />
+              <Text variant="caption" color="inkMuted" style={styles.shrink}>
+                {distance ? `${job.areaLabel} · ${distance}` : job.areaLabel}
+              </Text>
+            </View>
+            <View style={styles.metaItem}>
+              <Clock color={colors.inkMuted} size={14} />
+              <Text variant="caption" color="inkMuted" style={styles.shrink}>
+                {when}
+              </Text>
+            </View>
+          </View>
+        </View>
       </View>
 
-      <Text variant="heading">{job.title}</Text>
-      <View style={styles.meta}>
-        <View style={styles.metaItem}>
-          <MapPin color={colors.inkMuted} size={14} />
-          <Text variant="caption" color="inkMuted">
-            {job.areaLabel}
-          </Text>
-        </View>
-        <View style={styles.metaItem}>
-          <Clock color={colors.inkMuted} size={14} />
-          <Text variant="caption" color="inkMuted">
-            {when}
-          </Text>
-        </View>
-      </View>
+      <TicketDivider bleed={PADDING} />
 
-      {/* Pay is the biggest thing on the ticket; spots left get a meter (UI redesign, Dec 2026). */}
       <View style={styles.footer}>
-        <View>
+        <View style={styles.pay}>
           <Text variant="moneyLarge">{pay}</Text>
           <Text variant="caption" color="inkMuted">
             {unit}
           </Text>
         </View>
         <View style={styles.spots}>
-          <Text variant="caption" color={job.filledSlots > 0 && left > 0 ? "amberInk" : "inkMuted"} style={styles.spotsText}>
-            {t("ticket.slotsLeft", { left, slots: job.slots })}
+          <Text variant="caption" color={left > 0 ? "amberInk" : "inkMuted"} style={styles.spotsText}>
+            {slotsLeft}
           </Text>
           <View style={styles.meter} testID="spots-meter">
             <View style={[styles.meterFill, { width: `${Math.round(filledShare * 100)}%` }]} />
@@ -140,7 +145,7 @@ export function JobTicketCard({ job, onPress }: JobTicketCardProps) {
       </View>
 
       <View style={styles.client}>
-        <PosterAvatar userId={job.clientId} name={job.clientName} />
+        <PosterAvatar userId={job.clientId} name={job.clientName} size={26} />
         <Text variant="caption" color="ink" style={[styles.name, styles.strong]}>
           {job.clientName}
         </Text>
@@ -158,23 +163,25 @@ export function JobTicketCard({ job, onPress }: JobTicketCardProps) {
 }
 
 const styles = StyleSheet.create({
-  card: { gap: spacing.sm + 2 },
-  tags: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: spacing.sm },
-  distance: { marginLeft: "auto" },
-  meta: { flexDirection: "row", flexWrap: "wrap", gap: spacing.md },
-  metaItem: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
+  card: { gap: spacing.sm + 4, padding: PADDING },
+  top: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm + 4 },
+  words: { flex: 1, gap: spacing.xs },
+  tags: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
+  category: { flexShrink: 1 },
+  title: { fontFamily: fonts.sansBold, lineHeight: 23 },
+  meta: { flexDirection: "row", flexWrap: "wrap", columnGap: 10, rowGap: spacing.xs },
+  metaItem: { flexDirection: "row", alignItems: "center", gap: spacing.xs, maxWidth: "100%" },
+  shrink: { flexShrink: 1 },
   footer: {
     flexDirection: "row",
-    alignItems: "flex-end",
+    alignItems: "center",
     justifyContent: "space-between",
-    gap: spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: colors.surfaceMuted,
-    paddingTop: spacing.sm + 2,
+    gap: spacing.sm + 4,
   },
-  spots: { alignItems: "flex-end", gap: spacing.xs + 2, flexShrink: 1 },
-  spotsText: { fontFamily: fonts.sansSemi, textAlign: "right" },
-  meter: { width: 96, height: 6, borderRadius: radii.pill, backgroundColor: colors.surfaceMuted, overflow: "hidden" },
+  pay: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", columnGap: spacing.xs, flexShrink: 1 },
+  spots: { alignItems: "flex-end", gap: 5, flexShrink: 1 },
+  spotsText: { fontFamily: fonts.sansBold, fontSize: 12, lineHeight: 16, textAlign: "right" },
+  meter: { width: 88, height: 6, borderRadius: radii.pill, backgroundColor: colors.surfaceMuted, overflow: "hidden" },
   meterFill: { height: "100%", backgroundColor: colors.amberDeep },
   name: { flexShrink: 1 },
   strong: { fontFamily: fonts.sansSemi },

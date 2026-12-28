@@ -17,6 +17,7 @@ export function kpiTone(key: keyof OpsKpiSnapshot, value: number | null | undefi
       return value > 120 ? "coral" : value > 60 ? "amber" : "teal";
     case "oldest_police_minutes": // a day is fine, three is not
       return value > 3 * 1440 ? "coral" : value > 1440 ? "amber" : "teal";
+    case "oldest_dispute_minutes":
     case "oldest_report_minutes": // safety first: look within a day
       return value > 1440 ? "coral" : value > 240 ? "amber" : "teal";
     case "oldest_refund_minutes": // money owed back: within hours
@@ -26,6 +27,7 @@ export function kpiTone(key: keyof OpsKpiSnapshot, value: number | null | undefi
     case "dead_letters_count": // target: zero
     case "deletions_stuck": // a legal deadline (DPDP)
       return value > 0 ? "coral" : "teal";
+    case "open_disputes":
     case "open_reports":
     case "police_checks_waiting":
     case "kyc_queue_depth":
@@ -83,13 +85,14 @@ type Queue = Pick<AttentionItem, "key" | "name" | "detail" | "to"> & {
 
 const QUEUES: Queue[] = [
   { key: "open_reports", name: "Reports", one: "open report", many: "open reports", detail: "Reports · an admin decides", to: "/admin/reports", age: "oldest_report_minutes" },
+  { key: "open_disputes", name: "Disputes", one: "case waiting for an answer", many: "cases waiting for an answer", detail: "Disputes · an admin answers", to: "/admin/disputes", age: "oldest_dispute_minutes" },
   { key: "kyc_queue_depth", name: "KYC", one: "ID to review", many: "IDs to review", detail: "KYC review · target under 2 h", to: "/admin/kyc", age: "oldest_kyc_minutes" },
   { key: "police_checks_waiting", name: "Police checks", one: "police certificate to check", many: "police certificates to check", detail: "Police checks", to: "/admin/police-checks", age: "oldest_police_minutes" },
   { key: "refunds_waiting", name: "Refunds", one: "refund waiting", many: "refunds waiting", detail: "Refunds · a second admin approves", to: "/admin/payments", age: "oldest_refund_minutes" },
   { key: "refunds_failed", name: "Failed refunds", one: "refund failed", many: "refunds failed", detail: "Refunds · the payment gateway refused", to: "/admin/payments" },
   { key: "stuck_unlocks", name: "Paid, not unlocked", one: "payment without its unlock", many: "payments without their unlock", detail: "Orders · paid over 10 minutes ago", to: "/admin/orders" },
   { key: "deletions_stuck", name: "Stuck deletions", one: "account deletion stuck", many: "account deletions stuck", detail: "Deletions · legal deadline (DPDP)", to: "/admin/deletions?show=stuck" },
-  { key: "dead_letters_count", name: "Dead letters", one: "background event failed", many: "background events failed", detail: "Dead letters · fix the cause, then replay", to: "/admin/dead-letters" },
+  { key: "dead_letters_count", name: "Dead letters", one: "background event failed", many: "background events failed", detail: "Dead letters · fix the cause, then retry", to: "/admin/dead-letters" },
 ];
 
 /** Splits the queues into what needs a person (red first, then longest wait) and what is clear. */
@@ -141,17 +144,26 @@ export type NoShowStatus = "counted" | "voided";
 
 export const NO_SHOW_TABS: Array<{ value: NoShowStatus; label: string; empty: string }> = [
   { value: "counted", label: "Counted", empty: "No counted no-shows." },
-  { value: "voided", label: "Voided after a dispute", empty: "No no-show has been voided yet." },
+  { value: "voided", label: "Voided", empty: "No no-show has been voided yet." },
 ];
 
 export function parseNoShowStatus(raw: string | null): NoShowStatus {
   return raw === "voided" ? "voided" : "counted";
 }
 
-/** BR-15: 2 counted no-shows in 30 days pause applying for 7 days; 3 go to review. */
-export function strikeLabel(item: Pick<NoShowItem, "strikes_30d" | "ban_until">): string {
-  const n = `${item.strikes_30d} in 30 days`;
-  return item.ban_until ? `${n} · can't apply` : n;
+/** The search box: any part of the worker's name, the gig's title or the client's name. */
+export function noShowMatches(
+  item: Pick<NoShowItem, "user_name" | "job_title" | "client_name">,
+  search: string
+): boolean {
+  const wanted = search.trim().toLowerCase();
+  return [item.user_name, item.job_title, item.client_name].some((v) => (v ?? "").toLowerCase().includes(wanted));
+}
+
+/** BR-15: 2 counted no-shows in 30 days pause applying for 7 days. The day is India's. */
+export function banLabel(banUntil: string): string {
+  const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+  return `until ${day.format(new Date(banUntil))}`;
 }
 
 export function voidedMessage(res: { strikes_30d: number; ban_lifted: boolean }): string {

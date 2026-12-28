@@ -14,12 +14,12 @@ flowchart LR
     B -->|events into ops.outbox, same transaction| D
     D -->|relay| K["Worker: python -m gigssy.workers"]
     K --> N["FCM push / MSG91 SMS / refunds"]
-    R["Razorpay"] -->|signed webhook| B
+    R["Cashfree"] -->|signed webhook| B
 ```
 
-- **Modular monolith:** one deployable, 10 modules in `backend/gigssy/modules/`:
+- **Modular monolith:** one deployable, 11 modules in `backend/gigssy/modules/`:
   `identity`, `trust`, `jobs`, `payments`, `chat`, `reviews`, `safety`, `notifications`,
-  `media`, `admin`.
+  `media`, `admin`, `maps`.
 - **Layers in each module:** `domain/` (pure rules, no FastAPI or SQL), `application/`
   (use cases and ports, i.e. Protocols), `infra/` (Postgres repositories, vendor adapters,
   `wiring.py`), `api/` (FastAPI routers). `import-linter` contracts in `pyproject.toml`
@@ -109,3 +109,12 @@ flowchart LR
 - 18 Dec 2026: logs are JSON lines on servers, with a request id per request; personal data is removed before writing, also from error reports (Sentry, off until `SENTRY_DSN`). The worker writes a heartbeat every 30 s to `ops.worker_heartbeats`; the admin dashboard shows it.
 - 18 Dec 2026: KYC adds a hosted path next to photo KYC (K1): the provider (mock now, Cashfree in K4) does the DigiLocker document, selfie liveness and face match; Gigssy stores only status, provider reference and per-check results (`trust.verification_checks`), never the images. Only the signed webhook changes the status. Auto-approve only when all three pass (face >= 80), auto-refuse clear failures, everything else to the reviewer queue.
 - 18 Dec 2026: the outbox relay claims each event in a short transaction and runs handlers with no transaction open; events of one aggregate run in order, different ones in parallel (4 threads). Short failures retry with growing waits, bugs go to dead letters per handler; finished handlers are recorded in `ops.processed_events` (S4).
+- 22 Dec 2026: address search and lookup go through our API (`maps` module, provider port, GraphHopper first), so the key never reaches a phone. No provider set = `503 MAPS_UNAVAILABLE`, never invented addresses. At most 3 vendor calls at once per API process.
+- 22 Dec 2026: **a route takes a `job_id`, never a free destination.** The server looks up the place and asks the address rule first, so our provider key can't be used as a free routing service and a locked place can't leak through a route.
+- 22 Dec 2026: **an address before the unlock is decided only by `SeeAddress`** (`jobs/application/address_access.py`, off until `ADDRESS_VISIBLE_FROM`). `address_revealed` means "paid" and must never be set for it. The M6b route must ask the same class.
+- 22 Dec 2026: **anything a stranger can measure about a gig uses its approximate point** (`jobs/domain/models.py` `approximate()`): distance, radius, order, cursor, map. A new list or filter by place must do the same; `test_job_map.py` tries the attack.
+- 22 Dec 2026: map provider pace and daily credits are counted in Redis by one script (`maps/infra/allowance.py`), cheap calls stop first. Redis down = calls pass.
+- 22 Dec 2026: **exception to "modules don't read each other's tables"**: worker counts per map square are one read-only query over `notify`, `identity` and `chat` (`maps/infra/postgres.py`). All conditions must hold for the same person; passing id lists between modules on every map move would be slow. Read only, one query, counts only.
+- 24 Dec 2026: **payments go through Cashfree** (owner), one-off payments only; Razorpay's adapter stays, off. Only the gateway in use needs keys. Our order id is the gateway order id. A refund the gateway only accepted stays `approved` until it says it is done. Auto-pay is behind `AUTOPAY_ENABLED` (off). Guide 151.
+- 24 Dec 2026: **worker plans replace the fee per contact** (replaces the 10 Dec free-unlock credits). Payments answers `may_apply`; Jobs asks it last, after the gig's own checks. GST is inside the price (`gst_inside`). Days are added end to end in `payments.plan_grants`. Old unlock orders, payments, refunds, ledger and credit rows are never deleted, and a late payment on an old order is still handled. Guide 155.
+- 24 Dec 2026: a full refund of a plan takes its unused days back when the refund is `processed` (`take_back_plan_days`); an order is judged by all its payments (`settle_order`). Guide 156.

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Protocol
 
 
 @dataclass(frozen=True)
@@ -28,9 +27,3 @@ class UserBadgeStatusDTO:
     kyc_verified: bool
     police_cleared: bool
     suspended: bool
-
-
-class IdentityGateway(Protocol):
-    def get_badges(self, user_id: uuid.UUID) -> UserBadgeStatusDTO: ...
-    def public_profile(self, user_id: uuid.UUID) -> PublicProfileDTO: ...
-    def phone_for_unlocked_party(self, user_id: uuid.UUID) -> str: ...

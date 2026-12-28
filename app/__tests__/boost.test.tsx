@@ -28,7 +28,7 @@ jest.mock("../src/api/queries", () => ({
     boostOptions: (id: string) => ["job", id, "boost-options"],
     feedAll: ["feed"],
   },
-  useJob: () => ({ isPending: false, data: { job_id: "job-1", title: "Registration desk" } }),
+  useJob: () => ({ isPending: false, data: { job_id: "job-1", title: "Registration desk", category: "event_staff", starts_at: "2030-01-01T10:00:00Z", interested: 0 } }),
   useBoostOptions: () => mockOptions,
 }));
 
@@ -86,7 +86,7 @@ describe("boost helpers", () => {
   });
 
   it("words each refusal; ALREADY_BOOSTED counts as success", () => {
-    expect(boostErrorMessage(new CheckoutUnavailable())).toMatch(/Razorpay/);
+    expect(boostErrorMessage(new CheckoutUnavailable())).toMatch(/isn't switched on yet/);
     expect(boostErrorMessage(apiError(409, "ALREADY_BOOSTED"))).toBeNull();
     expect(boostErrorMessage(apiError(409, "BOOST_NOT_ALLOWED"))).toMatch(/refreshed/);
     expect(boostErrorMessage(apiError(409, "PRICE_NOT_SET"))).toMatch(/Nothing was charged/);
@@ -105,6 +105,20 @@ describe("Boost screen", () => {
     expect(screen.getByText("URGENT is for gigs that start within 24 hours.")).toBeTruthy();
     expect(screen.queryByText("Boost for ₹49")).toBeNull();
     expect(screen.getByText("Boost for ₹29")).toBeTruthy();
+  });
+
+  it("one button pays for the chosen boost, and nothing is chosen for you after paying", async () => {
+    mockOptions = loaded([opt(), opt({ tier: "wide", price_paise: 2900 })]);
+    mockPost.mockResolvedValue({ order_id: "o1", active: true });
+    await render(<BoostScreen />);
+    expect(screen.getByText(/No applicants yet/)).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /URGENT tag/ })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Boost for ₹49" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("radio", { name: /Wider reach/ }));
+    await fireEvent.press(screen.getByRole("button", { name: "Boost for ₹29" }));
+    expect(mockPost).toHaveBeenCalledWith("/v1/boosts", expect.objectContaining({ body: { job_id: "job-1", tier: "wide" } }));
+    expect(await screen.findByText("Boost on")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Choose a boost" })).toBeDisabled();
   });
 
   it("refuses honestly while checkout isn't available, and charges nothing", async () => {

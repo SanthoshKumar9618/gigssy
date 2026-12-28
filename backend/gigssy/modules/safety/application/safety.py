@@ -19,7 +19,15 @@ from typing import Any, Protocol
 
 from gigssy.modules.safety.domain.models import ReportReason
 from gigssy.shared.audit import AuditEntry, AuditWriter
-from gigssy.shared.kernel import Clock, Conflict, DomainError, DomainEvent, NotFound, new_id
+from gigssy.shared.kernel import (
+    Clock,
+    Conflict,
+    DomainError,
+    DomainEvent,
+    Forbidden,
+    NotFound,
+    new_id,
+)
 
 AUTO_HIDE_REPORTERS = 3  # BR-20
 WINDOW = timedelta(hours=24)
@@ -55,6 +63,9 @@ class SafetyStore(Protocol):
     def blocks_of(self, blocker_id: uuid.UUID) -> list[dict[str, Any]]: ...
     def blocked_between(self, a: uuid.UUID, b: uuid.UUID) -> bool: ...
     def blocked_either_way(self, user_id: uuid.UUID) -> set[uuid.UUID]: ...
+    def dismiss_signal(
+        self, kind: str, user_id: uuid.UUID, note: str, by: uuid.UUID, at: datetime
+    ) -> bool: ...
     def insert_suspension(
         self,
         suspension_id: uuid.UUID,
@@ -385,6 +396,36 @@ class ExpireSuspensions:
         return done
 
 
+@dataclass
+class DismissSignal:
+    """A fraud signal (the Admin module works them out) that staff looked at and found harmless.
+    It shows again when something new happens to that person after this moment."""
+
+    uow_factory: UowFactory
+    clock: Clock
+
+    def __call__(
+        self, staff_id: uuid.UUID, kind: str, user_id: uuid.UUID, note: str, ip: str | None
+    ) -> None:
+        if staff_id == user_id:
+            raise Forbidden("this signal is about you; another admin has to look at it")
+        with self.uow_factory() as uow:
+            if not uow.safety.dismiss_signal(kind, user_id, note, staff_id, self.clock.now()):
+                raise NotFound("user")
+            uow.audit.append(
+                AuditEntry(
+                    staff_id,
+                    "staff",
+                    "signal.dismiss",
+                    "user",
+                    user_id,
+                    {"signal": kind, "note": note},
+                    ip,
+                )
+            )
+            uow.commit()
+
+
 # ---------------------------------------------------------------- BR-15 no-shows
 NO_SHOW_WINDOW = timedelta(days=30)
 BAN_AFTER = 2  # two no-shows in 30 days -> 7-day apply ban
@@ -464,6 +505,10 @@ class VoidResult:
     ban_lifted: bool
 
 
+# Answered by Jobs (composition root): job id -> (title, client's name or None).
+GigLabels = Callable[[list[uuid.UUID]], dict[uuid.UUID, tuple[str, str | None]]]
+
+
 @dataclass
 class NoShowDisputes:
     """F4.7: staff review no-shows and void one the worker disputes successfully.
@@ -475,13 +520,18 @@ class NoShowDisputes:
 
     uow_factory: UowFactory
     clock: Clock
+    gig_labels: GigLabels | None = None
 
     def list(
         self, voided: bool = False, user_id: uuid.UUID | None = None, limit: int = 100
     ) -> list[dict[str, Any]]:
         now = self.clock.now()
         with self.uow_factory() as uow:
-            return uow.strikes.admin_list(voided, user_id, limit, now, now - NO_SHOW_WINDOW)
+            rows = uow.strikes.admin_list(voided, user_id, limit, now, now - NO_SHOW_WINDOW)
+        gigs = self.gig_labels([*{r["job_id"] for r in rows}]) if self.gig_labels else {}
+        for r in rows:
+            r["job_title"], r["client_name"] = gigs.get(r["job_id"], (None, None))
+        return rows
 
     def void(
         self, staff_id: uuid.UUID, strike_id: uuid.UUID, note: str, ip: str | None

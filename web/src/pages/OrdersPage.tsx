@@ -3,10 +3,12 @@ import { useQuery } from "@tanstack/react-query";
 import { RefreshCw, ShoppingBag } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
+import { ListTabs } from "../components/ListTabs";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../auth/AuthContext";
-import { canRequestRefund, isOrderStatus, isUuid, ORDER_STATUSES, orderKind, orderTone, paidTotalPaise } from "./payments/logic";
+import { shortId } from "./kyc/logic";
+import { canRequestRefund, isOrderStatus, isUuid, ORDER_STATUSES, orderKind, orderMatches, orderTone, paidTotalPaise } from "./payments/logic";
 import { RefundForm } from "./payments/RefundForm";
 import { label, when } from "./users/logic";
 
@@ -18,7 +20,8 @@ function describeError(err: unknown): string {
   return "Can't reach the Gigssy API.";
 }
 
-const short = (id: string | null) => (id ? `${id.slice(0, 8)}…` : "—");
+const LIMIT = 200;
+const TABS = (["all", ...ORDER_STATUSES] as const).map((value) => ({ value, label: label(value) }));
 
 /** F3.5: every checkout (unlocks and boosts). Filters live in the URL so a link can be shared. */
 export function OrdersPage() {
@@ -26,15 +29,14 @@ export function OrdersPage() {
   const rawStatus = params.get("status");
   const status = isOrderStatus(rawStatus) ? rawStatus : undefined;
   const userId = params.get("user") ?? "";
-  const [userDraft, setUserDraft] = useState(userId);
-  const [userError, setUserError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
   const [refunding, setRefunding] = useState<string | null>(null); // order_id with the form open
   const auth = useAuth();
   const isAdmin = auth.state.status === "authenticated" && auth.state.me.roles.includes("admin");
 
   const orders = useQuery({
     queryKey: ["admin", "orders", status ?? "all", userId],
-    queryFn: () => gigssyWebApi.listOrders({ status, userId: userId || undefined }),
+    queryFn: () => gigssyWebApi.listOrders({ status, userId: userId || undefined, limit: LIMIT }),
   });
 
   function setParam(key: string, value: string | undefined) {
@@ -44,158 +46,138 @@ export function OrdersPage() {
     setParams(next);
   }
 
-  function applyUser(e: FormEvent) {
-    e.preventDefault();
-    const v = userDraft.trim();
-    if (v && !isUuid(v)) {
-      setUserError("Paste the full user id (from the user's page).");
-      return;
-    }
-    setUserError(null);
-    setParam("user", v || undefined);
-  }
+  const all = orders.data ?? [];
+  const rows = all.filter((o) => orderMatches(o, search));
 
-  const rows = orders.data ?? [];
+  /** Typing filters the loaded rows. Enter on a full user id asks the server for that person. */
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const v = search.trim();
+    if (!isUuid(v) || all.some((o) => o.order_id === v.toLowerCase())) return;
+    setSearch("");
+    setParam("user", v);
+  }
 
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
         <PageTitle icon={ShoppingBag} title="Orders">
-          Every checkout, newest first. An order turns paid only from a signed gateway webhook,
-          never from the app.
+          Every checkout, newest first. An order turns paid only from a signed gateway webhook, never from the app. One that is paid but
+          not unlocked within 10 minutes shows on Overview.
         </PageTitle>
-        <button type="button" className="btn btn-outline" onClick={() => void orders.refetch()}>
+        <button type="button" className="btn btn-outline" onClick={() => void orders.refetch()} disabled={orders.isFetching}>
           <RefreshCw size={16} /> Refresh
         </button>
       </div>
 
-      <div className="tabs" role="group" aria-label="Filter by status">
-        {[undefined, ...ORDER_STATUSES].map((s) => (
-          <button
-            key={s ?? "all"}
-            type="button"
-            className="tab"
-            aria-pressed={status === s}
-            onClick={() => setParam("status", s)}
-          >
-            {s ? label(s) : "All"}
-          </button>
-        ))}
-      </div>
-
-      <form onSubmit={applyUser} style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
-        <input
-          aria-label="User id"
-          placeholder="Filter by user id"
-          value={userDraft}
-          onChange={(e) => setUserDraft(e.target.value)}
-          autoComplete="off"
-          style={{
-            flex: "0 1 24rem",
-            padding: "0.6rem",
-            borderRadius: "var(--radius-sm)",
-            border: "1px solid var(--color-border)",
+      <div className="panel">
+        <ListTabs
+          tabs={TABS}
+          value={status ?? "all"}
+          count={orders.data && (all.length === LIMIT ? `${LIMIT}+` : String(all.length))}
+          onChange={(next) => {
+            setRefunding(null);
+            setParam("status", next === "all" ? undefined : next);
           }}
+          userId={userId || undefined}
+          onShowEveryone={() => setParam("user", undefined)}
         />
-        <button type="submit" className="btn btn-outline">
-          Apply
-        </button>
-        {userId && (
-          <button
-            type="button"
-            className="btn btn-outline"
-            onClick={() => {
-              setUserDraft("");
-              setParam("user", undefined);
-            }}
-          >
-            Clear
-          </button>
-        )}
-        {userError && (
-          <span role="alert" style={{ color: "var(--color-coral)" }}>
-            {userError}
-          </span>
-        )}
-      </form>
+        <div className="panel-bar">
+          <form className="panel-search" onSubmit={submit} role="search" aria-label="Orders">
+            <input
+              type="search"
+              aria-label="Name, user ID or gateway order ID"
+              placeholder="Name, user ID or gateway order ID"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              autoComplete="off"
+            />
+          </form>
+          {orders.data && (
+            <span>
+              {rows.length} {rows.length === 1 ? "order" : "orders"} · paid in this list{" "}
+              <span className="mono">{formatPaise(paidTotalPaise(rows))}</span>
+            </span>
+          )}
+        </div>
 
-      <div className="card" style={{ overflowX: "auto" }}>
         {orders.isError ? (
-          <p role="alert" style={{ margin: 0 }}>
+          <p role="alert" className="panel-line">
             {describeError(orders.error)}
           </p>
         ) : orders.isLoading ? (
-          <p style={{ margin: 0 }}>Loading orders…</p>
+          <p className="panel-line">Loading orders…</p>
+        ) : all.length === 0 ? (
+          <p className="panel-line">{status || userId ? "No orders match these filters." : "No orders yet."}</p>
         ) : rows.length === 0 ? (
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            {status || userId ? "No orders match these filters." : "No orders yet."}
+          <p className="panel-line">
+            Nothing in this list matches “{search.trim()}”. For all orders of one person, paste their full user ID and press Enter.
           </p>
         ) : (
-          <>
-            <p style={{ marginTop: 0, color: "var(--color-ink-muted)" }}>
-              {rows.length} shown{rows.length === 200 ? " (newest 200)" : ""} · paid in this list{" "}
-              <span className="mono">{formatPaise(paidTotalPaise(rows))}</span>
-            </p>
+          <div className="table-scroll">
             <table className="table">
               <thead>
                 <tr>
                   <th>Created</th>
                   <th>User</th>
                   <th>What</th>
-                  <th>Amount</th>
+                  <th className="num">Amount</th>
                   <th>Status</th>
-                  <th>Paid</th>
                   <th>Gateway order</th>
-                  {isAdmin && <th>Refund</th>}
+                  {isAdmin && <th aria-label="Refund" />}
                 </tr>
               </thead>
               <tbody>
                 {rows.map((o) => (
                   <Fragment key={o.order_id}>
-                  <tr>
-                    <td>{when(o.created_at)}</td>
-                    <td>
-                      <Link to={`/admin/users/${o.user_id}`}>{o.user_name ?? short(o.user_id)}</Link>
-                    </td>
-                    <td>{orderKind(o.kind)}</td>
-                    <td className="mono">{formatPaise(o.amount_paise)}</td>
-                    <td>
-                      <StatusBadge label={label(o.status)} tone={orderTone(o.status)} />
-                    </td>
-                    <td>{o.paid_at ? when(o.paid_at) : "—"}</td>
-                    <td className="mono" title={`order ${o.order_id}`}>
-                      {o.gateway} · {o.gateway_order_id ?? "—"}
-                    </td>
-                    {isAdmin && (
-                      <td>
-                        {canRequestRefund(o) ? (
-                          <button
-                            type="button"
-                            className="btn btn-outline"
-                            aria-expanded={refunding === o.order_id}
-                            onClick={() => setRefunding(refunding === o.order_id ? null : o.order_id)}
-                          >
-                            Refund…
-                          </button>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                    )}
-                  </tr>
-                  {refunding === o.order_id && (
                     <tr>
-                      <td colSpan={8}>
-                        <RefundForm order={o} onClose={() => setRefunding(null)} />
+                      <td className="mono">{when(o.created_at)}</td>
+                      <td>
+                        <Link to={`/admin/users/${o.user_id}`} style={{ fontWeight: 600 }} title={o.user_id}>
+                          {o.user_name ?? `…${shortId(o.user_id)}`}
+                        </Link>
                       </td>
+                      <td>{orderKind(o.kind)}</td>
+                      <td className="num mono" style={{ fontWeight: 600 }}>
+                        {formatPaise(o.amount_paise)}
+                      </td>
+                      <td>
+                        <StatusBadge label={label(o.status)} tone={orderTone(o.status)} />
+                        {o.paid_at && <div className="split-row-sub">paid {when(o.paid_at)}</div>}
+                      </td>
+                      <td className="mono" title={`order ${o.order_id}`}>
+                        {o.gateway_order_id ?? "—"}
+                        <div className="split-row-sub">{o.gateway}</div>
+                      </td>
+                      {isAdmin && (
+                        <td className="num">
+                          {canRequestRefund(o) && (
+                            <button
+                              type="button"
+                              className="btn btn-outline"
+                              aria-expanded={refunding === o.order_id}
+                              onClick={() => setRefunding(refunding === o.order_id ? null : o.order_id)}
+                            >
+                              Refund…
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
-                  )}
+                    {isAdmin && refunding === o.order_id && (
+                      <tr>
+                        <td colSpan={7}>
+                          <RefundForm order={o} onClose={() => setRefunding(null)} />
+                        </td>
+                      </tr>
+                    )}
                   </Fragment>
                 ))}
               </tbody>
             </table>
-          </>
+          </div>
         )}
+        {all.length === LIMIT && <p className="panel-line">Showing and searching the newest {LIMIT}.</p>}
       </div>
     </div>
   );

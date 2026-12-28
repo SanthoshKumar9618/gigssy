@@ -135,7 +135,7 @@ def test_app_users_are_403_on_staff_pages(client: Any, path: str, roles: tuple[s
 
 
 def test_a_reviewer_may_look_but_not_change_money(client: Any) -> None:
-    body = {"base_paise": 4900, "reason": "role check test"}
+    body = {"month_paise": 4900, "reason": "role check test"}
     resp = client.patch("/admin/v1/plan", json=body, headers=_bearer("reviewer"))
     assert resp.status_code == 403
 

@@ -9,6 +9,7 @@ const mockSetHandler = jest.fn();
 const mockLoaded = jest.fn();
 
 jest.mock("../src/api/instance", () => ({ api: { post: jest.fn(), delete: jest.fn() } }));
+jest.mock("expo-secure-store", () => ({ getItemAsync: async () => null, setItemAsync: async () => undefined }));
 jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
 jest.mock("expo-notifications", () => (mockLoaded(), {
   addPushTokenListener: (...args: unknown[]) => {

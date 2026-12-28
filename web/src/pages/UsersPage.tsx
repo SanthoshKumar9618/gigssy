@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { Search, Users } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { ListTabs } from "../components/ListTabs";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
-import { accountTone, badgeTone, describeQuery, label, when } from "./users/logic";
+import { initials } from "../components/initials";
+import { USER_TABS, accountTone, badgeTone, day, describeQuery, label } from "./users/logic";
+
+const LIMIT = 50;
 
 function describeError(err: unknown): string {
   if (err instanceof ApiError) {
@@ -16,71 +20,96 @@ function describeError(err: unknown): string {
   return "Can't reach the Gigssy API.";
 }
 
-/** Staff user lookup (F1). The query lives in the URL, so Back from a user keeps the results. */
+/** Every account, newest first (F1 search on top). Search and tab live in the URL, so Back keeps them. */
 export function UsersPage() {
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const [draft, setDraft] = useState(q);
   useEffect(() => setDraft(q), [q]); // Back, or the search bar on top, changed the address
   const check = describeQuery(draft);
+  const searchable = q === "" || describeQuery(q).ok;
+  const tab = USER_TABS.find((t) => t.value === params.get("status")) ?? USER_TABS[0];
 
-  const results = useQuery({
-    queryKey: ["admin", "users", q],
-    queryFn: () => gigssyWebApi.searchUsers(q),
-    enabled: describeQuery(q).ok,
+  const results = useInfiniteQuery({
+    queryKey: ["admin", "users", "list", tab.value, q],
+    queryFn: ({ pageParam }) =>
+      gigssyWebApi.listUsers({
+        q: q || undefined,
+        status: tab.value === "all" ? undefined : tab.value,
+        limit: LIMIT,
+        offset: pageParam,
+      }),
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => (last.length === LIMIT ? pages.length * LIMIT : undefined),
+    enabled: searchable,
   });
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (check.ok) setParams({ q: draft.trim() });
+    if (check.ok) show(tab.value, draft.trim());
   };
+  const show = (status: string, text: string) =>
+    setParams({ ...(status !== "all" ? { status } : {}), ...(text ? { q: text } : {}) });
 
-  const rows = results.data ?? [];
+  // An account made between two pages moves a row to the next one: show it once.
+  const rows = [...new Map(results.data?.pages.flat().map((u) => [u.user_id, u])).values()];
 
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <PageTitle icon={Users} title="Users">
-        Find an account by its full mobile number or part of the name. Numbers are only ever
-        shown masked.
+        Every account, newest first. Find one by its full mobile number or part of the name. Numbers are
+        only ever shown masked.
       </PageTitle>
 
-      <form className="card" onSubmit={submit} style={{ display: "grid", gap: "0.5rem" }}>
-        <label htmlFor="user-search" style={{ fontWeight: 600 }}>
-          Mobile number or name
-        </label>
-        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-          <input
-            id="user-search"
-            style={{
-              flex: "1 1 260px",
-              padding: "0.6rem",
-              borderRadius: "var(--radius-sm)",
-              border: "1px solid var(--color-border)",
-            }}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            maxLength={80}
-            autoComplete="off"
-            placeholder="98765 43210 or Asha"
-          />
-          <button type="submit" className="btn btn-primary" disabled={!check.ok}>
-            <Search size={16} /> Search
-          </button>
+      <div className="panel">
+        <ListTabs
+          tabs={USER_TABS}
+          value={tab.value}
+          count={results.data && `${rows.length}${results.hasNextPage ? "+" : ""}`}
+          onChange={(next) => show(next, q)}
+          onShowEveryone={() => undefined}
+        />
+        <div className="panel-bar">
+          <form className="panel-search" onSubmit={submit} role="search" aria-label="Users">
+            <input
+              type="search"
+              aria-label="Mobile number or name"
+              aria-describedby="user-search-hint"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              maxLength={80}
+              autoComplete="off"
+              placeholder="98765 43210 or Asha"
+            />
+            <button type="submit" className="btn btn-primary" disabled={!check.ok}>
+              <Search size={16} /> Search
+            </button>
+            {q && (
+              <button type="button" className="btn btn-outline" onClick={() => show(tab.value, "")}>
+                Clear
+              </button>
+            )}
+          </form>
+          {results.data && (
+            <span>
+              {results.hasNextPage ? `First ${rows.length} users` : `${rows.length} ${rows.length === 1 ? "user" : "users"}`}
+            </span>
+          )}
         </div>
-        <small style={{ color: "var(--color-ink-muted)" }}>{check.hint}</small>
-      </form>
+        <p id="user-search-hint" className="panel-line" hidden={draft.trim() === ""}>
+          {check.hint}
+        </p>
 
-      {q && (
-        <div className="card" style={{ overflowX: "auto" }}>
-          {results.isError ? (
-            <p role="alert" style={{ margin: 0 }}>
-              {describeError(results.error)}
-            </p>
-          ) : results.isLoading ? (
-            <p style={{ margin: 0 }}>Searching…</p>
-          ) : rows.length === 0 ? (
-            <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>No account matches “{q}”.</p>
-          ) : (
+        {!searchable ? null : results.isError ? (
+          <p role="alert" className="panel-line">
+            {describeError(results.error)}
+          </p>
+        ) : results.isLoading ? (
+          <p className="panel-line">Loading users…</p>
+        ) : rows.length === 0 ? (
+          <p className="panel-line">{q ? `No account matches “${q}”.` : tab.empty}</p>
+        ) : (
+          <div className="table-scroll">
             <table className="table">
               <thead>
                 <tr>
@@ -97,7 +126,10 @@ export function UsersPage() {
                 {rows.map((u) => (
                   <tr key={u.user_id}>
                     <td>
-                      <Link to={`/admin/users/${u.user_id}`} style={{ fontWeight: 600 }}>
+                      <Link to={`/admin/users/${u.user_id}`} className="person-link">
+                        <span className="avatar sm" aria-hidden>
+                          {initials(u.display_name)}
+                        </span>
                         {u.display_name}
                       </Link>
                     </td>
@@ -112,14 +144,27 @@ export function UsersPage() {
                       <StatusBadge label={label(u.police_status)} tone={badgeTone(u.police_status)} />
                     </td>
                     <td>{u.roles.join(", ")}</td>
-                    <td>{when(u.created_at)}</td>
+                    <td className="mono">{day(u.created_at)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+        {results.hasNextPage && (
+          <div className="panel-foot">
+            <span>Showing {rows.length}</span>
+            <button
+              type="button"
+              className="btn btn-outline"
+              disabled={results.isFetchingNextPage}
+              onClick={() => void results.fetchNextPage()}
+            >
+              {results.isFetchingNextPage ? "Loading…" : "Load more"}
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

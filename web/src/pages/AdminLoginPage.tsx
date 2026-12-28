@@ -4,6 +4,7 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router";
 import { Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { ApiError } from "../api/client";
 import { isStaff, useAuth } from "../auth/AuthContext";
+import { StaffLogo } from "../components/StaffLogo";
 import { toLoginIdentifier } from "./login/logic";
 
 /**
@@ -138,22 +139,10 @@ export function AdminLoginPage() {
   return (
     <main className="staff-theme staff-login">
       <div style={{ width: "100%", maxWidth: 440, display: "grid", gap: "1.5rem" }}>
-        <div className="staff-brand" style={{ padding: 0 }}>
-          <span className="staff-brand-mark" aria-hidden>
-            G
-          </span>
-          <div>
-            <div className="staff-brand-name" style={{ fontSize: "1.375rem" }}>
-              Gigssy Staff
-            </div>
-            <div className="mono" style={{ fontSize: "0.69rem", letterSpacing: "0.06em", color: "var(--color-amber-ink)" }}>
-              REVIEWERS AND ADMINS ONLY
-            </div>
-          </div>
-        </div>
+        <StaffLogo size={44} note="Reviewers and admins only" />
 
         <div className="staff-login-card">
-          <h1 style={{ margin: 0 }}>Sign in</h1>
+          <h1 style={{ margin: 0, fontSize: "1.625rem" }}>Sign in</h1>
 
           <div role="tablist" aria-label="Sign-in method" className="segmented">
             {(

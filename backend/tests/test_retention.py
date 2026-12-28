@@ -28,6 +28,8 @@ ALLOWED_TABLES = {
     "identity.otp_challenges",
     "identity.sessions",
     "notify.inbox",
+    "jobs.job_drafts",
+    "jobs.saved_jobs",
 }
 
 
@@ -72,6 +74,7 @@ def user(sf: Any) -> Iterator[uuid.UUID]:
     yield uid
     with sf.begin() as s:  # sessions and inbox go with the user (ON DELETE CASCADE)
         s.execute(text("DELETE FROM ops.idempotency_keys WHERE user_id = :u"), {"u": uid})
+        s.execute(text("DELETE FROM jobs.jobs WHERE client_id = :u"), {"u": uid})
         s.execute(text("DELETE FROM identity.users WHERE id = :u"), {"u": uid})
 
 
@@ -142,8 +145,35 @@ def test_old_rows_go_and_rows_still_in_use_stay(sf: Any, user: uuid.UUID) -> Non
                 t=title,
             )
 
+        # A gig draft nobody saved for 30 days (goes) and one saved now (stays).
+        for saved in (OLD, "now()"):
+            q(
+                "INSERT INTO jobs.job_drafts (id, client_id, step, form_enc, updated_at) "
+                f"VALUES (:i, :u, 1, '\\x00', {saved})",
+                i=uuid.uuid4(),
+                u=user,
+            )
+
+        # A saved gig that was called off long ago (goes) and one called off just now (stays).
+        for closed in (OLD, "now()"):
+            gig = uuid.uuid4()
+            q(
+                "INSERT INTO jobs.jobs (id, client_id, category_code, city_code, title, "
+                "description, pay_amount_paise, pay_unit, location, area_label, address_enc, "
+                "starts_at, ends_at, slots, status, cancelled_at, updated_at) VALUES (:i, :u, "
+                "'delivery', 'BLR', 'Called off', 'Retention test gig', 50000, 'fixed', "
+                "ST_SetSRID(ST_MakePoint(65.5, -20.5), 4326)::geography, 'Test', '\\x00', "
+                f"now(), now() + interval '1 hour', 1, 'cancelled', {closed}, {closed})",
+                i=gig,
+                u=user,
+            )
+            q("INSERT INTO jobs.saved_jobs (user_id, job_id) VALUES (:u, :i)", u=user, i=gig)
+
     removed = Retention(sf).run()
 
+    assert _one(sf, "SELECT count(*) FROM jobs.saved_jobs WHERE user_id = :u", u=user) == 1
+    drafts = "SELECT count(*) FROM jobs.job_drafts WHERE client_id = :u"
+    assert _one(sf, drafts, u=user) == 1
     for label in RULES:
         assert removed.get(label.label, 0) >= 1, label.label  # every rule deleted its old row
     outbox = _one(
@@ -270,6 +300,7 @@ INDEX_QUERIES = {
     ),
     "sessions_expiry": next(delete_sql(r) for r in RULES if r.table == "identity.sessions"),
     "inbox_read_age": next(delete_sql(r) for r in RULES if r.table == "notify.inbox"),
+    "job_drafts_old": next(delete_sql(r) for r in RULES if r.table == "jobs.job_drafts"),
     "processed_events_age": next(delete_sql(r) for r in RULES if r.table == "ops.processed_events"),
 }
 

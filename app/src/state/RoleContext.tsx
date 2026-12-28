@@ -1,5 +1,6 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import * as SecureStore from "expo-secure-store";
+import { useFocusEffect } from "expo-router";
 
 export type ActiveMode = "freelancer" | "client";
 
@@ -18,21 +19,35 @@ const KEY = "gigssy.active_mode";
 export function RoleProvider({ children }: { children: React.ReactNode }) {
   const [mode, setModeState] = useState<ActiveMode>("freelancer");
 
+  const chosen = useRef(false);
+
   useEffect(() => {
     SecureStore.getItemAsync(KEY)
       .then((saved) => {
+        // An alert can open the other side before the saved one is read: that choice wins.
+        if (chosen.current) return;
         if (saved === "client" || saved === "freelancer") setModeState(saved);
       })
       .catch(() => undefined);
   }, []);
 
   const setMode = useCallback((next: ActiveMode) => {
+    chosen.current = true;
     setModeState(next);
     void SecureStore.setItemAsync(KEY, next).catch(() => undefined);
   }, []);
 
   const value = useMemo(() => ({ mode, setMode }), [mode, setMode]);
   return <RoleContext.Provider value={value}>{children}</RoleContext.Provider>;
+}
+
+/**
+ * For a tab that belongs to one side: opening it, also from an alert or after posting a gig,
+ * picks that side, so the bottom bar never shows the other one.
+ */
+export function useSide(side: ActiveMode): void {
+  const { setMode } = useRoleMode();
+  useFocusEffect(useCallback(() => setMode(side), [setMode, side]));
 }
 
 export function useRoleMode(): RoleContextValue {

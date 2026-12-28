@@ -3,17 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
 from typing import Protocol
-
-
-@dataclass(frozen=True)
-class UnlockOrderDTO:
-    order_id: uuid.UUID
-    gateway: str
-    gateway_order_id: str
-    amount_paise: int
-    currency: str
 
 
 class UnlockChecker(Protocol):

@@ -11,23 +11,29 @@ import type {
   KycRejectReason,
   KycSubmissionDetail,
 } from "../api/types";
+import { DecidedPanel, PersonLink } from "../components/DecidedPanel";
+import { HideTimer } from "../components/HideTimer";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { neighbour, shortcutKey } from "../components/shortcuts";
 import { StatusBadge } from "../components/StatusBadge";
 import {
   APPROVE_CHECKS,
+  DECIDED_KYC_TABS,
   HOSTED_APPROVE_CHECKS,
   HOSTED_REJECT_REASONS,
   KYC_SLO_MINUTES,
+  NAME_CHECK,
   REJECT_REASONS,
   SLOT_LABEL,
   ageTone,
   checkLabel,
   checkTone,
+  decidedBy,
   formatAge,
   isHosted,
   orderedSlots,
+  rejectLabel,
   rejectionIsValid,
   queueTitle,
   secondsLeft,
@@ -37,6 +43,7 @@ import {
 import { when } from "./users/logic";
 
 const QUEUE_KEY = ["admin", "kyc-queue"] as const;
+const DECIDED_KEY = ["admin", "kyc-decided"] as const;
 const KEYS = [
   ["J", "next"],
   ["K", "previous"],
@@ -112,6 +119,7 @@ export function KycQueuePage() {
       (old) => old && { ...old, items: old.items.filter((i) => i.submission_id !== id) }
     );
     void queryClient.invalidateQueries({ queryKey: QUEUE_KEY });
+    void queryClient.invalidateQueries({ queryKey: DECIDED_KEY });
     void queryClient.invalidateQueries({ queryKey: ["admin-kpis"] }); // the count in the menu
   }
 
@@ -178,7 +186,10 @@ export function KycQueuePage() {
           <button
             type="button"
             className="btn btn-outline"
-            onClick={() => void queue.refetch()}
+            onClick={() => {
+              void queue.refetch();
+              void queryClient.invalidateQueries({ queryKey: DECIDED_KEY });
+            }}
             disabled={queue.isFetching}
             title="Refresh queue"
           >
@@ -243,6 +254,31 @@ export function KycQueuePage() {
           Queue clear: nothing to review.
         </p>
       ) : null}
+
+      <DecidedPanel
+        title="Decided"
+        tabs={DECIDED_KYC_TABS}
+        queryKey={DECIDED_KEY}
+        load={gigssyWebApi.getDecidedKyc}
+        rowId={(d) => d.submission_id}
+        headers={(status) => ["Person", "ID", status === "rejected" ? "Reason" : "Note", "Decided", "Decided by", "Sent"]}
+        cells={(d, status) => (
+          <>
+            <td>
+              <PersonLink id={d.user_id} name={d.display_name} />
+            </td>
+            <td>{queueTitle({ id_type: d.id_type, method: isHosted(d) ? "hosted" : "manual" })}</td>
+            <td>
+              {status === "rejected" && <StatusBadge label={rejectLabel(d.reject_reason)} tone="coral" />}
+              {status === "rejected" ? d.reviewer_note && <div className="split-row-sub">{d.reviewer_note}</div> : (d.reviewer_note ?? "—")}
+            </td>
+            <td className="mono">{when(d.decided_at)}</td>
+            <td>{decidedBy(d)}</td>
+            <td className="mono">{when(d.submitted_at)}</td>
+          </>
+        )}
+        describeError={describeError}
+      />
     </div>
   );
 }
@@ -272,16 +308,13 @@ function QueueRow({
       onClick={onSelect}
     >
       <span className="split-row-top">
-        <strong>{queueTitle(item)}</strong>
+        <strong>{item.display_name ?? `…${shortId(item.user_id)}`}</strong>
         <span className="mono" style={{ color: `var(--color-${ageTone(item.age_minutes)}-ink)` }}>
           {formatAge(item.age_minutes)}
         </span>
       </span>
-      <span className="split-row-sub">
-        <span className="mono" title={item.user_id}>
-          …{shortId(item.user_id)}
-        </span>{" "}
-        · {when(item.submitted_at)}
+      <span className="split-row-sub" title={item.user_id}>
+        {queueTitle(item)} · {when(item.submitted_at)}
       </span>
     </button>
   );
@@ -369,8 +402,8 @@ function ReviewPanel({
   return (
     <section className="split-detail" aria-label="Review submission">
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
-        <div>
-          <h2 style={{ margin: 0, fontSize: "1.25rem" }}>{profile.data?.display_name ?? "Applicant"}</h2>
+        <div style={{ flex: "1 1 260px" }}>
+          <h2 style={{ margin: 0, fontSize: "1.25rem" }}>{profile.data?.display_name ?? item.display_name ?? "Applicant"}</h2>
           <div style={{ color: "var(--color-ink-muted)", fontSize: "0.8125rem" }}>
             {queueTitle(item)}
             {opened?.detail.id_last4 && (
@@ -379,22 +412,12 @@ function ReviewPanel({
                 ending <span className="mono">{opened.detail.id_last4}</span>
               </>
             )}{" "}
-            · submission <span className="mono">…{shortId(item.submission_id)}</span> ·{" "}
+            · sent {formatAge(item.age_minutes)} ago · submission <span className="mono">…{shortId(item.submission_id)}</span> ·{" "}
             <Link to={`/admin/users/${item.user_id}`}>Open user</Link>
           </div>
         </div>
         {opened && !hosted && (
-          <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <StatusBadge
-              label={remaining > 0 ? `images hide in ${remaining} s` : "images hidden"}
-              tone={remaining > 15 ? "teal" : remaining > 0 ? "amber" : "coral"}
-            />
-            {remaining > 0 && (
-              <button type="button" className="btn btn-outline" onClick={onHide}>
-                Hide now
-              </button>
-            )}
-          </div>
+          <HideTimer remaining={remaining} what="Images hide" onHide={onHide} />
         )}
       </div>
 
@@ -411,13 +434,11 @@ function ReviewPanel({
           </button>
         </div>
       ) : opened && remaining > 0 ? (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.75rem" }}>
+        <div className="id-images">
           {orderedSlots(opened.detail.image_urls).map(([slot, url]) => (
-            <figure key={slot} style={{ margin: 0, display: "grid", gap: "0.35rem" }}>
+            <figure key={slot}>
               <SignedImage url={url} label={SLOT_LABEL[slot] ?? slot} />
-              <figcaption style={{ fontSize: "0.75rem", fontWeight: 600, color: "var(--color-ink-muted)" }}>
-                {SLOT_LABEL[slot] ?? slot}
-              </figcaption>
+              <figcaption>{SLOT_LABEL[slot] ?? slot}</figcaption>
             </figure>
           ))}
         </div>
@@ -443,7 +464,7 @@ function ReviewPanel({
       {opened && (
         <div className="split-decide">
           <fieldset className="check-box" disabled={deciding}>
-            <legend>Check before you approve</legend>
+            <legend>Check before you decide</legend>
             {approveList.map((text, i) => (
               <label key={text}>
                 <input
@@ -451,7 +472,14 @@ function ReviewPanel({
                   checked={checks[i]}
                   onChange={(e) => setChecks(checks.map((c, j) => (j === i ? e.target.checked : c)))}
                 />
-                <span>{text}</span>
+                <span>
+                  {text}
+                  {text === NAME_CHECK && profile.data && (
+                    <>
+                      : <strong>{profile.data.display_name}</strong>
+                    </>
+                  )}
+                </span>
               </label>
             ))}
           </fieldset>
@@ -478,17 +506,17 @@ function ReviewPanel({
                 </label>
               ))}
             </fieldset>
-            <textarea
-              ref={noteRef}
-              aria-label="Note for the audit trail"
-              placeholder={reason === "other" ? "Required for 'Other': what's wrong?" : "Optional note (kept in the audit trail)"}
-              value={note}
-              maxLength={500}
-              disabled={deciding}
-              onChange={(e) => setNote(e.target.value)}
-              rows={2}
-              style={{ padding: "0.6rem" }}
-            />
+            <label className="field-label">
+              Note for the audit trail (needed for Other)
+              <textarea
+                ref={noteRef}
+                value={note}
+                maxLength={500}
+                disabled={deciding}
+                onChange={(e) => setNote(e.target.value)}
+                rows={2}
+              />
+            </label>
             <button type="button" className="btn btn-danger-outline" disabled={!canReject} onClick={reject}>
               Reject <kbd>R</kbd>
             </button>
@@ -548,15 +576,9 @@ function HostedChecks({ detail }: { detail: KycSubmissionDetail }) {
 /** Signed, short-lived links (cloud storage, or the API's own dev storage when run locally). */
 function SignedImage({ url, label }: { url: string; label: string }) {
   const [failed, setFailed] = useState(false);
-  const box = {
-    aspectRatio: "4 / 3",
-    borderRadius: "12px",
-    border: "1px solid var(--color-border)",
-    background: "var(--color-neutral-soft)",
-  } as const;
   if (failed) {
     return (
-      <div style={{ ...box, display: "grid", placeItems: "center", padding: "0.75rem", textAlign: "center", fontSize: "0.78rem", color: "var(--color-ink-muted)" }}>
+      <div className="id-image missing">
         Image not available. The link may have expired (60 s): hide the images and open them again. Uploads made before
         the local file storage existed have no file.
       </div>
@@ -568,7 +590,7 @@ function SignedImage({ url, label }: { url: string; label: string }) {
       alt={label}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
-      style={{ ...box, width: "100%", objectFit: "cover" }}
+      className="id-image"
     />
   );
 }

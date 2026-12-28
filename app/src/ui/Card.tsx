@@ -37,7 +37,7 @@ export function Card({ onPress, style, children, ...rest }: CardProps) {
 }
 
 const styles = StyleSheet.create({
-  // Visual system v2: white, radius 20, soft shadow, no border.
+  // Visual system v2: white, radius 22, soft shadow, no border.
   card: {
     backgroundColor: colors.surface,
     borderRadius: radii.card,

@@ -13,13 +13,18 @@ Windows each new chat socket to "localhost" first tries IPv6 and waits about 2 s
    measure the limiter. ``--signin-per-min`` (default 50).
 2. **Use** (``--minutes``): ``--users`` people at once, each like a person using the app: the
    feed at a point near the centre every 2-4 s, a gig's details 1 time in 5, ``/v1/meta`` 1 in
-   20. That is about 20 feed loads a minute each, under the per-user limit (60).
+   20, and 1 time in 4 a map: workers near a client (``map_work``) or gigs near a worker
+   (``map_gigs``). That is about 20 feed loads a minute each, under the per-user limit (60).
 3. **Chat**, at the same time: ``--sockets`` open chat sockets; each sends a ping every 5 s
    and the time to its pong is measured.
+4. **Address search and routes** only with ``--provider-calls N``: they reach the real map provider
+   and cost its credits (N = 60 is about 32). Load user 1 makes them, one every 2.2 s, for public
+   places and for their own gigs. Measured like the rest: ``address``, ``pin_addr``, ``route``.
 
 The report gives, per kind of request: count, errors by status, p50 / p95 / p99 in ms and
-requests per second. It passes when the feed's p95 is under ``--feed-p95-ms`` (300) with no
-5xx. ``--json`` also writes the numbers to a file for ``docs/SCALE_AND_RAILWAY_PLAN.md``.
+requests per second. It passes when the feed's p95 is under ``--feed-p95-ms`` (300), both maps'
+under ``--map-p95-ms`` (300), the provider's (if asked for) under 1,500 ms, and there is no 5xx.
+``--json`` also writes the numbers to a file for ``docs/SCALE_AND_RAILWAY_PLAN.md``.
 """
 
 from __future__ import annotations
@@ -40,6 +45,15 @@ from urllib.parse import urlsplit
 from gigssy.seed_load_users import load_phone, spread_point
 
 ALLOWED_HOSTS = {"localhost", "127.0.0.1", "::1"}
+MAPS = ("map_work", "map_gigs")
+PROVIDER = ("address", "pin_addr", "route")
+PROVIDER_P95_MS = 1500.0
+PROVIDER_GAP = 2.2  # seconds: one user may ask for 10 routes a minute, and every third call is one
+MAX_PROVIDER_CALLS = 60  # the free plan has 500 credits a day for everyone together
+PLACES = (
+    "Cubbon Park", "Lalbagh", "Vidhana Soudha", "Koramangala", "Indiranagar Metro",
+    "Jayanagar 4th Block", "Majestic Bus Stand", "Whitefield", "Hebbal Lake", "MG Road",
+)  # fmt: skip
 MAX_MINUTES = 12  # access tokens last 15 minutes; the test does not refresh them
 
 
@@ -89,7 +103,13 @@ class Stats:
         return out
 
 
-def verdict(summary: dict[str, dict[str, Any]], feed_p95_ms: float) -> tuple[bool, str]:
+def verdict(
+    summary: dict[str, dict[str, Any]],
+    feed_p95_ms: float,
+    map_p95_ms: float = 300,
+    need: tuple[str, ...] = (),
+) -> tuple[bool, str]:
+    """``need``: kinds that must have at least one good answer, so an empty test can't pass."""
     feed = summary.get("feed")
     if not feed or not feed["count"]:
         return False, "no feed requests were made"
@@ -100,7 +120,17 @@ def verdict(summary: dict[str, dict[str, Any]], feed_p95_ms: float) -> tuple[boo
         return False, f"{server_errors} server errors (5xx)"
     if not feed["p95_ms"] < feed_p95_ms:
         return False, f"feed p95 {feed['p95_ms']} ms is not under {feed_p95_ms} ms"
-    return True, f"feed p95 {feed['p95_ms']} ms, under {feed_p95_ms} ms, no 5xx"
+    limits = {**dict.fromkeys(MAPS, map_p95_ms), **dict.fromkeys(PROVIDER, PROVIDER_P95_MS)}
+    for name in need:
+        row = summary.get(name)
+        if row is None or row["count"] <= sum(row["errors"].values()):
+            return False, f"{name}: no request was answered, so nothing was measured"
+    for name, limit in limits.items():
+        row = summary.get(name)
+        answered = row is not None and row["count"] > sum(row["errors"].values())
+        if row is not None and answered and not row["p95_ms"] < limit:
+            return False, f"{name} p95 {row['p95_ms']} ms is not under {limit:g} ms"
+    return True, f"feed p95 {feed['p95_ms']} ms, under {feed_p95_ms} ms, maps in time, no 5xx"
 
 
 def report(summary: dict[str, dict[str, Any]]) -> str:
@@ -141,6 +171,50 @@ async def sign_in(
     return tokens
 
 
+def map_query(name: str, lat: float, lng: float, rnd: random.Random) -> dict[str, Any]:
+    """What a phone's screen shows at that zoom: the whole city, a few areas, or some streets."""
+    zoom = rnd.choice((11, 13, 15))
+    half = 180 / 2**zoom
+    box = (lng - half, lat - half * 1.5, lng + half, lat + half * 1.5)
+    return {
+        "kind": "workers" if name == "map_work" else "jobs",
+        "bbox": ",".join(f"{v:.5f}" for v in box),
+        "zoom": zoom,
+    }
+
+
+async def ask_the_provider(
+    client: Any,
+    stats: Stats,
+    token: str,
+    calls: int,
+    centre: tuple[float, float],
+    gap: float = PROVIDER_GAP,
+) -> None:
+    """Real, paid calls, one after another. The gigs are the user's own, so the address rule lets
+    them through whatever ADDRESS_VISIBLE_FROM says."""
+    auth = {"Authorization": f"Bearer {token}"}
+    rnd = random.Random(11)
+    mine = await client.get("/v1/me/jobs", headers=auth)
+    jobs = [j["job_id"] for j in mine.json()] if mine.status_code == 200 else []
+    for n in range(calls):
+        lat, lng = spread_point(centre[0], centre[1], 5.0, rnd)
+        kind = PROVIDER[n % len(PROVIDER)]
+        if kind == "address":
+            params = {"q": PLACES[n // 3 % len(PLACES)], "lat": lat, "lng": lng}
+            call = client.get("/v1/geocoding/autocomplete", params=params, headers=auth)
+        elif kind == "pin_addr":
+            point = {"lat": lat, "lng": lng}
+            call = client.get("/v1/geocoding/reverse", params=point, headers=auth)
+        elif jobs:
+            body = {"job_id": rnd.choice(jobs), "lat": lat, "lng": lng}
+            call = client.post("/v1/maps/routes", json=body, headers=auth)
+        else:
+            continue  # no gig of their own: verdict() then says no route was measured
+        await _timed(stats, kind, call)
+        await asyncio.sleep(gap)
+
+
 async def use_the_app(
     client: Any,
     stats: Stats,
@@ -162,6 +236,15 @@ async def use_the_app(
         if seen and rnd.random() < 0.2:
             job = rnd.choice(seen)
             await _timed(stats, "job", client.get(f"/v1/jobs/{job}", headers=auth))
+        if rnd.random() < 0.25:
+            name = rnd.choice(MAPS)
+            await _timed(
+                stats,
+                name,
+                client.get(
+                    "/v1/maps/clusters", params=map_query(name, lat, lng, rnd), headers=auth
+                ),
+            )
         if rnd.random() < 0.05:
             await _timed(stats, "meta", client.get("/v1/meta"))
         await asyncio.sleep(rnd.uniform(2, 4))
@@ -234,6 +317,12 @@ async def run_test(
                 hold_chat(url, use_stats, tokens[i % len(tokens)], until)
                 for i in range(args.sockets)
             ]
+        if args.provider_calls:
+            tasks.append(
+                ask_the_provider(
+                    client, use_stats, tokens[0], args.provider_calls, (args.lat, args.lng)
+                )
+            )
         await asyncio.gather(*tasks)
     summary = {**stats.summary(), **use_stats.summary()}
     return summary
@@ -250,6 +339,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--lng", type=float, default=77.5946)
     p.add_argument("--spread-km", type=float, default=8.0)
     p.add_argument("--feed-p95-ms", type=float, default=300)
+    p.add_argument("--map-p95-ms", type=float, default=300)
+    p.add_argument(
+        "--provider-calls", type=int, default=0, help="Real address and route calls (cost credits)"
+    )
     p.add_argument("--json", help="Also write the numbers to this file")
     args = p.parse_args(argv)
 
@@ -262,10 +355,18 @@ def main(argv: list[str] | None = None) -> None:
     if args.sockets > args.users:
         sys.exit("--sockets can't be more than --users")
 
+    if not 0 <= args.provider_calls <= MAX_PROVIDER_CALLS:
+        sys.exit(f"--provider-calls must be 0-{MAX_PROVIDER_CALLS}: they cost real credits")
+
     password = getpass.getpass("Load users' password (hidden): ")
     summary = asyncio.run(run_test(args, password))
     print("\n" + report(summary))
-    passed, why = verdict(summary, args.feed_p95_ms)
+    passed, why = verdict(
+        summary,
+        args.feed_p95_ms,
+        args.map_p95_ms,
+        MAPS + (PROVIDER if args.provider_calls else ()),
+    )
     print(f"\n{'PASS' if passed else 'FAIL'}: {why}")
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:

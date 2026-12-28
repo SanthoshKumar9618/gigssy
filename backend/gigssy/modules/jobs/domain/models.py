@@ -2,16 +2,33 @@
 
 from __future__ import annotations
 
+import math
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from zoneinfo import ZoneInfo
 
-from gigssy.shared.kernel import Conflict, DomainError, DomainEvent, GeoPoint, Money
-
+from gigssy.shared.kernel import Conflict, DomainError, DomainEvent, GeoPoint, Money, NotFound
 
 # ---------------------------------------------------------------- errors
+# Everyone may know roughly where a gig is; the exact pin follows the rules of the gig's own page.
+# The pin is moved to the middle of a fixed square, about 550 m wide. Always the same point: a
+# random shift could be averaged away by asking often. Anything a stranger can measure (distance,
+# radius filter, sort order, page cursor, map) must use this point, never the pin.
+APPROX_DEG = 0.005
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def approximate(pin: GeoPoint) -> GeoPoint:
+    return GeoPoint(
+        (math.floor((pin.lat + 90) / APPROX_DEG) + 0.5) * APPROX_DEG - 90,
+        (math.floor((pin.lng + 180) / APPROX_DEG) + 0.5) * APPROX_DEG - 180,
+    )
+
+
 class SlotsFull(DomainError):
     code = "SLOTS_FULL"
     http_status = 409
@@ -44,6 +61,41 @@ class JobNotOpen(Conflict):
     """The gig was cancelled, completed or expired, so it takes no applications."""
 
     code = "JOB_NOT_OPEN"
+
+
+class GigLocked(Conflict):
+    """Someone is accepted (or the gig is closed or started): its terms can't change any more."""
+
+    code = "GIG_LOCKED"
+
+
+class GigNotStarted(Conflict):
+    """Nobody can have worked yet, so the gig can't be marked as done."""
+
+    code = "GIG_NOT_STARTED"
+
+
+class GigOver(Conflict):
+    """People were hired and the time is over: cancelling now would take away their credit."""
+
+    code = "GIG_OVER"
+
+
+class NotOnGig(Conflict):
+    """Only a worker with an unlocked contact, on a gig that isn't over, can say "I've arrived"."""
+
+    code = "NOT_ON_GIG"
+
+
+class ArrivalClosed(Conflict):
+    """Outside the hours around the gig, "I've arrived" can only be a mistake."""
+
+    code = "ARRIVAL_CLOSED"
+
+
+class StartPassed(DomainError):
+    code = "START_PASSED"
+    http_status = 422
 
 
 class BoostRequired(DomainError):
@@ -133,6 +185,8 @@ _APP_TRANSITIONS: dict[ApplicationStatus, set[ApplicationStatus]] = {
     },
     ApplicationStatus.ACCEPTED: {
         ApplicationStatus.UNLOCKED,
+        ApplicationStatus.COMPLETED,  # hired is hired: opening the contact is free and optional
+        ApplicationStatus.NO_SHOW,
         ApplicationStatus.WITHDRAWN,
         ApplicationStatus.CANCELLED,
     },
@@ -149,6 +203,19 @@ _APP_TRANSITIONS: dict[ApplicationStatus, set[ApplicationStatus]] = {
     ApplicationStatus.CANCELLED: set(),
 }
 
+# A gig nobody marks as done is closed by itself this long after its end. Until then the client
+# can still say who didn't come.
+AUTO_DONE_AFTER = timedelta(hours=24)
+
+# "I've arrived" (6.7) opens this long before the start and closes when the gig ends.
+ARRIVE_BEFORE = timedelta(hours=2)
+
+# Invites (6.8): the invited people have the gig to themselves this long. A gig that would then
+# have less than ``PUBLIC_AT_LEAST`` left before its start is public at once instead.
+INVITE_HEAD_START = timedelta(minutes=30)
+PUBLIC_AT_LEAST = timedelta(minutes=30)
+MAX_INVITES = 20
+
 SLOT_HOLDING = {ApplicationStatus.ACCEPTED, ApplicationStatus.UNLOCKED}
 
 
@@ -156,6 +223,38 @@ class Urgency(StrEnum):
     NORMAL = "normal"
     TODAY = "today"
     URGENT = "urgent"
+
+
+class StartsWhen(StrEnum):
+    """The feed's "Starts" filter (6.5). Days are days in India."""
+
+    SOON = "soon"  # within 2 hours, or already running with a free place
+    TODAY = "today"
+    TOMORROW = "tomorrow"
+    WEEK = "week"  # today and the 6 days after it
+
+
+@dataclass(frozen=True)
+class GigFilter:
+    """What a person looks for, the same on the list and on the map."""
+
+    categories: tuple[str, ...] | None = None
+    search: str | None = None
+    starts_from: datetime | None = None
+    starts_before: datetime | None = None
+    min_pay_paise: int | None = None  # for the whole gig: hourly pay counts all its hours
+
+
+def start_window(when: StartsWhen | None, now: datetime) -> tuple[datetime | None, datetime | None]:
+    """(from, before) for the gig's start. Without a "from", running gigs are found too."""
+    if when is None:
+        return None, None
+    if when is StartsWhen.SOON:
+        return None, now + timedelta(hours=2)
+    today = now.astimezone(IST).replace(hour=0, minute=0, second=0, microsecond=0)
+    if when is StartsWhen.TOMORROW:
+        return today + timedelta(days=1), today + timedelta(days=2)
+    return None, today + timedelta(days=1 if when is StartsWhen.TODAY else 7)
 
 
 class PayUnit(StrEnum):
@@ -166,6 +265,19 @@ class PayUnit(StrEnum):
 
 
 # ---------------------------------------------------------------- entities
+@dataclass(frozen=True)
+class JobEdit:
+    """What the client wants to change; None = leave it. The category, the place and the pay
+    unit stay: they decide who was alerted and what applicants agreed to come for."""
+
+    title: str | None = None
+    description: str | None = None
+    pay: Money | None = None
+    slots: int | None = None
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+
+
 @dataclass
 class Application:
     id: uuid.UUID
@@ -174,6 +286,7 @@ class Application:
     status: ApplicationStatus = ApplicationStatus.PENDING
     decided_at: datetime | None = None
     unlocked_at: datetime | None = None
+    arrived_at: datetime | None = None  # the worker's own word, not a position (6.7)
     note: str | None = None
     created_at: datetime | None = None
 
@@ -203,12 +316,15 @@ class Job:
     urgency: Urgency = Urgency.NORMAL
     pay_unit: PayUnit = PayUnit.FIXED
     description: str = "Details shared after you're accepted."
-    location: GeoPoint | None = None  # exact pin; the feed only shows distance + area_label
+    location: GeoPoint | None = None  # exact pin; lists and maps only ever use approximate()
     address_enc: bytes = b""  # encrypted; revealed only to the client and unlocked freelancers
     pay_note: str | None = None
     pano_media_id: uuid.UUID | None = None
     cancelled_at: datetime | None = None
     completed_at: datetime | None = None
+    invited: frozenset[uuid.UUID] = frozenset()  # told first (6.8)
+    public_from: datetime | None = None  # until then only the invited can find it; None = public
+    announced: bool = True  # "new gig near you" went out (or was never held back)
     _events: list[DomainEvent] = field(default_factory=list, repr=False)
     # Every status step taken since load, in order. The DB trigger allows only single-step
     # moves (open -> in_progress -> completed), so the repository replays each step.
@@ -233,7 +349,106 @@ class Job:
         events, self._events = self._events, []
         return events
 
+    def is_public(self, now: datetime) -> bool:
+        return self.public_from is None or now >= self.public_from
+
+    def can_be_seen_by(self, user_id: uuid.UUID, now: datetime) -> bool:
+        return self.is_public(now) or user_id == self.client_id or user_id in self.invited
+
+    def can_edit(self, now: datetime) -> bool:
+        """Until someone is accepted. After that the person counts on what they agreed to, and
+        may have paid to unlock the contact."""
+        return self.status is JobStatus.OPEN and self.filled_slots == 0 and now < self.starts_at
+
     # -- commands
+    def publish(self, invited: frozenset[uuid.UUID], now: datetime) -> None:
+        """Once, when it is posted. With invited people everybody else waits (6.8)."""
+        self.invited = invited - {self.client_id}
+        opens = now + INVITE_HEAD_START
+        if self.invited and self.starts_at >= opens + PUBLIC_AT_LEAST:
+            self.public_from, self.announced = opens, False
+        else:
+            self._announce()
+        for worker in sorted(self.invited, key=str):
+            until = self.public_from.isoformat() if self.public_from else None
+            self._record("GigInvited", {"user_id": str(worker), "public_from": until or ""})
+
+    def announce(self, now: datetime) -> bool:
+        """Run by the worker once the invited people had their time. A gig that closed or filled
+        up meanwhile needs no alert. False = not due (any more), nothing changed."""
+        if self.announced or not self.is_public(now):
+            return False
+        self.announced = True
+        if self.status is JobStatus.OPEN and now < self.ends_at:
+            self._announce()
+        return True
+
+    def _announce(self) -> None:
+        self._record(
+            "JobPosted",
+            {
+                "category": self.category,
+                "city": self.city_code,
+                "area_label": self.area_label,
+                "starts_at": self.starts_at.isoformat(),
+                "urgency": self.urgency.value,
+                # Doc 6: rounded to 3 decimals (~100 m), never the exact pin.
+                "lat": round(self.location.lat, 3) if self.location else None,
+                "lng": round(self.location.lng, 3) if self.location else None,
+                "invited_ids": ",".join(sorted(map(str, self.invited))),  # they know already
+            },
+        )
+
+    def edit(self, by_user: uuid.UUID, change: JobEdit, now: datetime) -> dict[str, list[object]]:
+        """Returns what really changed, ``{field: [before, after]}``. New pay or new hours are
+        told to everybody still waiting for an answer (JobChanged)."""
+        if by_user != self.client_id:
+            raise NotJobOwner()
+        if not self.can_edit(now):
+            raise GigLocked("a gig can be edited until someone is accepted or it starts")
+        starts, ends = change.starts_at or self.starts_at, change.ends_at or self.ends_at
+        if ends <= starts:
+            raise DomainError("job must end after it starts")
+        if starts <= now:
+            raise StartPassed("choose a start time that is still to come")
+        wanted: dict[str, object] = {
+            "title": change.title or self.title,
+            "description": change.description or self.description,
+            "pay": change.pay or self.pay,
+            "slots": change.slots or self.slots,
+            "starts_at": starts,
+            "ends_at": ends,
+        }
+        changed = {k: [getattr(self, k), v] for k, v in wanted.items() if getattr(self, k) != v}
+        for k, (_before, after) in changed.items():
+            setattr(self, k, after)
+        if "starts_at" in changed and self.urgency is not Urgency.URGENT:
+            today = starts.astimezone(IST).date() == now.astimezone(IST).date()
+            self.urgency = Urgency.TODAY if today else Urgency.NORMAL
+        if self.public_from and now < self.public_from > starts - PUBLIC_AT_LEAST:
+            self.public_from = now  # moved forward: nobody else would get to see it
+        waiting = [
+            str(a.freelancer_id)
+            for a in self.applications.values()
+            if a.status is ApplicationStatus.PENDING
+        ]
+        what = [
+            name
+            for name, keys in (("pay", {"pay"}), ("time", {"starts_at", "ends_at"}))
+            if keys & changed.keys()
+        ]
+        if waiting and what:
+            self._record(
+                "JobChanged",
+                {
+                    "changed": ",".join(what),
+                    "freelancer_ids": ",".join(waiting),
+                    "pay_paise": str(self.pay.paise),
+                    "starts_at": self.starts_at.isoformat(),
+                },
+            )
+        return changed
+
     def add_application(
         self, app_id: uuid.UUID, freelancer_id: uuid.UUID, note: str | None = None
     ) -> Application:
@@ -287,6 +502,24 @@ class Job:
         app._move(ApplicationStatus.UNLOCKED)
         app.unlocked_at = now
 
+    def arrive(self, application_id: uuid.UUID, by_user: uuid.UUID, now: datetime) -> None:
+        """The worker says they are there; the client is told. Again = no change: the first time
+        is kept. It changes no status: the client still decides who came (BR-14)."""
+        app = self._app(application_id)
+        if by_user != app.freelancer_id:
+            raise NotFound("application")
+        if app.arrived_at is not None:
+            return
+        if app.status is not ApplicationStatus.UNLOCKED:
+            raise NotOnGig("you can say this once the contact is unlocked, until the gig is over")
+        if not self.starts_at - ARRIVE_BEFORE <= now <= self.ends_at:
+            raise ArrivalClosed("only from 2 hours before the start until the end of the gig")
+        app.arrived_at = now
+        self._record(
+            "WorkerArrived",
+            {"application_id": str(app.id), "freelancer_id": str(app.freelancer_id)},
+        )
+
     def withdraw(self, application_id: uuid.UUID, by_user: uuid.UUID) -> None:
         app = self._app(application_id)
         if by_user != app.freelancer_id:
@@ -307,9 +540,17 @@ class Job:
         if held_slot and self.status is JobStatus.FILLED:
             self._move(JobStatus.OPEN)  # free the slot again
 
-    def cancel(self, by_user: uuid.UUID, reason: str = "client_cancelled") -> None:
+    def _worked(self, now: datetime) -> bool:
+        """People were hired and the gig's time is over."""
+        return self.filled_slots > 0 and now >= self.ends_at
+
+    def cancel(
+        self, by_user: uuid.UUID, reason: str = "client_cancelled", now: datetime | None = None
+    ) -> None:
         if by_user != self.client_id:
             raise NotJobOwner()
+        if self.status.can_go_to(JobStatus.CANCELLED) and self._worked(now or datetime.now(UTC)):
+            raise GigOver("this gig is over: mark it as done, or mark who didn't come")
         self._cancel(reason)
 
     def cancel_by_staff(self, reason: str) -> None:
@@ -319,17 +560,35 @@ class Job:
             raise DomainError("a reason is required")
         self._cancel(f"staff: {reason.strip()}")
 
+    def close_for_deleted_client(self, now: datetime) -> None:
+        """The client's account goes away: a gig that was worked still counts for the workers."""
+        if self._worked(now):
+            self._complete(now)
+        else:
+            self._cancel("client_cancelled: account deleted")
+
     def _cancel(self, reason: str) -> None:
         self._move(JobStatus.CANCELLED)  # 409 ILLEGAL_TRANSITION if already closed
         self.cancelled_at = datetime.now(UTC)
         affected: list[str] = []
+        hired: list[str] = []  # told not to come; the others only that their application closed
+        waiting: list[str] = []
         for app in self.applications.values():
             if app.status.can_go_to(ApplicationStatus.CANCELLED):
                 if app.status is ApplicationStatus.UNLOCKED:
                     affected.append(str(app.id))
+                people = hired if app.status in SLOT_HOLDING else waiting
+                people.append(str(app.freelancer_id))
                 app._move(ApplicationStatus.CANCELLED)
         self._record(
-            "JobCancelled", {"reason": reason, "affected_application_ids": ",".join(affected)}
+            "JobCancelled",
+            {
+                "reason": reason,
+                "affected_application_ids": ",".join(affected),
+                "hired_freelancer_ids": ",".join(hired),
+                "waiting_freelancer_ids": ",".join(waiting),
+                "starts_at": self.starts_at.isoformat(),
+            },
         )
 
     def is_due_to_expire(self, now: datetime) -> bool:
@@ -368,23 +627,35 @@ class Job:
         if self.status is JobStatus.FILLED and self.filled_slots < self.slots:
             self._move(JobStatus.OPEN)
 
-    def complete(self, by_user: uuid.UUID) -> None:
+    def complete(self, by_user: uuid.UUID, now: datetime | None = None) -> None:
         if by_user != self.client_id:
             raise NotJobOwner()
+        now = now or datetime.now(UTC)
+        if self.status in {JobStatus.OPEN, JobStatus.FILLED} and now < self.starts_at:
+            raise GigNotStarted("this gig hasn't started yet")
+        self._complete(now)
+
+    def auto_complete(self, now: datetime) -> bool:
+        """Run by the sweep for a gig nobody marked as done. False = not due (any more)."""
+        live = self.status in {JobStatus.OPEN, JobStatus.FILLED, JobStatus.IN_PROGRESS}
+        if not live or self.filled_slots == 0 or now < self.ends_at + AUTO_DONE_AFTER:
+            return False
+        self._complete(now)
+        return True
+
+    def _complete(self, now: datetime) -> None:
         if self.status in {JobStatus.OPEN, JobStatus.FILLED}:
             self._move(JobStatus.IN_PROGRESS)
         self._move(JobStatus.COMPLETED)
-        self.completed_at = datetime.now(UTC)
+        self.completed_at = now
         completed_apps: list[str] = []
         freelancers: list[str] = []
         for app in self.applications.values():
-            if app.status is ApplicationStatus.UNLOCKED:
+            if app.status in SLOT_HOLDING:
                 app._move(ApplicationStatus.COMPLETED)
                 completed_apps.append(str(app.id))
                 freelancers.append(str(app.freelancer_id))
-            elif app.status in {ApplicationStatus.PENDING, ApplicationStatus.ACCEPTED}:
-                # The gig is over: a waiting or accepted-but-unpaid application closes too, so
-                # nobody can pay to unlock a finished gig (audit 11 Dec 2026, P4).
+            elif app.status is ApplicationStatus.PENDING:  # never hired: it only closes
                 app._move(ApplicationStatus.CANCELLED)
         self._record(
             "GigCompleted",
@@ -404,7 +675,7 @@ class Job:
         self.status = target
         self._status_path.append(target)
 
-    def _record(self, type_: str, payload: dict[str, str]) -> None:
+    def _record(self, type_: str, payload: Mapping[str, object]) -> None:
         # client_id + title (additive, still v1) let consumers such as Notifications address
         # and phrase an alert without calling back into Jobs.
         base = {"job_id": str(self.id), "client_id": str(self.client_id), "title": self.title}

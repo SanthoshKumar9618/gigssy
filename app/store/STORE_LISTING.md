@@ -18,7 +18,7 @@ setup): `RELEASE_RUNBOOK.md` (F5.6).
 | B2 | A public **privacy policy URL** | Owner + lawyer | Both stores refuse an app that handles personal data without one. `gigssy.com/safety` is a short summary, not a policy |
 | B3 | A public **account deletion URL** (web page where someone can ask to delete their account without the app) | Owner decides, then a later step builds it | Google Play requires it for apps with accounts. In the app it already exists (Profile > Privacy > Delete account, 7-day undo) |
 | B4 | Google Play developer account (one-time fee) and Apple Developer Program (yearly) | Owner | F4.9 |
-| B5 | Real Razorpay, MSG91 and FCM keys | Owner | Review needs a working login (OTP) and payment |
+| B5 | Real Cashfree, MSG91 and FCM keys | Owner | Review needs a working login (OTP) and payment |
 | B6 | A **review test account** (phone + fixed OTP or password) | Owner | Reviewers must be able to sign in. Give it in "App access" (Play) / "Sign-in information" (Apple) |
 
 ## 2. Store text (draft, edit freely)
@@ -56,17 +56,17 @@ Face ID, motion. No advertising ID, no tracking.
 
 Answers: data is **encrypted in transit** (HTTPS only in store builds) · users **can ask for
 deletion** (in the app; web URL = blocker B3) · **no data is sold** · **no data is shared** with
-third parties in Play's sense: Razorpay, MSG91, Google Cloud and FCM act for Gigssy as service
+third parties in Play's sense: Cashfree, MSG91, Google Cloud and FCM act for Gigssy as service
 providers.
 
 | Play data type | Collected | Why (Play purposes) | Optional? | Notes from the code |
 |---|---|---|---|---|
 | Personal info > Name | Yes | App functionality, Account management | Required | `identity.users.display_name` |
 | Personal info > Email address | Yes | Account management | Required at sign-up with password | Stored encrypted; HMAC hash for login |
-| Personal info > Phone number | Yes | Account management, Fraud prevention | Required | Hashed + encrypted, never shown in full to staff |
+| Personal info > Phone number | Yes | Account management, Fraud prevention | Required | Hashed + encrypted, never shown in full to staff. Sent to Cashfree when the person pays (required there) |
 | Personal info > Other info (ID document details) | Yes | Fraud prevention, security and compliance | Required to apply / post | KYC: ID type + last 4 characters kept; images deleted 30 days after the decision |
-| Location > Precise location | Yes | App functionality | Optional (feed works with an area) | Alert point and gig addresses; an address is shown only to the hired worker after unlock |
-| Financial info > Purchase history | Yes | App functionality | Only if you pay | Unlock orders and refunds. Card / UPI details go to Razorpay, never to Gigssy |
+| Location > Precise location | Yes | App functionality | Optional (feed works with an area) | Alert point (clients see only a rounded count of workers per area of 2 km or more) and gig addresses; other workers see a gig only at an approximate point, up to about 400 m off; an address is shown to the hired worker after unlock and, for gigs posted once `ADDRESS_VISIBLE_FROM` has started, to ID-verified workers while the gig is open |
+| Financial info > Purchase history | Yes | App functionality | Only if you pay | Plan and boost orders, and refunds. Card / UPI details go to Cashfree, never to Gigssy |
 | Messages > Other in-app messages | Yes | App functionality | Yes | Chat between client and hired worker; kept while a report about it is open |
 | Photos and videos > Photos | Yes | App functionality, Fraud prevention | Partly (KYC required) | Selfie, ID, profile photo, police certificate, 360° gig photo. EXIF location stripped on upload |
 | App activity > Other user-generated content | Yes | App functionality | Yes | Gigs posted, applications, ratings, reports |
@@ -93,7 +93,7 @@ so no export paperwork.
 ## 6. Content rating answers (IARC questionnaire on Play; Apple age rating)
 
 No violence, sex, drugs, gambling. **Users interact and can share their location** (chat,
-gig addresses after unlock): say Yes. Purchases: Yes (contact unlocks). Expected: Play
+gig addresses): say Yes. Purchases: Yes (worker plans, gig boosts). Expected: Play
 "Teen"/"12+" because of user interaction. Gigssy is meant for adults (18+): **owner to
 decide** how to enforce that. Today nothing checks age (KYC checks identity, not date of birth).
 
@@ -118,7 +118,7 @@ Shot list (one idea per shot, a short caption on top):
 2. Job detail with the pay, time and area: "Everything before you apply"
 3. Post a gig: "Post in a minute"
 4. Applicants with KYC badges and ratings: "Verified people only"
-5. Chat after unlock: "Talk directly, safely"
+5. Chat after being accepted: "Talk directly, safely"
 6. Privacy screen: "Your data, your choice"
 
 Use test accounts with made-up names and Bengaluru areas; never a real person's face, ID or

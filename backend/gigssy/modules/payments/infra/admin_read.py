@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
@@ -111,10 +110,3 @@ class SqlPaymentsAdminRead:
             {},
         )
         return {r["account"]: int(r["net"]) for r in rows}
-
-
-@dataclass(frozen=True)
-class LedgerCheck:
-    checked_at: datetime
-    unbalanced_txns: int
-    examples: list[dict[str, Any]]

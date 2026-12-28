@@ -153,6 +153,7 @@ def test_gate_request_review_clear_then_apply() -> None:
         check_id = _request_check(client, driver)
         queue = client.get("/admin/v1/police-checks/queue", headers=reviewer["auth"]).json()
         item = next(q for q in queue if q["check_id"] == check_id)
+        assert item["display_name"] == "Driver Deepak"
         assert item["has_certificate"] is True and "certificate_url" not in item
 
         detail = client.get(f"/admin/v1/police-checks/{check_id}", headers=reviewer["auth"]).json()
@@ -164,6 +165,13 @@ def test_gate_request_review_clear_then_apply() -> None:
         assert len(viewed) == 1  # every open of the certificate is audited
 
         assert _clear(client, reviewer, check_id).status_code == 200
+        done = client.get("/admin/v1/police-checks/decided?limit=1", headers=reviewer["auth"])
+        [row] = done.json()  # the newest decision
+        assert row["check_id"] == check_id and row["status"] == "cleared" and row["valid_until"]
+        assert row["reviewer_name"] == "Rev Ramya" and "certificate_url" not in row
+        assert (
+            client.get("/admin/v1/police-checks/decided", headers=driver["auth"]).status_code == 403
+        )
         _relay(client)  # PoliceCheckDecided -> Identity badge
         assert _police_status(client, driver) == "cleared"
         assert _apply(client, driver, _job(client, owner)).status_code == 201
@@ -186,6 +194,10 @@ def test_expired_clearance_closes_the_gate_again() -> None:
             uuid.UUID(check_id),
         )
         assert client.app.state.trust.expire_police_clearances()() >= 1
+        old = client.get(
+            "/admin/v1/police-checks/decided?status=expired&limit=200", headers=reviewer["auth"]
+        ).json()
+        assert check_id in [c["check_id"] for c in old]
         _relay(client)
         assert _police_status(client, driver) == "expired"
         refused = _apply(client, driver, _job(client, owner))

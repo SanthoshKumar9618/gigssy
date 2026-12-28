@@ -20,7 +20,7 @@ Staging deploys the `master` branch. Work stays on `feature/marketplace` until y
 | Needed | Why | Where it goes |
 |---|---|---|
 | Railway **paid plan** + a spending limit | backups, no sleeping services | Railway -> Workspace -> Usage |
-| Razorpay **test** keys + a webhook secret you choose (16+ characters) | payments; staging refuses the fake gateway | `RAZORPAY_*` variables |
+| Cashfree **Payment Gateway** test keys (not the Secure ID ones) | payments; staging refuses the fake gateway | `CASHFREE_PG_*` variables |
 | MSG91 email: auth key, verified domain, sender, template | sign-up codes | `MSG91_*` |
 | Google Cloud: 3 private buckets (`<prefix>-kyc`, `-avatars`, `-uploads` as in `infra/terraform/storage.tf`), one service account with access, its **JSON key** | ID and profile photos | `GCS_BUCKET_PREFIX`, `GOOGLE_CREDENTIALS_JSON` |
 | Firebase project id (push) | the same service account needs "Firebase Cloud Messaging API Admin" | `FCM_PROJECT_ID` |
@@ -104,7 +104,8 @@ it and every stored number is unreadable.
 ```
 Then delete the downloaded key file from Downloads.
 
-The rest: `RAZORPAY_KEY_ID` (`rzp_test_...`), `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`,
+The rest: `PAYMENT_GATEWAY=cashfree`, `CASHFREE_PG_CLIENT_ID`, `CASHFREE_PG_CLIENT_SECRET`,
+`CASHFREE_PG_ENV=sandbox`,
 `MSG91_*`, `GCS_BUCKET_PREFIX`, `FCM_PROJECT_ID`, optional `SENTRY_DSN`.
 `SMS_PROVIDER=msg91` needs `MSG91_TEMPLATE_ID` too, even while sign-up codes go by email: without it
 the API stops at start-up. Do **not** switch to `SMS_PROVIDER=console` to get past that: "forgot
@@ -138,8 +139,9 @@ request, no phone numbers or tokens.
 
 ## 8. Connect the outside services
 
-- Razorpay dashboard (test mode) -> Webhooks: `https://api.staging.gigssy.com/v1/webhooks/razorpay`,
-  the same secret as `RAZORPAY_WEBHOOK_SECRET`, events `payment.captured`, `payment.failed`, `refund.processed`.
+- Cashfree dashboard (test mode) -> Payment Gateway -> Developers -> Webhooks:
+  `https://api.staging.gigssy.com/v1/webhooks/cashfree`, version `2026-01-01`, event: successful payment.
+  Refunds need the server's address on Cashfree's IP whitelist (`403 ip_not_whitelisted` otherwise).
 - App: the EAS `staging` profile already points at `https://api.staging.gigssy.com` (`app/eas.json`).
   Build it and sign up on a phone: code by email, photo upload, a test payment, a push.
 - First staff account (it asks for the password privately and shows the database host first):

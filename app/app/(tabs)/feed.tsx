@@ -1,16 +1,24 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Redirect, useRouter } from "expo-router";
-import { FlatList, Linking, Modal, Pressable, RefreshControl, StyleSheet, View } from "react-native";
+import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
+import { FlatList, Modal, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../../src/api/client";
-import { DEFAULT_FEED_RADIUS_KM, FEED_RADII_KM, useFeed, useMeta } from "../../src/api/queries";
+import { DEFAULT_FEED_RADIUS_KM, FEED_RADII_KM, useFeed, useMe, useMeta } from "../../src/api/queries";
 import { feedItemToTicket, JobTicketCard, type JobTicketItem } from "../../src/components/JobTicketCard";
 import { HomeHeader } from "../../src/components/AppHeader";
+import { CategoryStrip } from "../../src/components/CategoryStrip";
+import { FilterSheet } from "../../src/components/FilterSheet";
 import { GigSearch } from "../../src/components/GigSearch";
+import { PermissionIntro } from "../../src/components/PermissionIntro";
+import { JobMap } from "../../src/components/maps/JobMap";
+import { WorkFilter } from "../../src/components/maps/WorkFilter";
+import { filterCount, type GigFilters } from "../../src/lib/gigFilters";
+import { openAppSettings } from "../../src/lib/links";
 import { useCurrentLocation } from "../../src/lib/location";
+import { usePullRefresh } from "../../src/lib/usePullRefresh";
 import { useRoleMode } from "../../src/state/RoleContext";
-import { colors, radii, shadows, spacing, touch } from "../../src/theme/tokens";
-import { ChevronDown, ClipboardList, MapPin } from "../../src/ui/icons";
-import { Button, Chip, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
+import { colors, fonts, radii, shadows, spacing, touch } from "../../src/theme/tokens";
+import { ChevronDown, MapPin } from "../../src/ui/icons";
+import { Button, Chip, EmptyState, ErrorState, LoadingState, Screen, Segmented, SkeletonList, Text } from "../../src/ui";
 import { useT } from "../../src/i18n";
 
 const SEARCH_PAUSE_MS = 400;
@@ -18,7 +26,11 @@ const SEARCH_PAUSE_MS = 400;
 export default function FeedScreen() {
   const router = useRouter();
   const { t } = useT();
-  const [category, setCategory] = useState<string | null>(null);
+  const [only, setOnly] = useState<GigFilters>({ categories: [], radiusKm: DEFAULT_FEED_RADIUS_KM, starts: null, minPay: null });
+  const { categories: picked, radiusKm } = only;
+  const change = (part: Partial<GigFilters>) => setOnly((f) => ({ ...f, ...part }));
+  const pick = (code: string | null) => change({ categories: code ? [code] : [] });
+  const [filtersOpen, setFiltersOpen] = useState(false);
   // What is in the search box, and what the server was asked: it waits for a pause in typing.
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState<string | null>(null);
@@ -26,13 +38,18 @@ export default function FeedScreen() {
     const timer = setTimeout(() => setSearch(typed.trim() || null), typed.trim() ? SEARCH_PAUSE_MS : 0);
     return () => clearTimeout(timer);
   }, [typed]);
-  const [radiusKm, setRadiusKm] = useState<number>(DEFAULT_FEED_RADIUS_KM);
   const [radiusOpen, setRadiusOpen] = useState(false);
+  // In the address, not in state: the Nearby button in the bottom bar opens the map too.
+  const { view } = useLocalSearchParams<{ view?: string }>();
+  const onMap = view === "map";
+  const [mySkills, setMySkills] = useState(true);
+  const skills = useMe().data?.skills ?? [];
   const { mode } = useRoleMode();
   const { state: loc, retry: retryLocation } = useCurrentLocation();
   const meta = useMeta();
   const coords = loc.status === "ready" ? loc.coords : null;
-  const feed = useFeed(coords, category, radiusKm, search);
+  const feed = useFeed(coords, only, search);
+  const pull = usePullRefresh(feed.refetch, feed.isRefetching && !feed.isFetchingNextPage);
 
   // Pages are flattened; the keyset cursor guarantees no ticket appears on two pages, but a
   // refresh racing "load more" could still repeat one, so keep the first copy only.
@@ -52,17 +69,31 @@ export default function FeedScreen() {
   // The app opens here; someone who was last on the Need help side goes straight there.
   if (mode === "client") return <Redirect href="/(tabs)/post" />;
   if (loc.status === "loading") return <LoadingState label={t("feed.finding")} />;
+  if (loc.status === "ask") {
+    return (
+      <View style={styles.page}>
+        <HomeHeader />
+        <PermissionIntro
+          Icon={MapPin}
+          tone="teal"
+          title={t("askLoc.title")}
+          body={t("feed.locationOffBody")}
+          points={[t("askLoc.p1"), t("askLoc.p2"), t("askLoc.p3")]}
+          actionTitle={t("feed.allowLocation")}
+          onAction={() => void retryLocation()}
+        />
+      </View>
+    );
+  }
   if (loc.status === "denied") {
     return (
       <View style={styles.page}>
-        <HomeHeader>
-          <MyApplicationsButton />
-        </HomeHeader>
+        <HomeHeader />
         <EmptyState
           title={t("feed.locationOffTitle")}
           message={t("feed.locationOffBody")}
           actionTitle={loc.canAskAgain ? t("feed.allowLocation") : t("feed.openSettings")}
-          onAction={() => (loc.canAskAgain ? void retryLocation() : void Linking.openSettings())}
+          onAction={() => (loc.canAskAgain ? void retryLocation() : openAppSettings())}
         />
       </View>
     );
@@ -70,15 +101,21 @@ export default function FeedScreen() {
   if (loc.status === "error") {
     return (
       <View style={styles.page}>
-        <HomeHeader>
-          <MyApplicationsButton />
-        </HomeHeader>
+        <HomeHeader />
         <ErrorState message={loc.message} onRetry={() => void retryLocation()} />
       </View>
     );
   }
 
   const categories = meta.data?.categories ?? [];
+  const narrowed = only.starts !== null || only.minPay !== null;
+  const clearFilters = () => change({ categories: [], starts: null, minPay: null });
+  // A chosen category or typed words say what the person wants; their skills only fill the gap.
+  const bySkills = mySkills && picked.length === 0 && search === null && skills.length > 0;
+  const showAllWork = () => {
+    pick(null);
+    setMySkills(false);
+  };
   const hasData = feed.data != null;
   const wider = FEED_RADII_KM.find((r) => r > radiusKm);
 
@@ -107,35 +144,80 @@ export default function FeedScreen() {
 
   const openCount = hasData ? (feed.hasNextPage ? t("feed.openMore", { n: tickets.length }) : t("feed.open", { n: tickets.length })) : null;
 
+  // Scrolls away with the gigs, so a small phone still shows whole cards.
+  const listTop = (
+    <View style={styles.listTop}>
+      <CategoryStrip categories={categories} skills={skills} selected={picked} onSelect={pick} />
+      <View style={styles.sectionHead}>
+        <View style={styles.sectionWords}>
+          <Text variant="title" style={styles.sectionTitle}>
+            {t("feed.startingSoon")}
+          </Text>
+          {openCount ? (
+            <Text variant="caption" color="inkMuted">
+              {openCount}
+            </Text>
+          ) : null}
+        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t("feed.changeDistance", { km: radiusKm })}
+          onPress={() => setRadiusOpen(true)}
+          hitSlop={spacing.xs}
+          style={({ pressed }) => [styles.where, pressed && styles.pressed]}
+        >
+          <MapPin color={colors.amberInk} size={14} />
+          <Text variant="caption" style={styles.whereText}>
+            {t("feed.within", { km: radiusKm })}
+          </Text>
+          <ChevronDown color={colors.ink} size={14} />
+        </Pressable>
+      </View>
+      {/* A failed refresh keeps the tickets already shown and says so, instead of blanking them. */}
+      {hasData && feed.isRefetchError ? (
+        <Text variant="caption" color="coralInk" role="alert">
+          {t("feed.refreshFailed", { reason: friendlyMessage(feed.error) })}
+        </Text>
+      ) : null}
+    </View>
+  );
+
   return (
     <View style={styles.page}>
       <HomeHeader>
-        <View style={styles.headRow}>
-          {/* Distance lives in the location button now, so the gigs start higher up the screen. */}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t("feed.changeDistance", { km: radiusKm })}
-            onPress={() => setRadiusOpen(true)}
-            style={({ pressed }) => [styles.where, pressed && styles.pressed]}
-          >
-            <View style={styles.pin}>
-              <MapPin color={colors.tealInk} size={18} />
-            </View>
-            <View>
-              <Text variant="caption" color="inkMuted">
-                {t("feed.gigsWithin")}
-              </Text>
-              <View style={styles.whereValue}>
-                <Text variant="bodyStrong">{t("feed.kmOfYou", { km: radiusKm })}</Text>
-                <ChevronDown color={colors.ink} size={16} />
-              </View>
-            </View>
-          </Pressable>
-          <MyApplicationsButton />
-        </View>
+        <GigSearch
+          text={typed}
+          onText={setTyped}
+          filters={filterCount(onMap ? { ...only, radiusKm: DEFAULT_FEED_RADIUS_KM } : only, DEFAULT_FEED_RADIUS_KM)}
+          onFilters={() => setFiltersOpen(true)}
+        />
       </HomeHeader>
+      {filtersOpen && coords ? (
+        <FilterSheet
+          value={only}
+          coords={coords}
+          search={search}
+          categories={categories}
+          onMap={onMap}
+          onApply={(next) => {
+            setOnly(next);
+            setFiltersOpen(false);
+          }}
+          onClose={() => setFiltersOpen(false)}
+        />
+      ) : null}
       <Screen edges={[]} style={styles.screen}>
-        <GigSearch text={typed} onText={setTyped} categories={categories} category={category} onCategory={setCategory} />
+        {/* Nearby in the bottom bar opens the map; this is the way back, also where no map can be drawn. */}
+        {onMap ? (
+          <Segmented
+            options={[
+              { code: "list", label: t("feed.list") },
+              { code: "map", label: t("feed.map") },
+            ]}
+            value="map"
+            onChange={(shape) => router.setParams({ view: shape === "map" ? "map" : undefined })}
+          />
+        ) : null}
 
         <Modal visible={radiusOpen} transparent animationType="slide" onRequestClose={() => setRadiusOpen(false)}>
           <Pressable
@@ -153,7 +235,7 @@ export default function FeedScreen() {
                   label={t("feed.within", { km: r })}
                   selected={radiusKm === r}
                   onPress={() => {
-                    setRadiusKm(r);
+                    change({ radiusKm: r });
                     setRadiusOpen(false);
                   }}
                 />
@@ -162,109 +244,114 @@ export default function FeedScreen() {
           </View>
         </Modal>
 
-        {hasData ? (
-          <View style={styles.sectionHead}>
-            <Text variant="title" style={styles.sectionTitle}>
-              {t("feed.startingSoon")}
-            </Text>
-            <Text variant="caption" color="inkMuted">
-              {openCount}
-            </Text>
-          </View>
-        ) : null}
-
-        {/* A failed refresh keeps the tickets already shown and says so, instead of blanking them. */}
-        {hasData && feed.isRefetchError ? (
-          <Text variant="caption" color="coralInk" role="alert" style={styles.banner}>
-            {t("feed.refreshFailed", { reason: friendlyMessage(feed.error) })}
-          </Text>
-        ) : null}
-
-        {feed.isPending ? (
-          <LoadingState label={t("feed.finding")} />
-        ) : !hasData ? (
-          <ErrorState
-            message={friendlyMessage(feed.error)}
-            onRetry={() => void feed.refetch()}
-            retrying={feed.isFetching}
-          />
-        ) : (
-          <FlatList
-            data={tickets}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={styles.list}
-            refreshControl={
-              <RefreshControl
-                refreshing={feed.isRefetching && !feed.isFetchingNextPage}
-                onRefresh={() => void feed.refetch()}
-                colors={[colors.teal]}
+        {onMap && coords ? (
+          <View style={styles.map}>
+            {categories.length > 0 ? (
+              <WorkFilter
+                categories={categories}
+                skills={search === null ? skills : []}
+                bySkills={bySkills}
+                picked={picked}
+                onAll={showAllWork}
+                onSkills={() => {
+                  pick(null);
+                  setMySkills(true);
+                }}
+                onCategory={pick}
               />
-            }
-            ListEmptyComponent={
-              <EmptyState
-                title={search ? t("feed.noMatchTitle", { q: search }) : t("feed.emptyTitle")}
-                message={
-                  search
-                    ? t("feed.noMatchBody", { km: radiusKm })
-                    : category
-                    ? t("feed.emptyCategory", { km: radiusKm })
-                    : t("feed.emptyAll", { km: radiusKm })
+            ) : null}
+            <View style={styles.mapBox}>
+              <JobMap
+                start={coords}
+                categories={picked.length > 0 ? picked : bySkills ? skills : null}
+                search={search}
+                starts={only.starts}
+                minPay={only.minPay}
+                onAllWork={
+                  picked.length > 0 || bySkills || narrowed
+                    ? () => {
+                        clearFilters();
+                        setMySkills(false);
+                      }
+                    : undefined
                 }
-                actionTitle={search ? t("feed.clearSearch") : category ? t("feed.showAll") : wider ? t("feed.lookWithin", { km: wider }) : undefined}
-                onAction={search ? () => setTyped("") : category ? () => setCategory(null) : wider ? () => setRadiusKm(wider) : undefined}
               />
-            }
-            ListFooterComponent={footer ?? undefined}
-            renderItem={({ item }) => <JobTicketCard job={item} onPress={() => router.push(`/jobs/${item.id}`)} />}
-          />
+            </View>
+          </View>
+        ) : (
+          <>
+            {feed.isPending ? (
+              <>
+                {listTop}
+                <SkeletonList label={t("feed.finding")} />
+              </>
+            ) : !hasData ? (
+              <>
+                {listTop}
+                <ErrorState
+                  message={friendlyMessage(feed.error)}
+                  onRetry={() => void feed.refetch()}
+                  retrying={feed.isFetching}
+                />
+              </>
+            ) : (
+              <FlatList
+                data={tickets}
+                keyExtractor={(item) => item.id}
+                style={styles.listBox}
+                contentContainerStyle={styles.list}
+                keyboardShouldPersistTaps="handled"
+                refreshControl={
+                  <RefreshControl {...pull} colors={[colors.teal]} />
+                }
+                ListHeaderComponent={listTop}
+                ListEmptyComponent={
+                  <EmptyState
+                    title={
+                      search ? t("feed.noMatchTitle", { q: search }) : narrowed ? t("filters.noneTitle") : t("feed.emptyTitle")
+                    }
+                    message={
+                      search
+                        ? t(narrowed ? "filters.noneSearch" : "feed.noMatchBody", { km: radiusKm })
+                        : narrowed
+                        ? t("filters.noneBody", { km: radiusKm })
+                        : picked.length > 0
+                        ? t("feed.emptyCategory", { km: radiusKm })
+                        : t("feed.emptyAll", { km: radiusKm })
+                    }
+                    actionTitle={narrowed ? t("filters.clear") : search ? t("feed.clearSearch") : picked.length > 0 ? t("feed.showAll") : wider ? t("feed.lookWithin", { km: wider }) : undefined}
+                    onAction={narrowed ? clearFilters : search ? () => setTyped("") : picked.length > 0 ? () => pick(null) : wider ? () => change({ radiusKm: wider }) : undefined}
+                  />
+                }
+                ListFooterComponent={footer ?? undefined}
+                renderItem={({ item }) => <JobTicketCard job={item} onPress={() => router.push(`/jobs/${item.id}`)} />}
+              />
+            )}
+          </>
         )}
       </Screen>
     </View>
   );
 }
 
-/** Applications lives under Find work, not in the bottom bar. */
-function MyApplicationsButton() {
-  const router = useRouter();
-  const { t } = useT();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={() => router.push("/applications")}
-      style={({ pressed }) => [styles.myApps, pressed && styles.pressed]}
-    >
-      <ClipboardList color={colors.ink} size={18} />
-      <Text variant="bodyStrong">{t("tabs.applications")}</Text>
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   screen: { gap: spacing.sm + 4 },
   page: { flex: 1, backgroundColor: colors.paper },
-  where: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: touch.minHeight, flexShrink: 1 },
-  pressed: { opacity: 0.7 },
-  pin: {
-    width: 36,
-    height: 36,
-    borderRadius: radii.pill,
-    backgroundColor: colors.tealSoft,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  whereValue: { flexDirection: "row", alignItems: "center", gap: spacing.xs },
-  headRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
-  myApps: {
+  where: {
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.xs + 2,
-    minHeight: touch.minHeight,
-    paddingHorizontal: spacing.md,
+    gap: spacing.xs,
+    minHeight: touch.minHeight - 2 * spacing.xs, // plus the hit slop: a full-size target
+    paddingHorizontal: spacing.sm + 4,
     borderRadius: radii.pill,
     backgroundColor: colors.surface,
     ...shadows.card,
   },
-  sectionHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between", gap: spacing.sm },
+  whereText: { fontFamily: fonts.sansSemi },
+  pressed: { opacity: 0.7 },
+  listTop: { gap: spacing.md },
+  sectionWords: { flexShrink: 1 },
+  sectionHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
   sectionTitle: { fontSize: 20, lineHeight: 26, flexShrink: 1 },
   backdrop: { flex: 1, backgroundColor: colors.scrim },
   sheet: {
@@ -276,8 +363,12 @@ const styles = StyleSheet.create({
     borderTopRightRadius: radii.lg,
   },
   sheetChips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  list: { gap: spacing.md, paddingBottom: spacing.xl, flexGrow: 1 },
+  map: { flex: 1, gap: spacing.sm },
+  // To the screen edges: the padding around the lists only makes a map smaller.
+  mapBox: { flex: 1, marginHorizontal: -spacing.md, marginBottom: -spacing.md },
+  // Edge to edge, or the list would cut off the category row and the card shadows.
+  listBox: { marginHorizontal: -spacing.md },
+  list: { gap: spacing.md, paddingHorizontal: spacing.md, paddingBottom: spacing.xl, flexGrow: 1 },
   footer: { gap: spacing.sm, paddingVertical: spacing.md },
   centerText: { textAlign: "center" },
-  banner: { paddingBottom: spacing.sm },
 });

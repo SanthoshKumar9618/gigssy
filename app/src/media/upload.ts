@@ -1,8 +1,11 @@
 import * as ImageManipulator from "expo-image-manipulator";
 import * as ImagePicker from "expo-image-picker";
+import { Alert } from "react-native";
 import { api } from "../api/instance";
 import type { Schemas } from "../api/types";
 import { apiUrl } from "../config/env";
+import { translate } from "../i18n";
+import { openAppSettings } from "../lib/links";
 
 export type MediaPurpose = Schemas["MediaPurpose"];
 
@@ -13,24 +16,40 @@ export class UploadFailed extends Error {
 }
 
 /**
- * Camera (selfie, ID) or gallery; null if the person cancelled or refused permission.
+ * Camera (selfie, ID) or gallery; null if the person cancelled or it couldn't open (they are
+ * told why, so a tap never does nothing). Only the camera needs permission: the gallery is the
+ * phone's own picker. Asking for storage there broke it on Android 12 and older, because the
+ * build blocks those permissions (app.json), so the answer was always no.
  * `square` lets them crop to a square first (the profile photo).
  */
 export async function pickPhoto(source: "camera" | "library", front = false, square = false): Promise<string | null> {
-  const perm =
-    source === "camera"
-      ? await ImagePicker.requestCameraPermissionsAsync()
-      : await ImagePicker.requestMediaLibraryPermissionsAsync();
-  if (!perm.granted) return null;
   const opts: ImagePicker.ImagePickerOptions = {
     mediaTypes: ["images"],
     quality: 1,
     cameraType: front ? ImagePicker.CameraType.front : ImagePicker.CameraType.back,
     ...(square ? { allowsEditing: true, aspect: [1, 1] as [number, number] } : {}),
   };
-  const res =
-    source === "camera" ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
-  return res.canceled ? null : (res.assets[0]?.uri ?? null);
+  try {
+    if (source === "camera") {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        // Refused just now: they know, and the next tap asks again. Refused for good: only settings help.
+        if (!perm.canAskAgain) {
+          Alert.alert(translate("photo.cameraOffTitle"), translate("photo.cameraOffBody"), [
+            { text: translate("blocked.cancel"), style: "cancel" },
+            { text: translate("feed.openSettings"), onPress: openAppSettings },
+          ]);
+        }
+        return null;
+      }
+    }
+    const res =
+      source === "camera" ? await ImagePicker.launchCameraAsync(opts) : await ImagePicker.launchImageLibraryAsync(opts);
+    return res.canceled ? null : (res.assets[0]?.uri ?? null);
+  } catch {
+    Alert.alert(translate("common.somethingWrong"), translate("photo.openFailed"));
+    return null;
+  }
 }
 
 /**

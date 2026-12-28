@@ -24,7 +24,7 @@ export function Chip({ label, selected = false, onPress, accessibilityLabel, ico
       style={[styles.chip, icon ? styles.withIcon : null, selected && styles.selected]}
     >
       {icon}
-      <Text variant="caption" color={selected ? "navy" : "ink"} style={styles.text}>
+      <Text variant="caption" color={selected ? "onPrimary" : "ink"} style={styles.text}>
         {label}
       </Text>
     </Pressable>

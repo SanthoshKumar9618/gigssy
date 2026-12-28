@@ -208,13 +208,18 @@ def test_refresh_rotation_and_reuse_revokes_family() -> None:
         assert second.status_code == 200
         assert second.json()["refresh_token"] != first["refresh_token"]
 
-        # The old token is replayed (e.g. stolen): the whole family is revoked ...
+        third = client.post(
+            "/v1/auth/refresh", json={"refresh_token": second.json()["refresh_token"]}
+        )
+        assert third.status_code == 200  # so the second token was really used
+
+        # The first token is replayed (e.g. stolen): the whole family is revoked ...
         replay = client.post("/v1/auth/refresh", json={"refresh_token": first["refresh_token"]})
         assert replay.status_code == 403
         assert replay.json()["code"] == "SESSION_REVOKED"
         # ... so even the newest legitimate token no longer works.
         newest = client.post(
-            "/v1/auth/refresh", json={"refresh_token": second.json()["refresh_token"]}
+            "/v1/auth/refresh", json={"refresh_token": third.json()["refresh_token"]}
         )
         assert newest.status_code == 403
 

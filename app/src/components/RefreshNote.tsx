@@ -1,6 +1,7 @@
 import React from "react";
 import { friendlyMessage } from "../api/client";
 import { useOnline } from "../api/online";
+import { useT } from "../i18n";
 import { Text } from "../ui";
 
 /**
@@ -9,10 +10,11 @@ import { Text } from "../ui";
  */
 export function RefreshNote({ query }: { query: { isError: boolean; error: unknown } }) {
   const online = useOnline();
+  const { t } = useT();
   if (!query.isError || !online) return null;
   return (
     <Text variant="caption" color="coralInk" role="alert">
-      Couldn't refresh, so this may be out of date. {friendlyMessage(query.error)}
+      {t("common.refreshFailed")} {friendlyMessage(query.error)}
     </Text>
   );
 }

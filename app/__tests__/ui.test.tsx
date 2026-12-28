@@ -1,5 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { stripCategories } from "../src/lib/categories";
+import { formatStart } from "../src/lib/format";
 import { JobTicketCard, type JobTicketItem } from "../src/components/JobTicketCard";
 import { Button, EmptyState, ErrorState, Logo, PasswordField, TextField } from "../src/ui";
 
@@ -93,6 +95,24 @@ describe("JobTicketCard", () => {
     expect(screen.getByText("Urgent")).toBeOnTheScreen();
     await fireEvent.press(card);
     expect(onPress).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Job ticket wording (redesign step 4.2)", () => {
+  const now = new Date("2026-12-22T15:00:00Z"); // 8:30 pm in India
+
+  it("says today and tomorrow by the Indian day, and names the day after that", () => {
+    expect(formatStart("2026-12-22T18:00:00Z", now)).toBe("Today, 11:30 pm");
+    expect(formatStart("2026-12-22T18:30:00Z", now)).toBe("Tomorrow, 12:00 am");
+    expect(formatStart("2026-12-26T03:30:00Z", now)).toMatch(/^Sat,? 26 Dec, 9:00 am$/);
+  });
+
+  it("puts the person's own work first in the category row and never hides the picked one", () => {
+    const all = Array.from({ length: 20 }, (_, i) => ({ code: `c${i}`, name: `C${i}`, requires_police_check: false }));
+    const codes = (skills: string[], picked: string | null) => stripCategories(all, skills, picked ? [picked] : [], 4).map((c) => c.code);
+    expect(codes([], null)).toEqual(["c0", "c1", "c2", "c3"]);
+    expect(codes(["c9", "c5"], "c1")).toEqual(["c5", "c9", "c0", "c1"]);
+    expect(codes([], "c15")).toEqual(["c15", "c0", "c1", "c2", "c3"]);
   });
 });
 

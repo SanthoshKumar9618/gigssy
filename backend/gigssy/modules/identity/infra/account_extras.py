@@ -207,6 +207,28 @@ class AdminUserDetail:
     devices: int
 
 
+@dataclass(frozen=True)
+class StaffMember:
+    user_id: uuid.UUID
+    display_name: str
+    phone_masked: str
+    status: str
+    roles: list[str]
+    since: datetime
+    last_active: datetime | None
+
+
+_STAFF_SQL = """
+    SELECT u.id, u.display_name, u.phone_enc, u.status,
+           array_agg(r.role ORDER BY r.role) AS roles, min(r.granted_at) AS since,
+           (SELECT max(s.created_at) FROM identity.sessions s WHERE s.user_id = u.id)
+               AS last_active
+    FROM identity.user_roles r JOIN identity.users u ON u.id = r.user_id
+    WHERE r.role IN ('reviewer', 'admin') AND u.status <> 'deleted'
+    GROUP BY u.id
+    ORDER BY bool_or(r.role = 'admin') DESC, u.display_name, u.id
+"""
+
 _ADMIN_USER_SQL = """
     SELECT u.id, u.display_name, u.phone_enc, u.status, u.kyc_status, u.police_status,
            u.created_at, u.home_city_code, u.rating_avg, u.rating_count, u.jobs_done,
@@ -226,11 +248,10 @@ class SqlIdentityAdminRead:
     pepper: bytes
 
     def _row(self, r: Any) -> AdminUserRow:
-        phone = self.cipher.decrypt(bytes(r["phone_enc"])) if r["phone_enc"] else ""
         return AdminUserRow(
             user_id=r["id"],
             display_name=r["display_name"],
-            phone_masked=mask_phone(phone) if phone else "(erased)",
+            phone_masked=self._masked(r["phone_enc"]),
             status=r["status"],
             kyc_status=r["kyc_status"],
             police_status=r["police_status"],
@@ -238,23 +259,55 @@ class SqlIdentityAdminRead:
             created_at=r["created_at"],
         )
 
-    def search(self, q: str, limit: int = 50) -> list[AdminUserRow]:
-        q = q.strip()
+    def search(
+        self, q: str | None, limit: int = 50, status: str | None = None, offset: int = 0
+    ) -> list[AdminUserRow]:
+        """Newest account first. ``q`` None = everyone; ``status`` narrows to one account status."""
+        q = (q or "").strip()
         digits = q.replace(" ", "").replace("-", "")
-        params: dict[str, object]
+        where: list[str] = []
+        params: dict[str, object] = {"limit": limit, "offset": offset}
         if digits.lstrip("+").isdigit() and len(digits.lstrip("+")) >= 10:
             phone = digits if digits.startswith("+") else f"+91{digits[-10:]}"
-            where, params = "WHERE u.phone_hash = :h", {"h": hash_phone(phone, self.pepper)}
-        else:
+            where.append("u.phone_hash = :h")
+            params["h"] = hash_phone(phone, self.pepper)
+        elif q:
             # Literal match: "%" or "_" in a name must not act as a wildcard.
-            where = "WHERE u.display_name ILIKE :pattern ESCAPE '\\'"
-            params = {"pattern": like_contains(q)}
+            where.append("u.display_name ILIKE :pattern ESCAPE '\\'")
+            params["pattern"] = like_contains(q)
+        if status:
+            where.append("u.status = :status")
+            params["status"] = status
+        condition = f"WHERE {' AND '.join(where)}" if where else ""
         with self.session_factory() as s:
             rows = s.execute(
-                text(f"{_ADMIN_USER_SQL} {where} ORDER BY u.created_at DESC LIMIT :limit"),
-                {**params, "limit": limit},
+                text(
+                    f"{_ADMIN_USER_SQL} {condition} "
+                    "ORDER BY u.created_at DESC, u.id LIMIT :limit OFFSET :offset"
+                ),
+                params,
             ).mappings()
             return [self._row(r) for r in rows]
+
+    def _masked(self, phone_enc: Any) -> str:
+        return mask_phone(self.cipher.decrypt(bytes(phone_enc))) if phone_enc else "(erased)"
+
+    def staff(self) -> list[StaffMember]:
+        """Everybody who can open the console. A refresh writes a new session row, so the newest
+        one says when the person last had the app or the console open."""
+        with self.session_factory() as s:
+            return [
+                StaffMember(
+                    user_id=r["id"],
+                    display_name=r["display_name"],
+                    phone_masked=self._masked(r["phone_enc"]),
+                    status=r["status"],
+                    roles=list(r["roles"]),
+                    since=r["since"],
+                    last_active=r["last_active"],
+                )
+                for r in s.execute(text(_STAFF_SQL)).mappings()
+            ]
 
     def detail(self, user_id: uuid.UUID) -> AdminUserDetail:
         with self.session_factory() as s:

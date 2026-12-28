@@ -1,4 +1,4 @@
-"""B5: admins set unlock and boost prices (no code change, no migration).
+"""B5: admins set boost prices (no code change, no migration).
 
 Uses a throw-away category, so the real price book that other tests rely on is untouched
 (except the "every category" test, which schedules far ahead and cleans up after itself).
@@ -28,7 +28,7 @@ def cat() -> Iterator[str]:
     )
     _sql(
         "insert into payments.price_book (kind, category_code, amount_paise, valid_from) "
-        "values ('unlock', $1, 2900, now() - interval '1 day')",
+        "values ('boost_urgent', $1, 2900, now() - interval '1 day')",
         code,
     )
     yield code
@@ -52,25 +52,27 @@ def test_admin_changes_a_price_now_and_old_orders_keep_theirs(cat: str) -> None:
         nobody = _user(client, "Plain User")
 
         listing = client.get("/admin/v1/prices", headers=reviewer["auth"]).json()
-        assert _row(listing, "unlock", cat)["current"]["amount_paise"] == 2900
+        assert _row(listing, "boost_urgent", cat)["current"]["amount_paise"] == 2900
         assert client.get("/admin/v1/prices", headers=nobody["auth"]).status_code == 403
 
-        denied = _change(client, reviewer, kind="unlock", category_code=cat, amount_paise=3900)
+        denied = _change(
+            client, reviewer, kind="boost_urgent", category_code=cat, amount_paise=3900
+        )
         assert denied.status_code == 403  # viewing is staff, changing money is admin
 
-        r = _change(client, admin, kind="unlock", category_code=cat, amount_paise=3900)
+        r = _change(client, admin, kind="boost_urgent", category_code=cat, amount_paise=3900)
         assert r.status_code == 201, r.text
         assert r.json()["categories"] == [cat]
 
         # the price the app charges from now on
         prices = client.app.state.payments.prices
-        assert prices.current("unlock", cat, datetime.now(UTC)).paise == 3900
+        assert prices.current("boost_urgent", cat, datetime.now(UTC)).paise == 3900
         # ...while the old row is ended, not edited: an order from yesterday is still ₹29
         yesterday = datetime.now(UTC) - timedelta(hours=12)
-        assert prices.current("unlock", cat, yesterday).paise == 2900
+        assert prices.current("boost_urgent", cat, yesterday).paise == 2900
         rows = _sql(
             "select amount_paise, valid_to from payments.price_book "
-            "where kind = 'unlock' and category_code = $1 order by valid_from",
+            "where kind = 'boost_urgent' and category_code = $1 order by valid_from",
             cat,
         )
         assert [x["amount_paise"] for x in rows] == [2900, 3900]
@@ -91,30 +93,34 @@ def test_scheduled_change_can_be_cancelled_and_blocks_a_second_one(cat: str) -> 
         when = (datetime.now(UTC) + timedelta(days=7)).isoformat()
 
         r = _change(
-            client, admin, kind="unlock", category_code=cat, amount_paise=1900, starts_at=when
+            client, admin, kind="boost_urgent", category_code=cat, amount_paise=1900, starts_at=when
         )
         assert r.status_code == 201, r.text
-        row = _row(client.get("/admin/v1/prices", headers=admin["auth"]).json(), "unlock", cat)
+        row = _row(
+            client.get("/admin/v1/prices", headers=admin["auth"]).json(), "boost_urgent", cat
+        )
         assert row["current"]["amount_paise"] == 2900
         assert row["scheduled"]["amount_paise"] == 1900
 
-        again = _change(client, admin, kind="unlock", category_code=cat, amount_paise=2500)
+        again = _change(client, admin, kind="boost_urgent", category_code=cat, amount_paise=2500)
         assert again.status_code == 409 and again.json()["code"] == "PRICE_CHANGE_PENDING"
 
         cancel = client.post(
             "/admin/v1/prices/cancel-scheduled",
-            json={"kind": "unlock", "category_code": cat, "reason": "changed our mind"},
+            json={"kind": "boost_urgent", "category_code": cat, "reason": "changed our mind"},
             headers=admin["auth"],
         )
         assert cancel.status_code == 204
-        row = _row(client.get("/admin/v1/prices", headers=admin["auth"]).json(), "unlock", cat)
+        row = _row(
+            client.get("/admin/v1/prices", headers=admin["auth"]).json(), "boost_urgent", cat
+        )
         assert row["scheduled"] is None
         assert row["current"]["amount_paise"] == 2900 and row["current"]["valid_to"] is None
         # nothing left to cancel
         assert (
             client.post(
                 "/admin/v1/prices/cancel-scheduled",
-                json={"kind": "unlock", "category_code": cat, "reason": "again please"},
+                json={"kind": "boost_urgent", "category_code": cat, "reason": "again please"},
                 headers=admin["auth"],
             ).status_code
             == 404
@@ -130,16 +136,25 @@ def test_price_change_rules(cat: str) -> None:
             r = _change(client, admin, **body)
             return r.status_code, r.json().get("code", "")
 
-        assert code(kind="unlock", category_code=cat, amount_paise=2900) == (422, "INVALID_PRICE")
+        assert code(kind="boost_urgent", category_code=cat, amount_paise=2900) == (
+            422,
+            "INVALID_PRICE",
+        )
         past = (now - timedelta(hours=1)).isoformat()
-        assert code(kind="unlock", category_code=cat, amount_paise=3500, starts_at=past)[0] == 422
+        assert (
+            code(kind="boost_urgent", category_code=cat, amount_paise=3500, starts_at=past)[0]
+            == 422
+        )
         far = (now + timedelta(days=120)).isoformat()
-        assert code(kind="unlock", category_code=cat, amount_paise=3500, starts_at=far)[0] == 422
-        assert code(kind="unlock", category_code="no_such_cat", amount_paise=3500)[0] == 404
-        assert code(kind="unlock", category_code=cat, amount_paise=50)[0] == 422  # < ₹1
+        assert (
+            code(kind="boost_urgent", category_code=cat, amount_paise=3500, starts_at=far)[0] == 422
+        )
+        assert code(kind="boost_urgent", category_code="no_such_cat", amount_paise=3500)[0] == 404
+        assert code(kind="boost_urgent", category_code=cat, amount_paise=50)[0] == 422  # < ₹1
+        assert code(kind="unlock", category_code=cat, amount_paise=3500)[0] == 422  # free now
         assert code(kind="free_stuff", category_code=cat, amount_paise=3500)[0] == 422
         short = _change(
-            client, admin, kind="unlock", category_code=cat, amount_paise=3500, reason="x"
+            client, admin, kind="boost_urgent", category_code=cat, amount_paise=3500, reason="x"
         )
         assert short.status_code == 422  # a reason is required
 

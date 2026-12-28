@@ -7,10 +7,13 @@ It also runs periodic jobs (doc 8 "singleton cron"); each runs once at startup, 
 interval:
 
 * BR-17 job expiry sweep: every 5 minutes
+* gigs that were for invited people first become public ("new gig near you"): every minute
+* "a gig you saved starts within 2 hours" (SavedGigSoon): every 5 minutes
 * monthly partitions for chat.messages / ops.audit_log: daily
 * KYC file retention purge (decision + 30 days): daily
 * payment reconciliation (orders unpaid after 15 min; expire after 24 h): every 15 minutes
-* refunds: approved refunds go to the gateway every minute (5 failures -> admin queue)
+* refunds: approved refunds go to the gateway every minute (5 failures -> admin queue);
+  refunds the gateway only accepted are looked up again every 15 minutes
 * worker plan: "ends in 3 days" reminders (PlanEndingSoon), people without auto-pay: hourly
 * ledger balance check (debits = credits per transaction): daily; logs an error if not 0
 * timed suspensions that ran out are lifted (user reinstated): every 5 minutes
@@ -71,11 +74,19 @@ def periodic_jobs(c: Container) -> list[PeriodicJob]:
     return [
         PeriodicJob("expired unfilled jobs (BR-17)", 5 * MINUTE, lambda: c.jobs.expire_due()()),
         PeriodicJob(
+            "forgotten gigs marked done", 15 * MINUTE, lambda: c.jobs.complete_forgotten()()
+        ),
+        PeriodicJob("gigs opened to everyone", MINUTE, lambda: c.jobs.announce_due()()),
+        PeriodicJob("saved gig reminders queued", 5 * MINUTE, c.jobs.remind_saved),
+        PeriodicJob(
             "created partitions", DAY, lambda: c.partitions.ensure(datetime.now(UTC).date())
         ),
         PeriodicJob("purged KYC files (retention)", DAY, c.media.purge_expired),
         PeriodicJob("payment reconciliation", 15 * MINUTE, lambda: c.payments.reconcile()()),
         PeriodicJob("refunds sent to gateway", MINUTE, lambda: c.payments.process_refunds()()),
+        PeriodicJob(
+            "pending refunds checked", 15 * MINUTE, lambda: c.payments.check_pending_refunds()()
+        ),
         PeriodicJob(
             "plan ending reminders queued", 60 * MINUTE, lambda: c.payments.plan_reminders()()
         ),

@@ -25,16 +25,32 @@ export function PrivacyPage() {
           days after the decision.
         </li>
         <li>
-          <strong>Location</strong>: only while you use the app, to show nearby gigs, suggest your home city and pin a gig&apos;s place. The
-          exact address of a gig is shown only to the hired worker after an unlock.
+          <strong>Location</strong>: only while you use the app, to show nearby gigs, suggest your home city and pin a gig&apos;s place.
+        </li>
+        <li>
+          <strong>The address of a gig you post</strong>: stored encrypted. The worker you accept sees it after opening the
+          contact. The app tells you on the posting form when ID-verified workers can also see it before that: then they
+          can open it while the gig is open, at most 60 different addresses a day each, the worker you accept keeps seeing it
+          until the gig is finished, and we keep a record of who
+          opened which gig&apos;s address. People you blocked, and workers without a verified ID, cannot. Other
+          signed-in workers see only the area name, a rounded distance and an approximate point on a map, up to about
+          400 metres from the real place.
+        </li>
+        <li>
+          <strong>Your gig-alert spot, if you set one</strong>: to send you alerts for gigs near it, and to show clients
+          roughly how many ID-verified workers are in an area. We count you only if you opened the app in the last 7
+          days. Clients see a rounded number, such as &ldquo;5+&rdquo;, for a map square at least 2 km wide, and
+          nothing at all when fewer than 3 workers are in it. They never see your spot, name or profile there. Remove
+          the spot in Alert settings and you are no longer counted.
         </li>
         <li>
           <strong>Gigs, applications, chat messages, ratings and reports</strong>: to run the service and handle
           disputes.
         </li>
         <li>
-          <strong>Payments</strong>: what you paid for and refunds. Card and UPI details go to our payment provider,
-          never to Gigssy.
+          <strong>Payments</strong>: what you paid for and refunds. When you pay, our payment provider Cashfree gets your
+          mobile number, the amount, and an order and account number that don&apos;t contain your name. You give your card
+          or UPI details to Cashfree, never to Gigssy.
         </li>
         <li>
           <strong>Device push token</strong>: to send you alerts you turned on.
@@ -44,9 +60,10 @@ export function PrivacyPage() {
 
       <h2>2. Who else sees it</h2>
       <p>
-        Other users see your public profile (name, photo, badges, rating). The hired person sees your contact after an
-        unlock. Our service providers process data only for us: Google Cloud (hosting and storage), Firebase Cloud
-        Messaging (alerts), MSG91 (text messages) and Razorpay (payments). We share data with police or courts only
+        Other users see your public profile (name, photo, badges, rating). The hired person sees your contact after the worker opens
+        it. Our service providers process data only for us: Google Cloud (hosting and storage), Firebase Cloud
+        Messaging (alerts), MSG91 (text messages), Cashfree (payments), GraphHopper (address search and routes: it gets the
+        address text or the positions, not who you are) and MapTiler (map pictures, loaded by your phone). We share data with police or courts only
         when the law requires it.
       </p>
 

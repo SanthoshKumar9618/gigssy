@@ -1,16 +1,16 @@
 import React, { useEffect, useState } from "react";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { StyleSheet, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { friendlyMessage, isApiError } from "../../src/api/client";
 import { useCodeChannel } from "../../src/api/queries";
 import { useSession } from "../../src/auth/SessionContext";
-import { CODE_LENGTH, CodeBoxes, countdown, RESEND_AFTER_S } from "../../src/components/CodeBoxes";
+import { CODE_LENGTH, CodeBoxes, RESEND_AFTER_S, ResendLink } from "../../src/components/CodeBoxes";
+import { PageIntro } from "../../src/components/PageIntro";
 import { toEmail } from "../../src/lib/identifier";
 import { toIndianE164 } from "../../src/lib/phone";
-import { colors, radii, shadows, spacing } from "../../src/theme/tokens";
-import { Button, Screen, Text, TextField } from "../../src/ui";
-import { Mail, MessageCircle } from "../../src/ui/icons";
+import { colors, spacing } from "../../src/theme/tokens";
+import { BottomBar, Button, Screen, Text, TextField, TextLink } from "../../src/ui";
+import { ArrowRight, Mail, MessageCircle, Smartphone } from "../../src/ui/icons";
 import { useT } from "../../src/i18n";
 
 /**
@@ -20,7 +20,6 @@ import { useT } from "../../src/i18n";
  */
 export default function OtpLoginScreen() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{
     phone?: string;
     last4?: string;
@@ -65,7 +64,7 @@ export default function OtpLoginScreen() {
       setStep("otp");
       setWait(RESEND_AFTER_S);
     } catch (err) {
-      setError(isApiError(err, "VALIDATION_ERROR") ? t("auth.phoneInvalid") : friendlyMessage(err));
+      setError(isApiError(err, "VALIDATION_ERROR") ? t(byEmail ? "auth.emailBad" : "auth.phoneInvalid") : friendlyMessage(err));
     } finally {
       setBusy(false);
     }
@@ -82,7 +81,7 @@ export default function OtpLoginScreen() {
       router.replace("/(tabs)/feed");
     } catch (err) {
       setError(friendlyMessage(err));
-      setOtp("");
+      if (!(isApiError(err) && err.transient)) setOtp(""); // no connection: the code is still good
     } finally {
       setBusy(false);
     }
@@ -101,10 +100,11 @@ export default function OtpLoginScreen() {
   if (step === "phone") {
     return (
       <Screen scroll>
-        <Text variant="title">{t("auth.otpTitle")}</Text>
-        <Text variant="body" color="inkMuted">
-          {t(byEmail ? "auth.otpIntroEmail" : "auth.otpIntro")}
-        </Text>
+        <PageIntro
+          Icon={byEmail ? Mail : Smartphone}
+          title={t("auth.otpTitle")}
+          body={t(byEmail ? "auth.otpIntroEmail" : "auth.otpIntro")}
+        />
         {byEmail ? (
           <TextField
             label={t("auth.email")}
@@ -143,10 +143,11 @@ export default function OtpLoginScreen() {
   return (
     <View style={styles.fill}>
       <Screen scroll edges={[]}>
-        <Text variant="title">{t("auth.codeTitle")}</Text>
-        <Text variant="body" color="inkMuted">
-          {byEmail ? t("auth.sentToEmail", { email: sentTo }) : t("auth.sentTo", { last4: sentTo })}
-        </Text>
+        <PageIntro
+          Icon={byEmail ? Mail : Smartphone}
+          title={t("auth.codeTitle")}
+          body={byEmail ? t("auth.sentToEmail", { email: sentTo }) : t("auth.sentTo", { last4: sentTo })}
+        />
         <CodeBoxes
           value={otp}
           onChange={(c) => {
@@ -174,31 +175,22 @@ export default function OtpLoginScreen() {
             </Text>
           </View>
         )}
-        <Button
-          title={wait > 0 ? t("auth.resendIn", { time: countdown(wait) }) : t("auth.resend")}
-          variant="secondary"
-          block
-          disabled={wait > 0 || busy}
-          onPress={() => void sendOtp()}
-        />
-        <Button
-          title={t(byEmail ? "auth.changeEmail" : "auth.changeNumber")}
-          variant="ghost"
-          block
-          disabled={busy}
-          onPress={changeNumber}
-        />
+        <View style={styles.links}>
+          <ResendLink wait={wait} busy={busy} onPress={() => void sendOtp()} />
+          <TextLink title={t(byEmail ? "auth.changeEmail" : "auth.changeNumber")} disabled={busy} onPress={changeNumber} />
+        </View>
       </Screen>
-      <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, spacing.sm) + spacing.sm }]}>
+      <BottomBar>
         <Button
           title={t("auth.verify")}
           variant="accent"
           block
           loading={busy}
           disabled={otp.length !== CODE_LENGTH}
+          iconAfter={<ArrowRight color={otp.length === CODE_LENGTH ? colors.onPrimary : colors.inkMuted} size={18} />}
           onPress={() => void confirmOtp()}
         />
-      </View>
+      </BottomBar>
     </View>
   );
 }
@@ -207,12 +199,5 @@ const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: colors.paper },
   flex: { flex: 1 },
   hint: { flexDirection: "row", alignItems: "center", gap: spacing.xs + 2 },
-  bar: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm + 2,
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radii.card,
-    borderTopRightRadius: radii.card,
-    ...shadows.card,
-  },
+  links: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: spacing.md },
 });

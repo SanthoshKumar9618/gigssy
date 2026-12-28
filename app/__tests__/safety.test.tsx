@@ -11,7 +11,10 @@ const mockReplace = jest.fn();
 const mockInvalidate = jest.fn();
 let mockBlocks: unknown[];
 
+const mockSetOptions = jest.fn();
+const mockNavigation = { setOptions: mockSetOptions };
 jest.mock("expo-router", () => ({
+  useNavigation: () => mockNavigation,
   useLocalSearchParams: () => ({ userId: "u2", name: "Rohan S", jobId: "j1" }),
   useRouter: () => ({ replace: mockReplace, push: jest.fn() }),
 }));
@@ -118,6 +121,7 @@ describe("Report screen (U6)", () => {
     await render(withClient(<ReportScreen />));
     await fireEvent.press(screen.getByRole("button", { name: "Call 112, the emergency number" }));
     expect(open).toHaveBeenCalledWith("tel:112");
+    expect(mockSetOptions).toHaveBeenCalledWith({ title: "Report Rohan S" });
     await fireEvent.press(screen.getByRole("radio", { name: "Scam or fraud" }));
     expect(screen.getByRole("radio", { name: "Scam or fraud" })).toBeChecked();
     expect(screen.getByRole("radio", { name: "Harassment or abuse" })).not.toBeChecked();

@@ -1,8 +1,8 @@
 import { ApiError } from "../../api/client";
 
 /** Must match LEGAL_VERSION in backend identity/application/use_cases.py (sent in /v1/meta). */
-export const LEGAL_VERSION = "2026-12";
-export const LEGAL_UPDATED = "11 December 2026";
+export const LEGAL_VERSION = "2026-12-24";
+export const LEGAL_UPDATED = "24 December 2026";
 /**
  * The texts below are drafts written from what the code really does. Set this to true only
  * after a lawyer has checked them; until then the pages say they are a draft.

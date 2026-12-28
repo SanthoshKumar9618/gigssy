@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import fs from "fs";
 import path from "path";
-import { mapsUrl } from "../src/lib/maps";
+import { directionsUrl, mapsUrl } from "../src/lib/maps";
 
 describe("mapsUrl", () => {
   it("opens Apple Maps over https on iPhone", () => {
@@ -35,4 +35,11 @@ it("the app source opens no plain-http links to outside hosts", () => {
   walk(path.join(root, "src"));
   walk(path.join(root, "app"));
   expect(offenders).toEqual([]);
+});
+
+it("directionsUrl starts directions to the point", () => {
+  expect(directionsUrl(12.9716, 77.5946, "ios")).toBe("https://maps.apple.com/?daddr=12.9716,77.5946");
+  expect(directionsUrl(12.9716, 77.5946, "android")).toBe(
+    "https://www.google.com/maps/dir/?api=1&destination=12.9716,77.5946",
+  );
 });

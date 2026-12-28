@@ -11,8 +11,10 @@ Two ways a refund is born:
 Either way, the worker's ``ProcessRefunds`` sends approved refunds to the gateway: one per
 transaction, row locked with SKIP LOCKED, our refund id as the gateway receipt (so a retry
 after a crash can't pay out twice). Failure -> retry next run; after 5 failures -> 'failed',
-which is the admin refund queue. Success -> 'processed', balanced ledger lines, order
-'refunded', and ``RefundIssued`` (Notifications tells the freelancer).
+which is the admin refund queue. Accepted but not finished (Cashfree) -> stays 'approved' with
+the gateway's id until ``CheckPendingRefunds`` hears how it ended. Success -> 'processed',
+balanced ledger lines, order 'refunded', and ``RefundIssued`` (Notifications tells the
+freelancer). A plan payment refunded in full also takes its unused days back, at that moment.
 """
 
 from __future__ import annotations
@@ -20,11 +22,15 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Protocol
 
+from gigssy.modules.payments.application.plan import PlanStore, take_back_plan_days
 from gigssy.modules.payments.domain.models import (
     GatewayFactory,
+    GatewayRefund,
     GatewayUnavailable,
+    PendingRefundGateway,
     build_refund_ledger,
 )
 from gigssy.shared.audit import AuditEntry, AuditWriter
@@ -43,6 +49,7 @@ from gigssy.shared.observability import get_logger
 logger = get_logger(__name__)
 
 MAX_REFUND_ATTEMPTS = 5  # doc 8 saga 1
+REFUSED_BY_GATEWAY = "the gateway cancelled or rejected this refund"
 MANUAL_REASONS = frozenset({"client_cancelled", "no_show", "duplicate", "goodwill", "other"})
 
 
@@ -66,9 +73,10 @@ class RefundsStore(Protocol):
     ) -> bool: ...
     def get_for_update(self, refund_id: uuid.UUID) -> Any: ...
     def next_to_process(self) -> Any: ...
+    def waiting_at_gateway(self) -> list[Any]: ...
     def set_status(self, refund_id: uuid.UUID, status: str, **cols: Any) -> None: ...
     def record_failure(self, refund_id: uuid.UUID, error: str, give_up_after: int) -> int: ...
-    def settle_order(self, payment_id: uuid.UUID, order_id: uuid.UUID) -> None: ...
+    def settle_order(self, payment_id: uuid.UUID, order_id: uuid.UUID) -> bool: ...
 
 
 class RefundsUnitOfWork(Protocol):
@@ -76,6 +84,8 @@ class RefundsUnitOfWork(Protocol):
     def refunds(self) -> RefundsStore: ...
     @property
     def payments(self) -> Any: ...
+    @property
+    def plan(self) -> PlanStore: ...
     @property
     def outbox(self) -> Any: ...
     @property
@@ -152,15 +162,51 @@ class RefundCancelledJob:
         with self.uow_factory() as uow:
             for app_id in _ids(event.payload.get("affected_application_ids")):
                 created += schedule_system_refund(uow, app_id, reason)
-                # F5.5: a contact unlocked with a free credit gets the credit back instead.
-                credits = getattr(uow, "referrals", None)
-                if credits is not None:
-                    created += credits.give_back_credit(app_id)
             uow.commit()
         return created
 
 
 # ---------------------------------------------------------------- the worker
+def _record(uow: RefundsUnitOfWork, r: Any, sent: GatewayRefund, now: datetime) -> None:
+    """What the gateway says about a refund. Caller holds the row lock and commits."""
+    if sent.state == "pending":
+        # Still 'approved' ("on the way" for the person), but with the gateway's id: it is not
+        # sent again, CheckPendingRefunds asks how it ended.
+        uow.refunds.set_status(r.id, "approved", gateway_refund_id=sent.refund_id)
+        return
+    if sent.state == "failed":
+        uow.refunds.set_status(
+            r.id, "failed", gateway_refund_id=sent.refund_id, last_error=REFUSED_BY_GATEWAY
+        )
+        logger.error("refund_refused_by_gateway", extra={"refund_id": str(r.id)})
+        return
+    uow.refunds.set_status(
+        r.id, "processed", gateway_refund_id=sent.refund_id, processed_at=now, last_error=None
+    )
+    uow.payments.add_ledger(build_refund_ledger(new_id(), r.order_id, r.amount_paise))
+    until: datetime | None = None
+    if uow.refunds.settle_order(r.payment_id, r.order_id):
+        until = take_back_plan_days(uow, r.user_id, r.order_id, now)
+    uow.outbox.add(
+        [
+            DomainEvent(
+                "RefundIssued",
+                r.id,
+                {
+                    "refund_id": str(r.id),
+                    "order_id": str(r.order_id),
+                    "user_id": str(r.user_id),
+                    "application_id": str(r.application_id or ""),
+                    "amount_paise": str(r.amount_paise),
+                    "reason": r.reason,
+                    # Only for a plan: its unused days went back too.
+                    **({"plan_until": until.isoformat()} if until else {}),
+                },
+            )
+        ]
+    )
+
+
 @dataclass
 class ProcessRefunds:
     uow_factory: UowFactory
@@ -169,15 +215,18 @@ class ProcessRefunds:
     batch: int = 50
 
     def __call__(self) -> dict[str, int]:
-        counts = {"processed": 0, "retry_later": 0, "failed": 0}
+        counts = {"processed": 0, "pending": 0, "retry_later": 0, "failed": 0}
         for _ in range(self.batch):
             with self.uow_factory() as uow:
                 r = uow.refunds.next_to_process()
                 if r is None:
                     break
                 try:
-                    gw_refund_id = self.gateways.get(r.gateway).refund(
-                        r.gateway_payment_id, Money(r.amount_paise), receipt=str(r.id)
+                    sent = self.gateways.get(r.gateway).refund(
+                        r.gateway_payment_id,
+                        Money(r.amount_paise),
+                        receipt=str(r.id),
+                        gateway_order_id=r.gateway_order_id,
                     )
                 except (GatewayUnavailable, KeyError) as exc:
                     attempts = uow.refunds.record_failure(r.id, repr(exc), MAX_REFUND_ATTEMPTS)
@@ -189,30 +238,48 @@ class ProcessRefunds:
                         counts["retry_later"] += 1
                     # A gateway that's down now will likely be down for the next one too.
                     break
-                now = self.clock.now()
-                uow.refunds.set_status(
-                    r.id, "processed", gateway_refund_id=gw_refund_id, processed_at=now
-                )
-                uow.payments.add_ledger(build_refund_ledger(new_id(), r.order_id, r.amount_paise))
-                uow.refunds.settle_order(r.payment_id, r.order_id)
-                uow.outbox.add(
-                    [
-                        DomainEvent(
-                            "RefundIssued",
-                            r.id,
-                            {
-                                "refund_id": str(r.id),
-                                "order_id": str(r.order_id),
-                                "user_id": str(r.user_id),
-                                "application_id": str(r.application_id or ""),
-                                "amount_paise": str(r.amount_paise),
-                                "reason": r.reason,
-                            },
-                        )
-                    ]
-                )
+                _record(uow, r, sent, self.clock.now())
                 uow.commit()
-                counts["processed"] += 1
+                counts[sent.state] += 1
+        return {k: v for k, v in counts.items() if v}
+
+
+@dataclass
+class CheckPendingRefunds:
+    """Every 15 minutes: how did the refunds end that the gateway only accepted? Nobody is told
+    their money is back, and nothing is booked, before the gateway says so."""
+
+    uow_factory: UowFactory
+    gateways: GatewayFactory
+    clock: Clock
+
+    def __call__(self) -> dict[str, int]:
+        counts = {"processed": 0, "failed": 0, "pending": 0}
+        with self.uow_factory() as uow:
+            waiting = uow.refunds.waiting_at_gateway()
+        for r in waiting:
+            try:
+                gateway = self.gateways.get(r.gateway)
+            except KeyError:  # switched off
+                counts["pending"] += 1
+                continue
+            if not isinstance(gateway, PendingRefundGateway):
+                counts["pending"] += 1
+                continue
+            try:
+                now_is = gateway.fetch_refund(r.gateway_order_id, str(r.id))
+            except GatewayUnavailable:
+                logger.warning("pending_refunds_not_checked", extra={"waiting": len(waiting)})
+                break  # down for this one, down for the next
+            if now_is is None or now_is.state == "pending":
+                counts["pending"] += 1
+                continue
+            with self.uow_factory() as uow:  # the gateway was asked with no lock held
+                row = uow.refunds.get_for_update(r.id)
+                if row.status == "approved" and row.gateway_refund_id is not None:
+                    _record(uow, row, now_is, self.clock.now())
+                    uow.commit()
+                    counts[now_is.state] += 1
         return {k: v for k, v in counts.items() if v}
 
 
@@ -303,6 +370,10 @@ class ManualRefunds:
                 raise NotFound("refund")
             if r.status != "failed":
                 raise Conflict(f"only failed refunds can be retried (this one is {r.status})")
+            if r.gateway_refund_id is not None:
+                # The gateway knows this refund id and has ended it: sending it again changes
+                # nothing. The amount is free again, so a new request can be made.
+                raise Conflict("the gateway refused this refund; request a new one instead")
             uow.refunds.set_status(refund_id, "approved", attempts=0, last_error=None)
             uow.audit.append(
                 AuditEntry(staff_id, "staff", "refund.retry", "refund", refund_id, {}, ip)

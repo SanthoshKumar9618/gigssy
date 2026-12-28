@@ -7,12 +7,16 @@ export interface SegmentedProps<T extends string> {
   options: { code: T; label: string }[];
   value: T;
   onChange: (code: T) => void;
+  /** The chosen one in the action colour: for the one switch that changes the whole app. */
+  accent?: boolean;
+  /** What is being chosen, for screen readers. */
+  label?: string;
 }
 
 /** Visual system v3: two or three equal choices in one pill (Active / Past). */
-export function Segmented<T extends string>({ options, value, onChange }: SegmentedProps<T>) {
+export function Segmented<T extends string>({ options, value, onChange, accent = false, label }: SegmentedProps<T>) {
   return (
-    <View style={styles.group}>
+    <View role="group" aria-label={label} style={[styles.group, accent && styles.groupAccent]}>
       {options.map((o) => {
         const selected = o.code === value;
         return (
@@ -21,9 +25,9 @@ export function Segmented<T extends string>({ options, value, onChange }: Segmen
             accessibilityRole="button"
             accessibilityState={{ selected }}
             onPress={() => onChange(o.code)}
-            style={[styles.option, selected && styles.selected]}
+            style={[styles.option, selected && styles.selected, selected && accent && styles.selectedAccent]}
           >
-            <Text variant="bodyStrong" color={selected ? "ink" : "inkMuted"} style={styles.label}>
+            <Text variant="bodyStrong" color={selected ? (accent ? "onPrimary" : "ink") : accent ? "ink" : "inkMuted"} style={styles.label}>
               {o.label}
             </Text>
           </Pressable>
@@ -50,5 +54,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.xl - spacing.xs,
   },
   selected: { backgroundColor: colors.surface, ...shadows.card },
+  groupAccent: { backgroundColor: colors.surface },
+  selectedAccent: { backgroundColor: colors.amber },
   label: { textAlign: "center" },
 });

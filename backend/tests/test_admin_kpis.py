@@ -14,6 +14,7 @@ def _db_counts() -> Any:
         "(select count(*) from trust.kyc_submissions where status = 'in_review') as kyc, "
         "(select count(*) from ops.dead_letters where replayed_at is null) as dead, "
         "(select count(*) from safety.reports where status = 'open') as reports, "
+        "(select count(*) from safety.disputes where status = 'open') as disputes, "
         "(select count(*) from trust.police_checks where status in ('requested','in_review')) "
         "as police, "
         "(select count(*) from identity.deletion_requests "
@@ -34,6 +35,7 @@ def test_kpis_match_the_database() -> None:
         ("kyc_queue_depth", "kyc"),
         ("dead_letters_count", "dead"),
         ("open_reports", "reports"),
+        ("open_disputes", "disputes"),
         ("police_checks_waiting", "police"),
         ("deletions_pending", "deletions"),
     ]:

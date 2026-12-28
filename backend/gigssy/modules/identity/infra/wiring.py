@@ -10,6 +10,7 @@ transactions between requests.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -27,6 +28,7 @@ from gigssy.modules.identity.application.passwords import (
     hash_email,
     make_dummy_hash,
 )
+from gigssy.modules.identity.application.staff import SetReviewer
 from gigssy.modules.identity.application.use_cases import (
     AVATAR_URL_TTL_SECONDS,
     AvatarFiles,
@@ -102,6 +104,10 @@ class IdentityServices:
     )
     # Media's gateway for the profile photo; set by the composition root after build_media.
     avatar_files: AvatarFiles | None = None
+    # Safety's answer (undoing a deletion must not end a suspension); set after build_safety.
+    is_suspended: Callable[[uuid.UUID], bool] | None = None
+    # Notifications' answer: who of these said "available today" (6.9).
+    free_today: Callable[[list[uuid.UUID]], set[uuid.UUID]] | None = None
 
     def __post_init__(self) -> None:
         self._dummy_hash = make_dummy_hash(self.hasher)
@@ -182,6 +188,9 @@ class IdentityServices:
     def toggle_roles(self) -> ToggleRoles:
         return ToggleRoles(self._uow())
 
+    def set_reviewer(self) -> SetReviewer:
+        return SetReviewer(self._uow())
+
     def set_skills(self) -> SetSkills:
         return SetSkills(self._uow(), SqlKnownCategories(self.session_factory))
 
@@ -227,7 +236,7 @@ class IdentityServices:
 
     def deletion(self) -> AccountDeletion:
         """DPDP erasure: request / cancel / start due / erase identity / steps / export."""
-        return AccountDeletion(self._uow(), self.clock)
+        return AccountDeletion(self._uow(), self.clock, self.is_suspended)
 
     # -- outbox event handlers (run by the worker's relay); fresh UoW per event
     def on_kyc_submitted(self, event: DomainEvent) -> None:
@@ -255,6 +264,16 @@ class IdentityServices:
                 text("SELECT created_at FROM identity.users WHERE id = :u"), {"u": user_id}
             ).first()
             return row[0] if row else None
+
+    def id_approved(self, user_id: uuid.UUID) -> bool:
+        """Is this person's ID verified? (Payments: referrals count on a checked ID.)"""
+        with self.session_factory() as s:
+            return self.gateway(s).get_badges(user_id).kyc_verified
+
+    def phone_for_payment(self, user_id: uuid.UUID) -> str:
+        """The payer's own number, for a payment gateway that requires one. Never logged."""
+        with self.session_factory() as s:
+            return self.cipher.decrypt(SqlUsers(s).get(user_id).phone_enc)
 
     def set_jobs_done(self, user_id: uuid.UUID, jobs_done: int) -> None:
         with self._uow() as uow:

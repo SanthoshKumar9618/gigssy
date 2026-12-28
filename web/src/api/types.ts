@@ -8,8 +8,6 @@ export type JobStatus =
   | "cancelled"
   | "expired";
 
-export type Urgency = "normal" | "today" | "urgent";
-
 export type IdType = "aadhaar" | "pan" | "driving_licence" | "voter_id";
 
 export type KycRejectReason =
@@ -31,17 +29,12 @@ export interface ProblemDetail {
   detail: string;
 }
 
-export interface CategoryMeta {
-  code: string;
-  name: string;
-  requires_police_check: boolean;
-  unlock_paise: number;
-}
-
 export interface OpsKpiSnapshot {
   open_jobs: number;
   applications_today: number;
   unlocks_today: number;
+  /** worker plans paid today, GST included */
+  plan_paid_today_paise: number;
   unlock_to_hire_pct: number;
   kyc_queue_depth: number;
   oldest_kyc_minutes: number;
@@ -49,6 +42,9 @@ export interface OpsKpiSnapshot {
   // F4.7: safety and privacy queues
   open_reports: number;
   oldest_report_minutes: number;
+  /** 6.2: cases waiting for us, and the longest wait */
+  open_disputes: number;
+  oldest_dispute_minutes: number;
   police_checks_waiting: number;
   oldest_police_minutes: number;
   no_shows_7d: number;
@@ -64,6 +60,17 @@ export interface OpsKpiSnapshot {
   worker_last_seen_seconds: number | null;
   /** S3: age in seconds of the oldest event still waiting for the worker (0 = none) */
   outbox_oldest_seconds: number;
+}
+
+/** GET /admin/v1/maps/usage (maps M7): counts only, since 00:00 UTC. */
+export interface MapUsage {
+  search_on: boolean;
+  routes_on: boolean;
+  /** false = no Redis, so nothing is counted (not the same as zero) */
+  counted: boolean;
+  credits_used: number | null;
+  credits_limit: number | null;
+  calls: Array<{ kind: string; ok: number; busy: number; failed: number }>;
 }
 
 /** GET /admin/v1/metrics/weekly (F5.3): weeks are Monday 00:00 IST, newest first. */
@@ -107,7 +114,6 @@ export interface AdminCategory {
   /** off = hidden in the app, no new gigs (running gigs continue) */
   is_active: boolean;
   sort_order: number;
-  unlock_paise: number | null;
   boost_urgent_paise: number | null;
   boost_wide_paise: number | null;
   /** gigs open, filled or in progress in this category */
@@ -118,7 +124,6 @@ export interface CategoryCreate {
   name: string;
   requires_police_check: boolean;
   sort_order: number;
-  unlock_paise?: number;
   boost_urgent_paise?: number;
   boost_wide_paise?: number;
   reason: string;
@@ -132,7 +137,7 @@ export interface CategoryUpdate {
 }
 
 /** GET /admin/v1/prices (Payments, B5): per kind and category, now and the next change. */
-export type PriceKind = "unlock" | "boost_urgent" | "boost_wide";
+export type PriceKind = "boost_urgent" | "boost_wide";
 export interface PriceEntry {
   amount_paise: number;
   valid_from: string;
@@ -150,6 +155,11 @@ export interface PriceItem {
 export interface NoShowItem {
   strike_id: string;
   user_id: string;
+  /** null once the worker is hidden or suspended */
+  user_name: string | null;
+  job_title: string | null;
+  /** null once the client is hidden or suspended */
+  client_name: string | null;
   job_id: string;
   application_id: string;
   created_at: string;
@@ -220,6 +230,8 @@ export type KycMethod = "manual" | "hosted";
 export interface KycQueueItem {
   submission_id: string;
   user_id: string;
+  /** null once hidden or suspended */
+  display_name?: string | null;
   /** null when a hosted check reported no document type */
   id_type: IdType | null;
   method?: KycMethod;
@@ -283,6 +295,11 @@ export interface KycDecision {
 
 /** Police-check review (F4.6). */
 export type PoliceQueueItem = Schemas["PoliceQueueItem"];
+export type DecidedPolice = Schemas["DecidedPoliceItem"];
+export type DecidedPoliceStatus = "cleared" | "rejected" | "expired";
+export type DecidedKyc = Schemas["DecidedKycItem"];
+export type DecidedKycStatus = "approved" | "rejected";
+export type AccountStatus = "active" | "suspended" | "deletion_pending" | "deleted";
 export type PoliceCheckDetail = Schemas["PoliceCheckDetail"];
 export type PoliceCheckResult = Schemas["PoliceCheckResponse"];
 
@@ -349,7 +366,7 @@ export interface AdminOrder {
   refundable_paise: number;
 }
 
-/** Row of GET /admin/v1/unlocks?user_id= (what a worker paid to unlock). */
+/** Row of GET /admin/v1/unlocks?user_id= (contacts a worker opened). */
 export interface AdminUnlock {
   unlock_id: string;
   application_id: string;
@@ -395,8 +412,27 @@ export type AdminUserDetail = Schemas["AdminUserDetailOut"];
 export type AdminApplication = Schemas["AdminApplicationOut"];
 
 /** GET /admin/v1/jobs: one page, the next cursor and counts per status. */
+/** Audit log and staff (6.3). */
+export type AuditRow = Schemas["AuditRowOut"];
+export type AuditPage = Schemas["AuditPageOut"];
+export type AuditExport = Schemas["AuditExportOut"];
+/** Redesign 6.10: System health, Settings, Boosts, Growth, Fraud signals and Feedback. */
+export type SystemHealth = Schemas["HealthOut"];
+export type Integration = Schemas["Integration"];
+export type Rules = Schemas["Rules"];
+export type Boosts = Schemas["BoostsOut"];
+export type Growth = Schemas["Growth"];
+export type Signals = Schemas["SignalsOut"];
+export type Signal = Schemas["Signal"];
+export type Feedback = Schemas["FeedbackRow"];
+export type RatingDecision = Schemas["ModerateBody"];
+export type StaffMember = Schemas["StaffMemberOut"];
+export type ReviewerChange = Schemas["ReviewerBody"];
+/** Cases about gigs (Safety, 6.2). */
+export type StaffDispute = Schemas["StaffDisputeOut"];
+export type StaffDisputeDetail = Schemas["StaffDisputeDetailOut"];
+export type DisputeDecision = Schemas["DisputeResolveBody"];
 export type AdminJobList = Schemas["AdminJobListOut"];
-export type AdminJob = Schemas["AdminJobOut"];
 /** GET /admin/v1/jobs/{id}: applicants, status history and staff actions. */
 export type AdminJobDetail = Schemas["AdminJobDetailOut"];
 
@@ -419,13 +455,4 @@ export interface SuspensionRecord {
 // Taken from the generated contract, so the console can't drift from the API.
 export type PlanSettings = components["schemas"]["PlanSettingsOut"];
 export type UserPlan = components["schemas"]["UserPlanOut"];
-export type UnlockModel = "plan" | "per_unlock";
-export interface PlanSettingsChange {
-  unlock_model?: UnlockModel;
-  base_paise?: number;
-  gst_bps?: number;
-  period_days?: number;
-  welcome_days?: number;
-  referral_days?: number;
-  reason: string;
-}
+export type PlanSettingsChange = components["schemas"]["PlanSettingsBody"];

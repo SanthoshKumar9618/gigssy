@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 import { CategorySelect } from "../src/components/CategorySelect";
 import { searchCategories } from "../src/lib/categories";
 
-const cat = (code: string, name: string) => ({ code, name, requires_police_check: false, unlock_paise: 2900 });
+const cat = (code: string, name: string) => ({ code, name, requires_police_check: false });
 const CATS = [cat("delivery", "Delivery"), cat("home_help", "Home help"), cat("repair", "Wheel repair"), cat("other", "Other")];
 
 describe("searchCategories", () => {

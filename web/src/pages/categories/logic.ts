@@ -25,8 +25,6 @@ export interface CategoryForm {
   code: string;
   police: boolean;
   sortOrder: string;
-  /** rupees; "" = the default (₹49 with a police check, else ₹29) */
-  unlock: string;
   /** rupees; "" = ₹49 */
   urgent: string;
   /** rupees; "" = ₹29 */
@@ -39,13 +37,10 @@ export const emptyForm = (): CategoryForm => ({
   code: "",
   police: false,
   sortOrder: "80",
-  unlock: "",
   urgent: "",
   wide: "",
   reason: "",
 });
-
-export const defaultUnlockRupees = (police: boolean) => (police ? 49 : 29);
 
 function priceProblem(raw: string, label: string): string | null {
   if (raw.trim() === "") return null;
@@ -62,7 +57,6 @@ export function categoryFormProblem(f: CategoryForm): string | null {
   const order = Number(f.sortOrder);
   if (!/^\d+$/.test(f.sortOrder.trim()) || order > 1000) return "Order: a whole number from 0 to 1000.";
   return (
-    priceProblem(f.unlock, "Unlock price") ??
     priceProblem(f.urgent, "URGENT boost") ??
     priceProblem(f.wide, "Wider reach boost") ??
     (f.reason.trim().length < 5 || f.reason.trim().length > 300 ? "Why: 5 to 300 characters (audit log)." : null)
@@ -78,10 +72,8 @@ export function createRequest(f: CategoryForm): CategoryCreate {
     sort_order: Number(f.sortOrder),
     reason: f.reason.trim(),
   };
-  const unlock = f.unlock.trim() ? rupeesToPaise(f.unlock) : null;
   const urgent = f.urgent.trim() ? rupeesToPaise(f.urgent) : null;
   const wide = f.wide.trim() ? rupeesToPaise(f.wide) : null;
-  if (unlock !== null) body.unlock_paise = unlock;
   if (urgent !== null) body.boost_urgent_paise = urgent;
   if (wide !== null) body.boost_wide_paise = wide;
   return body;

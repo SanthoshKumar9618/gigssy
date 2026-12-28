@@ -1,19 +1,27 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Stack, useRouter } from "expo-router";
-import { BackHandler, Pressable, StyleSheet, View } from "react-native";
+import { type Href, Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { BackHandler, StyleSheet, Switch, View } from "react-native";
 import { ApiError, friendlyMessage, isApiError, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
-import { queryKeys, useMeta } from "../../src/api/queries";
+import { queryKeys, useDrafts, useFavourites, useMeta } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
-import { placeFor, useCurrentLocation, type Coords } from "../../src/lib/location";
-import { formatRupeesFromPaise, payUnitLabel } from "../../src/lib/format";
+import { addressAt } from "../../src/lib/addresses";
+import { useCurrentLocation, type Coords, type Place } from "../../src/lib/location";
+import { type Draft, draftBody, draftPin, formFromDraft, hasContent } from "../../src/lib/drafts";
+import { hasHeadStart, MAX_INVITES, parseInvites } from "../../src/lib/invites";
+import { openAppSettings } from "../../src/lib/links";
+import { makeUuid } from "../../src/lib/uuid";
+import { formatRupeesFromPaise, formatStart, payUnitLabel } from "../../src/lib/format";
 import {
+  MAX_SLOTS,
+  POST_DAYS,
   POST_STEPS,
   buildPostJobBody,
+  emptyPostJob,
   firstStepWithError,
   fullAddress,
+  startIso,
   stepErrors,
   stepSlots,
   validatePostJob,
@@ -22,13 +30,30 @@ import {
   type PostJobForm,
 } from "../../src/lib/postJob";
 import { AppHeader } from "../../src/components/AppHeader";
-import { CategorySelect } from "../../src/components/CategorySelect";
+import { CategoryIcon, categoryStyle } from "../../src/components/CategoryIcon";
+import { CategoryTiles } from "../../src/components/CategoryTiles";
+import { PermissionIntro } from "../../src/components/PermissionIntro";
 import { PlaceCard } from "../../src/components/PlacePicker";
-import { HoursField, TimeField } from "../../src/components/WhenFields";
-import { formatTime, suggestedStart } from "../../src/lib/time";
-import { colors, radii, shadows, spacing } from "../../src/theme/tokens";
-import { Lock, Minus, Plus } from "../../src/ui/icons";
-import { Button, Card, Chip, ErrorState, LoadingState, Screen, Text, TextField, TextLink } from "../../src/ui";
+import { HoursQuick, HoursStepper, TimeField } from "../../src/components/WhenFields";
+import { suggestedStart } from "../../src/lib/time";
+import { colors, fonts, radii, spacing } from "../../src/theme/tokens";
+import { ArrowRight, Bell, Check, Eye, Lock, MapPin, ShieldCheck } from "../../src/ui/icons";
+import {
+  BottomBar,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  Screen,
+  Segmented,
+  Stepper,
+  Text,
+  TextField,
+  TextLink,
+  TicketDivider,
+} from "../../src/ui";
 import { type StringKey, useT } from "../../src/i18n";
 
 const PAY_UNITS: { code: PayUnit; label: StringKey }[] = [
@@ -37,50 +62,57 @@ const PAY_UNITS: { code: PayUnit; label: StringKey }[] = [
   { code: "half_day", label: "pay.halfDay" },
   { code: "day", label: "pay.day" },
 ];
-const DAYS: { offset: number; label: StringKey }[] = [
-  { offset: 0, label: "day.today" },
-  { offset: 1, label: "day.tomorrow" },
-  { offset: 2, label: "day.after" },
-];
 
-const STEP_TITLE: StringKey[] = ["newJob.stepWhat", "newJob.stepWhere", "newJob.stepCheck"];
+const STEP_TITLE: StringKey[] = ["hdr.newJob", "newJob.stepWhere", "newJob.stepCheck"];
 const NEXT_LABEL: StringKey[] = ["newJob.nextWhere", "newJob.nextCheck", "newJob.publish"];
 
 /**
  * Post a gig. U4 (11 Dec 2026): three steps (what · when and where · check and post) instead
  * of one long form; the main button stays in a bottom bar with the privacy promise.
+ * Redesign step 4.7: tiles for the category, and the review looks like the ticket workers get.
  */
 export default function PostGigScreen() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const [step, setStep] = useState(1);
+  const { t } = useT();
+  const { draft: draftId, invite } = useLocalSearchParams<{ draft?: string; invite?: string }>();
+  const drafts = useDrafts(!!draftId);
+  // The draft as it was opened; it leaves the list when the gig is posted. Not while an older
+  // copy of the list is being replaced: it may miss what was just saved.
+  const [opened, setOpened] = useState<Draft | null>(null);
+  const found = drafts.isFetching ? undefined : drafts.data?.find((d) => d.draft_id === draftId);
+  if (!opened && found) setOpened(found);
+
+  if (!draftId || opened) return <PostForm draft={opened} invite={invite} />;
+  if (failedToLoad(drafts)) return <ErrorState message={friendlyMessage(drafts.error)} onRetry={() => void drafts.refetch()} retrying={drafts.isFetching} />;
+  if (drafts.isPending || drafts.isFetching || found) return <LoadingState label={t("common.loading")} />;
+  return (
+    <EmptyState title={t("drafts.goneTitle")} message={t("drafts.goneBody")} actionTitle={t("posts.new")} onAction={() => router.replace("/jobs/new")} />
+  );
+}
+
+function PostForm({ draft, invite }: { draft: Draft | null; invite?: string }) {
+  const router = useRouter();
+  const [step, setStep] = useState(draft?.step ?? 1);
+  const [draftId] = useState(() => draft?.draft_id ?? makeUuid()); // saving twice is still one draft
   const { t } = useT();
   const queryClient = useQueryClient();
   const meta = useMeta();
   const { state: loc, retry: retryLocation } = useCurrentLocation();
   const submitKey = useRef(makeIdempotencyKey());
 
-  const [form, setForm] = useState<PostJobForm>({
-    category: null,
-    title: "",
-    description: "",
-    pay: "",
-    payUnit: "fixed",
-    payNote: "",
-    slots: "1",
-    dayOffset: 0,
-    startTime: "",
-    hours: "4",
-    areaLabel: "",
-    address: "",
-    mapAddress: "",
-  });
+  const [form, setForm] = useState<PostJobForm>(() => (draft ? formFromDraft(draft.form) : emptyPostJob));
   const set = <K extends keyof PostJobForm>(key: K) => (value: PostJobForm[K]) => {
     setForm((f) => ({ ...f, [key]: value }));
     setFieldErrors((e) => (e[key] ? { ...e, [key]: undefined } : e)); // fixed: the red goes away
   };
   // The gig's map pin: starts at the phone's position; the map or a fresh GPS fix moves it.
-  const [pin, setPin] = useState<Coords | null>(null);
+  const [pin, setPin] = useState<Coords | null>(() => (draft ? draftPin(draft.form) : null));
+  const [boostNext, setBoostNext] = useState(false); // open the boost page once the gig is live
+  // Favourites who see the gig first (6.8). Somebody who is no longer one drops out.
+  const favourites = useFavourites();
+  const [picked, setPicked] = useState<string[]>(() => draft?.form.invite ?? parseInvites(invite));
+  const people = favourites.data ?? [];
+  const invited = favourites.data ? picked.filter((id) => people.some((p) => p.user_id === id)) : picked;
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<PostJobErrors>({});
 
@@ -89,11 +121,12 @@ export default function PostGigScreen() {
   }, [loc]);
 
   // The pin names the area (until the person types their own) and the address.
-  const areaTyped = useRef(false);
+  const areaTyped = useRef(!!form.areaLabel);
+  const known = useRef<Place | null>(form.mapAddress ? { area: form.areaLabel || null, address: form.mapAddress } : null); // the picker already found this pin's address
   useEffect(() => {
     if (!pin) return;
     let stale = false; // the pin moved again: ignore the older answer
-    void placeFor(pin).then(({ area, address }) => {
+    void (known.current ? Promise.resolve(known.current) : addressAt(pin)).then(({ area, address }) => {
       if (stale) return;
       setForm((f) => ({ ...f, mapAddress: address, areaLabel: areaTyped.current ? f.areaLabel : (area ?? "") }));
       setFieldErrors((e) => ({ ...e, address: address ? undefined : e.address, areaLabel: area ? undefined : e.areaLabel }));
@@ -103,18 +136,21 @@ export default function PostGigScreen() {
     };
   }, [pin]);
 
-  function choosePlace(at: Coords) {
+  function choosePlace(at: Coords, place?: Place) {
+    known.current = place ?? null;
     setForm((f) => ({ ...f, mapAddress: "" })); // never keep the old pin's address
     setFieldErrors((e) => ({ ...e, pin: undefined }));
     setPin(at);
   }
 
   const post = useMutation({
-    mutationFn: () => api.post("/v1/jobs", { idempotencyKey: submitKey.current, body: buildPostJobBody(form, pin!) }),
+    mutationFn: () => api.post("/v1/jobs", { idempotencyKey: submitKey.current, body: { ...buildPostJobBody(form, pin!), draft_id: draftId, invite: invited } }),
     onSuccess: (created) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.myJobs });
       void queryClient.invalidateQueries({ queryKey: queryKeys.feedAll });
-      router.replace({ pathname: "/jobs/posted", params: { id: created.job_id, title: form.title.trim() } });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.drafts }); // the server deleted it
+      router.replace({ pathname: "/jobs/posted", params: { id: created.job_id, title: form.title.trim(), ...(created.public_from ? { publicFrom: created.public_from } : {}) } });
+      if (boostNext && !created.public_from) router.push(`/boost/${created.job_id}`); // back from it shows "Your gig is live"
     },
     onError: (err) => {
       // S9: keep the key after a lost answer (no network, timeout, busy server): the gig may
@@ -129,15 +165,36 @@ export default function PostGigScreen() {
     },
   });
 
-  // Android back goes to the previous step instead of throwing the form away.
+  const saveDraft = useMutation({
+    mutationFn: () => api.put("/v1/me/job-drafts/{draft_id}", { path: { draft_id: draftId }, body: draftBody(step, form, pin, new Date(), invited) }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.drafts });
+      router.dismissTo("/jobs/drafts" as Href); // back to the list it was opened from, or a new one
+    },
+    onError: (err) => setError(friendlyMessage(err)),
+  });
+
+  // Android back goes to the previous step instead of throwing the form away. While the gig is
+  // being posted it does nothing, like the arrow in the header.
+  const posting = post.isPending || saveDraft.isPending;
   useEffect(() => {
     if (step === 1) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      setStep((s) => Math.max(1, s - 1));
+      if (!posting) setStep((s) => Math.max(1, s - 1));
       return true;
     });
     return () => sub.remove();
-  }, [step]);
+  }, [step, posting]);
+
+  function chooseDay(offset: number) {
+    set("dayOffset")(offset);
+    setFieldErrors((e) => ({ ...e, startTime: undefined })); // "already passed" was about the old day
+  }
+
+  function onSaveDraft() {
+    setError(null);
+    saveDraft.mutate();
+  }
 
   function next() {
     setError(null);
@@ -155,9 +212,34 @@ export default function PostGigScreen() {
     else post.mutate();
   }
 
-  if (loc.status === "loading" || meta.isPending) return <LoadingState label={t("newJob.loading")} />;
+  // A draft brings its own pin, so the phone's place isn't needed.
+  if ((!pin && loc.status === "loading") || meta.isPending) return <LoadingState label={t("newJob.loading")} />;
   if (failedToLoad(meta)) return <ErrorState message={friendlyMessage(meta.error)} onRetry={() => void meta.refetch()} />;
-  if (loc.status !== "ready") {
+  if (!pin && loc.status === "ask") {
+    return (
+      <PermissionIntro
+        Icon={MapPin}
+        tone="teal"
+        title={t("askLoc.postTitle")}
+        body={t("askLoc.postBody")}
+        points={[t("askLoc.p1"), t("askLoc.postMove"), t("askLoc.p3")]}
+        actionTitle={t("feed.allowLocation")}
+        onAction={() => void retryLocation()}
+      />
+    );
+  }
+  if (!pin && loc.status === "denied" && !loc.canAskAgain) {
+    // The phone won't ask again, so "Try again" could never work.
+    return (
+      <EmptyState
+        title={t("feed.locationOffTitle")}
+        message={t("newJob.needLocation")}
+        actionTitle={t("feed.openSettings")}
+        onAction={openAppSettings}
+      />
+    );
+  }
+  if (!pin && loc.status !== "ready") {
     return (
       <ErrorState
         message={t("newJob.needLocation")}
@@ -167,8 +249,12 @@ export default function PostGigScreen() {
   }
 
   const slotsN = Number(form.slots) || 1;
-  const categoryName = meta.data.categories.find((c) => c.code === form.category)?.name ?? "";
+  // M6a: say who sees the address before it is typed. Also when the start is only planned.
+  const addressOpen = meta.data.addressVisibleFrom != null;
+  const category = meta.data.categories.find((c) => c.code === form.category);
+  const starts = startIso(form, new Date());
   const payPaise = Math.round(Number(form.pay) * 100);
+  const first = invited.length > 0 && hasHeadStart(starts); // the invited get their 30 minutes
 
   return (
     <View style={styles.fill}>
@@ -177,21 +263,20 @@ export default function PostGigScreen() {
         options={{
           header: () => (
             <AppHeader
-              title={t("hdr.newJob")}
-              onBack={() => (step > 1 ? !post.isPending && setStep(step - 1) : router.back())}
+              title={t(STEP_TITLE[step - 1])}
+              right={
+                <View style={styles.stepPill}>
+                  <Text variant="label" color="amberInk" style={styles.stepText}>
+                    {t("newJob.stepOf", { n: step, total: POST_STEPS })}
+                  </Text>
+                </View>
+              }
+              onBack={() => (step > 1 ? !posting && setStep(step - 1) : router.back())}
             />
           ),
         }}
       />
       <Screen scroll edges={[]}>
-        <View style={styles.progressHead}>
-          <Text variant="heading" accessibilityRole="header">
-            {t(STEP_TITLE[step - 1])}
-          </Text>
-          <Text variant="caption" color="inkMuted">
-            {t("newJob.stepOf", { n: step, total: POST_STEPS })}
-          </Text>
-        </View>
         <View
           style={styles.progress}
           accessibilityRole="progressbar"
@@ -204,17 +289,47 @@ export default function PostGigScreen() {
 
         {step === 1 ? (
           <>
+            {invited.length > 0 ? (
+              <Text variant="caption" color="amberInk">
+                {invited.length === 1 ? t("inv.goingOne") : t("inv.going", { n: invited.length })}
+              </Text>
+            ) : null}
             <Text variant="label" color="inkMuted">
-              {t("newJob.category")}
+              {t("newJob.stepWhat")}
             </Text>
-            <CategorySelect
+            <CategoryTiles
               categories={meta.data.categories}
-              selected={form.category ? [form.category] : []}
+              selected={form.category}
               onPick={set("category")}
               error={fieldErrors.category}
             />
 
             <TextField label={t("newJob.title")} value={form.title} onChangeText={set("title")} maxLength={120} placeholder={t("newJob.titlePlaceholder")} error={fieldErrors.title} />
+            <View style={styles.pair}>
+              <View style={styles.half}>
+                <TextField
+                  label={t("newJob.pay")}
+                  prefix="₹"
+                  value={form.pay}
+                  onChangeText={set("pay")}
+                  keyboardType="number-pad"
+                  error={fieldErrors.pay}
+                />
+              </View>
+              <View style={styles.half}>
+                <Stepper
+                  label={t("newJob.slots")}
+                  value={form.slots}
+                  lessLabel={t("newJob.fewer")}
+                  moreLabel={t("newJob.more")}
+                  lessOff={slotsN <= 1}
+                  moreOff={slotsN >= MAX_SLOTS}
+                  onLess={() => set("slots")(stepSlots(form.slots, -1))}
+                  onMore={() => set("slots")(stepSlots(form.slots, 1))}
+                  error={fieldErrors.slots}
+                />
+              </View>
+            </View>
             <TextField
               label={t("newJob.description")}
               value={form.description}
@@ -225,12 +340,6 @@ export default function PostGigScreen() {
               error={fieldErrors.description}
             />
 
-            <TextField label={t("newJob.pay")} value={form.pay} onChangeText={set("pay")} keyboardType="number-pad" error={fieldErrors.pay} />
-            <View style={styles.chips}>
-              {PAY_UNITS.map((u) => (
-                <Chip key={u.code} label={t(u.label)} selected={form.payUnit === u.code} onPress={() => set("payUnit")(u.code)} />
-              ))}
-            </View>
             <TextField
               label={t("newJob.payNote")}
               value={form.payNote}
@@ -240,36 +349,6 @@ export default function PostGigScreen() {
               error={fieldErrors.payNote}
             />
 
-            <View style={styles.stepperRow}>
-              <Text variant="label" color="inkMuted" style={styles.flex}>
-                {t("newJob.slots")}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t("newJob.fewer")}
-                disabled={slotsN <= 1}
-                onPress={() => set("slots")(stepSlots(form.slots, -1))}
-                style={[styles.stepBtn, slotsN <= 1 ? styles.stepBtnOff : null]}
-              >
-                <Minus color={colors.ink} size={18} />
-              </Pressable>
-              <Text variant="money" style={styles.stepValue} accessibilityLiveRegion="polite">
-                {form.slots}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={t("newJob.more")}
-                onPress={() => set("slots")(stepSlots(form.slots, 1))}
-                style={styles.stepBtn}
-              >
-                <Plus color={colors.ink} size={18} />
-              </Pressable>
-            </View>
-            {fieldErrors.slots ? (
-              <Text variant="caption" color="coralInk" role="alert">
-                {fieldErrors.slots}
-              </Text>
-            ) : null}
           </>
         ) : null}
 
@@ -279,28 +358,45 @@ export default function PostGigScreen() {
               {t("newJob.day")}
             </Text>
             <View style={styles.chips}>
-              {DAYS.map((d) => (
-                <Chip key={d.offset} label={t(d.label)} selected={form.dayOffset === d.offset} onPress={() => set("dayOffset")(d.offset)} />
+              {POST_DAYS.map((d) => (
+                <Chip key={d.offset} label={t(d.label)} selected={form.dayOffset === d.offset} onPress={() => chooseDay(d.offset)} />
               ))}
             </View>
-            <TimeField
-              value={form.startTime}
-              onChange={set("startTime")}
-              suggested={suggestedStart(form.dayOffset)}
-              error={fieldErrors.startTime}
+            <View style={styles.pair}>
+              <View style={styles.half}>
+                <TimeField
+                  value={form.startTime}
+                  onChange={set("startTime")}
+                  suggested={suggestedStart(form.dayOffset)}
+                  error={fieldErrors.startTime}
+                />
+              </View>
+              <View style={styles.half}>
+                <HoursStepper value={form.hours} onChange={set("hours")} />
+              </View>
+            </View>
+            <HoursQuick value={form.hours} onChange={set("hours")} startTime={form.startTime} error={fieldErrors.hours} />
+
+            <Text variant="label" color="inkMuted">
+              {t("newJob.payIs")}
+            </Text>
+            <Segmented
+              label={t("newJob.payIs")}
+              value={form.payUnit}
+              options={PAY_UNITS.map((u) => ({ code: u.code, label: t(u.label) }))}
+              onChange={set("payUnit")}
             />
-            <HoursField value={form.hours} onChange={set("hours")} startTime={form.startTime} error={fieldErrors.hours} />
 
             <PlaceCard pin={pin} address={form.mapAddress} onPick={choosePlace} error={fieldErrors.pin} />
 
             {/* The pin already gives the address, so only what a map can't know is asked. */}
             <TextField
-              label={form.mapAddress ? t("place.details") : t("newJob.address")}
+              label={form.mapAddress ? t("place.details") : t(addressOpen ? "newJob.addressOpen" : "newJob.address")}
               value={form.address}
               onChangeText={set("address")}
               maxLength={150}
               placeholder={t("place.detailsHint")}
-              hint={t("newJob.addressHint")}
+              hint={t(addressOpen ? "newJob.addressHintOpen" : "newJob.addressHint")}
               error={fieldErrors.address}
             />
             <TextField
@@ -318,15 +414,35 @@ export default function PostGigScreen() {
 
         {step === 3 ? (
           <>
-            <Card>
-              <Text variant="label" color="inkMuted">
-                {categoryName}
-              </Text>
-              <Text variant="heading">{form.title.trim()}</Text>
+            <Text variant="label" color="inkMuted">
+              {t("newJob.workersSee")}
+            </Text>
+            <Card style={styles.ticket}>
+              <View style={styles.ticketHead}>
+                <CategoryIcon code={form.category ?? "other"} size="lg" />
+                <View style={styles.flex}>
+                  <Text variant="label" style={{ color: categoryStyle(form.category ?? "other").fg }}>
+                    {category?.name}
+                  </Text>
+                  <Text variant="heading">{form.title.trim()}</Text>
+                  <Text variant="caption" color="inkMuted">
+                    {[form.areaLabel.trim(), starts && formatStart(starts), t("newJob.reviewHours", { n: form.hours })]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </Text>
+                </View>
+              </View>
+              <Text variant="body">{form.description.trim()}</Text>
+              <TicketDivider bleed={spacing.md + 2} />
               <View style={styles.payRow}>
-                <Text variant="moneyLarge">{formatRupeesFromPaise(payPaise)}</Text>
-                <Text variant="caption" color="inkMuted">
-                  {payUnitLabel(form.payUnit)}
+                <View style={styles.pay}>
+                  <Text variant="moneyLarge">{formatRupeesFromPaise(payPaise)}</Text>
+                  <Text variant="caption" color="inkMuted">
+                    {payUnitLabel(form.payUnit)}
+                  </Text>
+                </View>
+                <Text variant="caption" color="amberInk" style={styles.strong}>
+                  {t("newJob.reviewPeople", { n: form.slots })}
                 </Text>
               </View>
               {form.payNote.trim() ? (
@@ -334,20 +450,68 @@ export default function PostGigScreen() {
                   {form.payNote.trim()}
                 </Text>
               ) : null}
-              <Text variant="body">{t("newJob.reviewPeople", { n: form.slots })}</Text>
               <TextLinkButton title={t("newJob.edit")} onPress={() => setStep(1)} />
             </Card>
+
             <Card>
-              <Text variant="body">
-                {t(DAYS.find((d) => d.offset === form.dayOffset)!.label)} · {formatTime(form.startTime)} · {t("newJob.reviewHours", { n: form.hours })}
-              </Text>
-              <Text variant="body">{form.areaLabel.trim()}</Text>
-              <Text variant="caption">{fullAddress(form)}</Text>
-              <Text variant="caption" color="inkMuted">
-                {t("newJob.addressHint")}
-              </Text>
+              <Fact icon={<Bell color={colors.ink} size={16} />} title={t("newJob.alerted")} body={t(first ? "inv.alertedLater" : "newJob.alertedBody")} />
+              <Fact
+                icon={addressOpen ? <Eye color={colors.tealInk} size={16} /> : <Lock color={colors.tealInk} size={16} />}
+                title={t(addressOpen ? "newJob.addressOpen" : "newJob.address")}
+                body={`${fullAddress(form)}\n${t(addressOpen ? "newJob.addressHintOpen" : "newJob.addressHint")}`}
+              />
+              <Fact
+                icon={<ShieldCheck color={colors.ink} size={16} />}
+                title={t(category?.requires_police_check ? "job.policeNeeded" : "newJob.noPolice")}
+              />
               <TextLinkButton title={t("newJob.edit")} onPress={() => setStep(2)} />
             </Card>
+
+            {people.length > 0 ? (
+              <Card>
+                <Text variant="bodyStrong">{t("inv.title")}</Text>
+                <Text variant="caption" color="inkMuted">
+                  {t(hasHeadStart(starts) ? "inv.body" : "inv.soon")}
+                </Text>
+                <View style={styles.chips}>
+                  {people.map((p) => {
+                    const on = invited.includes(p.user_id);
+                    return (
+                      <Chip
+                        key={p.user_id}
+                        label={p.display_name}
+                        selected={on}
+                        onPress={() => {
+                          if (posting) return;
+                          if (on) setPicked(invited.filter((id) => id !== p.user_id));
+                          else if (invited.length < MAX_INVITES) setPicked([...invited, p.user_id]);
+                        }}
+                      />
+                    );
+                  })}
+                </View>
+              </Card>
+            ) : null}
+
+            {/* A boost needs a gig everyone can see. */}
+            {first ? null : (
+              <Card style={styles.boost}>
+                <View style={styles.flex}>
+                  <Text variant="bodyStrong">{t("newJob.boostAfter")}</Text>
+                  <Text variant="caption" color="inkMuted">
+                    {t("newJob.boostAfterBody")}
+                  </Text>
+                </View>
+                <Switch
+                  accessibilityLabel={t("newJob.boostAfter")}
+                  value={boostNext}
+                  onValueChange={setBoostNext}
+                  disabled={post.isPending}
+                  trackColor={{ false: colors.borderStrong, true: colors.amber }}
+                  thumbColor={colors.surface}
+                />
+              </Card>
+            )}
           </>
         ) : null}
 
@@ -360,14 +524,47 @@ export default function PostGigScreen() {
         ) : null}
       </Screen>
 
-      <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, spacing.sm) + spacing.sm }]}>
-        <View style={styles.barNote}>
-          <Lock color={colors.inkMuted} size={14} />
-          <Text variant="caption" color="inkMuted" style={styles.flex}>
-            {t("newJob.privacyShort")}
+      <BottomBar>
+        {step === 1 ? (
+          <View style={styles.barNote}>
+            {addressOpen ? <Eye color={colors.teal} size={14} /> : <Lock color={colors.teal} size={14} />}
+            <Text variant="caption" color="inkMuted" style={styles.flex}>
+              {t(addressOpen ? "newJob.privacyShortOpen" : "newJob.privacyShort")}
+            </Text>
+          </View>
+        ) : null}
+        <Button
+          title={t(NEXT_LABEL[step - 1])}
+          block
+          loading={post.isPending}
+          disabled={posting}
+          iconAfter={step < POST_STEPS ? <ArrowRight color={colors.onPrimary} size={18} /> : <Check color={colors.onPrimary} size={18} />}
+          onPress={next}
+        />
+        {step === POST_STEPS ? (
+          <Button title={t("newJob.saveDraft")} variant="secondary" block loading={saveDraft.isPending} disabled={posting} onPress={onSaveDraft} />
+        ) : hasContent(form) ? (
+          <View style={styles.saveRow}>
+            <TextLink title={t("newJob.saveDraft")} color="inkMuted" disabled={posting} onPress={onSaveDraft} />
+          </View>
+        ) : null}
+      </BottomBar>
+    </View>
+  );
+}
+
+/** One line of "what happens when you publish" on the review. */
+function Fact({ icon, title, body }: { icon: React.ReactNode; title: string; body?: string }) {
+  return (
+    <View style={styles.fact}>
+      <View style={styles.factIcon}>{icon}</View>
+      <View style={styles.flex}>
+        <Text variant="bodyStrong">{title}</Text>
+        {body ? (
+          <Text variant="caption" color="inkMuted">
+            {body}
           </Text>
-        </View>
-        <Button title={t(NEXT_LABEL[step - 1])} variant="accent" block loading={post.isPending} onPress={next} />
+        ) : null}
       </View>
     </View>
   );
@@ -384,34 +581,24 @@ function TextLinkButton({ title, onPress }: { title: string; onPress: () => void
 
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: colors.paper },
-  progressHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" },
+  stepPill: { paddingHorizontal: 9, paddingVertical: spacing.xs, borderRadius: radii.pill, backgroundColor: colors.amberSoft },
+  stepText: { fontFamily: fonts.sansBold, fontSize: 11 },
   progress: { flexDirection: "row", gap: spacing.xs },
   segment: { flex: 1, height: 5, borderRadius: radii.pill, backgroundColor: colors.surfaceMuted },
   segmentOn: { backgroundColor: colors.amberDeep },
-  stepperRow: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  stepBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: radii.pill,
-    borderWidth: 1.5,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  stepBtnOff: { opacity: 0.4 },
-  stepValue: { minWidth: 32, textAlign: "center" },
-  payRow: { flexDirection: "row", alignItems: "baseline", gap: spacing.xs },
+  // Two fields side by side; under each other when the phone's text is large.
+  pair: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm + 4 },
+  half: { flexGrow: 1, flexBasis: 140 },
+  ticket: { gap: spacing.sm + 4 },
+  ticketHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm + 4 },
+  payRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
+  pay: { flexDirection: "row", alignItems: "baseline", gap: spacing.xs },
+  strong: { fontFamily: fonts.sansBold },
+  fact: { flexDirection: "row", gap: spacing.sm + 4, paddingVertical: spacing.xs },
+  factIcon: { width: 32, height: 32, alignItems: "center", justifyContent: "center", borderRadius: 10, backgroundColor: colors.tealSoft },
+  boost: { flexDirection: "row", alignItems: "center", gap: spacing.sm + 4 },
+  saveRow: { alignItems: "center" },
   editRow: { alignItems: "flex-start" },
-  bar: {
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm + 2,
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radii.card,
-    borderTopRightRadius: radii.card,
-    ...shadows.card,
-  },
   barNote: { flexDirection: "row", alignItems: "center", gap: spacing.xs + 2 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   flex: { flex: 1 },

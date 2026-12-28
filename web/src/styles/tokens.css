@@ -1,23 +1,31 @@
-/* Gigssy design tokens (doc 10): Ink, Paper, Amber, Teal, Coral */
+/* Gigssy design tokens: the same values as the phone app (app/src/theme/tokens.ts). Change both
+   together; app/__tests__/visual-system.test.tsx fails when they differ. The staff console adds to these in staff.css. */
 :root {
-  --color-ink: #141413;
-  --color-ink-muted: #52514b;
-  --color-paper: #faf7f2;
+  --color-ink: #16213d;
+  --color-ink-muted: #5a5f6e;
+  --color-paper: #faf7f0;
   --color-surface: #ffffff;
-  --color-border: #e5dfd3;
-  --color-amber: #f59e0b;
-  --color-amber-soft: #fef3c7;
-  --color-teal: #0d9488;
-  --color-teal-soft: #ccfbf1;
-  --color-coral: #f43f5e;
-  --color-coral-soft: #ffe4e6;
+  --chart-1: #2f5db3; /* fixed order; checked for colour blindness on white */
+  --chart-2: #14907f;
+  --chart-3: #b86a10;
+  --color-border: #e9e5dd;
+  --color-amber: #c2521d; /* the main action */
+  --color-on-primary: #ffffff; /* text on amber */
+  --color-amber-soft: #fcebe1;
+  --color-amber-ink: #a3461a;
+  --color-teal: #0f766e;
+  --color-teal-soft: #ddf5f0;
+  --color-teal-ink: #0b5b55;
+  --color-coral: #b4123a;
+  --color-coral-soft: #ffe8ec;
+  --color-coral-ink: #b4123a;
 
-  --font-display: "Space Grotesk", system-ui, sans-serif;
+  --font-display: "Anek Latin", "Inter", system-ui, sans-serif;
   --font-sans: "Inter", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 16px;
-  --shadow-card: 0 1px 3px rgba(20, 20, 19, 0.06), 0 1px 2px rgba(20, 20, 19, 0.04);
+  --shadow-card: 0 1px 3px rgba(14, 22, 48, 0.06), 0 1px 2px rgba(14, 22, 48, 0.04);
 }

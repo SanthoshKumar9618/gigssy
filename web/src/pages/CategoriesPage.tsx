@@ -11,7 +11,6 @@ import {
   type CategoryForm,
   categoryFormProblem,
   createRequest,
-  defaultUnlockRupees,
   emptyForm,
   suggestCode,
 } from "./categories/logic";
@@ -30,8 +29,7 @@ function describeError(err: unknown): string {
 const price = (p: number | null) => (p === null ? <StatusBadge label="Not priced" tone="coral" /> : formatPaise(p));
 
 /**
- * Categories people can post gigs in. A new one is created with its unlock and boost prices,
- * so the app never shows a category nobody can pay in. Off = hidden in the app and no new
+ * Categories people can post gigs in. A new one is created with its boost prices. Off = hidden in the app and no new
  * gigs; gigs already running continue. Every change is audited with its reason.
  */
 export function CategoriesPage() {
@@ -63,7 +61,7 @@ export function CategoriesPage() {
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
         <PageTitle icon={LayoutGrid} title="Categories">
-          What people can post gigs in. A new category gets its prices at once; change prices later on the Prices
+          What people can post gigs in. A new category gets its boost prices at once; change them later on the Prices
           page. Turning one off hides it in the app and stops new gigs; running gigs continue.
         </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void list.refetch()} disabled={list.isFetching}>
@@ -112,7 +110,6 @@ export function CategoriesPage() {
                   <th>Category</th>
                   <th>Police check</th>
                   <th>Status</th>
-                  <th>Unlock</th>
                   <th>URGENT</th>
                   <th>Wider reach</th>
                   <th>Running gigs</th>
@@ -130,7 +127,6 @@ export function CategoriesPage() {
                     </td>
                     <td>{c.requires_police_check ? <StatusBadge label="Required" tone="amber" /> : "—"}</td>
                     <td>{c.is_active ? <StatusBadge label="On" tone="teal" /> : <StatusBadge label="Off" tone="ink" />}</td>
-                    <td className="mono">{price(c.unlock_paise)}</td>
                     <td className="mono">{price(c.boost_urgent_paise)}</td>
                     <td className="mono">{price(c.boost_wide_paise)}</td>
                     <td>{c.open_jobs}</td>
@@ -224,11 +220,7 @@ function AddForm({
         <input inputMode="numeric" value={form.sortOrder} onChange={(e) => set({ sortOrder: e.target.value })} style={input} />
       </label>
       <fieldset style={{ border: 0, padding: 0, margin: 0, display: "flex", gap: "1rem", flexWrap: "wrap" }}>
-        <legend style={{ marginBottom: "0.3rem" }}>Prices in rupees (empty = the usual price)</legend>
-        <label style={field}>
-          Unlock
-          <input inputMode="decimal" value={form.unlock} onChange={(e) => set({ unlock: e.target.value })} placeholder={String(defaultUnlockRupees(form.police))} style={input} />
-        </label>
+        <legend style={{ marginBottom: "0.3rem" }}>Boost prices in rupees (empty = the usual price)</legend>
         <label style={field}>
           URGENT boost
           <input inputMode="decimal" value={form.urgent} onChange={(e) => set({ urgent: e.target.value })} placeholder="49" style={input} />

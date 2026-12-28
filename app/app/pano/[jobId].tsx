@@ -3,6 +3,7 @@ import { useLocalSearchParams } from "expo-router";
 import { Image, ScrollView, StyleSheet, useWindowDimensions, View } from "react-native";
 import { friendlyMessage, isApiError } from "../../src/api/client";
 import { usePano } from "../../src/api/queries";
+import { failedToLoad } from "../../src/api/queryState";
 import { apiUrl } from "../../src/config/env";
 import { spacing } from "../../src/theme/tokens";
 import { ErrorState, LoadingState, Screen, Text } from "../../src/ui";
@@ -22,7 +23,7 @@ export default function PanoViewerScreen() {
   const [failed, setFailed] = useState(false);
 
   if (pano.isPending) return <LoadingState label={t("pano.opening")} />;
-  if (pano.isError) {
+  if (failedToLoad(pano)) {
     const locked = isApiError(pano.error, "PANO_LOCKED");
     return (
       <ErrorState
@@ -37,9 +38,10 @@ export default function PanoViewerScreen() {
       <ErrorState
         message={t("pano.loadFailed")}
         onRetry={() => {
-          setFailed(false);
-          void pano.refetch();
+          // The new link first: showing the picture again with the expired one just fails again.
+          void pano.refetch().then(() => setFailed(false));
         }}
+        retrying={pano.isFetching}
       />
     );
   }

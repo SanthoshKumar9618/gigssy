@@ -7,7 +7,6 @@ or a Supabase ``DATABASE_URL``) must never run them. This runs before any test m
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
 from urllib.parse import urlsplit
 
 import pytest
@@ -23,6 +22,25 @@ os.environ["EMAIL_PROVIDER"] = "console"
 # test client would hit the rate limits, and a cached /v1/meta would hide rows tests change by
 # SQL. tests/test_rate_limit.py and tests/test_meta_cache.py give their own app a store.
 os.environ["REDIS_URL"] = ""
+# Addresses stay locked until an unlock, whatever backend/.env says; tests/test_address_access.py
+# turns the date on for its own app.
+os.environ["ADDRESS_VISIBLE_FROM"] = ""
+# Hosted KYC runs on the mock, whatever backend/.env says: with KYC_PROVIDER=cashfree there the
+# suite would call the real Cashfree. tests/test_cashfree_kyc.py builds its own provider.
+os.environ["KYC_PROVIDER"] = "mock"
+for _name in (
+    "KYC_RETURN_URL",
+    "KYC_APP_LINK",
+    "CASHFREE_KYC_CLIENT_ID",
+    "CASHFREE_KYC_CLIENT_SECRET",
+):
+    os.environ[_name] = ""
+os.environ["CASHFREE_KYC_ENV"] = "sandbox"
+# Payments run on the fake gateway for the same reason; tests/test_cashfree_pg.py builds its own.
+os.environ["PAYMENT_GATEWAY"] = "fake"
+os.environ["CASHFREE_PG_CLIENT_ID"] = os.environ["CASHFREE_PG_CLIENT_SECRET"] = ""
+os.environ["CASHFREE_PG_ENV"] = "sandbox"
+os.environ["AUTOPAY_ENABLED"] = "true"  # off for people; the code behind it stays tested
 
 
 def _refuse_remote_database() -> None:
@@ -77,45 +95,3 @@ def _refuse_old_schema() -> None:
 
 _refuse_remote_database()
 _refuse_old_schema()
-
-
-def _plan_model(model: str | None = None) -> str | None:
-    """Read (and, given ``model``, set) payments.plan_settings.unlock_model on the local DB.
-    None when the DB or the table isn't there (the DB tests then skip themselves)."""
-    import asyncio
-
-    from gigssy.config import get_settings
-
-    async def run() -> str | None:
-        import asyncpg
-
-        dsn = get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://")
-        conn = await asyncpg.connect(dsn, timeout=3)
-        try:
-            if await conn.fetchval("SELECT to_regclass('payments.plan_settings')") is None:
-                return None
-            if model is not None:
-                await conn.execute("UPDATE payments.plan_settings SET unlock_model = $1", model)
-            value = await conn.fetchval("SELECT unlock_model FROM payments.plan_settings")
-            return None if value is None else str(value)
-        finally:
-            await conn.close()
-
-    try:
-        return asyncio.run(run())
-    except Exception:
-        return None
-
-
-@pytest.fixture(autouse=True, scope="session")
-def _pay_per_unlock_by_default() -> Iterator[None]:
-    """The worker plan (0016) makes unlocks free for plan holders. Most payment tests cover
-    the pay-per-unlock model, which the admin can still switch back to, so the suite runs in
-    that model; ``tests/test_plan.py`` switches the plan on for its own tests. The setting
-    found at the start is put back at the end."""
-    before = _plan_model()
-    if before is not None:
-        _plan_model("per_unlock")
-    yield
-    if before is not None:
-        _plan_model(before)

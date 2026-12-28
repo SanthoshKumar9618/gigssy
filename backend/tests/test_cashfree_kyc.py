@@ -42,6 +42,7 @@ from gigssy.modules.trust.infra.kyc_providers import (
 from tests.test_hosted_kyc import Clock, _start
 
 CLIENT_SECRET = "cf_test_client_secret_0123456789"
+RETURN_URL = "https://api.example/v1/kyc/return"
 CONFIG = CashfreeKycConfig(client_id="cf_client", client_secret=CLIENT_SECRET)
 
 
@@ -109,7 +110,7 @@ def test_start_asks_for_a_digilocker_link_with_our_id_and_return_url() -> None:
     assert json.loads(req.content) == {
         "verification_id": ref,
         "document_requested": ["AADHAAR"],
-        "redirect_url": "gigssy://kyc/done",
+        "redirect_url": RETURN_URL,
         "user_flow": "signup",
     }
     sub = uow.kyc.by_provider_ref("cashfree", ref)
@@ -121,7 +122,15 @@ def test_any_cashfree_error_is_verification_unavailable(status_code: int) -> Non
     fake = FakeCashfree()
     fake.fail_with = status_code
     with pytest.raises(VerificationUnavailable):
-        fake.provider().create_session(uuid.uuid4(), uuid.uuid4(), "gigssy://kyc/done")
+        fake.provider().create_session(uuid.uuid4(), uuid.uuid4(), RETURN_URL)
+
+
+@pytest.mark.parametrize("url", ["", "gigssy://kyc/done", "http://192.168.1.5:8000/v1/kyc/return"])
+def test_a_return_address_cashfree_refuses_is_never_sent(url: str) -> None:
+    fake = FakeCashfree()
+    with pytest.raises(VerificationUnavailable):
+        fake.provider().create_session(uuid.uuid4(), uuid.uuid4(), url)
+    assert fake.requests == []
 
 
 def test_a_network_failure_or_a_link_that_is_not_https_is_unavailable() -> None:
@@ -130,14 +139,14 @@ def test_a_network_failure_or_a_link_that_is_not_https_is_unavailable() -> None:
 
     p = CashfreeKycProvider(CONFIG, http=httpx.Client(transport=httpx.MockTransport(down)))
     with pytest.raises(VerificationUnavailable):
-        p.create_session(uuid.uuid4(), uuid.uuid4(), "gigssy://kyc/done")
+        p.create_session(uuid.uuid4(), uuid.uuid4(), RETURN_URL)
 
     def plain(_r: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"url": "http://not-secure.example"})
 
     p = CashfreeKycProvider(CONFIG, http=httpx.Client(transport=httpx.MockTransport(plain)))
     with pytest.raises(VerificationUnavailable):
-        p.create_session(uuid.uuid4(), uuid.uuid4(), "gigssy://kyc/done")
+        p.create_session(uuid.uuid4(), uuid.uuid4(), RETURN_URL)
 
 
 def test_digilocker_status_mapping_never_approves_on_its_own() -> None:
@@ -235,6 +244,7 @@ def test_build_and_server_settings_for_cashfree() -> None:
         cashfree_kyc_client_id="cf_live_client",
         cashfree_kyc_client_secret=CLIENT_SECRET,
         cashfree_kyc_env="production",
+        kyc_return_url=RETURN_URL,
     )
     prod.assert_safe_for_environment()  # no KYC_WEBHOOK_SECRET needed: the client secret signs
     with pytest.raises(InsecureConfiguration, match="CASHFREE_KYC_ENV=production"):
@@ -243,6 +253,8 @@ def test_build_and_server_settings_for_cashfree() -> None:
         replace(prod, cashfree_kyc_client_secret="short").assert_safe_for_environment()
     with pytest.raises(InsecureConfiguration, match="CASHFREE_KYC_CLIENT_ID"):
         replace(prod, cashfree_kyc_client_id="").assert_safe_for_environment()
+    with pytest.raises(InsecureConfiguration, match="KYC_RETURN_URL"):
+        replace(prod, kyc_return_url="gigssy://kyc/done").assert_safe_for_environment()
     # staging may use the sandbox
     replace(prod, app_env="staging", cashfree_kyc_env="sandbox").assert_safe_for_environment()
 

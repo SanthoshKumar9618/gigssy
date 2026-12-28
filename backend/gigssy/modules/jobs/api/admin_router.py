@@ -70,6 +70,7 @@ class AdminApplicantOut(BaseModel):
     applied_at: datetime
     decided_at: datetime | None
     unlocked_at: datetime | None
+    arrived_at: datetime | None = Field(description="The worker said so; not a position (6.7)")
 
 
 class StatusChangeOut(BaseModel):

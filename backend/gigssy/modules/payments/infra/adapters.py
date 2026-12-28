@@ -10,12 +10,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from gigssy.modules.payments.domain.models import (
     CapturedPayment,
     GatewayOrder,
+    GatewayRefund,
     GatewaySubscription,
     GatewayUnavailable,
     InvalidSignature,
@@ -34,17 +36,18 @@ class FakePaymentGateway:
     # Refunds by receipt (our refund id), like a real gateway's idempotent refund API.
     refunds: dict[str, str] = field(default_factory=dict)
     fail_refunds: bool = False  # tests: simulate the gateway being down
+    refund_state: str = "processed"  # tests: 'pending' / 'failed', as Cashfree can answer
     # Auto-pay mandates: subscription id -> (amount, period days, first charge at, cancelled)
     subscriptions: dict[str, dict[str, object]] = field(default_factory=dict)
 
-    def create_order(self, amount: Money, receipt: str) -> GatewayOrder:
+    def create_order(self, amount: Money, receipt: str, payer: uuid.UUID) -> GatewayOrder:
         return GatewayOrder(self.name, f"order_fake_{new_id().hex[:12]}", amount)
 
     def sign(self, body: bytes) -> str:
         return hmac.new(self.webhook_secret, body, hashlib.sha256).hexdigest()
 
     def parse_webhook(
-        self, body: bytes, signature: str, event_id: str | None = None
+        self, body: bytes, signature: str, event_id: str | None = None, timestamp: str = ""
     ) -> WebhookEvent | None:
         if not hmac.compare_digest(self.sign(body), signature):
             raise InvalidSignature()
@@ -79,12 +82,20 @@ class FakePaymentGateway:
     def fetch_capture(self, gateway_order_id: str) -> CapturedPayment | None:
         return self.captured.get(gateway_order_id)
 
-    def refund(self, gateway_payment_id: str, amount: Money, receipt: str) -> str:
+    def refund(
+        self, gateway_payment_id: str, amount: Money, receipt: str, gateway_order_id: str
+    ) -> GatewayRefund:
         if self.fail_refunds:
             raise GatewayUnavailable("fake gateway: refunds are down")
         if receipt not in self.refunds:  # same receipt again -> the same refund, not a second one
             self.refunds[receipt] = f"rfnd_fake_{new_id().hex[:12]}"
-        return self.refunds[receipt]
+        return GatewayRefund(self.refunds[receipt], self.refund_state)
+
+    def fetch_refund(self, gateway_order_id: str, receipt: str) -> GatewayRefund | None:
+        if self.fail_refunds:
+            raise GatewayUnavailable("fake gateway: refunds are down")
+        ref = self.refunds.get(receipt)
+        return GatewayRefund(ref, self.refund_state) if ref else None
 
     def create_subscription(
         self, amount: Money, period_days: int, start_at: datetime, receipt: str

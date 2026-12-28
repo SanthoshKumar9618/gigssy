@@ -392,3 +392,70 @@ def test_dismissing_says_the_user_is_still_hidden_and_the_log_keeps_the_report()
         assert rows("dismissed")[0]["suspended_by"] is None
         bad = client.get("/admin/v1/reports?status=nonsense", headers=admin["auth"])
         assert bad.status_code == 422
+
+
+# ---------------------------------------------------------------- suspension vs. account deletion
+def _suspend(client: Any, admin: dict[str, Any], who: dict[str, Any]) -> None:
+    r = client.post(
+        f"/admin/v1/users/{who['user_id']}/suspend",
+        json={"reason": "fraud", "duration_days": None},
+        headers=admin["auth"],
+    )
+    assert r.status_code in (200, 201), r.text
+
+
+def _ask_deletion(client: Any, who: dict[str, Any]) -> None:
+    r = client.post("/v1/me/deletion-request", headers=who["auth"])
+    assert r.status_code < 300, r.text
+
+
+def _undo_deletion(client: Any, who: dict[str, Any]) -> None:
+    r = client.post("/v1/me/deletion-request/cancel", headers=who["auth"])
+    assert r.status_code == 204, r.text
+
+
+def test_undoing_a_deletion_does_not_end_a_suspension() -> None:
+    with _client() as client:
+        admin, bad = _user(client, "Admin Asha", "admin"), _user(client, "Shady Sam")
+        _suspend(client, admin, bad)
+        _relay(client)
+        assert _status(bad) == "suspended"
+
+        _ask_deletion(client, bad)
+        r = _job(client, bad)  # asking for deletion must not lift the ban on posting either
+        assert r.status_code == 403 and r.json()["code"] == "ACCOUNT_SUSPENDED"
+
+        _undo_deletion(client, bad)
+        assert _status(bad) == "suspended"
+        assert _job(client, bad).status_code == 403
+
+
+def test_a_suspension_made_while_a_deletion_waits_still_counts() -> None:
+    with _client() as client:
+        admin, bad = _user(client, "Admin Asha", "admin"), _user(client, "Shady Sam")
+        _ask_deletion(client, bad)
+        _suspend(client, admin, bad)
+        _relay(client)
+        assert _status(bad) == "deletion_pending"  # the deletion itself goes on
+        assert _job(client, bad).status_code == 403
+
+        _undo_deletion(client, bad)
+        assert _status(bad) == "suspended"
+
+
+def test_a_suspension_lifted_while_a_deletion_waits_is_over() -> None:
+    with _client() as client:
+        admin, user = _user(client, "Admin Asha", "admin"), _user(client, "Cleared Chitra")
+        _suspend(client, admin, user)
+        _relay(client)
+        _ask_deletion(client, user)
+        r = client.post(
+            f"/admin/v1/users/{user['user_id']}/unsuspend",
+            json={"note": "false report"},
+            headers=admin["auth"],
+        )
+        assert r.status_code < 300, r.text
+        _relay(client)
+        _undo_deletion(client, user)
+        assert _status(user) == "active"
+        assert _job(client, user).status_code == 201

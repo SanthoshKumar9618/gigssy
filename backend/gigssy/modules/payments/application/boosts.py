@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
+from gigssy.modules.payments.application.checkout import session_for
 from gigssy.modules.payments.domain.models import (
     GatewayFactory,
+    GatewayOrder,
     LedgerLine,
     build_sale_ledger,
     is_ledger_balanced,
@@ -49,6 +51,7 @@ class JobFacts:
     category: str
     starts_at: datetime
     ends_at: datetime
+    public_from: datetime | None = None  # 6.8: before this only invited people can find it
 
 
 JobFactsLookup = Callable[[uuid.UUID], "JobFacts | None"]
@@ -58,6 +61,8 @@ def boost_window(tier: str, job: JobFacts, now: datetime) -> tuple[datetime, dat
     """When a boost bought ``now`` would run, or None if this job can't have it (pure rule)."""
     if job.status != "open" or job.ends_at <= now:
         return None
+    if job.public_from is not None and now < job.public_from:
+        return None  # nobody else can find it: the money would buy nothing yet
     if tier == "urgent":
         if job.starts_at - now > URGENT_WINDOW:
             return None  # BR-18
@@ -110,6 +115,10 @@ class BoostUnitOfWork(Protocol):
     def commit(self) -> None: ...
 
 
+class PriceNotSet(Conflict):
+    code = "PRICE_NOT_SET"
+
+
 class PriceBook(Protocol):
     def current(self, kind: str, category: str, at: datetime) -> Any: ...
 
@@ -126,6 +135,7 @@ class BoostOrderResult:
     currency: str
     status: str  # created | paid | expired | refunded
     active: bool
+    payment_session_id: str | None = None
 
 
 def _result(o: Any, active: bool) -> BoostOrderResult:
@@ -166,23 +176,26 @@ class CreateBoost:
                 raise BoostNotAllowed("URGENT is only for jobs starting within 24 hours (BR-18)")
             raise BoostNotAllowed("this job can no longer be boosted")
 
+        resumed: BoostOrderResult | None = None
         with self.uow_factory() as uow:
             same_key = uow.payments.order_by_key(user_id, idempotency_key)
             if same_key is not None:
-                return _result(same_key, uow.payments.active_boost(job_id, tier, now))
-            if uow.payments.active_boost(job_id, tier, now):
+                resumed = _result(same_key, uow.payments.active_boost(job_id, tier, now))
+            elif uow.payments.active_boost(job_id, tier, now):
                 raise AlreadyBoosted(f"this job already has an active {tier} boost")
-            live = uow.payments.live_boost_order(job_id, tier)
-            if live is not None and live.status == "created":
-                return _result(live, False)
+            else:
+                live = uow.payments.live_boost_order(job_id, tier)
+                if live is not None and live.status == "created":
+                    resumed = _result(live, False)
+        if resumed is not None:
+            return self._ready(resumed)
 
         price = self.prices.current(f"boost_{tier}", job.category, now)
         if price is None:
-            from gigssy.modules.payments.application.unlocks import PriceNotSet
-
             raise PriceNotSet(f"no {tier} boost price for {job.category!r} yet")
         order_id = new_id()
-        gw_order = self.gateways.get().create_order(price, receipt=str(order_id))  # no DB tx open
+        # no DB tx open
+        gw_order = self.gateways.get().create_order(price, receipt=str(order_id), payer=user_id)
 
         with self.uow_factory() as uow:
             uow.payments.insert_boost_order(
@@ -200,7 +213,12 @@ class CreateBoost:
             order = uow.payments.live_boost_order(job_id, tier)
             if order is None:
                 raise Conflict("could not create the boost order, try again")
-            return _result(order, False)
+            result = _result(order, False)
+        return self._ready(result, gw_order)
+
+    def _ready(self, r: BoostOrderResult, fresh: GatewayOrder | None = None) -> BoostOrderResult:
+        session = session_for(self.gateways, r.gateway, r.gateway_order_id, r.status, fresh)
+        return replace(r, payment_session_id=session)
 
 
 @dataclass
@@ -226,9 +244,8 @@ class BoostOption:
     tier: str
     price_paise: int | None  # None = no price set for this category yet
     available: bool  # can be bought right now
-    reason: (
-        str | None
-    )  # why not: active | pending | not_open | starts_too_late | too_short | no_price
+    reason: str | None  # why not: active | pending | not_open | invite_only | starts_too_late |
+    # too_short | no_price
     active_until: datetime | None
     pending_order_id: uuid.UUID | None  # an order created but not paid yet (resume it)
 
@@ -263,6 +280,8 @@ class BoostOptions:
                     reason = "pending"
                 elif job.status != "open" or job.ends_at <= now:
                     reason = "not_open"
+                elif job.public_from is not None and now < job.public_from:
+                    reason = "invite_only"
                 elif tier == "urgent" and job.starts_at - now > URGENT_WINDOW:
                     reason = "starts_too_late"
                 elif window is None or window[1] - now < MIN_RUNWAY:

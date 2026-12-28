@@ -23,6 +23,9 @@ from gigssy.shared.kernel import Money
 from gigssy.shared.resilience import CircuitBreaker, CircuitOpen, Guarded
 from tests.test_unlocks import _db_ready, _sql
 
+# Once for all: a retry sends the same body. Computed per request, it differed whenever the clock
+# passed a full second in between, and the server rightly refused the key (422).
+STARTS_AT = datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)
 needs_db = pytest.mark.skipif(not _db_ready(), reason="no Postgres with the Gigssy schema")
 
 
@@ -34,7 +37,7 @@ def _poster(client: Any) -> dict[str, Any]:
 
 
 def _post(client: Any, who: dict[str, Any], key: str | None, title: str = "Wedding helpers") -> Any:
-    start = datetime.now(UTC).replace(microsecond=0) + timedelta(days=1)
+    start = STARTS_AT
     headers = dict(who["auth"])
     if key:
         headers["Idempotency-Key"] = key
@@ -185,11 +188,11 @@ def test_breaker_opens_after_5_failures_and_the_app_sees_gateway_unavailable() -
     )
     for _ in range(8):
         with pytest.raises(GatewayUnavailable):
-            gateway.create_order(Money(4900), "r1")
+            gateway.create_order(Money(4900), "r1", uuid.uuid4())
     assert sdk.calls == 5  # the last 3 failed fast, no waiting on a dead gateway
     now[0] = 31.0
     with pytest.raises(GatewayUnavailable):
-        gateway.create_order(Money(4900), "r1")
+        gateway.create_order(Money(4900), "r1", uuid.uuid4())
     assert sdk.calls == 6  # one trial call after 30 s
 
 

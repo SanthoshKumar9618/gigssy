@@ -3,7 +3,7 @@ import { translate as tr } from "../i18n";
 
 /**
  * Where an inbox item (or, later, a push) opens. The server's `data` carries only
- * job_id / application_id / freelancer_id (notifications use_cases), so the type decides.
+ * job_id / application_id / freelancer_id / dispute_id (notifications use_cases), so the type decides.
  * Null means "nothing more to open": the inbox text is the whole message.
  */
 export function inboxTarget(item: { type: string; data?: Record<string, unknown> | null }): string | null {
@@ -24,6 +24,10 @@ export function inboxTarget(item: { type: string; data?: Record<string, unknown>
       // The next thing the freelancer does is unlock the contact.
       if (app) return job ? `/unlock/${app}?jobId=${job}` : `/unlock/${app}`;
       return job ? `/jobs/${job}` : "/applications";
+    case "application_new":
+    case "worker_arrived": // the list says who
+    case "worker_withdrew":
+      return job ? `/applicants/${job}` : null;
     case "rate_gig":
       return job ? `/rate/${job}` : null;
     case "apply_banned":
@@ -31,16 +35,39 @@ export function inboxTarget(item: { type: string; data?: Record<string, unknown>
     case "no_show_voided":
       return job ? `/jobs/${job}` : "/applications";
     case "account_warning":
-    case "account_suspended":
       return "/(tabs)/profile";
+    case "account_suspended":
+      return "/suspended";
+    case "case_reply":
+    case "case_decided":
+      return str("dispute_id") ? `/help/${str("dispute_id")}` : "/help";
     default:
       return job ? `/jobs/${job}` : null;
   }
 }
 
+/** Is this place one of the bottom tabs? */
+export const isTab = (target: string): boolean => target === "/applications" || target.startsWith("/(tabs)/");
+
 /** The server sends quiet hours as "22:00:00"; the field shows "22:00". */
 export function hhmm(t: string | null | undefined): string {
   return t ? t.slice(0, 5) : "";
+}
+
+/** One line for a menu: "Alerts within 5 km · quiet 22:00 to 07:00". No spot means no gig alerts at all. */
+export function alertsSummary(p: {
+  push_enabled?: boolean;
+  job_alert_radius_km?: number;
+  quiet_from?: string | null;
+  quiet_to?: string | null;
+  alert_lat?: number | null;
+  alert_lng?: number | null;
+}): string {
+  if (p.push_enabled === false) return tr("alerts.off");
+  if (p.alert_lat == null || p.alert_lng == null) return tr("alerts.noSpot");
+  const within = tr("alerts.within", { km: p.job_alert_radius_km ?? 5 });
+  if (!p.quiet_from || !p.quiet_to) return within;
+  return `${within} · ${tr("alerts.quiet", { from: hhmm(p.quiet_from), to: hhmm(p.quiet_to) })}`;
 }
 
 export const ALERT_RADII_KM = [2, 5, 10, 25] as const;
@@ -62,7 +89,7 @@ export function parseQuietHours(from: string, to: string): QuietHours | string {
 }
 
 /** IST calendar day ("2026-12-11") of a UTC instant. */
-function istDay(iso: string): string {
+export function istDay(iso: string): string {
   return new Date(new Date(iso).getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
 }
 
@@ -83,15 +110,24 @@ export function inboxSections<T extends { created_at: string | null }>(
   ].filter((s) => s.items.length > 0);
 }
 
+/** "Today", "Yesterday", else "3 Dec" (IST): the line between two days in a chat. */
+export function dayLabel(iso: string, now: Date = new Date()): string {
+  return istDay(iso) === istDay(now.toISOString()) ? tr("inbox.today") : shortWhen(iso, now);
+}
+
 /** The icon family for an inbox item (U5), from the types the server really sends. */
-export type InboxKind = "good" | "rate" | "warning" | "general";
+export type InboxKind = "good" | "id" | "rate" | "warning" | "general";
 export function inboxKind(type: string): InboxKind {
   switch (type) {
     case "application_accepted":
-    case "kyc_decided":
-    case "police_decided":
+    case "worker_arrived":
+    case "gig_invite":
     case "no_show_voided":
       return "good";
+    // Also sent for a refusal, so a shield and never a tick.
+    case "kyc_decided":
+    case "police_decided":
+      return "id";
     case "rate_gig":
       return "rate";
     case "apply_banned":
@@ -99,6 +135,8 @@ export function inboxKind(type: string): InboxKind {
     case "account_warning":
     case "account_suspended":
     case "plan_ending":
+    case "job_cancelled":
+    case "worker_withdrew":
       return "warning";
     default:
       return "general";

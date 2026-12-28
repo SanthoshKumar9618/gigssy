@@ -6,8 +6,9 @@ import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from gigssy.modules.reviews.application.moderation import ModerateRating
 from gigssy.modules.reviews.application.ratings import RatingFactsLookup, Ratings
-from gigssy.modules.reviews.infra.postgres import SqlReviewsUoW
+from gigssy.modules.reviews.infra.postgres import SHOWN, WORDS, SqlReviewsUoW
 from gigssy.shared.kernel import Clock, SystemClock
 
 if TYPE_CHECKING:
@@ -22,6 +23,19 @@ class ReviewsServices:
 
     def ratings(self) -> Ratings:
         return Ratings(lambda: SqlReviewsUoW(self.session_factory), self.facts, self.clock)
+
+    def moderate(self) -> ModerateRating:
+        return ModerateRating(lambda: SqlReviewsUoW(self.session_factory), self.clock)
+
+    def received_by(self, user_id: uuid.UUID) -> list[tuple[uuid.UUID, int]]:
+        """Jobs' "your performance" (6.9): it knows which side of the gig each one was for."""
+        with SqlReviewsUoW(self.session_factory) as uow:
+            return uow.ratings.received_by(user_id)
+
+    def five_stars_from(self, rater_id: uuid.UUID) -> list[tuple[uuid.UUID, uuid.UUID]]:
+        """Jobs' favourites (6.8): (gig, person) pairs."""
+        with SqlReviewsUoW(self.session_factory) as uow:
+            return uow.ratings.five_stars_from(rater_id)
 
     # -- DPDP (Phase 4d)
     def erase_user(self, user_id: uuid.UUID) -> None:
@@ -49,8 +63,9 @@ class ReviewsServices:
                     "WHERE rater_id = :u"
                 ),
                 "ratings_received": q(
-                    "SELECT job_id, stars, comment, created_at FROM reviews.ratings "
-                    "WHERE ratee_id = :u"
+                    # What the app shows them: someone else's words staff hid stay hidden.
+                    f"SELECT job_id, stars, {WORDS} AS comment, created_at FROM reviews.ratings "
+                    f"WHERE ratee_id = :u AND {SHOWN}"
                 ),
             }
 

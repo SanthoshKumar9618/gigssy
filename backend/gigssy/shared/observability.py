@@ -67,12 +67,6 @@ def scrub(value: Any) -> Any:
     return value
 
 
-def scrub_payload(data: dict[str, Any]) -> dict[str, Any]:
-    """Kept for older callers: the same as ``scrub`` for a dict."""
-    cleaned: dict[str, Any] = scrub(data)
-    return cleaned
-
-
 def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name)
 

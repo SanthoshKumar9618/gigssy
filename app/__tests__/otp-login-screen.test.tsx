@@ -1,6 +1,7 @@
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import OtpLoginScreen from "../app/(auth)/otp-login";
+import { ApiError } from "../src/api/errors";
 import { RESEND_AFTER_S } from "../src/components/CodeBoxes";
 
 const mockReplace = jest.fn();
@@ -62,6 +63,14 @@ describe("Code step (U4)", () => {
     await fireEvent.changeText(screen.getByLabelText("6-digit code"), "111111");
     expect(await screen.findByRole("alert")).toBeOnTheScreen(); // friendlyMessage words it
     expect(screen.getByLabelText("6-digit code")).toHaveProp("value", "");
+  });
+
+  it("keeps the typed code when only the connection failed", async () => {
+    mockVerifyOtp.mockRejectedValueOnce(new ApiError(0, "NETWORK_ERROR"));
+    await render(<OtpLoginScreen />);
+    await fireEvent.changeText(screen.getByLabelText("6-digit code"), "482917");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/No internet connection/);
+    expect(screen.getByLabelText("6-digit code")).toHaveProp("value", "482917");
   });
 
   it("offers a new code only after the wait, then sends one", async () => {

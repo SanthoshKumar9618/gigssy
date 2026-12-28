@@ -6,14 +6,17 @@ import { ApiError, gigssyWebApi } from "../api/client";
 import type { DeadLetter } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Notice, type NoticeValue } from "../components/Notice";
+import { ListTabs } from "../components/ListTabs";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
-import { deadLetterEvent } from "./payments/logic";
+import { DEAD_LETTER_TABS, deadLetterEvent, parseDeadLetterTab } from "./payments/logic";
 import { when } from "./users/logic";
+
+const LIMIT = 200;
 
 function describeError(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.status === 403) return "Only admins can replay events.";
+    if (err.status === 403) return "Only admins can retry events.";
     if (err.status === 404) return "That dead letter no longer exists. The list has been refreshed.";
     if (err.status === 409) return `It failed again, so it stays parked: ${err.message}`;
     return `${err.code}: ${err.message}`;
@@ -31,12 +34,13 @@ export function DeadLettersPage() {
   const isAdmin = state.status === "authenticated" && state.me.roles.includes("admin");
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const onlyOpen = params.get("all") !== "1";
+  const tab = parseDeadLetterTab(params.get("show"));
+  const onlyOpen = tab === "open";
   const [notice, setNotice] = useState<NoticeValue | null>(null);
 
   const list = useQuery({
     queryKey: ["admin", "dead-letters", onlyOpen],
-    queryFn: () => gigssyWebApi.listDeadLetters(onlyOpen),
+    queryFn: () => gigssyWebApi.listDeadLetters(onlyOpen, LIMIT),
   });
 
   const replay = useMutation({
@@ -44,108 +48,101 @@ export function DeadLettersPage() {
     onSuccess: (res) =>
       setNotice({
         tone: "teal",
-        text: res.status === "already_replayed" ? `#${res.id} was already replayed.` : `#${res.id} replayed.`,
+        text: res.status === "already_replayed" ? `#${res.id} was already retried.` : `#${res.id} worked this time.`,
       }),
     onError: (err) => setNotice({ tone: "coral", text: describeError(err) }),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ["admin", "dead-letters"] }),
   });
 
   function confirmReplay(d: DeadLetter) {
-    if (window.confirm(`Replay ${deadLetterEvent(d.handler)} (#${d.id})?\n\nOnly do this after fixing the cause.`))
+    if (window.confirm(`Retry ${deadLetterEvent(d.handler)} (#${d.id})?\n\nOnly do this after fixing the cause.`))
       replay.mutate(d.id);
   }
 
-  const rows = list.data ?? [];
+  const all = list.data ?? [];
+  const rows = tab === "retried" ? all.filter((d) => d.replayed_at) : all;
 
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
         <PageTitle icon={Inbox} title="Dead letters">
-          Background events that failed after all retries. Fix the cause, then replay.
+          Background events that failed after every try. Target: 0. Fix the cause, then retry.
         </PageTitle>
-        <button type="button" className="btn btn-outline" onClick={() => void list.refetch()}>
+        <button type="button" className="btn btn-outline" onClick={() => void list.refetch()} disabled={list.isFetching}>
           <RefreshCw size={16} /> Refresh
         </button>
       </div>
 
-      <div className="tabs" role="group" aria-label="Filter dead letters">
-        {[
-          { v: true, l: "Open" },
-          { v: false, l: "All (incl. replayed)" },
-        ].map((f) => (
-          <button
-            key={f.l}
-            type="button"
-            className="tab"
-            aria-pressed={onlyOpen === f.v}
-            onClick={() => setParams(f.v ? {} : { all: "1" })}
-          >
-            {f.l}
-          </button>
-        ))}
-      </div>
-
       {notice && <Notice value={notice} onClose={() => setNotice(null)} />}
 
-      <div className="card" style={{ overflowX: "auto" }}>
+      <div className="panel">
+        <ListTabs
+          tabs={DEAD_LETTER_TABS}
+          value={tab}
+          count={list.data && (all.length === LIMIT ? `${rows.length}+` : String(rows.length))}
+          onChange={(next) => setParams(next === "open" ? {} : { show: next })}
+          onShowEveryone={() => undefined}
+        />
         {list.isError ? (
-          <p role="alert" style={{ margin: 0 }}>
+          <p role="alert" className="panel-line">
             {describeError(list.error)}
           </p>
         ) : list.isLoading ? (
-          <p style={{ margin: 0 }}>Loading dead letters…</p>
+          <p className="panel-line">Loading dead letters…</p>
         ) : rows.length === 0 ? (
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-            {onlyOpen ? "Nothing is parked. Every event was handled." : "No dead letters yet."}
-          </p>
+          <p className="panel-line">{DEAD_LETTER_TABS.find((t) => t.value === tab)!.empty}</p>
         ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Failed</th>
-                <th>Event</th>
-                <th>Error</th>
-                <th>Tries</th>
-                <th>State</th>
-                {isAdmin && <th />}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((d) => (
-                <tr key={d.id}>
-                  <td>{when(d.failed_at)}</td>
-                  <td className="mono" title={`event ${d.event_id}`}>
-                    {deadLetterEvent(d.handler)}
-                  </td>
-                  <td style={{ maxWidth: "28rem", wordBreak: "break-word" }}>{d.error}</td>
-                  <td>{d.attempts}</td>
-                  <td>
-                    {d.replayed_at ? (
-                      <StatusBadge label={`replayed ${when(d.replayed_at)}`} tone="ink" />
-                    ) : (
-                      <StatusBadge label="open" tone="coral" />
-                    )}
-                  </td>
-                  {isAdmin && (
-                    <td>
-                      {!d.replayed_at && (
-                        <button
-                          type="button"
-                          className="btn btn-outline"
-                          disabled={replay.isPending}
-                          onClick={() => confirmReplay(d)}
-                        >
-                          Replay
-                        </button>
-                      )}
-                    </td>
-                  )}
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Failed</th>
+                  <th>Event</th>
+                  <th>Error</th>
+                  <th className="num">Tries</th>
+                  {(isAdmin || tab !== "open") && <th className="num" aria-label="Retry" />}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rows.map((d) => (
+                  <tr key={d.id}>
+                    <td className="mono">{when(d.failed_at)}</td>
+                    <td className="mono" title={`event ${d.event_id}`}>
+                      {deadLetterEvent(d.handler)}
+                    </td>
+                    <td style={{ minWidth: "14rem", maxWidth: "28rem", overflowWrap: "anywhere" }}>{d.error}</td>
+                    <td className="num mono">{d.attempts}</td>
+                    {(isAdmin || tab !== "open") && (
+                      <td className="num">
+                        {d.replayed_at ? (
+                          <StatusBadge label={`retried ${when(d.replayed_at)}`} tone="teal" />
+                        ) : isAdmin ? (
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={replay.isPending}
+                            onClick={() => confirmReplay(d)}
+                          >
+                            Retry
+                          </button>
+                        ) : (
+                          <StatusBadge label="open" tone="coral" />
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
+        {all.length === LIMIT && <p className="panel-line">From the newest {LIMIT}.</p>}
       </div>
+      <p className="muted-line">
+        {isAdmin
+          ? "A retry runs the event again at once. If it fails again it stays here. Steps that already worked are not repeated."
+          : "You can read this list. Only admins can retry an event."}
+      </p>
     </div>
   );
 }

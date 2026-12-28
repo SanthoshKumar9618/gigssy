@@ -1,12 +1,454 @@
 # Gigssy: development status
 
-**Last updated:** 22 Dec 2026, 10:35 IST · branch `feature/marketplace`, last commit `e0541fc` (S6-S9 + reconciliation fix in `d51e912`), pushed; `master` and `main` match. S10 tools NOT committed. Supabase at `0023`
+**Last updated:** 24 Dec 2026, 18:52 IST · branch `feature/marketplace`, last commit `048b6c0` (S10 tools). Mobile screens audit, redesign steps 1, 2, 3 and 4.1 to 4.12, 5.1 to 5.5, 6.1 to 6.10, and the suspension fix, NOT committed. Newest migration: `0033_plan_refunds`: **local is at `0032` (24 Dec) and needs `alembic upgrade head` once more (until then plan pages fail). Supabase was at `0027` when last checked and needs the same**
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
 of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
+
+- **Code audit + new demo data (26 Dec, guide 67.1).** `gigssy` (local) and `gigssy_demo` were erased and rebuilt at `0033`;
+  `gigssy_demo` has 41 people and 60 gigs. Reload: `python -m gigssy.seed_demo --reset`; start: `python -m gigssy.run_demo`, and `python -m gigssy.run_demo worker` in a second window.
+  Checks: backend 1050 passed, 8 skipped, then 4 new tests; app 943, web 277; ruff, mypy, import rules, tsc, lint 0. App not opened on a phone.
+  **The 7 bugs it found are all fixed (28 Dec, guide 157 and 158, no migration):** (1) hired and waiting workers are told when a gig is cancelled;
+  (2) the client is told when a hired worker withdraws; (3) a boost paid twice is refunded; (4) every hired worker is credited when the gig is marked done (or can be a no-show),
+  contact opened or not; (5) `GIG_NOT_STARTED` for done before the start, `GIG_OVER` for a client's cancel after the end; (6) a lost refresh answer can be asked again for 10 minutes;
+  (7) the worker process marks a forgotten gig done 24 hours after its end, and a running full gig reads "In progress" in the app and console.
+  First worker start on an old database: every old gig with hired people that nobody closed is marked done and both sides are asked to rate.
+  Checks 28 Dec: backend 1069 passed, 8 skipped, 1 old test failed on a fixed past date (test corrected, its file passes); app 945; ruff, mypy, import rules, tsc, lint clean.
+  Console 277 (only one fraud-signal title changed). Not opened on a phone. Restart the API and the worker to pick it up.
+  The "Contact unlocked" notification no longer says "Payment received" (contacts are free).
+
+- **Three worker plans instead of a fee per contact (backend, app, console, 24 Dec, guide 155, migration `0032_plan_options`, not committed).**
+  Plan: `docs/SUBSCRIPTION_BUILD_GUIDE.md`. ₹59 / 30 days, ₹299 / 182 days, ₹529 / 365 days, GST inside; 30 free days for a new account; applying needs an active plan
+  (402 `PLAN_REQUIRED`), looking is free, the contact is free after being accepted. An invite gives both 30 days when the new person's ID is approved (12 rewards a year).
+  Removed: the fee per contact, free-unlock credits, the model switch, and code nothing used (draft gateways, use cases, 9 app texts x 4 languages, unused exports and types).
+  Kept: every order, payment, refund, ledger and credit row, and the handling of a late payment on an old order.
+  Console: "Plans and GST" (three prices, GST number, free days). Website, Terms section 5 and store listing say plans. `LEGAL_VERSION` stays `2026-12-24` (not released yet).
+  Checks (24 Dec, 18:18): backend 1046 passed, 8 skipped, 0 failed (6 parts, scratch databases); app 943, Android bundle built; web 275; ruff, mypy, import rules, tsc, lint 0.
+  Failures met: `checkout.test.ts` and one tsc error = the Cashfree package was in the lock file but not installed (now installed, lock unchanged);
+  five console page tests ran out of time because six heavy checks ran at once (alone: 275 passed).
+  **Next:** (1) owner: `alembic upgrade head` on local and Supabase; (2) a new development build; (3) one sandbox payment for a plan; (4) set the GST number, if there is one.
+  Not seen on a phone or in a browser. No real or sandbox payment made. 
+  **Refunds take the days back (24 Dec, guide 156, migration `0033`):** a full refund of a plan removes its unused days once the money has gone back; later days move forward; a part refund changes nothing.
+  Fixed with it: an order paid twice no longer says "refunded" after the extra payment goes back; a payment arriving after a refund goes back too.
+  Checks: backend 1050 passed, 8 skipped, 0 failed (one address test took 286 s inside the full run, 5 s alone); web 277 passed, tsc and lint 0; the app was not changed.
+  To decide or check: a CA about GST invoices (receipts say "Not a tax invoice"); a native reader for the Hindi, Kannada and Telugu texts;
+  only the last 4 ID digits are kept, so one ID on two accounts can't be detected.
+
+- **Payments: Cashfree adapter rewritten (backend, app, 24 Dec, guide 151, no migration, not committed).** All 9 problems of the audit fixed; `PAYMENT_GATEWAY=cashfree` turns it on.
+  Auto-pay hidden (`AUTOPAY_ENABLED=false`). API: orders send `payment_session_id`, the plan sends `autopay_available`. New worker job: pending refunds, every 15 minutes.
+  Tested against a simulated Cashfree only, never the real one. Sandbox keys are in `backend/.env` since 24 Dec (they load; no real call made yet).
+  **App checkout written (24 Dec, not committed):** `app/src/payments/checkout.ts` opens Cashfree's page (`react-native-cashfree-pg-sdk` 2.6.1). The package is installed on this PC (24 Dec); it needs a NEW development build; Expo Go still says "not switched on". Not seen on a phone. Checks: app 946 passed, tsc 0, lint 0.
+  **Next, in order:** (1) owner: a new development build; (2) one sandbox payment, webhook (needs a public https address) and refund; (3) try closing the page and paying again;
+  (4) before real users: a lawyer's check of the legal texts, Google's answer about Play Billing.
+  Privacy page and Play data-safety draft name Cashfree and the mobile number it gets. `LEGAL_VERSION` is `2026-12-24`: everyone is asked to accept again. Deploy API and web together.
+  Railway: `RAZORPAY_*` is no longer needed once `PAYMENT_GATEWAY=cashfree`; set `CASHFREE_PG_*` on API **and** worker.
+  Checks: backend 991 passed, 8 skipped (four parts, scratch databases; 6 of them failed at first from one test leaving a refund in the shared queue, fixed, then passed); app 888, web 260; ruff, mypy, import rules, tsc, lint 0.
+  Error hit: a few tests failed with `statement timeout` while two sessions ran suites at once; the query takes 8 to 17 ms alone and the rerun passed.
+
+- **S6 Railway exists, API and worker crashed (read 23 Dec 2026).** The owner made "Gigssy Project" by hand in the
+  dashboard on 22 Dec, in a different Railway account from the one the CLI on this PC uses. Services: `gigssy` (API),
+  `worker`, `Postgres` 16, `Redis`, all in Singapore. Postgres and Redis run; migrations reached `0023`. API and worker
+  stop at start-up: `JWT_SECRET`, `PHONE_PEPPER`, `PII_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`,
+  `RAZORPAY_WEBHOOK_SECRET` are missing, weak or dev values. **Do not run `railway config apply`:** the names differ
+  from `.railway/railway.ts` (`api`, `postgres`, `redis`), so it could make second copies. Open: both services deploy
+  `main` (decided: `master`); the environment is named `production` while `APP_ENV=staging`.
+
+- **Console: lists of what was decided (backend, console, 24 Dec, guide 149, no migration, not committed).** The owner asked that the console lists
+  everything. KYC review has a "Decided" panel under the queue (Approved, Rejected); Police checks too (Approved, Rejected, Expired); Users lists
+  everyone, newest first, with tabs per account status. API: `GET /admin/v1/kyc/decided`, `GET /admin/v1/police-checks/decided`, and
+  `GET /admin/v1/users` with optional `q`, `status`, `offset`. 50 rows at a time with "Load more". Shared part: `web/src/components/DecidedPanel.tsx`.
+  The lists hold no ID image, ID digits or certificate, so reading them writes no `pii.view`. Reports, Disputes, No-shows, Orders, Refunds, Deletions
+  and Dead letters already had tabs for finished items. **Not listed:** KYC tries still open on the provider's page (`pending`) or abandoned (`superseded`).
+  Checks: backend 943 passed, 8 skipped, 0 failed (3 parts on scratch databases at `0028`, with the unfinished 6.7 code in the folder), ruff 0, mypy 0; web 260 passed (30 files), tsc 0, lint 0; app tsc 0. Seen in a browser on the local database; the owner saw both approvals on Supabase after a page refresh (24 Dec).
+
+- **Redesign from the design canvas: steps 1 (colours + fonts), 2 (shared parts), 3 (tab bar, header, role switch), 4.1 ("Before you start"), 4.2 (jobs feed + job card), 4.3 (gig page), 4.4 (apply sheet), 4.5 (unlock), 4.6 (my gigs/applicants), 4.7 (post a gig/boost), 4.8 (applications/rate), 4.9 (chat/inbox), 4.10 (profile group), 4.11 (ID/safety group) and 4.12 (sign-in group) done 22 Dec 2026, NOT committed, NOT seen on a phone (guide 120 to 134).**
+  Design: https://claude.ai/artifact/PwitwDovRoyLQ9zLcc21x2 (each board is `project/<Name>.dc.html`). One step per chat:
+  1 colours + fonts (**done**) · 2 shared parts in `app/src/ui` (**done**) ·
+  3 tab bar with a raised middle button, header, role switch (**done**) · 4 phone screens, one per chat (4.1 `terms.tsx` **done**, 4.2 feed + `JobTicketCard` **done**, 4.3 gig page **done**,
+  4.4 apply sheet **done**, 4.5 unlock **done**, 4.6 my gigs/applicants (done), 4.7 post a gig/boost (done), 4.8 applications/rate (done), 4.9 chat/inbox (done), 4.10 profile group (done), 4.11 ID/safety group (done), 4.12 sign-in group (done)) · 5 admin console: 5.1 menu, top bar, sign-in, overview (**done**), 5.2 trust and safety: KYC, police checks, reports, no-shows (**done**), 5.3 users + jobs (**done**), 5.4 orders, refunds, prices (**done**), 5.5 metrics + system pages (**done**). **Steps 1 to 5 are finished.** Step 6 (saved gigs, availability, goals, drafts, disputes, ...) needs backend work and approval.
+  Before each step look at what exists: `AppHeader`, `CategoryIcon`, `FloatingDock`, the staff sidebar and the KYC split view are already built.
+  Step 1: `amber` is terracotta `#C2521D` with white text (`onPrimary`), headings are Anek Latin (new package `@expo-google-fonts/anek-latin`).
+  `web/src/styles/tokens.css` now holds the app's values; `staff.css` no longer repeats them. An app test compares the two files.
+  Step 4.1: three promises on a ticket card, small Terms/Privacy links, tick box + button pinned at the bottom, "Saving…". The box starts EMPTY
+  (the board draws it ticked): consent has to be the person's own act.
+  Step 2: a busy button keeps its words next to the spinner; new `TicketDivider` (used by `terms.tsx`; the job card gets it in 4.2, with `bleed` = the card's padding);
+  new `SkeletonList` (gig feed and My gigs while loading; everywhere else keeps `LoadingState`); `Avatar` initials get one of 4 pastel pairs by name;
+  neutral `Badge` is cool grey (`neutralSoft`/`neutralInk`, as on the web); empty and error pages have a big icon tile (`EmptyState` takes `Icon`); cards have radius 22.
+  Already matched, not touched: `Chip`, `CategoryIcon` (21 categories; the job card needs a 44 px size in 4.2).
+  Step 3: worker bar = Jobs · Applied · (Nearby) · Chat · Profile; client bar = My gigs · (Post) · Chat · Profile. The side is picked with `RoleSwitch` in `HomeHeader`.
+  `app/applications.tsx` moved to `app/(tabs)/applications.tsx` (same address `/applications`); its number = accepted, waiting for the unlock.
+  Nearby is the Jobs page with `?view=map`; Expo Go shows "Map not available" and a way back to the list. An alert that leads to a tab now returns to the open tabs.
+  **Left out: the "Insights" tab and the header's performance button.** No page or API exists for them; they need step 6. The client bar has 3 tabs + Post until then.
+  Error hit: Jobs after Nearby + Chat reopened the map, because Expo Router's `navigateToTab` reuses the params from before the press. The Jobs press now cancels it and navigates itself.
+  Step 4.2: search + round button (whole category list) in the header; `CategoryStrip` (All, own skills first, 10 at most, the picked one always there);
+  distance pill next to "Starting soon near you"; row, title and pill scroll away with the gigs. Card: 44 px tile, category in its colour, "area · ~km" on one line,
+  "Today, 3:30 pm" (`formatStart`, Indian day), `TicketDivider`, pay next to its unit. The List/Map choice shows only on the map: Nearby opens it.
+  **Not as the board:** its filter button also promised pay and start time (built in 6.5). The pill says the distance only: the app doesn't know the person's area name.
+  Step 4.3 (`jobs/[id].tsx`, board `JobDetail`): the page draws its own top (`headerShown: false`): back + "Report or block" stay while scrolling, then a hero panel with
+  icon, badges, title, pay. Three fact tiles with icons ("Today, 3:30 pm", "until 8:30 pm"), client card, bottom bar with an arrow. All rules and requests unchanged.
+  `HeroGradient` has `straight` (one colour along its top edge). Loading and error states have the back button too.
+  **Not as the board:** no distance in "Where" (the gig API doesn't send it) and no "12 gigs posted" (no such number in the API).
+  Step 4.4 (new `components/ApplySheet.tsx`, boards `ApplySheet`, `CantApply`): "I'm interested" opens a sheet (gig, note, what an unlock costs, Send application / Not now);
+  nothing is sent before "Send application". A network error or a refusal shows inside the sheet; a refusal then stays as a card on the page. The fix ("Verify my ID",
+  "Find other gigs") is now the bottom-bar button. "Application sent" shows in the bottom bar. Same request, retry key and refusal codes.
+  **Not as the board:** no "You can apply again 29 Dec" or progress bar (the API doesn't send the end of the pause), no list of other reasons (each person sees their own).
+  Step 4.5 (`unlock/[applicationId].tsx`, boards `Unlock`, `PaymentPending`): own top with a close button, "Priya accepted you" panel, the list of what the fee buys, and the fee
+  with its buttons in a bar that never scrolls away. While the bank confirms, the whole page says so and nothing can be paid again. Payment calls, plan and free unlocks unchanged.
+  Shared now: `components/RoundButton.tsx` (back/close; also in `AppHeader` and the gig page) and `ui/BottomBar.tsx` (also the gig page).
+  **Not as the board:** "Pay ₹29 to unlock", not "with UPI" (Razorpay also takes cards); no "Paid with UPI" row (the API doesn't say) and no "Get help" (no help page yet).
+  Board `GigDay` ("I've arrived", progress) was built in 6.7.
+  Step 4.6: applicants have their own page `app/applicants/[jobId].tsx`; My gigs, the owner's gig page and
+  the "new applicant" alert lead there. Cancel and "Mark done" are sheets on the shared `src/ui/Sheet.tsx`
+  (the apply sheet uses it too). Mark done asks who came: no-shows are sent first, then complete; it is
+  refused when nobody came. Left out, no API: category and faces on My gigs, performance card, distance.
+  Step 4.7: post a gig has category tiles (`CategoryTiles`, "All categories" opens the old search list),
+  pay and people side by side, the pay unit moved to step 2, and a review drawn like the ticket workers get.
+  New shared `src/ui/Stepper.tsx`. "Boost after publishing" only opens the boost page; paying stays there.
+  Boost: choose one card, one button pays; after paying nothing is chosen, so a second tap can't buy more.
+  Left out: "Save as draft" (step 6, needs the server), "Pick a date" (today to day after tomorrow, as
+  before), "within 5 km" (wrong: each worker chooses their own alert distance).
+  Step 4.8: applications say "Waiting" (was "Applied") and "Today, 3:30 pm"; past ones keep the full date.
+  Rating shows one person at a time; for a team the names on top choose who, and half-filled ratings are
+  kept. Bug fixed: when the 72 hours were over, the app still said "Thanks for rating"; now it says why.
+  Left out, not in `MyApplicationOut`: category icon, pay, client's name, unlock price; and the "this week"
+  earnings card (step 6).
+  Step 4.9: chat list with search (in the loaded 50 chats; the API has no search); chat page with its own
+  header (person, gig, time, options menu) and, for the worker, the address when the server sends it;
+  day lines between messages. Alerts keep their "new" dot until you leave; ID and police answers show a
+  shield, not a tick, because they can be refusals. Left out: gig title in the chat list and "Seen" (not
+  in the API; step 6), "Mark all read" (opening the page already does it).
+  Step 4.10: Profile, new Settings page (`app/settings.tsx`: language, alerts, location, account), Edit
+  profile, Invite and Alert settings. The language choice moved from Profile to Settings (a Language row
+  on Profile opens it). New parts: `MenuRow`/`MenuCard`, `StatTile`, `LanguageList`. Skills stay a
+  searchable list (21 categories; owner's choice of 17 Dec). Left out: no-show count, KYC date,
+  performance link (not in the API; step 6), changing the mobile number (no flow exists).
+  Step 4.11: ID check, Police check, Report, Blocked and Privacy rebuilt; new pages `app/delete-account.tsx`
+  (moved out of Privacy) and `app/suspended.tsx` (from the "on hold" alert and Profile). Left out: reason
+  and end date of a suspension and the ID's last 4 (not in the API). "Contact support" has no address or
+  number anywhere in the app: the owner must choose one.
+  FIXED 23 Dec (guide 135): a suspended person who asked for deletion could post and apply at once, and undoing it made
+  the account active. Jobs' gate and the undo now ask Safety (`SafetyServices.is_suspended`). No migration, no API change.
+  Backend after the fix: 875 passed, 8 skipped, ruff 0, mypy 0, import-linter 2 kept.
+  Step 5.1 (web): real logo (`StaffLogo`, PNGs copied from `app/assets/images`), white top bar with Live / Can't load state and a bell that opens
+  Overview, straight sign-in gradient, coloured tile icons, targets as a small line under each number. Board items without a page here are left out:
+  Growth, Disputes, Feedback, Fraud signals, Boosts, Staff and roles, Audit log, System health, Settings, and rupees unlocked today.
+  Checks after step 5.1: web 190 passed (23 files), tsc 0, lint 0, build 0. Seen in a browser at 1440 and 390 px with made-up API answers, not with the real API.
+  Step 5.2 (web, 23 Dec, guide 136): KYC, Police checks, Reports and No-shows match their boards. Police checks is now a list with a
+  review panel like KYC. New shared parts `ListTabs`, `HideTimer`, `.panel`. ID pictures are shown whole, no longer cropped. Not in the
+  API, so left out: counts on tabs that aren't open.
+  Checks after step 5.2: web 199 passed (24 files), tsc 0, lint 0, build 0. Seen in a browser at 1440 and 390 px with made-up API answers.
+  Names (23 Dec, guide 137): the KYC and police queues send `display_name`; no-shows send `user_name`, `job_title`, `client_name`, and the
+  page has a search over the loaded rows. Null once a person is hidden or suspended: the page then shows the id. No migration.
+  Checks: backend 875 passed, 8 skipped, ruff 0, mypy 0, import-linter 2 kept; web 201 passed, tsc 0, lint 0, build 0; app tsc 0.
+  Step 5.3 (web, 23 Dec, guide 138): Users and Jobs lists are one panel each (search, rows, count; Jobs has a number on every tab).
+  A user's page and a gig's page have the main tables on the left and short facts on the right. New on a user: no-shows in 30 days, open
+  reports, running apply ban (both from existing endpoints). "Suspend…" and "Cancel job…" are buttons that open the old forms. New shared
+  part `components/Section.tsx`. Same endpoints and rules, no backend change.
+  User tabs and the full list came on 24 Dec (guide 149). **Not as the board, no API for it:** Export CSV, Reveal mobile, Warn, Reveal address, Hide job, a
+  user's audit trail, a gig's Money card, filters by area/category/start/role/joined, applicants' ratings.
+  Checks after step 5.3: web 213 passed (26 files), tsc 0, lint 0, build 0. Seen in a browser at 1440 and 390 px with made-up API answers.
+  Error hit: one backend test failed with "statement timeout" while the web tests and build ran on the same laptop; alone it passes. Don't
+  run the full backend suite next to other heavy commands.
+  Step 5.4 (web, 23 Dec, guide 139): Orders, Refunds and Prices match their boards. Orders has one search box: typing filters the loaded
+  rows, Enter on a full user id asks the server for that person. Refunds got the tabs Done and Rejected, the tab is in the address
+  (`?status=failed`), and "Done recently" shows under the queue. Prices shows which categories need a police check. Two-person rule, forms,
+  confirms and endpoints unchanged; no backend change.
+  **Not as the board, no API for it:** Export CSV, the gig's title in an order, counts on tabs that aren't open, names of the admins and
+  payers on Refunds (the API sends ids).
+  Checks after step 5.4: web 222 passed (27 files), tsc 0, lint 0, build 0. Seen in a browser at 1440 and 390 px with made-up API answers.
+  Step 5.5 (web, 23 Dec, guide 140): Weekly metrics has four tiles, three charts and a funnel (new `components/WeekChart.tsx`, plain HTML,
+  no chart package); "View as table" shows the old table; cohorts, both CSVs and "How each number is counted" stay. Deletions, Webhook log
+  and Dead letters are one panel each. Webhook log opens on All (it was Problems only); the filters are now `?show=problems` and, on Dead
+  letters, `?show=retried` or `?show=all`. "Replay" is called "Retry" on screen; the endpoint is the same. No backend change.
+  **Not as the board:** no Close button and no Duplicate tab (no API; a repeated webhook isn't stored), no search by order id in the webhook log,
+  no "application to hire %" (hires in a week can come from earlier applications). A retry runs at once, not "within a minute".
+  Worker plan and Categories have no board and were not changed.
+  Checks after step 5.5: web 237 passed (28 files), tsc 0, lint 0, build 0; app colour test 72 passed. Seen in a browser at 1440 and 390 px with
+  made-up API answers.
+  Step 6 is split in 10 parts (suggested order; the owner started 6.1 on 23 Dec): 6.1 public profile, update page, permission reasons (**done**) · 6.2 help + disputes (**done**) ·
+  6.3 audit log + staff (**done**) · 6.4 drafts + edit gig (**done**) · 6.5 saved gigs + feed filters (**done**) · 6.6 money (**done**) · 6.7 gig day (**done**) · 6.8 favourites, rehire, compare (**done**) ·
+  6.9 stats, goals, availability (**done**) · 6.10 more admin pages (**done**). Lost-phone recovery is planned separately. Each part needs the owner's go.
+  Step 6.1 (app only, 23 Dec, guide 141): `app/people/[userId].tsx` shows anyone's public card and reviews; opened from an applicant, the client on a
+  gig, a chat's header and "See my public profile". `UpdateGate` covers the app when the server answers 426 (`MIN_APP_VERSION`).
+  The phone's location question no longer opens by itself: the feed, Post a gig and the city box give the reason first (`PermissionIntro`,
+  new location state `ask`). New last sign-up step `app/allow-notifications.tsx`, skipped where push can't work (Expo Go, iPhone, no Firebase).
+  **Not as the boards:** no no-shows, on-time %, tags, skills, "since" date or gig name in reviews (not in the API); Accept/Decline stay on the
+  applicants page; no "Choose my area by hand" (the feed needs a point); "TOP RATED" has no rule, so it isn't shown.
+  **For a release:** raise `APP_VERSION` in `app/src/api/client.ts` together with `version` in `app.json` (a test compares them), and raise
+  `MIN_APP_VERSION` only after the new build is in the store. An iPhone store button needs the App Store id.
+  Checks after step 6.1: app 815 passed (76 suites), tsc 0, lint 0, Android export 0. Not seen on a phone.
+  Step 6.2 (backend, app, console, 23 Dec, guide 143): a person opens a case about a gig and follows it; staff ask, agree or reject.
+  Migration `0024_disputes` (`safety.disputes`, `safety.dispute_messages`). API: `/v1/disputes*` and `/admin/v1/disputes*`. App: `app/help/` (help page,
+  new case, one case), opened from Profile, the gig page, a pending unlock and the inbox. Console: `/admin/disputes`, its menu count and overview queue.
+  Rules: only the gig's owner or a worker the client accepted; one running case per person and gig; 5 new cases a day; admins decide, reviewers read;
+  staff can't touch a case they are part of; a decision is final and moves no money (refund in Orders, void in No-shows).
+  Settings in `backend/.env`: `SUPPORT_EMAIL`, `SUPPORT_PHONE`, `SUPPORT_REPLY_HOURS`. Empty = the app shows no contact and promises no time.
+  **Not as the boards:** no photo in a reply; three steps, not four; the other person gets a separate message only if the admin writes one.
+  Error hit: a test client without `gcTime: Infinity` (the hygiene test caught it).
+  Checks after step 6.2: backend 883 passed, 8 skipped, and 1 failure (the table list in `test_db_integration.py`), fixed and passed on a re-run;
+  app 834 passed (78 suites); web 244 passed (29 files); ruff, mypy, tsc, lint, web build, Android export 0. Console page used in a browser with a
+  scratch database. App pages not seen on a phone. Tests ran on scratch copies, since dropped. The local `gigssy` database was found at `0024` at 08:44 (not run by this step's session).
+  Step 6.3 (backend, console, 23 Dec, guide 144, no migration): `/admin/audit` shows `ops.audit_log` with filters, "Show older" and a CSV (newest 5,000 rows,
+  the export is logged too). `/admin/staff` lists staff, adds and removes **reviewers** with a reason, and shows what each role can do. Admins only.
+  API: `GET /admin/v1/audit`, `POST /admin/v1/audit/export`, `GET /admin/v1/staff`, `PUT /admin/v1/staff/{id}/reviewer`.
+  Admins are made and removed only on the server: `python -m gigssy.staff_role --phone 98XXXXXXXX --give admin` (or `--take admin`). The last admin can't be removed.
+  A role change counts from the person's next token refresh, at most 15 minutes.
+  **Not as the boards:** two roles, not four; no two-step sign-in column and no "Invite staff" (neither exists: the person signs up in the app first);
+  masked phone, not email; "kept for 3 years" isn't shown because no such rule was found.
+  Checks after step 6.3: backend 894 passed, 8 skipped, 1 failed (`test_partitions_created_ahead_and_idempotent`, a statement timeout while three suites ran at
+  once; its file then passed 3 of 3 alone); web 255 passed (30 files); ruff, mypy, import rules, tsc (web and app), web lint, build 0. The app changed only in its
+  generated API types, so its tests were not run again. Both pages used in a browser with a scratch database, since dropped; the CSV button only in tests.
+  Step 6.4 (backend, app, 23 Dec, guide 145): migration `0025_job_drafts` (`jobs.job_drafts`: one encrypted form per row, at most 10 per person,
+  deleted 30 days after the last save by the daily clean-up, exported and erased with the account). API: `GET /v1/me/job-drafts`, `PUT`/`DELETE
+  /v1/me/job-drafts/{id}`, `PATCH /v1/jobs/{id}`; `POST /v1/jobs` takes `draft_id` and deletes that draft; the gig detail has `can_edit`.
+  Edit rule: own open gig, nobody accepted, not started (else `409 GIG_LOCKED`). Title, text, pay, people, start and end only. Applicants still waiting
+  get an inbox item and push when pay or time changes (`JobChanged`). Old and new pay/time/people go to the audit log (`job.edit`), never the texts.
+  App: `app/jobs/drafts.tsx`, `app/jobs/edit/[id].tsx`, "Save as draft" in `app/jobs/new.tsx`, a Drafts row on My gigs, "Edit gig" on the gig page.
+  **Not as the boards:** steps 1 and 2 have a "Save as draft" link too (the board lists step-2 drafts, but shows the button only on step 3); Edit gig also
+  has Hours; the note says only people still waiting are told; the Drafts page has no tab bar, like every page opened from a tab.
+  Checks after step 6.4: backend 905 passed, 8 skipped; app 849 passed (79 suites); web 255 passed (30 files); ruff, mypy, import rules, tsc, lint,
+  Android export 0; migration run down and up. Tests ran on scratch copies, since dropped. Not seen on a phone.
+  Next: the owner runs `alembic upgrade head` on the local database and on Supabase **before** starting the new code, fills in the support settings, tries the
+  pages on a phone, commits. The redesign plan (steps 1 to 6) is built.
+  Step 6.5 (backend, app, 23 Dec, guide 146): migration `0026_saved_jobs` (`jobs.saved_jobs`: person + gig, at most 100 per person, exported and erased with
+  the account). API: `GET /v1/me/saved-jobs`, `PUT`/`DELETE /v1/me/saved-jobs/{id}`, `saved` on the gig detail. Only open gigs of others can be saved
+  (`409 JOB_NOT_OPEN`, `SAVED_FULL`); a closed gig stays in the list a day, then the list hides it and the daily clean-up deletes the row.
+  Reminder: the worker (every 5 min) writes `SavedGigSoon` when a saved open gig starts within 2 hours: inbox + push, once per start time; not to someone
+  who applied, saved it inside those 2 hours, or is blocked either way.
+  Filters: `GET /v1/jobs` and `GET /v1/maps/clusters` take `starts` (soon, today, tomorrow, week) and `min_pay_paise`; `/v1/jobs` takes several categories. Same
+  SQL (`_FINDABLE`) for list and map. Days are days in India; hourly pay counts all the gig's hours.
+  App: `app/saved.tsx` (from Profile), heart on the gig page (`SaveButton`), `FilterSheet` behind the round button next to the search (with a count on it).
+  **Not as the boards:** no "Only ID-verified clients" switch (posting already needs the check, so the sheet says that in one line); pay as chips, not a slider (no slider
+  package); no reminder "before it fills up" (nobody can know that); no tab bar on Saved gigs; no sort menu or marked words from the SearchResults board.
+  The whole-category list that opened from the round button is now the Categories part of the sheet.
+  Error hit: a CHECK on `jobs.jobs.description` refused an empty text in the retention test's own row.
+  Checks after step 6.5: backend 913 passed, 8 skipped; app 858 passed (80 suites); web 255 passed (30 files); ruff, mypy, import rules, tsc, lint,
+  Android export 0; migration run up, down, up. Tests ran on scratch copies, since dropped. Not seen on a phone.
+  Step 6.6 (backend, app, 23 and 24 Dec, guide 147): the Money page. Migration `0027_pay_received` (`jobs.applications.pay_received_at`, only on a completed one).
+  API: `GET /v1/me/earnings?month=`, `PUT`/`DELETE /v1/me/earnings/{application_id}/received` (`409 GIG_NOT_FINISHED`), `GET /v1/me/payments?month=`,
+  `GET /v1/me/payments/{payment_id}`. Months are months in India (`shared/months.py`). Hourly pay counts all hours (`WHOLE_PAY`, same text as the pay filter).
+  **"Received" is the worker's own tick:** gig pay goes from the client straight to the worker; Payments and the ledger never read it.
+  Fees are real payments only (a plan or credit unlock is none), less refunds. A refund is listed once approved; requested and rejected ones are not promised.
+  App: `app/money/index.tsx` (from Profile), `app/money/[paymentId].tsx`, `src/lib/money.ts`. "Share this month" and "Share receipt" send plain text.
+  The PaymentPending board was already built inside the unlock page (4.5).
+  **Not as the boards:** month arrows (the board has only the current month); fees are listed only in their own tab; share as text, not a PDF download (no file package);
+  "5 to 7 working days", not 3 to 5; no "UPI" (the payment method isn't stored); no "See graph" (6.9); no tab bar.
+  Checks after step 6.6: backend 920 passed, 8 skipped (two tests failed when a restart stopped Docker mid-run; that part ran again, all passed); app 869 tests in 81 suites (one text test failed, was fixed and passed again), web 255 passed (30 files); ruff, mypy, import rules,
+  tsc, lint, Android export 0; migration run up, down, up on a scratch copy. Not seen on a phone.
+  Step 6.7 (backend, app, console, 24 Dec, guide 150): the page for the day of the gig. Migration `0028_worker_arrived` (`jobs.applications.arrived_at`).
+  API: `PUT /v1/applications/{id}/arrived` (204; `409 NOT_ON_GIG`, `409 ARRIVAL_CLOSED`), from 2 hours before the start until the end, contact unlocked. Event `WorkerArrived`
+  tells the client (inbox + push, opens the applicants list). The gig detail has `my_accepted_at`, `my_unlocked_at`, `my_arrived_at`; applicants (client and staff) have `arrived_at`.
+  **It is the worker's word:** no position is sent or stored, no status changes, and a no-show can still be recorded.
+  App: `app/gig-day/[jobId].tsx` (from the gig page and My applications once unlocked), `src/lib/gigDay.ts`. The client sees "Says they arrived" on the applicant, in "Mark as done" and before a no-show.
+  Console: "Says arrived" on the gig page, and a line in a dispute's timeline.
+  **Not as the board:** asks before sending (it can't be taken back); travel time is by car, not by bike; distance only when location is already allowed.
+  Board `MarkDone` was built in 4.6; `Directions` is only the colour proposal, not a screen.
+  Checks after step 6.7: backend 943 passed, 8 skipped; app 887 tests in 82 suites (one failed on a test-setup rule, was fixed and passed again); web 260 passed (30 files); ruff, mypy, import rules,
+  tsc, lint, Android export 0; migration run up, down, up. Tests ran on scratch copies, since dropped. Not seen on a phone. With the API, worker and Expo running, three test runs at once
+  fill this PC's 8 GB: run them one after another.
+  Step 6.8 (backend, app, 24 Dec, guide 152): favourites, inviting them first, comparing applicants. Migration `0029_gig_invites` (`jobs.jobs.public_from`, `announced`; table `jobs.invites`).
+  A favourite is computed, not stored: finished a gig for me and my newest rating for them is 5 stars. API: `GET /v1/me/favourite-workers`; `POST /v1/jobs` takes `invite` (at most 20)
+  and answers `invited`, `public_from`. For 30 minutes only the invited find the gig (feed, map, gig page, save, apply); a gig starting within the hour is public at once.
+  The worker opens it every minute ("gigs opened to everyone") and only then sends the nearby alerts, so **the worker must run**. No boost while held (`invite_only`).
+  App: `app/favourites.tsx`, `app/compare/[jobId].tsx`, `src/lib/invites.ts`, `src/lib/compare.ts`; an invite card on the last step of Post a gig; notes on My gigs and the gig page.
+  **Not as the boards:** no no-show count and no distance in Compare (never shown to clients; the owner decides); "Free today" waits for 6.9; an invited person says yes by applying.
+  Checks after step 6.8: backend 1002 passed, 8 skipped (3 parts; the contract test failed once because the payment API changed in another session during the run, regenerated and passed);
+  app 909 passed (83 suites); web 260 (30 files); ruff, mypy, import rules, tsc, lint, Android export 0; migration up, down, up. Not seen on a phone. hi/kn/te texts are drafts.
+  Step 6.9 (backend, app, 24 Dec, guide 153): your performance, a monthly goal, when you can work. Migration `0030_goals_availability` (`jobs.goals`, `notify.availability`).
+  Numbers are computed on each request (Indian weeks and months), only the goal and the availability are stored. API: `GET /v1/me/stats/work`, `GET /v1/me/stats/hiring`,
+  `PUT`/`DELETE /v1/me/goal`, `GET`/`PUT /v1/me/availability`; `available_today` on the public profile and on favourites. New-gig alerts (also after a boost) skip people on a break and gigs
+  outside the chosen times; night gigs (10 pm to 6 am) alert only people who chose no times. Applying and all other messages don't change.
+  App: `app/performance.tsx`, `app/goals.tsx`, `app/availability.tsx`, `src/lib/stats.ts`, `src/components/{WeekBars,GoalSheet,BreakSheet,SwitchRow}.tsx`; links on Profile and Money.
+  **Not as the boards:** the badge "Always on time" is "Always turned up" (5 gigs, no no-show): nobody checks the arrival time; no "last 4 filled in under 2 hours" (the median says it);
+  no "Busy", only "Free today" from the person's own switch; no no-show number on Profile itself (it is on the performance page).
+  Checks after step 6.9: backend 1027 passed, 8 skipped (3 parts, 25 new tests); app 941 passed (84 suites); web 260 (30 files); ruff, mypy, import rules, tsc, lint, Android export 0;
+  migration up, down, up. Scratch databases dropped. Not seen on a phone. hi/kn/te texts are drafts.
+  Step 6.10 (backend, web, 24 Dec, guide 154): System health, Boosts, Growth, Feedback moderation, Fraud signals, Settings, and "Paid for unlocks today" on Overview.
+  Migration `0031_rating_moderation` (`reviews.ratings.moderation`, `safety.signal_dismissals`). API: `GET /admin/v1/{health,rules,boosts,growth,signals,feedback}`,
+  `POST /admin/v1/signals/{kind}/{user_id}/dismiss`, `PUT /admin/v1/ratings/{id}/moderation` (both admins only, audited).
+  Web: `pages/{SystemHealth,Boosts,Growth,Feedback,Signals,Settings}Page.tsx`, `pages/insights/`, `components/Tiles.tsx`; `WeekChart` also draws months.
+  **Not as the boards:** Settings is read-only; no uptime or p95 (nobody records them); outside services are not called, only "set up / test mode / not set up"; no "Appealed" tab
+  (no appeals in the app); no "many accounts on one phone" signal (needs device ids, so a privacy policy change). The swear-word list is short: use the tab All ratings too.
+  Checks after step 6.10: backend 1040 passed, 8 skipped (3 parts, 13 new tests); web 275 (31 files, 15 new); ruff, mypy, import rules, web tsc, lint and build 0; pages seen in a browser at
+  1440 and 390 px on a scratch database. App: 942 passed, lint 0, **but `checkout.test.ts`, `tsc` and the Android export fail on this PC**: `react-native-cashfree-pg-sdk` (Cashfree work,
+  guide 151) is in `package.json` but not installed. Fix: `npm install` in `app/`, then run those three again.
+  Step 4.12: Sign in, Enter code, Password sign-in, Create account, Forgot password and Onboarding rebuilt; new first page `app/language.tsx`,
+  shown once on a new phone (nothing saved under `gigssy.language`); `sessionGate` lets it open without an account. New parts `PageIntro`,
+  `ResendLink`. Create account and Forgot password now use the six code boxes. A phone that already has the app and never picked a language sees the page once.
+  Kept although the board differs: confirm password, required email, photo/city/address/skills in onboarding, the 30 s wait for a new code.
+  Checks after step 4.12: app 793 passed (73 suites), tsc 0, lint 0, Android export 0. Not seen on a phone.
+  Checks after step 4.11: app 786 passed (72 suites), tsc 0, lint 0, Android export 0. Not seen on a phone.
+  Checks after step 4.10: app 780 passed (71 suites), tsc 0, lint 0, Android export 0. Not seen on a phone.
+  Checks after step 4.9: app 759 passed (70 suites), tsc 0, lint 0, Android export 0. Not seen on a phone.
+  Checks after step 4.8: app 752 passed (69 suites), tsc 0, lint 0, Android export 0. Not seen on a phone.
+  Checks after step 4.7: app 749 passed (69 suites), tsc 0, lint 0, Android export 0. Not seen on a phone.
+  Checks after step 4.6: app 746 passed (69 suites), tsc 0, lint 0, Android export 0; web 188 passed twice
+  under load, tsc, lint and build 0; backend (not changed) 867 passed, 8 skipped. Not seen on a phone.
+  Errors debugged 22 Dec: (1) the web KPI test failed on a busy PC: the 1 s wait was too short, now 5 s in
+  `web/src/testSetup.ts`. (2) Phone "Failed to download remote update": Expo worked out the fingerprint
+  for every connect (14 to 23 s) and the phone stops at 10 s; development now has a fixed
+  `runtimeVersion` in `app.config.ts` (2.7 s), preview and production keep the fingerprint.
+  (3) SOLVED: "Cannot read property 'EventEmitter' of undefined" on one reload in the phone. It is in Expo's
+  own start (expo -> expo-asset -> expo-modules-core: `globalThis.expo` missing) before any app file.
+  The owner closed Expo Go fully and opened it again: the app opens (22 Dec). No code change. The new
+  screens themselves are still not checked on the phone.
+  Checks after step 4.5: app jest **736 passed, 68 suites**, tsc, lint, Android export clean.
+  Checks after step 4.4: app jest **734 passed, 68 suites**, tsc, lint, Android export clean. Error on the way: three sheet tests failed because an edited test opened the
+  sheet without sending, and its unused `mock...Once` answers leaked into the next tests (`clearAllMocks` doesn't empty that queue).
+  Checks after step 4.3: app jest **729 passed, 68 suites**, tsc, lint, Android export clean.
+  Checks after step 4.2: app jest **723 passed, 68 suites**, tsc, lint, Android export clean.
+  Checks after step 3: app jest **720 passed, 68 suites**, tsc, lint, Android export clean. Error hit: the address search test in `post-gig-screen` failed once on a busy PC. The typing pause fired a second search and the test's fake answered only once; the fake now answers every time. App code was fine. After step 1: web **188 passed**; tsc, lint, web build, Android export clean. Seen in a browser: staff sign-in and the public home page only.
+  Two web tests failed once while the app tests ran beside them (1 s waits); twice alone, all 188 passed.
+  `@expo-google-fonts/space-grotesk` is no longer used; the owner may remove it.
+
+- **Maps M8 (load, privacy, Android release checks): the part that needs no Railway or phone is done 22 Dec 2026, NOT committed (guide 127). M8 is NOT finished.**
+  Load test (`gigssy/loadtest.py`) now also opens the workers' map and the gig map; fails over 300 ms p95 or when a map was never answered.
+  `--provider-calls N` (default 0, at most 60, about 32 credits) also times real address search and routes (limit 1.5 s). The seeder has `--workers N`.
+  Local run on this PC, 30 people, 1.5 min, 300 gigs, 20 workers, no Redis: feed p95 70 ms, gig map 50 ms, workers' map 65 ms, no errors.
+  **That is not the staging number:** one PC, little data, no network. Provider calls were not timed.
+  Privacy: the API's own log of that run (1,391 lines) has no position, search text, phone, name or token. Sentry gets no outgoing addresses.
+  Android: the store build asks for location "while using" only, no background location. Worked out from the config; no build was made.
+  Fixed: a preview or production build on EAS without `EXPO_PUBLIC_MAP_STYLE_URL` came out with no maps and no warning; now it stops with the
+  command to run. `eas.json` names each profile's EAS environment.
+  Checks: app 783, affected backend files 83 passed, ruff, mypy, import rules, tsc, lint clean.
+  **Gig map polish (app only, 23 Dec, guide 142):** Nearby button centred, `WorkFilter` row (all work, my skills by name, categories), pay on single
+  gigs, tapped circle marked, distance in the list, own dot from the start, "Show all work" on an empty filtered map. App 821 passed (77 suites), tsc 0,
+  lint 0, Android export 0. Seen on the owner's phone after a reload (23 Dec): the new filter row; the centred button, pay on gigs and distance were not confirmed one by one. The new Hindi, Kannada and Telugu texts need a check.
+  **Left for M8:** (1) phone check of M2-M6b with a dev build (`eas init` done 23 Dec 2026: Expo project `@santhosh6/gigssy`, id in `app.config.ts`; dev build installed, the owner confirmed on a phone: map, zoom, Nearby, address search, workers' map, offline message; and, with `MAP_ROUTING_PROVIDER=graphhopper` set, the route before unlock: right end point, Navigate, km and minutes, phone number still hidden). **M2-M6b phone check passed 23 Dec 2026.** `ADDRESS_VISIBLE_FROM` was for this test only and is out of `backend/.env` again, then a signed preview build; (2) staging load run after Railway (S6):
+  `python -m gigssy.seed_load_users --users 200 --workers 150`, then
+  `python -m gigssy.loadtest --base-url https://api.staging.gigssy.com --users 200 --minutes 5 --provider-calls 30`; (3) M7 tests on a real Redis.
+  The local Docker DB now has 30 load users and 300 "Load test gig" gigs near Bengaluru (they expire in 1-5 days).
+
+- **Maps M7 (limits for the map provider, usage numbers): code + tests done 22 Dec 2026, NOT committed (guide 120).**
+  `maps/infra/allowance.py`, one Redis script shared by all API copies: pace (`GRAPHHOPPER_MAX_RPS`, default 1) and daily credits
+  (`GRAPHHOPPER_DAILY_CREDITS`, default 500). Address search stops at 70 % of the day, lookup at 85 %, routes at 95 %. Log warning at 80 %.
+  **Needs `REDIS_URL`; without it nothing is counted or limited** (only 3 calls at once, from M3). The owner's local `.env` has none.
+  Changed from the design: a call over the pace waits its turn (search 1 s, lookup and route 2 s) instead of failing at once, because at
+  1 per second one person typing quickly would have been refused.
+  Keeping answers in Redis: built, **off** (`MAP_PROVIDER_CACHE_TTL=0`) until GraphHopper agrees in writing + privacy page names it. Routes never.
+  Admin: `GET /admin/v1/maps/usage` (staff) and a "Maps" section on the console's first page. No migration. No app change was needed.
+  Checks: app 688, web 188, ruff, mypy, import rules, tsc, lint clean. Backend, two full runs of 875: each 866 passed, 8 skipped (no Redis),
+  1 failed, a different one each time; both explained and passing now, and the next full run (22 Dec, 23:02 IST) was **all green: 867 passed, 8 skipped**:
+  (1) `test_admin_kpis`: 3 s database timeout while the whole PC stalled (Docker froze too); the query takes 0.2-0.3 s.
+  (2) `test_safe_retries`: a bug in the test. It built "now" separately for each request, so when the clock passed a full second in between the
+  bodies differed and the API rightly answered 422. Proven with a 1 s delay, fixed (one start time for all requests).
+  The Redis tests ran on a stand-in server (fakeredis, outside the repo), **not on a real Redis yet**: `docker compose up -d redis`, then
+  `python -m pytest -q tests/test_map_allowance.py`.
+  Not known: at what hour GraphHopper's own day starts. We count from 00:00 UTC; its own limit holds either way.
+
+- **Maps M6b (the way to a gig, distance, time, Navigate): code + tests done 22 Dec 2026, NOT committed, NOT seen on a phone (guide 119).**
+  API: `POST /v1/maps/routes` (`job_id`, `lat`, `lng`; 10 a minute). Asks `jobs.destination_for`, which is the gig page's own rule, BEFORE the
+  provider: 403 `ADDRESS_LOCKED` costs nothing. Over 150 km or no road: 422 `NO_ROUTE`. No migration.
+  Switch: `MAP_ROUTING_PROVIDER=graphhopper` in `backend/.env` (default `none`; **not set yet, the owner adds it**). Same key as address search.
+  While `ADDRESS_VISIBLE_FROM` is empty, only workers who unlocked get a route.
+  App: `RoutePreview` in the location card (small map, km, minutes by car). Loads by itself only if location is already allowed; otherwise a
+  button asks. Workers get **Navigate** where Open in Maps was; clients keep Open in Maps. Navigate works without GraphHopper.
+  Privacy page now names GraphHopper and MapTiler.
+  Checks: backend **860 passed, 3 skipped**; app jest **684 passed, 68 suites**; web **184 passed**; ruff, mypy, import rules, tsc, lint, Android export clean.
+  One real route (MG Road to Koramangala) through our code: 5.6 km, 14 min, 1 credit. "No road" costs 0 credits.
+  Limits: time is without live traffic; car only (free plan: car, bike, foot; scooter needs a paid plan); free plan = 500 credits a day,
+  shared with address search. The pace and daily budget came with M7.
+
+- **Maps M6a (address before the unlock): code + tests done 22 Dec 2026, SWITCHED OFF, NOT committed, NOT seen on a phone (guide 118).**
+  Switch: `ADDRESS_VISIBLE_FROM` (backend env, date + time + zone; empty = off, today's rule). Applies only to gigs posted after it.
+  Rule in one place: `jobs/application/address_access.py` `SeeAddress` (ID verified, not suspended, not blocked, gig open and not over,
+  at most 60 different gigs per 24 hours). Views are logged in `ops.audit_log` (ids only), which also does the counting. No migration.
+  API: gig page has `address_visible` + `address_hidden_because` (`unlock|verify_id|closed|daily_limit`); `address_revealed` still means "paid".
+  `/v1/meta` sends `address_visible_from`; once it is set the posting form tells clients who can see the address.
+  App: `alreadyUnlocked()` looks only at the application's status; the unlock screen never sells an address the worker already sees.
+  Checks: backend **842 passed, 3 skipped**; app jest **673 passed, 67 suites**; web **184 passed**; ruff, mypy, import rules, tsc, lint, Android export clean.
+  Error hit: `test_weekly_metrics...` failed once with a 3 s statement timeout while the app tests and Android export ran beside it; the query takes 0.15 s alone.
+  **Before switching on:** publish the website and an app build with these texts; the app does NOT enforce `min_app_version`, so older
+  test builds would still promise a private address. Set the date at least a day ahead (open apps re-read `/v1/meta` hourly).
+  Owner decided 22 Dec: the hired worker keeps seeing the address (and route) until the gig is finished or cancelled, also without unlocking; the daily limit never hides their own job.
+  Checked after that change: backend **860 passed, 3 skipped**, app 684, web 184.
+  Error hit and fixed: `test_categories` failed with a 3 s database timeout. The admin categories query (`payments/infra/postgres.py`
+  `SqlCategoryAdmin.all`) counted open gigs once PER category, reading the whole gigs table 97 times: 562 ms idle, over 3 s on a busy PC.
+  Now counted once with GROUP BY: 8 ms, same numbers. The weekly metrics timeout earlier was a different query (0.15 s); it has not come back, cause not proven.
+
+- **Maps M5 (gigs on the workers' map, no exact place given away): code + tests done 22 Dec 2026, NOT committed, NOT seen on a phone (guide 117).**
+  Leak closed: the feed gave a locked gig's place away in FOUR ways, not only the distance: radius filter, sort order and the page
+  cursor (it held the unrounded distance) also used the exact pin. All now use `approximate()` (middle of a fixed 0.005 degree square, up to 393 m off).
+  API: `GET /v1/maps/clusters?kind=jobs` (counts to zoom 13, single gigs from 14, at most 200); list and map share one filter text (`_FINDABLE`).
+  `category` takes several codes with commas. New `shared/map_grid.py`. No migration.
+  App: List / Map switch on Find work (hidden where no map can be drawn), `JobMap`, `WorkerMap`, shared `ClusterMap` + `ClusterLayer`,
+  `src/lib/clusterMap.ts`. "My kinds of work" is on at first, one tap turns it off. Distances show as `~1.2 km`, never under `~0.5 km`.
+  Checks: backend **834 passed, 3 skipped**; app jest **664 passed, 67 suites**; web **184 passed**; ruff, mypy, import rules, tsc, lint, Android export clean.
+  Speed (local, 50,000 made-up gigs, rolled back): feed 10-30 ms, map 6-100 ms, so gig counts are not cached (M7 can add it).
+  Errors hit: an old feed test allowed only 0.1 km difference and passed by luck; its tolerance now matches the approximation.
+
+- **Maps M4 (clients see how many workers are around): code + tests done 22 Dec 2026, NOT committed, NOT seen on a phone (guide 116).**
+  API: `GET /v1/maps/clusters?kind=workers` (sign-in, 60 a minute). Fixed map squares of 0.02 degrees or more, bands `3+` to `50+`, nothing under 3.
+  Counted: active account, freelancer, ID verified, alert spot set, app opened in 7 days, **accepted the new privacy notice**. No migration.
+  App: `app/workers-map.tsx`, opened from the Need help tab (row hidden where no map can be drawn); `WorkerMap` (shared map parts: see M5).
+  Privacy texts changed first: web privacy page, alert settings, feed location text (4 languages).
+  **`LEGAL_VERSION` is now `2026-12-22`: after deploy everybody is asked to accept the terms again**, and the map stays empty until workers do.
+  Publish the website together with the API, so people read the text they accept.
+  Checks: backend **825 passed, 3 skipped, 0 failed, database tests included** (first full run with Docker on since the maps work began);
+  app jest 654 tests: 653 passed, 1 expected the old location sentence, corrected and re-run green; web 184 passed; ruff, mypy, import rules, tsc, lint, Android export clean.
+  Speed (local, 50,000 made-up workers, rolled back): street view about 26 ms, whole city about 250 ms; `preferences_alert_geo` used.
+  Errors hit: the block check read the whole blocks table once per worker (city view 0.8-1.6 s); fixed, and later the check was removed.
+  **Owner decided 22 Dec: blocked people ARE counted.** Leaving them out let a client block someone and watch a count drop, which hints at
+  that person's square. A test proves a block changes nothing.
+
+- **Maps M3 (job location picker with address search): code + tests done 22 Dec 2026, NOT committed, NOT seen on a phone (guide 115).**
+  Both keys are in and work: the MapTiler style + a Bengaluru tile load, and our API code gets real GraphHopper addresses (0.15 to 0.7 s).
+  App: `LocationSearch`, new picker in `PlacePicker.tsx` (fixed pin, live address), `src/lib/addresses.ts` (our API first, then the phone's search).
+  MapLibre where the build has it; the Google map stays as second choice (Expo Go) until the phone check.
+  Backend, after seeing real answers: a place's own name is its area, no "Ward 174" areas, a pin is not named after the nearest shop,
+  addresses within 50 km first. `ota-update.js` refuses to publish without `EXPO_PUBLIC_MAP_STYLE_URL` (CI needs it as a repo secret).
+  Checks: app jest **641 passed, 65 suites**; backend **598 passed, 209 skipped (Docker off), 0 failed**; ruff, mypy, import rules, tsc, lint, Android export clean.
+  Errors hit: two test stand-ins were too simple (hidden preview, map without `animateToRegion`); the app code was right.
+  **Next:** owner runs `eas init` (project id still empty) + dev build, checks M2 and M3 on a phone; then M4 (nearby worker clusters).
+  Before release: name GraphHopper and MapTiler in the privacy policy; paid plans (GraphHopper's free plan is non-commercial).
+
+- **Maps M2 (the map in the app): code + tests done 22 Dec 2026, NOT committed, NOT seen on a phone yet (guide 114).**
+  New package `@maplibre/maplibre-react-native` 11.5.2 (+ its plugin in `app.json`; no new phone permission). `MapScreen`, `MapControls`,
+  `src/lib/mapKit.ts`, developer page `app/map-check.tsx` (Profile > "Map check (dev)", not in store builds), 10 texts in 4 languages.
+  Checks then: app jest **621 passed, 63 suites, 0 failed**; tsc, lint and Android export clean.
+  Error hit: a test expected text that the key-hiding removes; the test was wrong, not the app.
+  **Owner, to finish M2:** 1) MapTiler style address in `app/.env`: done; 2) `eas init`, paste the id into
+  `app/app.config.ts`; 3) `npx eas-cli build --profile development --platform android`, install the APK; 4) `npx expo start --dev-client`,
+  open Map check: map draws, zoom and my-location work, airplane mode shows the failure with retry.
+
+- **Maps M3, backend part (address search API): code + tests done 22 Dec 2026, NOT committed (guide 113).**
+  New module `gigssy/modules/maps/`: `GET /v1/geocoding/autocomplete` and `/reverse`, sign-in required, 40 and 20 a minute per user.
+  Off by default (`MAP_GEOCODING_PROVIDER=none` = `503 MAPS_UNAVAILABLE`). No migration, no new package.
+  Contract: additions only; types regenerated in app and web.
+  Checks: `test_geocoding.py` all pass; backend **591 passed, 209 skipped, 0 failed**. **The 209 need the local database (Docker was off): run the
+  full suite once with Docker on.** Ruff, format, mypy, import rules clean; app and web tsc clean, web lint clean. App jest not re-run (only generated types changed).
+  Errors hit: mypy wanted `Field(default=...)` in the response models; my first design had fake addresses locally, against the no-dummy-data rule.
+  **To try it:** GraphHopper key in `backend/.env` as `GRAPHHOPPER_API_KEY`, plus `MAP_GEOCODING_PROVIDER=graphhopper`; restart the API.
+  **Next:** the M2 phone check, then the app part of M3.
+
+- **Maps M0 + M1 (audit and architecture): written and approved 22 Dec 2026 (guide 112).**
+  MapLibre + MapTiler for the map, GraphHopper for address search and routes, PostGIS for clusters. Read `docs/MAPS_PLAN.md`
+  (audit, costs, phases M0-M8) and `docs/MAPS_ARCHITECTURE.md` (endpoints, errors, privacy, limits) first; both are git-ignored.
+  **Owner decided 22 Dec: address and route are shown BEFORE unlock** (architecture section 3a, built in M6a; today's code still hides them).
+  Trap: `alreadyUnlocked()` (`app/src/lib/unlock.ts`) reads `address_revealed` as "paid", so add a new field, never flip that one.
+  Gigs posted before the change stay hidden; app, website, privacy and Play texts must change first.
+  Owner decided 22 Dec: only **ID-verified** workers see the address before unlock.
+  Working assumptions, owner to confirm: worker map shows grouped alert points,
+  not live GPS, and needs new privacy wording in 4 languages first; paid plans (about EUR 69 + USD 30 a month) before release.
+  Found then: feed distance was exact to 0.1 km from any point sent, so three requests located a locked gig. Fixed in M5.
+  Baseline: backend 549 passed, 209 skipped (Docker off), 0 failed; ruff + mypy + import rules clean; app jest 609 passed, tsc clean.
+  **M2 needs from the owner:** a MapTiler key and a way to make a dev build (Expo Go can't draw MapLibre; `eas init` is not done yet).
+
+- **Mobile screens audit: code + tests done 22 Dec 2026, NOT committed; owner phone check pending (guide 111).** App only, no API change.
+  Two features were broken: (1) **no chat message could be sent**: the app's message id was not a UUID, so the socket
+  answered `BAD_FRAME` and REST `422` (new `src/lib/uuid.ts`; the old test mocked the id and hid it);
+  (2) **"From gallery" never opened on Android 12 and older** in our builds: it asked for storage permissions that
+  `app.json` blocks (the system picker needs none).
+  Also fixed: endless "Loading" when the session ends above the tabs (`src/lib/sessionGate.ts`); own hidden phone number
+  shown unmasked to its sender; refresh spinner appearing by itself (`src/lib/usePullRefresh.ts`); job page: withdraw now
+  asks first, no paid unlock on a cancelled/expired gig, pull reloads applicants; location/camera refused for good leads
+  to settings (`src/lib/links.ts`); typed code kept after a lost connection; 360 photo retry; four languages for the last English texts (hi/kn/te drafts).
+  Checks: jest **609 passed, 62 suites, 0 failed**, tsc + lint clean, Android bundle exports. Nothing run on a phone.
+  **Phone check:** send a chat message between two phones; "From gallery" on Android 12 or older; sign out on all phones
+  from Privacy; does the Android keyboard cover the chat box? (suspected from the code, NOT confirmed, NOT changed).
 
 - **S10 load test: tools done 22 Dec 2026, NOT committed; the real run waits for staging (S6) (guide 110).**
   `gigssy/seed_load_users.py`: fake users `+91900003xxxx` + gigs, refuses `APP_ENV=production`. `gigssy/loadtest.py`:
@@ -100,14 +542,24 @@ of each step is in `DEVELOPER_GUIDE.md`.
   accepted, old consents stay valid history). hi/kn/te wording is a draft for the native-speaker review.
   Checks: app jest **581 passed** (58 suites), tsc + lint clean, Android export OK; backend ruff + format clean.
 
-- **K4 Cashfree adapter, DigiLocker only: code done 18 Dec 2026, committed in `ecc7e45`, NOT tried against Cashfree (no keys;
-  guide 101).** Cashfree's public docs show no single hosted page with liveness + face match, so the owner chose
+- **K4 Cashfree adapter, DigiLocker only: code done 18 Dec 2026, committed in `ecc7e45` (guide 101). Worked end to end on the owner's phone against the Cashfree sandbox, 24 Dec 2026.**
+  The keys and IP whitelist are accepted, a DigiLocker link was created, its page answers 200, and the status call says PENDING
+  (14 good answers in a row, after a few 403s while the new whitelist entry took effect). **Not tested:** the webhook, and the
+  automatic return to the app. **Found:** Cashfree refuses an app link as `redirect_url` ("should start with https"),
+  so the API now has a return page `GET /v1/kyc/return` that opens the app (24 Dec, guide 148, NOT committed): set
+  `KYC_RETURN_URL=https://<api>/v1/kyc/return`; new `KYC_APP_LINK` (default follows `APP_ENV`). Five KYC tests failed once `.env` had
+  `cashfree`; `conftest.py` now pins the mock. KYC + settings tests: 95 passed; full suite **930 passed, 1 failed, 8 skipped** (20 min).
+  The failure, `test_an_admin_adds_and_removes_a_reviewer`, is not from this change: `GET /admin/v1/staff` hits the database's
+  statement timeout, because old test runs left about 5,500 staff roles in the local DB. Not fixed. ruff + mypy clean, contract unchanged.
+  The sandbox link leads to the REAL DigiLocker site (Aadhaar number asked; Cashfree documents no test Aadhaar for it).
+  Phone check by the owner 24 Dec (API on Supabase): Cashfree `AUTHENTICATED`, `digilocker=passed`, approved by staff. **Next:** the
+  automatic return, which needs an https address that reaches the API. Railway's outgoing IP needs whitelisting too. Cashfree's public docs show no single hosted page with liveness + face match, so the owner chose
   DigiLocker only for now: every Cashfree result goes to the reviewer queue, never auto-approved. `GET /v1/kyc/status`
   also asks Cashfree while a check is pending (no webhook needed). New settings `CASHFREE_KYC_CLIENT_ID`,
   `CASHFREE_KYC_CLIENT_SECRET`, `CASHFREE_KYC_ENV`, `CASHFREE_KYC_API_VERSION` (in `.env.example`). No migration.
-  **Owner:** sandbox keys from Cashfree in `backend/.env` (never in chat), whitelist the IP, register the webhook
+  **Owner:** whitelist the IP, register the webhook
   `https://<api>/v1/kyc/webhooks/cashfree`; ask Cashfree about hosted liveness + face match against the DigiLocker
-  photo, webhook event names, app-link `redirect_url`, `x-api-version`. Decide whether reviewers may approve a
+  photo, webhook event names, `x-api-version`. Decide whether reviewers may approve a
   DigiLocker-only result (no face to compare).
   Checks: backend **666 passed, 0 failed** (local DB; 12 new tests in `test_cashfree_kyc.py`); ruff + format + mypy clean; contract re-exported, app + web tsc clean.
 
@@ -237,8 +689,18 @@ of each step is in `DEVELOPER_GUIDE.md`.
   profile; AES-GCM in `identity.users.address_enc`, only its owner sees it, in the data export,
   cleared on erasure. **Migration `0018_profile_address`: run it BEFORE restarting the API**, or every
   account read fails.
-  **Email code still not arriving because the saved `backend/.env` has `EMAIL_PROVIDER=console`**, and
-  `MSG91_EMAIL_FROM` is not on `MSG91_EMAIL_DOMAIN`.
+  **Email code still not arriving (23 Dec 2026):** `EMAIL_PROVIDER=msg91` is set now, but MSG91 answers
+  401 with `apiError` 418: this computer's IP is not whitelisted for the key. The email sender now always uses
+  IPv4 (it was going out over IPv6; 09:05 IST: still 418). Owner: restart the API, whitelist the IPv4 in MSG91
+  (guide, Troubleshooting), and put `MSG91_EMAIL_FROM` on `MSG91_EMAIL_DOMAIN` (still different domains).
+  The API now logs `msg91_error` and `reason` (`adapters.py`, tests in `test_email_codes.py`). Checks: ruff,
+  format, mypy clean. Full backend run on the local DB at `0024_disputes` (owner migrated it), ~08:52 IST:
+  **884 passed, 4 failed, 8 skipped**. The 4 (`test_admin_jobs` list, `test_admin_kpis`, 2 in `test_admin_metrics`)
+  hit the 3 s `statement_timeout` while the computer was at 100% CPU (lint, mypy and a second pytest ran beside
+  them); the same SQL takes 0.02 to 0.5 s and all 4 passed when rerun. No single all-green run yet.
+  After the IPv4 change: `test_email_codes.py` **38 passed**, ruff + format + mypy clean.
+  Skipped: 8 Redis tests (nothing on port 6380). `test_disputes.py::test_support_contact_is_sent_only_when_set`
+  passes with a DB, but errors instead of skipping without one.
   Storage: no S3 code or settings exist; photos go to `backend/.local-storage` (local) or GCS.
   Checks: ruff + format + mypy clean; backend no-DB tests **362 passed**, 174 skipped; app jest
   **527 passed** (51 suites), tsc + lint clean, Android export OK; web tsc clean. DB tests not run
@@ -312,33 +774,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   `MSG91_EMAIL_TEMPLATE_ID` (the `MSG91_AUTH_KEY` is the same). Later, after DLT:
   `OTP_CHANNEL=sms` + decide who keeps a number typed by an email-signup account.
 
-- **Worker plan (₹49 + 18% GST a month, admin-changeable; free month; referral month): code
-  done 12 Dec 2026, since committed (guide 83).** Owner decisions: the plan replaces the unlock
-  fee (browsing/applying free; plan active -> contact unlocks free; no plan -> 402
-  `PLAN_REQUIRED`; boosts unchanged); both pay-once 30-day pass and auto-pay (Razorpay
-  Subscriptions); nothing is asked during free days (paying opens in the last 5 days, auto-pay's
-  first charge is booked for when the free days end); both friends get +30 days when the friend
-  finishes a first gig; free month for new users (from sign-up) and existing users (from the
-  migration). Migration `0016_worker_plan`: `payments.plan_settings` (one row, admin edits),
-  `plan_access` (access_until + auto-pay state), `plan_grants` (every day added, with source),
-  orders kind `subscription` + `tax_paise`/`period_days`, ledger `revenue_subscription`.
-  API: `GET /v1/me/plan`, `POST /v1/plan/orders`, `GET /v1/plan/orders/{id}`, `POST/DELETE
-  /v1/plan/autopay`; admin `GET/PATCH /admin/v1/plan`, `GET /admin/v1/users/{id}/plan`, `POST
-  .../plan/grant` (audited). Worker: hourly "plan ending" reminder (inbox, 3 days before).
-  Console: "Worker plan" page + plan box on user detail; metrics revenue "+ plan". App: My plan
-  screen, unlock screen in plan mode, profile link, invite texts, 52 strings x 4 languages.
-  Audit fixes in the same step: exact GST in the ledger (was an 18% guess from the total);
-  order grant dispatches on kind and refuses unknown kinds; auto-pay `payment.captured` with an
-  invoice is skipped (the subscription event handles it).
-  Checks: ruff + format + mypy clean; backend no-DB tests **299 passed** (30 new plan unit
-  tests); web vitest **140 passed**, tsc + lint clean; app jest **500 passed** (47 suites), tsc
-  + lint clean, Android export OK. The first app run had 12 failures (i18n + unlock-screen
-  mocks lacked `usePlan`), fixed. **Backend DB tests (incl. `tests/test_plan.py`) not run: the
-  local DB is still at `0015`; owner runs `alembic upgrade head`, then pytest.**
-  Not done / known gaps: refunding a plan payment in the console does not take the days back;
-  old dead code (`payments/application/use_cases.py`, `ProSubscriberUnlockRule`,
-  `PricingEngine`) kept until the owner approves deleting it; auto-pay needs Razorpay keys.
-  Tests run the suite in `per_unlock` mode by default (`conftest._pay_per_unlock_by_default`).
+- **Worker plan, first version (₹49 + GST a month, 12 Dec 2026, guide 83): replaced on 24 Dec** by the three plans at the top of this file (guide 155).
 
 - **Railway later (owner, 11 Dec 2026): not deploying now.** Kept one ready piece:
   `gigssy/shared/google_credentials.py` (Google key from `GOOGLE_CREDENTIALS_JSON`, raw or
@@ -586,14 +1022,6 @@ of each step is in `DEVELOPER_GUIDE.md`.
   backend ruff + mypy clean, web lint clean; `0014` applied cleanly to an empty DB (the demo DB below).
   **Possible:** if an earlier `alembic upgrade head` ran with `DB_TARGET=supabase` in that
   window, Supabase may already be at `0014` (harmless; check with `alembic current`).
-- **Demo database for client screenshots: 10 Dec 2026 (guide 67.1).** Separate local DB
-  `gigssy_demo` (same Docker Postgres, port 5434), filled by `python -m gigssy.seed_demo`
-  through the real API: 2 admins, 6 clients, 8 workers, 6 finished gigs over 6 weeks, 5 open
-  gigs (applicants, an accepted worker with chat, one URGENT), a cancelled gig with its automatic
-  refund, a safety report, a referral that earned 2 free unlocks. The tool refuses any database
-  not named `gigssy_demo` on localhost; the shared demo password is in `backend/.env.demo`
-  (git-ignored). Admin console screenshots: `Claude outputs/demo-screenshots/` (14 PNGs).
-  `.claude/launch.json` has `gigssy-api-demo` (:8092) and `gigssy-web-demo` (:5177).
 - **Audit of backend + app + console: 10 Dec 2026 (guide 66).** Fixed: (1) the F5.3 cohort query
   still hit the 3 s `statement_timeout` after the morning rewrite: Postgres JIT (planner expects
   ~1.4 M rows for 13 k real, so it compiles for ~4.5 s). `SET LOCAL jit = off` for the metrics

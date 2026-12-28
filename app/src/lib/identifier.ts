@@ -25,8 +25,6 @@ import { translate as tr } from "../i18n";
 
 export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 64;
-export const PASSWORD_HINT =
-  "8-64 characters, no spaces, with A-Z, a-z, 0-9 and a symbol like @ # $ % & !";
 
 /** The rules this password breaks, in plain words; [] means it meets them all. Pass the
  * phone (E.164) and email when known, so they can't be used inside the password. */

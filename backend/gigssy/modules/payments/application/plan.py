@@ -1,43 +1,45 @@
-"""Worker plan: ₹49 + GST a month instead of a fee per contact unlock (owner, 12 Dec 2026).
+"""Worker plan: one of three plans to apply to gigs (owner, 12 and 24 Dec 2026).
 
 What a worker sees
-* Browsing gigs and applying stay free. Once a client accepts them, unlocking the contact is
-  free while they have plan access; without it the unlock is refused with ``PLAN_REQUIRED``
-  and the app sends them to the plan screen.
+* Browsing gigs is always free. Applying needs an active plan; free days count.
+* Once a client accepts them the contact opens free, even if the plan ended since.
 * Every account gets ``welcome_days`` (30) free from sign-up; accounts that existed at launch
   got 30 days from launch day (migration 0016).
-* A referral that counts (the friend finishes a first gig) gives BOTH people
-  ``referral_days`` (30) more.
-* After the free days: pay ``base + GST`` (₹49 + 18% = ₹57.82) for ``period_days`` (30), as a
-  one-off payment (renewable in the last ``RENEW_WINDOW`` days or after it ends) OR as
-  auto-pay. Auto-pay can be set up during the free days: its first charge is booked for the
-  moment access runs out, so no money is asked for during a free month.
+* A referral that counts gives BOTH people ``referral_days`` (30) more (referrals.py).
+* Plans (``payments.plan_options``): 1 month ₹59, 6 months ₹299, 1 year ₹529, GST included.
+  Paying early is fine: the new days come after the days left. Nothing renews by itself.
+* Auto-pay (``AUTOPAY_ENABLED``, off) renews the 1-month plan; its first charge is booked for
+  the moment access runs out, so no money is asked for during a free month.
 
 Rules that keep the money right
-* ``plan_access.access_until`` is the single answer to "may this person unlock now?". Every
+* ``plan_access.access_until`` is the single answer to "may this person apply now?". Every
   grant extends it from max(now, access_until) under a row lock, so days stack and two grants
   at the same moment can't both start from the old end.
 * Each grant is also a ``plan_grants`` row with a unique key (one welcome, one per referral
   friend, one per paid order), so a redelivered event or webhook grants nothing twice.
+* A plan payment refunded in FULL takes its unused days back when the money has gone back
+  (``take_back_plan_days``); a part refund is goodwill and leaves them.
 * Money is only ever counted from a SIGNED webhook (or reconciliation), never from the app.
-* The price is GST-exclusive: the order stores the exact GST, and the ledger books that
-  amount (it is not worked back out at 18%).
-* The admin can change price, GST rate, length and free days, or switch back to the old
-  pay-per-unlock model. Changes apply to NEW orders; a running auto-pay keeps the amount it
-  was set up with (the gateway mandate is fixed) until the person cancels and sets it up again.
+* Prices include GST: the order stores the GST inside its amount and the ledger books that.
+* One unpaid plan order per person. Choosing another plan closes the old order; if the old one
+  is paid after all, it still gives its own days (webhook, or reconciliation for 24 hours).
+* The admin changes prices, GST and free days. Changes apply to NEW orders.
 """
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
+from gigssy.modules.payments.application.checkout import session_for
 from gigssy.modules.payments.domain.models import (
     AutopayGateway,
     GatewayFactory,
+    GatewayOrder,
     LedgerLine,
     SubscriptionEvent,
     build_sale_ledger,
@@ -56,33 +58,27 @@ from gigssy.shared.observability import get_logger
 
 logger = get_logger(__name__)
 
-PLAN_MODEL, PER_UNLOCK_MODEL = "plan", "per_unlock"
-UNLOCK_MODELS = (PLAN_MODEL, PER_UNLOCK_MODEL)
-RENEW_WINDOW = timedelta(days=5)  # a one-off payment can be made this close to the end
 REMIND_BEFORE = timedelta(days=3)  # "your plan ends soon" goes out this far ahead
 AUTOPAY_MIN_LEAD = timedelta(minutes=30)  # a first auto-pay charge is never booked sooner
 MAX_ADMIN_GRANT_DAYS = 90
 # Bounds (the DB CHECKs say the same)
-BASE_RANGE = (100, 100_000)  # ₹1 .. ₹1,000
+PRICE_RANGE = (100, 1_000_000)  # ₹1 .. ₹10,000
 GST_BPS_RANGE = (0, 2_800)  # 0% .. 28%
-PERIOD_RANGE = (7, 366)
 FREE_DAYS_RANGE = (0, 366)
+GSTIN = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+AUTOPAY_PLAN = "month"  # the plan auto-pay renews
 
 
 # ---------------------------------------------------------------- errors
-class PlanRequired(DomainError):
-    """The unlock is covered by the plan, and this person has no plan access right now."""
-
-    code = "PLAN_REQUIRED"
-    http_status = 402
+class UnknownPlan(DomainError):
+    code = "UNKNOWN_PLAN"
+    http_status = 422
 
 
-class PlanOff(Conflict):
-    code = "PLAN_OFF"
+class PlanChanged(Conflict):
+    """Two different plans were chosen at the same moment; only one order can wait."""
 
-
-class RenewTooEarly(Conflict):
-    code = "RENEW_TOO_EARLY"
+    code = "PLAN_CHANGED"
 
 
 class AutopayActive(Conflict):
@@ -104,55 +100,45 @@ class InvalidPlanSettings(DomainError):
 
 
 # ---------------------------------------------------------------- pure rules
-def gst_for(base_paise: int, gst_bps: int) -> int:
-    """GST added on top of the base price, rounded half up to the paisa.
-    ₹49 at 18% (1800 bps) -> 882 paise (₹8.82)."""
-    return (base_paise * gst_bps + 5_000) // 10_000
+def gst_inside(price_paise: int, gst_bps: int) -> int:
+    """The GST contained in a GST-included price, to the nearest paisa.
+    ₹59 at 18% (1800 bps) -> 900 paise (₹9.00)."""
+    whole = 10_000 + gst_bps
+    return (price_paise * gst_bps + whole // 2) // whole
+
+
+@dataclass(frozen=True)
+class PlanOption:
+    code: str  # month | half_year | year
+    period_days: int
+    price_paise: int  # what the worker pays, GST included
 
 
 @dataclass(frozen=True)
 class PlanSettings:
-    unlock_model: str
-    base_paise: int
     gst_bps: int
-    period_days: int
     welcome_days: int
     referral_days: int
+    gstin: str | None = None  # printed on receipts
     updated_at: datetime | None = None
-
-    @property
-    def plan_on(self) -> bool:
-        return self.unlock_model == PLAN_MODEL
-
-    @property
-    def gst_paise(self) -> int:
-        return gst_for(self.base_paise, self.gst_bps)
-
-    @property
-    def total_paise(self) -> int:
-        return self.base_paise + self.gst_paise
 
     def validate(self) -> None:
         def within(value: int, bounds: tuple[int, int], label: str) -> None:
             if not bounds[0] <= value <= bounds[1]:
                 raise InvalidPlanSettings(f"{label} must be between {bounds[0]} and {bounds[1]}")
 
-        if self.unlock_model not in UNLOCK_MODELS:
-            raise InvalidPlanSettings(f"unlock_model must be one of {', '.join(UNLOCK_MODELS)}")
-        within(self.base_paise, BASE_RANGE, "base_paise")
         within(self.gst_bps, GST_BPS_RANGE, "gst_bps")
-        within(self.period_days, PERIOD_RANGE, "period_days")
         within(self.welcome_days, FREE_DAYS_RANGE, "welcome_days")
         within(self.referral_days, FREE_DAYS_RANGE, "referral_days")
+        if self.gstin is not None and not GSTIN.match(self.gstin):
+            raise InvalidPlanSettings("that is not a GST number (15 characters)")
 
 
 SETTING_FIELDS = (
-    "unlock_model",
-    "base_paise",
     "gst_bps",
-    "period_days",
     "welcome_days",
     "referral_days",
+    "gstin",
 )
 
 
@@ -169,8 +155,14 @@ class AccessRow:
     autopay_period_days: int | None = None
 
 
-def renew_opens_at(access_until: datetime) -> datetime:
-    return access_until - RENEW_WINDOW
+@dataclass(frozen=True)
+class GrantRow:
+    """The days one paid order gave, not refunded yet."""
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    starts_at: datetime
+    ends_at: datetime
 
 
 def days_left(access_until: datetime, now: datetime) -> int:
@@ -189,6 +181,8 @@ class PlanStore(Protocol):
     def settings(self) -> PlanSettings: ...
     def settings_for_update(self) -> PlanSettings: ...
     def save_settings(self, s: PlanSettings, staff_id: uuid.UUID, at: datetime) -> None: ...
+    def options(self) -> list[PlanOption]: ...
+    def set_price(self, code: str, price_paise: int) -> None: ...
     def access_for_update(self, user_id: uuid.UUID) -> AccessRow | None: ...
     def create_access(self, user_id: uuid.UUID, access_until: datetime) -> bool: ...
     def set_access_until(self, user_id: uuid.UUID, until: datetime, at: datetime) -> None: ...
@@ -205,8 +199,11 @@ class PlanStore(Protocol):
         staff_id: uuid.UUID | None = None,
         note: str | None = None,
     ) -> bool: ...
+    def grant_for_order(self, order_id: uuid.UUID) -> GrantRow | None: ...
+    def refund_grant(self, grant: GrantRow, unused: timedelta, at: datetime) -> None: ...
     def paid_cover(self, user_id: uuid.UUID, at: datetime) -> bool: ...
     def referral_days_earned(self, user_id: uuid.UUID) -> int: ...
+    def referral_rewards_since(self, user_id: uuid.UUID, since: datetime) -> int: ...
     def grants(self, user_id: uuid.UUID, limit: int) -> list[dict[str, Any]]: ...
     def set_autopay(self, user_id: uuid.UUID, at: datetime, **cols: Any) -> None: ...
     def start_autopay(
@@ -320,20 +317,15 @@ class AccessBook:
 # ---------------------------------------------------------------- status
 @dataclass(frozen=True)
 class PlanStatus:
-    unlock_model: str
     active: bool
     access_until: datetime
     days_left: int
     in_free_period: bool  # only free days left: no paid month running or booked
-    base_paise: int
-    gst_paise: int
-    total_paise: int
+    options: list[PlanOption]
     gst_bps: int
-    period_days: int
     welcome_days: int
     referral_days: int
     can_pay_now: bool
-    pay_opens_at: datetime | None
     autopay_status: str
     autopay_url: str | None
     autopay_amount_paise: int | None
@@ -347,22 +339,16 @@ def _status(
     active = row.access_until > now
     live = uow.plan.live_plan_order(row.user_id)
     autopay_on = row.autopay_status == "active"
-    opens = renew_opens_at(row.access_until)
     return PlanStatus(
-        unlock_model=settings.unlock_model,
         active=active,
         access_until=row.access_until,
         days_left=days_left(row.access_until, now),
         in_free_period=active and not uow.plan.paid_cover(row.user_id, now),
-        base_paise=settings.base_paise,
-        gst_paise=settings.gst_paise,
-        total_paise=settings.total_paise,
+        options=uow.plan.options(),
         gst_bps=settings.gst_bps,
-        period_days=settings.period_days,
         welcome_days=settings.welcome_days,
         referral_days=settings.referral_days,
-        can_pay_now=settings.plan_on and not autopay_on and now >= opens,
-        pay_opens_at=None if now >= opens else opens,
+        can_pay_now=not autopay_on,
         autopay_status=row.autopay_status,
         autopay_url=row.autopay_url if row.autopay_status == "pending" else None,
         autopay_amount_paise=row.autopay_amount_paise if autopay_on else None,
@@ -404,6 +390,7 @@ class PlanOrderResult:
     period_days: int
     status: str  # created | paid | failed | expired | refunded
     access_until: datetime | None  # filled in once paid
+    payment_session_id: str | None = None
 
 
 def _order_result(o: Any, access_until: datetime | None) -> PlanOrderResult:
@@ -421,6 +408,17 @@ def _order_result(o: Any, access_until: datetime | None) -> PlanOrderResult:
     )
 
 
+def _option(uow: PlanUnitOfWork, code: str) -> PlanOption:
+    option = next((o for o in uow.plan.options() if o.code == code), None)
+    if option is None:
+        raise UnknownPlan("choose one of the plans on offer")
+    return option
+
+
+def _is_for(order: Any, option: PlanOption) -> bool:
+    return (order.period_days, order.amount_paise) == (option.period_days, option.price_paise)
+
+
 @dataclass
 class BuyPlan:
     uow_factory: UowFactory
@@ -428,32 +426,35 @@ class BuyPlan:
     gateways: GatewayFactory
     clock: Clock
 
-    def __call__(self, user_id: uuid.UUID, idempotency_key: str) -> PlanOrderResult:
+    def __call__(self, user_id: uuid.UUID, plan_code: str, idempotency_key: str) -> PlanOrderResult:
         now = self.clock.now()
         with self.uow_factory() as uow:
-            same_key = uow.payments.order_by_key(user_id, idempotency_key)
-            if same_key is not None:  # a double tap / retry: the same order
-                return _order_result(same_key, None)
             settings = uow.plan.settings()
-            if not settings.plan_on:
-                raise PlanOff("the monthly plan is switched off")
-            live = uow.plan.live_plan_order(user_id)
-            if live is not None:
-                return _order_result(live, None)  # resume the unpaid checkout
-            row = self.book.ensure(uow, settings, user_id, now)
-            uow.commit()
-        if row.autopay_status == "active":
-            raise AutopayActive("auto-pay already renews your plan")
-        if now < renew_opens_at(row.access_until):
-            raise RenewTooEarly(
-                f"you can renew from {renew_opens_at(row.access_until).date().isoformat()}"
-            )
+            option = _option(uow, plan_code)
+            existing = uow.payments.order_by_key(user_id, idempotency_key)  # a double tap / retry
+            if existing is not None and (
+                existing.kind != "subscription" or existing.period_days != option.period_days
+            ):
+                raise Conflict("this Idempotency-Key was already used for something else")
+            resumed = _order_result(existing, None) if existing is not None else None
+            if resumed is None:
+                row = self.book.ensure(uow, settings, user_id, now)
+                if row.autopay_status == "active":
+                    raise AutopayActive("auto-pay already renews your plan")
+                live = uow.plan.live_plan_order(user_id)
+                if live is not None and _is_for(live, option):
+                    resumed = _order_result(live, None)  # the same plan again: same checkout
+                elif live is not None:
+                    uow.payments.expire(live.id)  # another plan, or a new price
+                uow.commit()
+        if resumed is not None:
+            return self._ready(resumed)
 
-        amount = Money(settings.total_paise)
+        amount = Money(option.price_paise)
         gateway = self.gateways.get()
         order_id = new_id()
         # Network call OUTSIDE any DB transaction: never hold locks while a vendor is slow.
-        gw_order = gateway.create_order(amount, receipt=str(order_id))
+        gw_order = gateway.create_order(amount, receipt=str(order_id), payer=user_id)
         with self.uow_factory() as uow:
             # A parallel tap that won inserts first; ours is then dropped by orders_one_live_plan
             # and the extra gateway order simply expires unpaid.
@@ -461,18 +462,26 @@ class BuyPlan:
                 order_id,
                 user_id,
                 amount.paise,
-                settings.gst_paise,
-                settings.period_days,
+                gst_inside(option.price_paise, settings.gst_bps),
+                option.period_days,
                 gw_order.gateway,
                 gw_order.gateway_order_id,
                 idempotency_key,
             )
             uow.commit()
         with self.uow_factory() as uow:
-            order = uow.plan.live_plan_order(user_id) or uow.payments.order(order_id)
+            order = uow.payments.order(order_id) or uow.plan.live_plan_order(user_id)
             if order is None:
                 raise Conflict("could not create the plan order, try again")
-            return _order_result(order, None)
+            if not _is_for(order, option):  # never hand back a checkout for another plan
+                raise PlanChanged("another plan was chosen at the same time, try again")
+            result = _order_result(order, None)
+        # When a parallel tap won, its own session is looked up, not ours.
+        return self._ready(result, gw_order if result.order_id == order_id else None)
+
+    def _ready(self, r: PlanOrderResult, fresh: GatewayOrder | None = None) -> PlanOrderResult:
+        session = session_for(self.gateways, r.gateway, r.gateway_order_id, r.status, fresh)
+        return replace(r, payment_session_id=session)
 
 
 @dataclass
@@ -498,12 +507,12 @@ def grant_plan_order(
 ) -> str:
     """A captured one-off plan payment (from ``_grant``, which already recorded the payment).
     Caller owns the transaction. A second payment for an order already paid goes back."""
-    if order.status == "paid":
-        return surplus("duplicate_paid")
     lines = build_sale_ledger(
         new_id(), order.id, order.amount_paise, "revenue_subscription", order.tax_paise
     )
-    uow.payments.add_ledger(lines)
+    uow.payments.add_ledger(lines)  # also for an extra payment: its refund is booked against it
+    if order.status in {"paid", "partially_refunded", "refunded"}:
+        return surplus("duplicate_paid")  # its days were given once; they never come twice
     uow.payments.mark_paid(order.id, now)
     settings = uow.plan.settings()
     book.extend(
@@ -513,6 +522,26 @@ def grant_plan_order(
     return "plan_paid"
 
 
+def take_back_plan_days(
+    uow: HasPlanStore, user_id: uuid.UUID, order_id: uuid.UUID, now: datetime
+) -> datetime | None:
+    """The order's money went back in full: its unused days go too. Days already used stay used,
+    and days given after it (another plan, a referral) move forward, so none of those are lost.
+    Returns the new end of access; None = there was nothing to take. Caller owns the
+    transaction."""
+    row = uow.plan.access_for_update(user_id)  # first the lock, then read the days
+    grant = uow.plan.grant_for_order(order_id)
+    if row is None or grant is None:
+        return None
+    unused = max(grant.ends_at - max(grant.starts_at, now), timedelta(0))
+    uow.plan.refund_grant(grant, unused, now)
+    if not unused or row.access_until <= now:
+        return None
+    until = max(row.access_until - unused, now)
+    uow.plan.set_access_until(user_id, until, now)
+    return until
+
+
 # ---------------------------------------------------------------- auto-pay
 @dataclass
 class SetupAutopay:
@@ -520,13 +549,15 @@ class SetupAutopay:
     book: AccessBook
     gateways: GatewayFactory
     clock: Clock
+    enabled: bool = True  # AUTOPAY_ENABLED
 
     def __call__(self, user_id: uuid.UUID) -> PlanStatus:
+        if not self.enabled:
+            raise AutopayUnavailable("auto-pay is switched off")
         now = self.clock.now()
         with self.uow_factory() as uow:
             settings = uow.plan.settings()
-            if not settings.plan_on:
-                raise PlanOff("the monthly plan is switched off")
+            option = _option(uow, AUTOPAY_PLAN)
             row = self.book.ensure(uow, settings, user_id, now)
             uow.commit()
         if row.autopay_status == "active":
@@ -539,8 +570,8 @@ class SetupAutopay:
             raise AutopayUnavailable(f"auto-pay is not available with {gateway.name}")
         # The first charge is when access runs out: free days and paid days are never charged.
         start_at = max(row.access_until, now + AUTOPAY_MIN_LEAD)
-        amount = Money(settings.total_paise)
-        sub = gateway.create_subscription(amount, settings.period_days, start_at, str(user_id))
+        amount = Money(option.price_paise)
+        sub = gateway.create_subscription(amount, option.period_days, start_at, str(user_id))
         with self.uow_factory() as uow:
             started = uow.plan.start_autopay(
                 user_id,
@@ -548,8 +579,8 @@ class SetupAutopay:
                 sub.subscription_id,
                 sub.auth_url,
                 amount.paise,
-                settings.gst_paise,
-                settings.period_days,
+                gst_inside(option.price_paise, settings.gst_bps),
+                option.period_days,
                 now,
             )
             uow.commit()
@@ -628,7 +659,7 @@ def _autopay_charged(
     assert p is not None
     expected = int(row.autopay_amount_paise or 0)
     tax = int(row.autopay_tax_paise or 0)
-    period = int(row.autopay_period_days or uow.plan.settings().period_days)
+    period = int(row.autopay_period_days or _option(uow, AUTOPAY_PLAN).period_days)
     order_id = new_id()
     # Every month is an order of its own (so payments, ledger, refunds and the admin views work
     # as for any sale). The gateway's payment id keys it: a redelivery inserts nothing.
@@ -670,14 +701,8 @@ def _autopay_charged(
 
 
 # ---------------------------------------------------------------- unlock covered by the plan
-@dataclass(frozen=True)
-class PlanUnlock:
-    order_id: uuid.UUID
-
-
-def unlock_with_plan(
+def open_contact(
     uow: PlanUnitOfWork,
-    book: AccessBook,
     user_id: uuid.UUID,
     application_id: uuid.UUID,
     job_id: uuid.UUID,
@@ -685,9 +710,8 @@ def unlock_with_plan(
     now: datetime,
 ) -> uuid.UUID:
     """A ₹0 'plan' order + the unlock row + ContactUnlocked, in the caller's transaction.
-    Raises ``PlanRequired`` without plan access. Returns the order id."""
-    if not has_access(uow, book, user_id, now):
-        raise PlanRequired("start the monthly plan to unlock contacts")
+    The plan was needed to apply; an accepted worker pays nothing more, also when it has ended
+    since. Returns the order id."""
     order_id = new_id()
     if not uow.plan.insert_plan_unlock_order(
         order_id, user_id, application_id, idempotency_key, now
@@ -723,9 +747,7 @@ class PlanReminders:
     def __call__(self) -> int:
         now = self.clock.now()
         with self.uow_factory() as uow:
-            settings = uow.plan.settings()
-            if not settings.plan_on:
-                return 0
+            cheapest = min(o.price_paise for o in uow.plan.options())
             due = uow.plan.due_reminders(now, now + REMIND_BEFORE, self.batch)
             for row in due:
                 uow.outbox.add(
@@ -736,7 +758,7 @@ class PlanReminders:
                             {
                                 "user_id": str(row.user_id),
                                 "access_until": row.access_until.isoformat(),
-                                "total_paise": settings.total_paise,
+                                "from_paise": cheapest,
                             },
                         )
                     ]
@@ -750,8 +772,7 @@ class PlanReminders:
 @dataclass(frozen=True)
 class PlanAdminView:
     settings: PlanSettings
-    gst_paise: int
-    total_paise: int
+    options: list[PlanOption]
     stats: dict[str, int]
 
 
@@ -764,17 +785,28 @@ class ManagePlan:
     def view(self) -> PlanAdminView:
         with self.uow_factory() as uow:
             s = uow.plan.settings()
-            return PlanAdminView(s, s.gst_paise, s.total_paise, uow.plan.stats(self.clock.now()))
+            return PlanAdminView(s, uow.plan.options(), uow.plan.stats(self.clock.now()))
 
     def change(
-        self, staff_id: uuid.UUID, changes: dict[str, Any], reason: str, ip: str | None = None
+        self,
+        staff_id: uuid.UUID,
+        changes: dict[str, Any],
+        prices: dict[str, int],
+        reason: str,
+        ip: str | None = None,
     ) -> PlanAdminView:
+        """``prices``: plan code -> GST-included price, only the ones to change."""
         unknown = set(changes) - set(SETTING_FIELDS)
         if unknown:
             raise InvalidPlanSettings(f"unknown settings: {', '.join(sorted(unknown))}")
+        for code, paise in prices.items():
+            if not PRICE_RANGE[0] <= paise <= PRICE_RANGE[1]:
+                raise InvalidPlanSettings(
+                    f"the {code} price must be between {PRICE_RANGE[0]} and {PRICE_RANGE[1]} paise"
+                )
         now = self.clock.now()
         with self.uow_factory() as uow:
-            current = uow.plan.settings_for_update()
+            current = uow.plan.settings_for_update()  # also serialises price changes
             wanted = replace(current, **changes)
             wanted.validate()
             diff = {
@@ -782,6 +814,13 @@ class ManagePlan:
                 for f in SETTING_FIELDS
                 if getattr(current, f) != getattr(wanted, f)
             }
+            old_prices = {o.code: o.price_paise for o in uow.plan.options()}
+            if set(prices) - set(old_prices):
+                raise UnknownPlan("no such plan")
+            for code, paise in prices.items():
+                if old_prices[code] != paise:
+                    uow.plan.set_price(code, paise)
+                    diff[f"{code}_paise"] = (old_prices[code], paise)
             if not diff:
                 raise InvalidPlanSettings("nothing to change")
             uow.plan.save_settings(wanted, staff_id, now)
@@ -795,7 +834,6 @@ class ManagePlan:
                     {
                         "before": {f: old for f, (old, _new) in diff.items()},
                         "after": {f: new for f, (_old, new) in diff.items()},
-                        "total_paise": wanted.total_paise,
                         "reason": reason,
                     },
                     ip,

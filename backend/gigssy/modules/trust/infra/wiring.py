@@ -14,9 +14,11 @@ from gigssy.modules.trust.application.use_cases import (
     GetMyKyc,
     GetMyPoliceCheck,
     HandleKycWebhook,
+    KycDecided,
     KycProvider,
     KycReviewQueue,
     MediaLookup,
+    PoliceDecided,
     PoliceReviewQueue,
     RefreshHostedKyc,
     RequestPoliceCheck,
@@ -25,7 +27,7 @@ from gigssy.modules.trust.application.use_cases import (
     ViewKycSubmission,
     ViewPoliceCheck,
 )
-from gigssy.modules.trust.infra.postgres import SqlTrustUoW
+from gigssy.modules.trust.infra.postgres import SqlTrustUoW, display_names
 from gigssy.shared.kernel import Clock, SystemClock
 
 if TYPE_CHECKING:
@@ -45,7 +47,8 @@ class TrustServices:
     has_consent: ConsentLookup
     clock: Clock = field(default_factory=SystemClock)
     kyc_provider: KycProvider | None = None  # None: hosted KYC off (photo KYC only)
-    kyc_return_url: str = "gigssy://kyc/done"
+    kyc_return_url: str = ""  # what the provider gets: our https page /v1/kyc/return
+    kyc_app_link: str = "gigssy://kyc/done"  # what that page opens
 
     def _uow(self) -> SqlTrustUoW:
         return SqlTrustUoW(self.session_factory)
@@ -70,6 +73,12 @@ class TrustServices:
     def review_queue(self) -> KycReviewQueue:
         return KycReviewQueue(self._uow())
 
+    def kyc_decided(self) -> KycDecided:
+        return KycDecided(self._uow())
+
+    def names_of(self, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+        return display_names(self.session_factory, user_ids)
+
     def view_submission(self) -> ViewKycSubmission:
         return ViewKycSubmission(self._uow())
 
@@ -87,6 +96,9 @@ class TrustServices:
 
     def police_queue(self) -> PoliceReviewQueue:
         return PoliceReviewQueue(self._uow())
+
+    def police_decided(self) -> PoliceDecided:
+        return PoliceDecided(self._uow())
 
     def view_police_check(self) -> ViewPoliceCheck:
         return ViewPoliceCheck(self._uow())
@@ -128,7 +140,8 @@ def build_trust(
     media: SignedReader,
     has_consent: ConsentLookup,
     kyc_provider: KycProvider | None = None,
-    kyc_return_url: str = "gigssy://kyc/done",
+    kyc_return_url: str = "",
+    kyc_app_link: str = "gigssy://kyc/done",
 ) -> TrustServices:
     """``media`` is Media's public gateway and ``has_consent`` Identity's consent check, both
     passed in by the app's composition root; ``kyc_provider`` comes from ``kyc_providers``."""
@@ -138,4 +151,5 @@ def build_trust(
         has_consent=has_consent,
         kyc_provider=kyc_provider,
         kyc_return_url=kyc_return_url,
+        kyc_app_link=kyc_app_link,
     )

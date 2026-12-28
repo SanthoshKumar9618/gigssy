@@ -2,6 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Eraser, RefreshCw } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import type { DeletionRequestItem } from "../api/types";
+import { ListTabs } from "../components/ListTabs";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { shortId } from "./kyc/logic";
@@ -36,7 +38,7 @@ export function DeletionsPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-        <PageTitle icon={Eraser} title="Account deletions">
+        <PageTitle icon={Eraser} title="Account deletions (DPDP)">
           DPDP: a person can undo for 7 days; then the worker erases them module by module. Payments, ratings and
           the audit log are kept without their name.
         </PageTitle>
@@ -45,75 +47,85 @@ export function DeletionsPage() {
         </button>
       </div>
 
-      <div className="tabs">
-        {DELETION_TABS.map((t) => (
-          <button
-            key={t.value}
-            type="button"
-            className="tab"
-            aria-pressed={t.value === filter}
-            onClick={() => setParams(t.value === "open" ? {} : { show: t.value })}
-          >
-            {t.label}
-            {t.value === "stuck" && stuck > 0 ? ` (${stuck})` : ""}
-          </button>
-        ))}
-      </div>
-
       {stuck > 0 && (
         <p role="alert" style={{ margin: 0 }}>
-          {stuck} stuck: a module's erase step failed. Fix the cause, then replay its event in{" "}
+          {stuck} stuck: a module's erase step failed. Fix the cause, then retry its event in{" "}
           <Link to="/admin/dead-letters">Dead letters</Link>. Each step is safe to run twice.
         </p>
       )}
 
-      <div className="card" style={{ overflowX: "auto" }}>
+      <div className="panel">
+        <ListTabs
+          tabs={DELETION_TABS.map((t) => ({
+            value: t.value,
+            label: t.value === "stuck" && stuck > 0 && filter !== "stuck" ? `${t.label} (${stuck})` : t.label,
+          }))}
+          value={filter}
+          count={list.data && (all.length === LIMIT ? `${rows.length}+` : String(rows.length))}
+          onChange={(next) => setParams(next === "open" ? {} : { show: next })}
+          onShowEveryone={() => undefined}
+        />
         {list.isError ? (
-          <p role="alert" style={{ margin: 0 }}>
+          <p role="alert" className="panel-line">
             {describeError(list.error)}
           </p>
         ) : list.isLoading ? (
-          <p style={{ margin: 0 }}>Loading deletion requests…</p>
+          <p className="panel-line">Loading deletion requests…</p>
         ) : rows.length === 0 ? (
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>{tab.empty}</p>
+          <p className="panel-line">{tab.empty}</p>
         ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Asked</th>
-                <th>Account</th>
-                <th>Stage</th>
-                <th>Erase after</th>
-                <th>Modules not done</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => {
-                const stage = deletionStage(r);
-                const missing = missingSteps(r.steps);
-                return (
-                  <tr key={r.request_id}>
-                    <td>{when(r.requested_at)}</td>
-                    <td>
-                      <Link to={`/admin/users/${r.user_id}`} className="mono" title={r.user_id}>
-                        …{shortId(r.user_id)}
-                      </Link>
-                    </td>
-                    <td>
-                      <StatusBadge label={stage.label} tone={stage.tone} />
-                    </td>
-                    <td>{when(r.erase_after)}</td>
-                    <td>
-                      {r.status === "in_progress" ? (missing.length ? missing.join(", ") : "none") : "—"}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Asked</th>
+                  <th>Account</th>
+                  <th>Stage</th>
+                  <th>Erase after</th>
+                  <th>Modules not done</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const stage = deletionStage(r);
+                  return (
+                    <tr key={r.request_id}>
+                      <td className="mono">{when(r.requested_at)}</td>
+                      <td className="mono">
+                        <Link to={`/admin/users/${r.user_id}`} title={r.user_id}>
+                          …{shortId(r.user_id)}
+                        </Link>
+                      </td>
+                      <td>
+                        <StatusBadge label={stage.label} tone={stage.tone} />
+                      </td>
+                      <td className="mono">{when(r.erase_after)}</td>
+                      <td>
+                        <ModulesLeft r={r} />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
-        {all.length === LIMIT && <p style={{ color: "var(--color-ink-muted)" }}>Showing the newest {LIMIT}.</p>}
+        {all.length === LIMIT && <p className="panel-line">From the newest {LIMIT} requests.</p>}
       </div>
     </div>
+  );
+}
+
+function ModulesLeft({ r }: { r: DeletionRequestItem }) {
+  if (r.status === "requested") return <span className="split-row-sub">waiting for the 7 days to end</span>;
+  if (r.status === "rejected") return <span className="split-row-sub">nothing was erased</span>;
+  const left = r.status === "in_progress" ? missingSteps(r.steps) : [];
+  if (!left.length) return <span className="split-row-sub">none</span>;
+  return (
+    <span className="badge-list">
+      {left.map((name) => (
+        <StatusBadge key={name} label={name} tone={r.stuck ? "coral" : "ink"} />
+      ))}
+    </span>
   );
 }

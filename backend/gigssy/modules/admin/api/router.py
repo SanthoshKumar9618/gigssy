@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from dataclasses import asdict
-from typing import Annotated, Any, Protocol
+from typing import Annotated, Any, Literal, Protocol
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
+from gigssy.modules.admin.infra.audit_log import AuditFilter, export_audit, read_audit
 from gigssy.modules.admin.infra.kpis import read_kpis
 from gigssy.modules.admin.infra.metrics import COHORT_WEEKS, read_cohorts, read_weekly
-from gigssy.shared.auth import CurrentStaff, current_staff
+from gigssy.shared.auth import Caller, CurrentStaff, current_staff
 from gigssy.shared.kernel import Conflict, DomainError, Forbidden, NotFound
 
 # Every /admin/v1 endpoint requires a reviewer/admin token (doc 3: staff-only role).
@@ -89,6 +91,82 @@ def weekly_metrics(
         freelancer_cohorts=[CohortOut(**asdict(c)) for c in read_cohorts(sf, "freelancer", weeks)],
         client_cohorts=[CohortOut(**asdict(c)) for c in read_cohorts(sf, "client", weeks)],
     )
+
+
+# ---------------------------------------------------------------- audit log (6.3)
+EXPORT_LIMIT = 5000
+
+
+class AuditRowOut(BaseModel):
+    id: int
+    at: dt.datetime
+    actor_kind: Literal["staff", "system", "user"]
+    actor_id: uuid.UUID | None
+    actor_name: str | None
+    action: str = Field(description="e.g. kyc.approve")
+    entity_type: str
+    entity_id: uuid.UUID | None
+    about_id: uuid.UUID | None = Field(description="The person it was about, if any")
+    about_name: str | None
+    label: str | None = Field(description="Case number or gig title")
+    data: dict[str, Any]
+    ip: str | None = Field(description="Staff entries only")
+
+
+class AuditPageOut(BaseModel):
+    items: list[AuditRowOut] = Field(description="Newest first")
+    next_before: int | None = Field(description="Pass as `before` for older ones; null = no more")
+
+
+class AuditExportOut(BaseModel):
+    items: list[AuditRowOut]
+    more: bool = Field(description=f"True = over {EXPORT_LIMIT} rows matched; choose fewer days")
+
+
+def _audit_filter(
+    kind: Annotated[Literal["staff", "system", "user"] | None, Query()] = None,
+    group: Annotated[
+        str | None, Query(pattern=r"^[a-z_]{2,30}$", description="kyc = every kyc.* action")
+    ] = None,
+    actor_id: uuid.UUID | None = None,
+    about_id: uuid.UUID | None = None,
+    first_day: Annotated[dt.date | None, Query(description="Day in India, included")] = None,
+    last_day: Annotated[dt.date | None, Query(description="Day in India, included")] = None,
+) -> AuditFilter:
+    return AuditFilter(kind, group, actor_id, about_id, first_day, last_day)
+
+
+AuditQuery = Annotated[AuditFilter, Depends(_audit_filter)]
+
+
+def _audit_admin(staff: Caller) -> Caller:
+    if "admin" not in staff.roles:
+        raise Forbidden("only admins can read the audit log")
+    return staff
+
+
+@router.get("/audit", response_model=AuditPageOut)
+def list_audit(
+    request: Request,
+    staff: CurrentStaff,
+    query: AuditQuery,
+    before: Annotated[int | None, Query(ge=1)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> AuditPageOut:
+    """Admin only. Every staff action, every view of personal data, and what the system did."""
+    _audit_admin(staff)
+    sf = request.app.state.container.identity.session_factory
+    rows, next_before = read_audit(sf, query, limit, before)
+    return AuditPageOut(items=[AuditRowOut(**asdict(r)) for r in rows], next_before=next_before)
+
+
+@router.post("/audit/export", response_model=AuditExportOut)
+def export_audit_log(request: Request, staff: CurrentStaff, query: AuditQuery) -> AuditExportOut:
+    """Admin only. The rows for a CSV file. A POST, because the export is itself logged."""
+    s = _audit_admin(staff)
+    sf = request.app.state.container.identity.session_factory
+    rows, more = export_audit(sf, query, EXPORT_LIMIT, s.user_id, s.ip)
+    return AuditExportOut(items=[AuditRowOut(**asdict(r)) for r in rows], more=more)
 
 
 # ---------------------------------------------------------------- dead letters (ops-wide)

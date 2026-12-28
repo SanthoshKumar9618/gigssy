@@ -16,12 +16,9 @@ export function displayCode(code: string): string {
   return code.length === CODE_LENGTH ? `${code.slice(0, 4)} ${code.slice(4)}` : code;
 }
 
-/** The text the share sheet sends (WhatsApp, SMS...). */
-/** ``planDays`` > 0: the worker plan is on and a referral gives each person that many free days. */
-export function shareMessage(code: string, planDays = 0): string {
-  return planDays > 0
-    ? tr("invite.shareTextPlan", { code: displayCode(code), days: planDays })
-    : tr("invite.shareText", { code: displayCode(code) });
+/** The text the share sheet sends (WhatsApp, SMS...). `days` = what each of the two gets. */
+export function shareMessage(code: string, days: number): string {
+  return tr("invite.shareText", { code: displayCode(code), days });
 }
 
 /** Problem with what was typed before sending, or null. */

@@ -13,7 +13,6 @@ import asyncio
 import json
 import random
 import uuid
-from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -22,6 +21,7 @@ import pytest
 
 from gigssy.config import get_settings
 from tests.legal_helper import accept_terms
+from tests.old_fee import fee_order, pay_old_fee
 
 
 def _dsn() -> str:
@@ -53,21 +53,6 @@ def _db_ready() -> bool:
 
 
 pytestmark = pytest.mark.skipif(not _db_ready(), reason="no Postgres at migration 0006")
-
-
-@pytest.fixture(autouse=True)
-def _price_in_force() -> Iterator[None]:
-    """Seeded prices start 2026-12-01; add the same pre-launch price, remove it after."""
-    _sql(
-        "insert into payments.price_book (kind, category_code, amount_paise, valid_from, "
-        "valid_to) values ('unlock', 'delivery', 2900, '2026-01-01', '2026-12-01') "
-        "on conflict do nothing"
-    )
-    yield
-    _sql(
-        "delete from payments.price_book where kind = 'unlock' and category_code = 'delivery' "
-        "and valid_from = '2026-01-01' and valid_to = '2026-12-01'"
-    )
 
 
 def _client() -> Any:
@@ -134,13 +119,8 @@ def _accepted(client: Any) -> tuple[dict[str, Any], dict[str, Any], str, str]:
 
 
 def _pay(client: Any, worker: dict[str, Any], app_id: str) -> dict[str, Any]:
-    order: dict[str, Any] = client.post(
-        "/v1/unlocks", json={"application_id": app_id}, headers=worker["auth"]
-    ).json()
-    body, sig = _gw(client).capture(order["gateway_order_id"], order["amount_paise"])
-    r = client.post("/v1/webhooks/fake", content=body, headers={"X-Razorpay-Signature": sig})
-    order["webhook"] = r.json()["status"]
-    return order
+    """A contact paid for in the fee era: what a refund of an unlock is about."""
+    return pay_old_fee(client, worker, app_id)
 
 
 def _payment_id(order_id: str) -> uuid.UUID:
@@ -199,9 +179,7 @@ def test_client_cancel_after_unlock_refunds_in_full() -> None:
 def test_money_after_application_closed_is_refunded_not_unlocked() -> None:
     with _client() as client:
         owner, worker, job_id, app_id = _accepted(client)
-        order = client.post(
-            "/v1/unlocks", json={"application_id": app_id}, headers=worker["auth"]
-        ).json()
+        order = fee_order(client, worker, app_id)
         # Client cancels while the freelancer is still on the checkout screen
         client.post(
             f"/v1/jobs/{job_id}/cancel", json={"reason": "plans changed"}, headers=owner["auth"]

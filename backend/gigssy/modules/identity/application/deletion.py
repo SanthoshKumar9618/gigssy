@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import secrets
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Protocol
@@ -56,6 +57,7 @@ class DeletionView:
 class AccountDeletion:
     uow: DeletionUnitOfWork
     clock: Clock
+    is_suspended: Callable[[uuid.UUID], bool] | None = None  # Safety, via the composition root
 
     def request(self, user_id: uuid.UUID) -> DeletionView:
         now = self.clock.now()
@@ -78,7 +80,10 @@ class AccountDeletion:
             if open_ is None or open_["status"] != "requested":
                 raise Conflict("there is no deletion you can still cancel")
             user = self.uow.users.get(user_id)
-            user.cancel_deletion()
+            # Asked AFTER loading the user: a suspension handled in between changes the user's
+            # version, so the save below fails with 409 instead of overwriting it.
+            assert self.is_suspended is not None
+            user.cancel_deletion(self.is_suspended(user_id))
             self.uow.deletions.cancel(open_["id"])
             self.uow.users.save(user)
             self.uow.commit()

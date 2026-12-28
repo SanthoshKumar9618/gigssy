@@ -1,3 +1,5 @@
+import { istDay } from "./notifications";
+
 /**
  * Messages the phone is still sending, shown in the thread next to the server's messages.
  * Each keeps ONE client_msg_id for its whole life: a retry sends the same id, and the server
@@ -7,6 +9,8 @@ export interface PendingMessage {
   client_msg_id: string;
   body: string;
   status: "sending" | "failed";
+  /** Why the server refused it, when it did (not for a lost connection). */
+  reason?: string;
   created_at: string;
 }
 
@@ -27,12 +31,12 @@ export function addPending(list: PendingMessage[], clientMsgId: string, body: st
   return [...list, { client_msg_id: clientMsgId, body, status: "sending", created_at: now.toISOString() }];
 }
 
-export function markFailed(list: PendingMessage[], clientMsgId: string): PendingMessage[] {
-  return list.map((p) => (p.client_msg_id === clientMsgId ? { ...p, status: "failed" } : p));
+export function markFailed(list: PendingMessage[], clientMsgId: string, reason?: string): PendingMessage[] {
+  return list.map((p) => (p.client_msg_id === clientMsgId ? { ...p, status: "failed", reason } : p));
 }
 
 export function markSending(list: PendingMessage[], clientMsgId: string): PendingMessage[] {
-  return list.map((p) => (p.client_msg_id === clientMsgId ? { ...p, status: "sending" } : p));
+  return list.map((p) => (p.client_msg_id === clientMsgId ? { ...p, status: "sending", reason: undefined } : p));
 }
 
 export function removePending(list: PendingMessage[], clientMsgId: string): PendingMessage[] {
@@ -65,4 +69,21 @@ export function unreadBadge(rows: { unread: number }[] | undefined): string | un
   const total = (rows ?? []).reduce((n, r) => n + r.unread, 0);
   if (total <= 0) return undefined;
   return total > 9 ? "9+" : String(total);
+}
+
+/** The rows with a line above the first message of each day (IST). Newest first, so "above" comes after. */
+export type DayRow = { type: "day"; key: string; at: string };
+export function withDays(rows: ThreadRow[]): (ThreadRow | DayRow)[] {
+  return rows.flatMap((row, i) => {
+    const at = row.message.created_at;
+    const older = rows[i + 1]?.message.created_at;
+    return older && istDay(older) === istDay(at) ? [row] : [row, { type: "day" as const, key: `d-${row.key}`, at }];
+  });
+}
+
+/** Chats whose person or last message holds the text. Searches the loaded list; the API has no search. */
+export function searchChats<T extends { other_name: string | null; last_body: string | null }>(chats: T[], text: string): T[] {
+  const wanted = text.trim().toLowerCase();
+  if (!wanted) return chats;
+  return chats.filter((c) => `${c.other_name ?? ""}\n${c.last_body ?? ""}`.toLowerCase().includes(wanted));
 }

@@ -1,12 +1,14 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigationType } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, LogOut, Menu, PanelLeftClose, PanelLeftOpen, ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, Bell, LogOut, Menu, PanelLeftClose, PanelLeftOpen, ShieldCheck, X } from "lucide-react";
 import { gigssyWebApi } from "../api/client";
 import { isStaff, useAuth } from "../auth/AuthContext";
 import { initials } from "./initials";
 import { NAV_GROUPS } from "./navigation";
+import { needsAttention } from "../pages/ops/logic";
 import { SearchBar } from "./SearchBar";
+import { StaffLogo } from "./StaffLogo";
 
 export function PublicLayout() {
   return (
@@ -14,7 +16,7 @@ export function PublicLayout() {
       <header style={{ borderBottom: "1px solid var(--color-border)", background: "var(--color-surface)" }}>
         <div className="container public-header">
           <Link to="/" style={{ display: "flex", alignItems: "center", gap: "0.55rem", fontWeight: 700 }}>
-            <ShieldCheck size={22} color="#0d9488" />
+            <ShieldCheck size={22} color="var(--color-teal)" />
             <span style={{ fontFamily: "var(--font-display)", fontSize: "1.15rem" }}>GIGSSY</span>
             <span className="mono public-tag" style={{ fontSize: "0.72rem", color: "var(--color-ink-muted)" }}>
               INDIA
@@ -103,6 +105,14 @@ function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; 
     refetchInterval: 60_000,
   });
 
+  // The bell opens Overview, where the same list is shown. No numbers = it claims nothing.
+  const waiting = kpis.data ? needsAttention(kpis.data).waiting.length : 0;
+  const alerts = !kpis.data
+    ? "Open Overview"
+    : waiting === 0
+      ? "Nothing waiting: open Overview"
+      : `${waiting} ${waiting === 1 ? "queue needs" : "queues need"} a person: open Overview`;
+
   // Phones, tablets and narrow windows (CSS, under 900 px): the sidebar becomes a top bar and
   // this flag opens the menu. On wider screens the menu is always shown and the flag is unused.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -131,15 +141,7 @@ function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; 
     <div className="admin-shell staff-theme" data-collapsed={collapsed ? "true" : "false"}>
       <aside className="admin-side" data-open={menuOpen ? "true" : "false"}>
         <div className="admin-side-top">
-          <div className="staff-brand">
-            <span className="staff-brand-mark" aria-hidden>
-              G
-            </span>
-            <div className="side-text">
-              <div className="staff-brand-name">Gigssy Staff</div>
-              <div className="staff-brand-sub">All India · audited</div>
-            </div>
-          </div>
+          <StaffLogo note="All India · audited" />
           <button
             type="button"
             className="admin-menu-btn"
@@ -156,14 +158,14 @@ function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; 
             <div key={group.title ?? "top"} className="nav-group">
               {group.title && <span className="nav-group-title side-text">{group.title}</span>}
               {group.items.map(({ to, label, icon: Icon, end, count }) => {
-                const waiting = count ? (kpis.data?.[count] ?? 0) : 0;
+                const onPage = count ? (kpis.data?.[count] ?? 0) : 0;
                 return (
                   <NavLink key={to} to={to} end={end} onClick={close} title={collapsed ? label : undefined}>
                     <Icon size={18} aria-hidden />
                     <span className="side-text">{label}</span>
-                    {waiting > 0 && (
-                      <span className="nav-count" title={`${waiting} need someone`}>
-                        {waiting}
+                    {onPage > 0 && (
+                      <span className="nav-count" title={`${onPage} need someone`}>
+                        {onPage}
                       </span>
                     )}
                   </NavLink>
@@ -207,6 +209,13 @@ function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; 
             {collapsed ? <PanelLeftOpen size={20} aria-hidden /> : <PanelLeftClose size={20} aria-hidden />}
           </button>
           <SearchBar />
+          <span className="live-state" data-state={kpis.isError ? "down" : kpis.isSuccess ? "live" : "loading"} role="status">
+            {kpis.isError ? "Can't load live numbers" : kpis.isSuccess ? "Live" : "Loading…"}
+          </span>
+          <Link to="/admin" className="icon-btn alerts-btn" aria-label={alerts} title={alerts}>
+            <Bell size={18} aria-hidden />
+            {waiting > 0 && <span className="alerts-dot" aria-hidden />}
+          </Link>
         </header>
         <main className="admin-main">
           <Outlet />

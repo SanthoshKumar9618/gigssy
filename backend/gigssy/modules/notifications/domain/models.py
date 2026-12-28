@@ -25,6 +25,12 @@ class InboxType:
     APPLICATION_NEW = "application_new"
     APPLICATION_ACCEPTED = "application_accepted"
     JOB_EXPIRED = "job_expired"
+    JOB_CHANGED = "job_changed"
+    JOB_CANCELLED = "job_cancelled"
+    WORKER_WITHDREW = "worker_withdrew"
+    SAVED_GIG_SOON = "saved_gig_soon"
+    WORKER_ARRIVED = "worker_arrived"
+    GIG_INVITE = "gig_invite"
     UNLOCK_GRANTED = "unlock_granted"
     REFUND_ISSUED = "refund_issued"
     ACCOUNT_WARNING = "account_warning"
@@ -36,6 +42,9 @@ class InboxType:
     KYC_DECIDED = "kyc_decided"
     POLICE_DECIDED = "police_decided"
     PLAN_ENDING = "plan_ending"
+    CASE_REPLY = "case_reply"
+    CASE_DECIDED = "case_decided"
+    CASE_NOTICE = "case_notice"  # to the other person on the gig, when staff write to them
 
 
 def ist_day_start(now: datetime) -> datetime:

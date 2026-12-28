@@ -19,9 +19,11 @@
     "update:production": "node scripts/ota-update.js production"
   },
   "dependencies": {
+    "@expo-google-fonts/anek-latin": "^0.4.2",
     "@expo-google-fonts/ibm-plex-mono": "^0.4.2",
     "@expo-google-fonts/inter": "^0.4.2",
     "@expo-google-fonts/space-grotesk": "^0.4.1",
+    "@maplibre/maplibre-react-native": "^11.5.2",
     "@tanstack/react-query": "^5.60.0",
     "expo": "~58.1.4",
     "expo-constants": "~58.0.16",
@@ -42,6 +44,7 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
+    "react-native-cashfree-pg-sdk": "2.6.1",
     "react-native-maps": "1.29.11",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.31.0",

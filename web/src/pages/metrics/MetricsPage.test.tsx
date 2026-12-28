@@ -73,6 +73,7 @@ afterEach(() => {
 describe("Weekly metrics page", () => {
   it("shows each week, marks the current one, and dashes what can't be measured", async () => {
     show();
+    fireEvent.click(await screen.findByRole("button", { name: "View as table" }));
     const table = await screen.findByRole("table", { name: "Weekly metrics" });
     const rows = within(table).getAllByRole("row");
     expect(rows).toHaveLength(4); // header + 3 weeks
@@ -80,15 +81,57 @@ describe("Weekly metrics page", () => {
     expect(within(rows[2]).getByText("42 min")).toBeTruthy();
     expect(within(rows[2]).getByText("25%")).toBeTruthy();
     expect(within(rows[3]).getAllByText("—").length).toBeGreaterThan(0);
-    expect(screen.getByText("2 of 8 full weeks with data")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Full weeks with data" }).textContent).toContain("2 of 8");
     expect(urls[0]).toMatch(/\/admin\/v1\/metrics\/weekly\?weeks=12$/);
   });
 
   it("asks for more weeks when the admin picks them", async () => {
     show();
-    await screen.findByRole("table", { name: "Weekly metrics" });
-    fireEvent.change(screen.getByLabelText(/Weeks/), { target: { value: "26" } });
+    await screen.findByRole("region", { name: "New sign-ups" });
+    fireEvent.click(screen.getByRole("button", { name: "26 weeks" }));
     await vi.waitFor(() => expect(urls.at(-1)).toMatch(/weeks=26$/));
+    expect(screen.getByRole("region", { name: "New sign-ups" })).toBeTruthy(); // no jump to "Loading"
+  });
+
+  it("the tiles and the funnel are about the running week", async () => {
+    respond = () =>
+      new Response(
+        JSON.stringify({
+          ...BODY,
+          weeks: [week("2026-12-07", { partial: true, applications: 20, hires: 5, boost_paid_paise: 4900, plan_paid_paise: 5800 }), week("2026-11-30")],
+        }),
+        { status: 200 },
+      );
+    show();
+    const money = await screen.findByRole("group", { name: "Revenue" });
+    expect(money.textContent).toContain("₹205");
+    expect(money.textContent).toContain("₹98 unlocks + ₹49 boosts + ₹58 plan");
+    const funnel = screen.getByRole("region", { name: "This week's funnel" });
+    expect(funnel.textContent).toContain("Week of 7 Dec, so far");
+    expect(within(funnel).getByText("20")).toBeTruthy();
+    expect(funnel.textContent).toContain("50% in the week before");
+  });
+
+  it("a chart reads out a week by keyboard and by pointer", async () => {
+    show();
+    const box = await screen.findByRole("region", { name: "Gigs posted, applications and unlocks" });
+    const chart = within(box).getByRole("group");
+    fireEvent.focus(chart);
+    expect(within(box).getByRole("status").textContent).toContain("Week of 7 Dec, so far"); // the newest first
+    fireEvent.keyDown(chart, { key: "ArrowLeft" });
+    expect(within(box).getByRole("status").textContent).toBe("Week of 30 Nov5 Gigs posted9 Applications2 Unlocks");
+    fireEvent.keyDown(chart, { key: "Escape" });
+    expect(within(box).queryByRole("status")).toBeNull();
+    fireEvent.pointerEnter(within(box).getByTestId("week-2026-11-23"));
+    expect(within(box).getByRole("status").textContent).toContain("0 Unlocks");
+  });
+
+  it("says a chart is empty instead of drawing nothing", async () => {
+    const none = { new_freelancers: 0, new_clients: 0 };
+    respond = () => new Response(JSON.stringify({ ...BODY, weeks: BODY.weeks.map((w) => ({ ...w, ...none })) }), { status: 200 });
+    show();
+    const box = await screen.findByRole("region", { name: "New sign-ups" });
+    expect(box.textContent).toContain("Nothing in these weeks yet.");
   });
 
   it("shows cohorts; an empty cohort shows dashes", async () => {
@@ -104,7 +147,7 @@ describe("Weekly metrics page", () => {
     vi.stubGlobal("URL", { ...URL, createObjectURL: (b: Blob) => (created.push(b), "blob:x"), revokeObjectURL: () => {} });
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     show();
-    await screen.findByRole("table", { name: "Weekly metrics" });
+    await screen.findByRole("region", { name: "New sign-ups" });
     fireEvent.click(screen.getByRole("button", { name: /Weekly CSV/ }));
     expect(click).toHaveBeenCalled();
     const text = await new Promise<string>((done) => {

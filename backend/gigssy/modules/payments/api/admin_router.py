@@ -14,6 +14,8 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
+from gigssy.modules.payments.api.router import PlanOptionOut
+from gigssy.modules.payments.application.plan import gst_inside
 from gigssy.modules.payments.application.refunds import RefundView
 from gigssy.modules.payments.infra.wiring import PaymentsServices
 from gigssy.shared.auth import Caller, CurrentStaff, current_staff
@@ -122,7 +124,7 @@ def retry_refund(refund_id: uuid.UUID, staff: CurrentStaff, payments: Payments) 
 
 # ---------------------------------------------------------------- prices (B5)
 class PriceChangeBody(BaseModel):
-    kind: str = Field(..., pattern=r"^(unlock|boost_urgent|boost_wide)$")
+    kind: str = Field(..., pattern=r"^(boost_urgent|boost_wide)$")
     amount_paise: int = Field(..., ge=100, le=100_000, examples=[3900])
     category_code: str | None = Field(
         None, pattern=r"^[a-z_]{2,32}$", description="Leave empty to set every category"
@@ -139,7 +141,7 @@ class PriceChangeOut(BaseModel):
 
 
 class PriceCancelBody(BaseModel):
-    kind: str = Field(..., pattern=r"^(unlock|boost_urgent|boost_wide)$")
+    kind: str = Field(..., pattern=r"^(boost_urgent|boost_wide)$")
     category_code: str = Field(..., pattern=r"^[a-z_]{2,32}$")
     reason: str = Field(..., min_length=5, max_length=300)
 
@@ -151,7 +153,7 @@ class PriceEntryOut(BaseModel):
 
 
 class PriceItemOut(BaseModel):
-    kind: str = Field(description="unlock | boost_urgent | boost_wide")
+    kind: str = Field(description="boost_urgent | boost_wide")
     category: str
     current: PriceEntryOut | None = Field(description="In force now; None = not priced yet")
     scheduled: PriceEntryOut | None = Field(description="The next change, not started yet")
@@ -204,8 +206,7 @@ class CategoryOut(BaseModel):
     requires_police_check: bool
     is_active: bool = Field(description="Off = hidden in the app, no new gigs")
     sort_order: int
-    unlock_paise: int | None = Field(description="Unlock price in force now")
-    boost_urgent_paise: int | None
+    boost_urgent_paise: int | None = Field(description="Boost price in force now")
     boost_wide_paise: int | None
     open_jobs: int = Field(description="Gigs open, filled or in progress in this category")
 
@@ -215,9 +216,6 @@ class CategoryCreateBody(BaseModel):
     name: str = Field(..., min_length=2, max_length=60, examples=["Lifeguard (swimming pools)"])
     requires_police_check: bool = False
     sort_order: int = Field(100, ge=0, le=1000, description="Lower shows first; Other is 99")
-    unlock_paise: int | None = Field(
-        None, ge=100, le=100_000, description="Empty = ₹49 with police check, else ₹29"
-    )
     boost_urgent_paise: int | None = Field(None, ge=100, le=100_000, description="Empty = ₹49")
     boost_wide_paise: int | None = Field(None, ge=100, le=100_000, description="Empty = ₹29")
     reason: str = Field(..., min_length=5, max_length=300, description="Kept in the audit log")
@@ -241,8 +239,7 @@ def list_categories(payments: Payments) -> list[CategoryOut]:
 def create_category(
     body: CategoryCreateBody, staff: CurrentStaff, payments: Payments, request: Request
 ) -> CategoryOut:
-    """Admin only. A new category is created WITH its unlock and boost prices, so the app
-    never shows a category nobody can pay in. Audited as ``category.create``.
+    """Admin only. A new category is created WITH its boost prices. Audited as ``category.create``.
     Errors: ``CATEGORY_EXISTS`` (code or name), ``INVALID_CATEGORY``, ``INVALID_PRICE``."""
     s = _admin(staff)
     row = payments.manage_categories().create(
@@ -252,7 +249,6 @@ def create_category(
         body.requires_police_check,
         body.reason,
         sort_order=body.sort_order,
-        unlock_paise=body.unlock_paise,
         boost_urgent_paise=body.boost_urgent_paise,
         boost_wide_paise=body.boost_wide_paise,
         ip=s.ip,
@@ -308,12 +304,9 @@ def ledger_check(payments: Payments) -> LedgerCheckOut:
 
 # ---------------------------------------------------------------- worker plan (12 Dec 2026)
 class PlanSettingsOut(BaseModel):
-    unlock_model: str = Field(description="plan (₹/month) | per_unlock (fee per contact)")
-    base_paise: int = Field(description="Plan price before GST")
-    gst_bps: int = Field(description="GST rate, basis points (1800 = 18%), added on top")
-    gst_paise: int
-    total_paise: int = Field(description="What a worker pays: base + GST")
-    period_days: int
+    options: list[PlanOptionOut]
+    gst_bps: int = Field(description="GST rate, basis points (1800 = 18%), inside the prices")
+    gstin: str | None = Field(description="Gigssy's GST number, printed on receipts")
     welcome_days: int = Field(description="Free days for a new account")
     referral_days: int = Field(description="Free days for each person when a referral counts")
     updated_at: datetime | None
@@ -324,10 +317,11 @@ class PlanSettingsOut(BaseModel):
 
 
 class PlanSettingsBody(BaseModel):
-    unlock_model: str | None = Field(None, pattern=r"^(plan|per_unlock)$")
-    base_paise: int | None = Field(None, ge=100, le=100_000)
+    month_paise: int | None = Field(None, ge=100, le=1_000_000, description="GST included")
+    half_year_paise: int | None = Field(None, ge=100, le=1_000_000, description="GST included")
+    year_paise: int | None = Field(None, ge=100, le=1_000_000, description="GST included")
     gst_bps: int | None = Field(None, ge=0, le=2_800)
-    period_days: int | None = Field(None, ge=7, le=366)
+    gstin: str | None = Field(None, max_length=15, description="'' removes it")
     welcome_days: int | None = Field(None, ge=0, le=366)
     referral_days: int | None = Field(None, ge=0, le=366)
     reason: str = Field(..., min_length=5, max_length=300, description="Kept in the audit log")
@@ -352,9 +346,11 @@ class UserPlanOut(BaseModel):
 def _plan_settings_out(payments: PaymentsServices) -> PlanSettingsOut:
     v = payments.manage_plan().view()
     return PlanSettingsOut(
-        **{k: getattr(v.settings, k) for k in v.settings.__dataclass_fields__},
-        gst_paise=v.gst_paise,
-        total_paise=v.total_paise,
+        **v.settings.__dict__,
+        options=[
+            PlanOptionOut(**o.__dict__, gst_paise=gst_inside(o.price_paise, v.settings.gst_bps))
+            for o in v.options
+        ],
         stats=v.stats,
     )
 
@@ -387,7 +383,14 @@ def change_plan_settings(
     fee per contact (unlock prices from ``/admin/v1/prices``)."""
     s = _admin(staff)
     changes = body.model_dump(exclude_none=True, exclude={"reason"})
-    payments.manage_plan().change(s.user_id, changes, body.reason, s.ip)
+    prices = {
+        code: changes.pop(f"{code}_paise")
+        for code in ("month", "half_year", "year")
+        if f"{code}_paise" in changes
+    }
+    if "gstin" in changes:
+        changes["gstin"] = changes["gstin"].strip().upper() or None
+    payments.manage_plan().change(s.user_id, changes, prices, body.reason, s.ip)
     forget_public_meta(request)
     return _plan_settings_out(payments)
 

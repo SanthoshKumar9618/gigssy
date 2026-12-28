@@ -41,6 +41,9 @@ jobs:
       # `eas update` would bake in the default production URL instead (store/RELEASE_RUNBOOK.md).
       - name: JS-only change on master -> OTA update to preview channel
         if: github.ref == 'refs/heads/master'
+        env:
+          # Repo secret: the MapTiler style address. The script refuses to publish without it.
+          EXPO_PUBLIC_MAP_STYLE_URL: ${{ secrets.EXPO_PUBLIC_MAP_STYLE_URL }}
         run: node scripts/ota-update.js preview --message "${{ github.sha }}"
       # A tag only reaches testers (Play internal track + TestFlight, submit profile "beta").
       # Real users get it when the owner promotes it by hand (store/RELEASE_RUNBOOK.md, part 3).

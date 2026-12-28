@@ -21,7 +21,7 @@ cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\app
 | Update check | `app.config.ts` `updates` | on every cold start, in the background (`ON_LOAD`, `fallbackToCacheTimeout: 0`); the new JS runs on the **next** cold start |
 | Submit profile `beta` | `eas.json` `submit.beta` | Play **internal** testing track (released at once to testers); TestFlight on iOS |
 | Submit profile `production` | `eas.json` `submit.production` | Play **production** track, **staged rollout starting at 10%** (`releaseStatus: inProgress`, `rollout: 0.1`) |
-| OTA publish | `scripts/ota-update.js` via `npm run update:preview` / `update:production` | pins the API URLs and `APP_ENV` from `eas.json`; production defaults to 10% of users |
+| OTA publish | `scripts/ota-update.js` via `npm run update:preview` / `update:production` | needs `EXPO_PUBLIC_MAP_STYLE_URL` (app/.env, or repo secret in CI; for store builds `npx eas-cli env:set --environment production --name EXPO_PUBLIC_MAP_STYLE_URL --visibility sensitive`; the build stops without it); pins the API URLs and `APP_ENV` from `eas.json`; production defaults to 10% of users |
 | CI | `.github/workflows/mobile.yml` | push to `master` touching `app/**`: tests, then OTA to `preview`. Tag `app-v*`: store build + submit with `beta` |
 | Version | `app.json` `version` | what people see (1.0.0). Build numbers (`versionCode` / `buildNumber`) are kept by EAS (`appVersionSource: remote`, `autoIncrement`) |
 

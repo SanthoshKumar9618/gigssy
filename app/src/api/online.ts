@@ -12,9 +12,6 @@ export function useOnline(): boolean {
   return useSyncExternalStore(connectivity.subscribe, connectivity.isOnline);
 }
 
-/** English, for tests and logs; screens show translate("offline.title"). */
-export const OFFLINE_TITLE = "No connection to Gigssy";
-
 /**
  * Root layout, once: refetch what's on screen when the connection returns, and tell screen
  * readers about both changes (here, not in the banner: every open screen has a banner).

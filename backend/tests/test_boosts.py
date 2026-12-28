@@ -205,6 +205,40 @@ def test_job_cancelled_while_paying_gets_a_refund_not_a_boost() -> None:
 
 
 @needs_0011
+def test_a_boost_paid_twice_runs_once_and_the_extra_money_goes_back() -> None:
+    def refunds(order_id: str) -> list[int]:
+        rows = _sql(
+            "select r.amount_paise from payments.refunds r "
+            "join payments.payments p on p.id = r.payment_id where p.order_id = $1",
+            uuid.UUID(order_id),
+        )
+        return [x["amount_paise"] for x in rows]
+
+    lat, lng = _spot()
+    with _client() as client:
+        owner = _user(client, "Twice Tara")
+        job_id = _job(client, owner, lat, lng, timedelta(hours=8))
+        old = _buy(client, owner, job_id, "wide").json()
+        _sql(
+            "update payments.orders set status = 'expired' where id = $1",
+            uuid.UUID(old["order_id"]),
+        )
+        order = _buy(client, owner, job_id, "wide").json()
+        assert _pay(client, order).json()["status"] == "boosted"
+
+        # Two payments on one order, then a late one on the older checkout.
+        assert _pay(client, order).json()["status"] == "duplicate_paid"
+        assert refunds(order["order_id"]) == [2900]
+        assert _pay(client, old).json()["status"] == "duplicate_paid"
+        assert refunds(old["order_id"]) == [2900]
+
+        boosts = _sql("select order_id from payments.boosts where job_id = $1", uuid.UUID(job_id))
+        assert [str(b["order_id"]) for b in boosts] == [order["order_id"]]
+        polled = client.get(f"/v1/boosts/{order['order_id']}", headers=owner["auth"]).json()
+        assert polled["active"] is True
+
+
+@needs_0011
 def test_wide_boost_reaches_freelancers_5km_further() -> None:
     lat, lng = _spot()
     with _client() as client:

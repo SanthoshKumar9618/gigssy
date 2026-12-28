@@ -27,15 +27,18 @@ from gigssy.modules.payments.application.plan import (
     ManagePlan,
     PlanReminders,
     SetupAutopay,
+    gst_inside,
+    has_access,
 )
 from gigssy.modules.payments.application.pricing import ManagePrices
 from gigssy.modules.payments.application.referrals import (
     FinishedGigsLookup,
+    IdApprovedLookup,
     JoinedAtLookup,
     Referrals,
-    UnlockWithCredit,
 )
 from gigssy.modules.payments.application.refunds import (
+    CheckPendingRefunds,
     ManualRefunds,
     ProcessRefunds,
     RefundCancelledJob,
@@ -47,11 +50,28 @@ from gigssy.modules.payments.application.unlocks import (
     HandleWebhook,
     Reconcile,
 )
-from gigssy.modules.payments.domain.models import GatewayFactory, PaymentGateway, RazorpayGateway
+from gigssy.modules.payments.domain.models import (
+    AutopayGateway,
+    GatewayFactory,
+    PaymentGateway,
+    RazorpayGateway,
+)
 from gigssy.modules.payments.infra.adapters import FakePaymentGateway
 from gigssy.modules.payments.infra.admin_read import SqlPaymentsAdminRead
+from gigssy.modules.payments.infra.cashfree import (
+    CashfreeGateway,
+    CashfreePgConfig,
+    PhoneLookup,
+)
+from gigssy.modules.payments.infra.my_payments import (
+    GigLabels,
+    MyMoney,
+    MyPayment,
+    SqlMyPayments,
+)
 from gigssy.modules.payments.infra.postgres import SqlCatalog, SqlPaymentsUoW, SqlPriceBook
 from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
+from gigssy.shared.months import month
 from gigssy.shared.observability import get_logger
 from gigssy.shared.resilience import CircuitBreaker, Guarded
 
@@ -96,7 +116,7 @@ def _razorpay(settings: Settings) -> PaymentGateway:
     return RazorpayGateway(guarded, settings.razorpay_webhook_secret.encode())
 
 
-def build_gateway_factory(settings: Settings) -> GatewayFactory:
+def build_gateway_factory(settings: Settings, phone_of: PhoneLookup) -> GatewayFactory:
     builders: dict[str, Callable[[], PaymentGateway]] = {}
     if settings.is_dev:  # never reachable (not even /webhooks/fake) in staging/production
         fake = FakePaymentGateway(webhook_secret=settings.razorpay_webhook_secret.encode())
@@ -104,6 +124,17 @@ def build_gateway_factory(settings: Settings) -> GatewayFactory:
     if settings.payment_gateway == "razorpay":
         real = _razorpay(settings)
         builders["razorpay"] = lambda: real
+    if settings.payment_gateway == "cashfree":
+        cashfree = CashfreeGateway(
+            CashfreePgConfig(
+                client_id=settings.cashfree_pg_client_id,
+                client_secret=settings.cashfree_pg_client_secret,
+                env=settings.cashfree_pg_env,
+                api_version=settings.cashfree_pg_api_version,
+            ),
+            phone_of,
+        )
+        builders["cashfree"] = lambda: cashfree
     return GatewayFactory(builders, default=settings.payment_gateway)
 
 
@@ -117,6 +148,9 @@ class PaymentsServices:
     # F5.5 referral rules need Identity (joined when?) and Jobs (finished gigs?): composition root.
     joined_at: JoinedAtLookup | None = None
     finished_gigs: FinishedGigsLookup | None = None
+    id_approved: IdApprovedLookup | None = None
+    gig_labels: GigLabels | None = None  # gig titles on the Money page (composition root)
+    autopay_enabled: bool = False  # AUTOPAY_ENABLED
 
     def __post_init__(self) -> None:
         self.prices = SqlPriceBook(self.session_factory)
@@ -126,35 +160,36 @@ class PaymentsServices:
     def _uow(self) -> SqlPaymentsUoW:
         return SqlPaymentsUoW(self.session_factory)
 
-    def _book(self) -> AccessBook | None:
-        """The worker plan needs Identity's sign-up time (welcome days): composition root.
-        Not wired -> pay per unlock only, as before the plan."""
-        return AccessBook(self.joined_at) if self.joined_at is not None else None
-
     def plan_book(self) -> AccessBook:
-        book = self._book()
-        assert book is not None, "wire payments.joined_at (composition root)"
-        return book
+        """The worker plan needs Identity's sign-up time (welcome days): composition root."""
+        assert self.joined_at is not None, "wire payments.joined_at (composition root)"
+        return AccessBook(self.joined_at)
 
     def create_unlock(self) -> CreateUnlock:
-        return CreateUnlock(
-            self._uow, self.prices, self.gateways, self.facts, self.clock, plan=self._book()
-        )
+        return CreateUnlock(self._uow, self.facts, self.clock)
 
     def get_unlock(self) -> GetUnlock:
         return GetUnlock(self._uow)
 
     def handle_webhook(self) -> HandleWebhook:
         return HandleWebhook(
-            self._uow, self.gateways, self.facts, self.clock, self.jobs, plan=self._book()
+            self._uow, self.gateways, self.facts, self.clock, self.jobs, plan=self.plan_book()
         )
 
     def reconcile(self) -> Reconcile:
         return Reconcile(
-            self._uow, self.gateways, self.facts, self.clock, jobs=self.jobs, plan=self._book()
+            self._uow, self.gateways, self.facts, self.clock, jobs=self.jobs, plan=self.plan_book()
         )
 
-    # -- worker plan: ₹49 + GST a month instead of a fee per unlock (12 Dec 2026)
+    # -- worker plan: needed to apply to gigs (24 Dec 2026)
+    def may_apply(self, user_id: uuid.UUID) -> bool:
+        """Jobs asks before an application is stored. Free, referral and paid days all count;
+        the first question opens the free days."""
+        with self._uow() as uow:
+            ok = has_access(uow, self.plan_book(), user_id, self.clock.now())
+            uow.commit()
+            return ok
+
     def get_plan(self) -> GetPlan:
         return GetPlan(self._uow, self.plan_book(), self.clock)
 
@@ -165,7 +200,13 @@ class PaymentsServices:
         return GetPlanOrder(self._uow)
 
     def setup_autopay(self) -> SetupAutopay:
-        return SetupAutopay(self._uow, self.plan_book(), self.gateways, self.clock)
+        return SetupAutopay(
+            self._uow, self.plan_book(), self.gateways, self.clock, self.autopay_enabled
+        )
+
+    @property
+    def autopay_available(self) -> bool:
+        return self.autopay_enabled and isinstance(self.gateways.get(), AutopayGateway)
 
     def cancel_autopay(self) -> CancelAutopay:
         return CancelAutopay(self._uow, self.plan_book(), self.gateways, self.clock)
@@ -178,16 +219,20 @@ class PaymentsServices:
         return PlanReminders(self._uow, self.clock)
 
     def public_plan(self) -> dict[str, object]:
-        """``GET /v1/meta``: which unlock model is on and what the plan costs."""
+        """``GET /v1/meta``: what the plans cost and how many days are free."""
         with self._uow() as uow:
-            s = uow.plan.settings()
+            s, options = uow.plan.settings(), uow.plan.options()
         return {
-            "unlock_model": s.unlock_model,
-            "base_paise": s.base_paise,
-            "gst_paise": s.gst_paise,
-            "total_paise": s.total_paise,
+            "options": [
+                {
+                    "code": o.code,
+                    "period_days": o.period_days,
+                    "price_paise": o.price_paise,
+                    "gst_paise": gst_inside(o.price_paise, s.gst_bps),
+                }
+                for o in options
+            ],
             "gst_bps": s.gst_bps,
-            "period_days": s.period_days,
             "welcome_days": s.welcome_days,
             "referral_days": s.referral_days,
         }
@@ -201,8 +246,8 @@ class PaymentsServices:
         return ManageCategories(self._uow, self.clock)
 
     def public_categories(self) -> list[dict[str, object]]:
-        """``GET /v1/meta``: active, priced categories with the unlock price in force now."""
-        return self.catalog.public_categories(self.clock.now())
+        """``GET /v1/meta``: the active categories."""
+        return self.catalog.public_categories()
 
     # -- boosts (B5, BR-18)
     def create_boost(self) -> CreateBoost:
@@ -216,19 +261,37 @@ class PaymentsServices:
         assert self.jobs is not None, "build_payments(..., jobs=...) wires boosts"
         return BoostOptions(self._uow, self.prices, self.jobs, self.clock)
 
-    # -- referral codes and free unlocks (F5.5)
+    # -- referral codes (F5.5)
     def referrals(self) -> Referrals:
         assert self.joined_at is not None and self.finished_gigs is not None, "wire F5.5 ports"
+        assert self.id_approved is not None, "wire payments.id_approved (composition root)"
         return Referrals(
-            self._uow, self.joined_at, self.finished_gigs, self.clock, plan=self._book()
+            self._uow,
+            self.joined_at,
+            self.finished_gigs,
+            self.id_approved,
+            self.plan_book(),
+            self.clock,
         )
 
-    def unlock_with_credit(self) -> UnlockWithCredit:
-        return UnlockWithCredit(self._uow, self.prices, self.facts, self.clock)
-
     def on_gig_completed(self, event: DomainEvent) -> None:
-        """GigCompleted -> a referred person's first finished gig rewards both sides."""
+        """GigCompleted -> a referral whose ID approval came before the rule."""
         self.referrals().on_gig_completed(event)
+
+    def on_kyc_decided(self, event: DomainEvent) -> None:
+        """KycDecided -> an approved ID makes the referral count."""
+        self.referrals().on_kyc_decided(event)
+
+    # -- the person's own Money page (6.6)
+    def _mine(self) -> SqlMyPayments:
+        assert self.gig_labels is not None, "wire payments.gig_labels (composition root)"
+        return SqlMyPayments(self.session_factory, self.facts, self.gig_labels)
+
+    def my_money(self, user_id: uuid.UUID, label: str | None) -> MyMoney:
+        return self._mine().of(user_id, month(label, self.clock.now()))
+
+    def my_payment(self, user_id: uuid.UUID, payment_id: uuid.UUID) -> MyPayment:
+        return self._mine().one(user_id, payment_id)
 
     # -- refunds (Phase 3b)
     def manual_refunds(self) -> ManualRefunds:
@@ -237,6 +300,10 @@ class PaymentsServices:
     def process_refunds(self) -> ProcessRefunds:
         """Worker, every minute: send approved refunds to the gateway."""
         return ProcessRefunds(self._uow, self.gateways, self.clock)
+
+    def check_pending_refunds(self) -> CheckPendingRefunds:
+        """Worker, every 15 minutes: how refunds ended that the gateway had only accepted."""
+        return CheckPendingRefunds(self._uow, self.gateways, self.clock)
 
     def on_job_cancelled(self, event: DomainEvent) -> None:
         """BR-12: client (or staff) cancelled after unlock -> refund the fee in full."""
@@ -284,7 +351,7 @@ class PaymentsServices:
                     "FROM payments.plan_access WHERE user_id = :u"
                 ),
                 "plan_grants": q(
-                    "SELECT source, days, starts_at, ends_at, created_at "
+                    "SELECT source, days, starts_at, ends_at, refunded_at, created_at "
                     "FROM payments.plan_grants WHERE user_id = :u ORDER BY created_at"
                 ),
                 "refunds": q(
@@ -299,8 +366,15 @@ def build_payments(
     settings: Settings,
     session_factory: sessionmaker[Session],
     facts: ApplicationFactsLookup,
+    phone_of: PhoneLookup,
     jobs: JobFactsLookup | None = None,
 ) -> PaymentsServices:
-    """``facts`` (applications) and ``jobs`` (job state for boosts) come from Jobs, via the
-    composition root."""
-    return PaymentsServices(session_factory, build_gateway_factory(settings), facts, jobs=jobs)
+    """``facts`` (applications) and ``jobs`` (job state for boosts) come from Jobs, ``phone_of``
+    (only Cashfree asks for it) from Identity, via the composition root."""
+    return PaymentsServices(
+        session_factory,
+        build_gateway_factory(settings, phone_of),
+        facts,
+        jobs=jobs,
+        autopay_enabled=settings.autopay_enabled,
+    )

@@ -86,6 +86,21 @@ RULES: tuple[Rule, ...] = (
         "id",
         "read_at IS NOT NULL AND created_at < now() - interval '90 days'",
     ),
+    # 6.4: the app tells people "deleted after 30 days" (jobs/infra/drafts.py KEEP_DAYS).
+    Rule(
+        "gig drafts",
+        "jobs.job_drafts",
+        "id",
+        "updated_at < now() - interval '30 days'",
+    ),
+    # 6.5: the app says a closed gig leaves the saved list a day later (jobs/infra/saved.py).
+    Rule(
+        "saved gigs that closed",
+        "jobs.saved_jobs",
+        "user_id, job_id",
+        "job_id IN (SELECT id FROM jobs.jobs "
+        "WHERE status <> 'open' AND updated_at < now() - interval '1 day')",
+    ),
 )
 
 

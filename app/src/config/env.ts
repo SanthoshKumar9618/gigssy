@@ -66,6 +66,23 @@ export function joinApiUrl(base: string, url: string): string {
   return `${base.replace(/\/$/, "")}${url}`;
 }
 
+/**
+ * The map style address (MapTiler), or null when it isn't set up or isn't https. Null only hides
+ * the map; it never stops the app. The address holds a key, so never log or show it.
+ */
+export function mapStyleFrom(raw: string | undefined): string | null {
+  const text = raw?.trim();
+  if (!text || /YOUR_KEY/i.test(text)) return null;
+  try {
+    return new URL(text).protocol === "https:" ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Expo puts the value in when it bundles, so this name must stay written out in full. */
+export const MAP_STYLE_URL = mapStyleFrom(process.env.EXPO_PUBLIC_MAP_STYLE_URL);
+
 export type AppEnv = "development" | "preview" | "production";
 export const APP_ENV: AppEnv = (Constants.expoConfig?.extra?.appEnv as AppEnv | undefined) ?? "development";
 

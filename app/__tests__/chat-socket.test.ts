@@ -196,6 +196,16 @@ describe("applyPushedMessage", () => {
     expect(qc.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["conversations"], exact: true });
   });
 
+  it("replaces my own copy with the server's, where phone numbers are hidden", () => {
+    let cache: { message_id: string; body: string }[] | undefined = [{ message_id: "m1", body: "call 98765 43210" }];
+    const qc = {
+      setQueryData: (_key: unknown, fn: (old: typeof cache) => typeof cache) => (cache = fn(cache)),
+      invalidateQueries: jest.fn(),
+    };
+    applyPushedMessage(qc as never, frame("m1"));
+    expect(cache).toEqual([expect.objectContaining({ message_id: "m1", body: "hey" })]);
+  });
+
   it("ignores other frames", () => {
     const qc = { setQueryData: jest.fn(), invalidateQueries: jest.fn() };
     applyPushedMessage(qc as never, { type: "pong" });

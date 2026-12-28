@@ -26,14 +26,6 @@ class JobSummaryDTO:
 
 
 @dataclass(frozen=True)
-class ApplicationSummaryDTO:
-    application_id: uuid.UUID
-    job_id: uuid.UUID
-    freelancer_id: uuid.UUID
-    status: str
-
-
-@dataclass(frozen=True)
 class ApplicationFactsDTO:
     """For Payments' unlock checks: whose application, which job, accepted or not."""
 
@@ -57,10 +49,8 @@ class JobFactsDTO:
     category: str
     starts_at: datetime
     ends_at: datetime
+    public_from: datetime | None = None  # 6.8: before this only the invited can find it
 
 
 class JobsGateway(Protocol):
     def get_job(self, job_id: uuid.UUID) -> JobSummaryDTO: ...
-    def application_for(
-        self, job_id: uuid.UUID, freelancer_id: uuid.UUID
-    ) -> ApplicationSummaryDTO | None: ...

@@ -34,15 +34,8 @@ from gigssy.modules.notifications.application.dispatch import ChannelRouter, Eve
 from gigssy.modules.payments.domain.models import (
     GatewayFactory,
     GatewayUnavailable,
-    HandlePaymentWebhook,
     InvalidSignature,
-    PaymentsStore,
-    PriceBookRule,
-    PriceContext,
-    PricingEngine,
-    ProSubscriberUnlockRule,
     RazorpayGateway,
-    UnlockOrder,
 )
 from gigssy.shared.kernel import DomainEvent, Money, new_id
 from gigssy.shared.resilience import (
@@ -217,16 +210,6 @@ def test_police_cleared_freelancer_can_apply_to_tuition():
     assert apply(ApplyToJobCmd(job.id, uuid.uuid4())).status is ApplicationStatus.PENDING
 
 
-# ------------------------------------------------------------------ pricing strategy
-def test_pricing_rules_first_match_wins():
-    book = PriceBookRule({("unlock", "tuition"): Money(4900), ("unlock", "delivery"): Money(2900)})
-    engine = PricingEngine([ProSubscriberUnlockRule(), book])
-    assert engine.quote(PriceContext("unlock", "tuition", "BLR")) == Money(4900)
-    assert engine.quote(PriceContext("unlock", "tuition", "BLR", is_pro_subscriber=True)) == Money(
-        0
-    )
-
-
 # -------------------------------------------------------------- gateway adapter + factory + webhook
 SECRET = b"whsec_test"
 
@@ -262,42 +245,22 @@ def test_factory_and_adapter_hide_vendor_errors():
         {"razorpay": lambda: RazorpayGateway(FakeRazorpayClient, SECRET)}, "razorpay"
     )
     gw = factory.get()
-    assert gw.create_order(Money(2900), "r1").gateway_order_id == "order_123"
+    assert gw.create_order(Money(2900), "r1", new_id()).gateway_order_id == "order_123"
     FakeRazorpayClient.order.fail = True
     try:
         with pytest.raises(GatewayUnavailable):
-            gw.create_order(Money(2900), "r2")
+            gw.create_order(Money(2900), "r2", new_id())
     finally:
         FakeRazorpayClient.order.fail = False
 
 
-def webhook_setup():
-    store = PaymentsStore()
-    order = UnlockOrder(new_id(), new_id(), new_id(), new_id(), Money(2900), "order_123")
-    store.orders_by_gateway_id["order_123"] = order
-    return store, HandlePaymentWebhook(store, RazorpayGateway(FakeRazorpayClient, SECRET))
-
-
-def test_webhook_unlocks_exactly_once_under_duplicates():
-    store, handle = webhook_setup()
+def test_razorpay_webhook_needs_a_good_signature():
+    gw = RazorpayGateway(FakeRazorpayClient, SECRET)
     body, sig = signed(captured())
-    assert handle(body, sig) == "unlocked"
-    assert handle(body, sig) == "duplicate"
-    body2, sig2 = signed(captured(event_id="evt_2"))  # same payment, new event id
-    assert handle(body2, sig2) == "duplicate"
-    assert len(store.unlocks_by_application) == 1
-    assert [e.type for e in store.outbox] == ["ContactUnlocked"]
-
-
-def test_webhook_rejects_bad_signature_and_wrong_amount():
-    store, handle = webhook_setup()
-    body, _ = signed(captured())
+    got = gw.parse_webhook(body, sig)
+    assert (got.gateway_payment_id, got.amount) == ("pay_1", Money(2900))
     with pytest.raises(InvalidSignature):
-        handle(body, "0" * 64)
-    body, sig = signed(captured(event_id="evt_9", payment_id="pay_9", amount=100))
-    with pytest.raises(Exception, match="amount mismatch"):
-        handle(body, sig)
-    assert not store.unlocks_by_application
+        gw.parse_webhook(body, "0" * 64)
 
 
 # ------------------------------------------------------------------ resilience

@@ -1,17 +1,15 @@
-"""F5.5 referral codes and free unlocks, end to end on Postgres (owner's rules, 10 Dec 2026).
+"""F5.5 referral codes, end to end on Postgres (owner's rules, 10 and 24 Dec 2026).
 
 * Everyone gets a code; a new person enters one code, once, within 7 days of joining and
   before their first finished gig. Own code / unknown code / second code are refused.
-* The reward waits for the new person's first FINISHED gig (worker or client): then the
-  referrer and the new person each get one free unlock. A redelivered event adds nothing.
-* A free unlock unlocks at once, with no payment row and no ledger line (no money moved),
-  and doesn't count as revenue. If the gig is cancelled, the credit comes back (BR-12).
+* The referral counts when the new person's ID is approved, or at once if it already was:
+  both get 30 days of plan access. Once per friend, at most 12 rewards per person a year.
 """
 
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -23,29 +21,18 @@ from gigssy.modules.payments.application.referrals import (
     normalise_code,
 )
 from gigssy.shared.kernel import DomainEvent
-from tests.test_unlocks import (  # noqa: F401  (_price_in_force is an autouse fixture)
-    _client,
-    _db_ready,
-    _gateway,
-    _order,
-    _price_in_force,
-    _sql,
-    _user,
-    _webhook,
-)
+from tests.test_unlocks import _client, _db_ready, _sql, _user
 
 
 def _tables_ready() -> bool:
     try:
-        return bool(
-            _sql("select to_regclass('payments.unlock_credits') is not null as ok")[0]["ok"]
-        )
+        return bool(_sql("select to_regclass('payments.plan_options') is not null as ok")[0]["ok"])
     except Exception:
         return False
 
 
 pytestmark = pytest.mark.skipif(
-    not (_db_ready() and _tables_ready()), reason="run `alembic upgrade head` (0014)"
+    not (_db_ready() and _tables_ready()), reason="run `alembic upgrade head` (0032)"
 )
 
 
@@ -67,45 +54,22 @@ def _enter(client: Any, who: dict[str, Any], code: str) -> Any:
     return client.post("/v1/me/referral", json={"code": code}, headers=who["auth"])
 
 
-def _accepted_on_new_job(
-    client: Any, owner: dict[str, Any], worker: dict[str, Any]
-) -> tuple[str, str]:
-    start = datetime.now(UTC) + timedelta(days=1)
-    job = client.post(
-        "/v1/jobs",
-        json={
-            "category_code": "delivery",
-            "title": "Deliver lunch boxes",
-            "description": "Twelve tiffins to offices in Koramangala.",
-            "pay_amount_paise": 70000,
-            "starts_at": start.isoformat(),
-            "ends_at": (start + timedelta(hours=3)).isoformat(),
-            "lat": -25.5,
-            "lng": 60.5,
-            "area_label": "Koramangala",
-            "address": "#7, 5th Block, Koramangala, Bengaluru 560095",
-        },
-        headers=owner["auth"],
-    ).json()
-    app = client.post(
-        f"/v1/jobs/{job['job_id']}/applications", json={"note": "Bike"}, headers=worker["auth"]
-    ).json()
-    assert client.post(
-        f"/v1/applications/{app['application_id']}/accept", headers=owner["auth"]
-    ).is_success
-    return job["job_id"], app["application_id"]
+def _until(client: Any, who: dict[str, Any]) -> datetime:
+    r = client.get("/v1/me/plan", headers=who["auth"])
+    return datetime.fromisoformat(r.json()["access_until"])
 
 
-def _pay_unlock(client: Any, worker: dict[str, Any], app_id: str) -> None:
-    order = _order(client, worker, app_id).json()
-    body, sig = _gateway(client).capture(order["gateway_order_id"], order["amount_paise"])
-    assert _webhook(client, body, sig).json()["status"] == "unlocked"
+def _new(client: Any, name: str) -> dict[str, Any]:
+    """Someone whose ID isn't checked yet."""
+    who = _user(client, name)
+    _sql("update identity.users set kyc_status = 'none' where id = $1", uuid.UUID(who["user_id"]))
+    return who
 
 
-def _credit_unlock(client: Any, worker: dict[str, Any], app_id: str) -> Any:
-    return client.post(
-        "/v1/unlocks/credit", json={"application_id": app_id}, headers=worker["auth"]
-    )
+def _id_decided(client: Any, who: dict[str, Any], outcome: str = "approved") -> int:
+    event = DomainEvent("KycDecided", uuid.uuid4(), {"user_id": who["user_id"], "outcome": outcome})
+    given: int = client.app.state.payments.referrals().on_kyc_decided(event)
+    return given
 
 
 def test_code_entry_rules() -> None:
@@ -117,7 +81,7 @@ def test_code_entry_rules() -> None:
         )
         mine = _ref(client, asha)
         assert len(mine["code"]) == CODE_LENGTH and _ref(client, asha)["code"] == mine["code"]
-        assert mine["can_enter_code"] is True and mine["credits_available"] == 0
+        assert mine["can_enter_code"] is True and mine["reward_days"] == 30
 
         own = _enter(client, asha, mine["code"])
         assert own.status_code == 409 and own.json()["code"] == "REFERRAL_OWN_CODE"
@@ -144,91 +108,104 @@ def test_code_entry_rules() -> None:
         assert late.status_code == 409 and late.json()["code"] == "REFERRAL_TOO_LATE"
 
 
-def test_first_finished_gig_rewards_both_once_and_credit_unlocks_for_free() -> None:
+def test_an_approved_id_gives_both_30_days_once() -> None:
     with _client() as client:
-        asha, ravi, chitra = (
-            _user(client, "Asha Ref"),
-            _user(client, "Ravi New"),
-            _user(client, "Client Chitra"),
-        )
+        asha, ravi = _user(client, "Asha Ref"), _new(client, "Ravi New")
+        a0, r0 = _until(client, asha), _until(client, ravi)
         assert _enter(client, ravi, _ref(client, asha)["code"]).status_code == 200
+        assert _until(client, asha) == a0  # typing a code earns nothing yet
+        assert _id_decided(client, ravi, "rejected") == 0
 
-        # Ravi works his first gig (paid unlock), Chitra marks it done
-        job_id, app_id = _accepted_on_new_job(client, chitra, ravi)
-        _pay_unlock(client, ravi, app_id)
-        client.app.state.container.relay.drain()
-        assert _ref(client, asha)["credits_available"] == 0  # not until the gig is finished
-        assert client.post(f"/v1/jobs/{job_id}/complete", headers=chitra["auth"]).is_success
-        client.app.state.container.relay.drain()  # GigCompleted -> referral reward
+        assert _id_decided(client, ravi) == 2
+        assert _id_decided(client, ravi) == 0  # redelivered
+        assert _until(client, asha) == a0 + timedelta(days=30)
+        assert _until(client, ravi) == r0 + timedelta(days=30)
+        mine = _ref(client, asha)
+        assert (mine["invited"], mine["qualified"], mine["plan_days_earned"]) == (1, 1, 30)
 
-        a, r = _ref(client, asha), _ref(client, ravi)
-        assert (a["invited"], a["qualified"], a["credits_available"]) == (1, 1, 1)
-        assert r["credits_available"] == 1
+        stranger = _new(client, "No Code")
+        assert _id_decided(client, stranger) == 0
 
-        # a redelivered GigCompleted gives nothing more
+
+def test_the_event_bus_runs_the_reward() -> None:
+    with _client() as client:
+        asha, ravi = _user(client, "Asha Ref"), _new(client, "Ravi New")
+        before = _until(client, asha)
+        _enter(client, ravi, _ref(client, asha)["code"])
+        event = DomainEvent(
+            "KycDecided", uuid.uuid4(), {"user_id": ravi["user_id"], "outcome": "approved"}
+        )
+        failed = [f.handler for f in client.app.state.container.bus.deliver(event)]
+        assert "payments.referral_on_id" not in failed
+        assert _until(client, asha) == before + timedelta(days=30)
+
+
+def test_an_id_approved_before_the_code_counts_at_once() -> None:
+    with _client() as client:
+        asha, ravi = _user(client, "Asha Ref"), _user(client, "Ravi Checked")
+        a0, r0 = _until(client, asha), _until(client, ravi)
+        done = _enter(client, ravi, _ref(client, asha)["code"])
+        assert done.status_code == 200 and done.json()["plan_days_earned"] == 30
+        assert _until(client, asha) == a0 + timedelta(days=30)
+        assert _until(client, ravi) == r0 + timedelta(days=30)
+        assert _id_decided(client, ravi) == 0  # already counted
+
+
+def test_a_finished_gig_counts_only_with_an_approved_id() -> None:
+    """Covers people whose ID was approved after their code but before this rule was live."""
+    with _client() as client:
+        asha, ravi = _user(client, "Asha Ref"), _new(client, "Ravi Old")
+        _enter(client, ravi, _ref(client, asha)["code"])
         event = DomainEvent(
             "GigCompleted",
-            uuid.UUID(job_id),
-            {"job_id": job_id, "client_id": chitra["user_id"], "freelancer_ids": ravi["user_id"]},
-        )
-        assert client.app.state.payments.referrals().on_gig_completed(event) == 0
-        assert _ref(client, ravi)["credits_available"] == 1
-
-        # Ravi spends his credit on the next gig: unlocked at once, no money involved
-        job2, app2 = _accepted_on_new_job(client, chitra, ravi)
-        res = _credit_unlock(client, ravi, app2)
-        assert res.status_code == 201, res.text
-        order = res.json()
-        assert (order["gateway"], order["status"], order["unlocked"]) == ("credit", "paid", True)
-        oid = uuid.UUID(order["order_id"])
-        assert (
-            _sql("select count(*) as n from payments.payments where order_id = $1", oid)[0]["n"]
-            == 0
-        )
-        assert (
-            _sql("select count(*) as n from payments.ledger_entries where order_id = $1", oid)[0][
-                "n"
-            ]
-            == 0
-        )
-        client.app.state.container.relay.drain()  # ContactUnlocked -> Jobs reveals the address
-        assert client.get(f"/v1/jobs/{job2}", headers=ravi["auth"]).json()["address_revealed"]
-        assert (
-            _ref(client, ravi)["credits_available"] == 0 and _ref(client, ravi)["credits_used"] == 1
-        )
-
-        # no credit left
-        job3, app3 = _accepted_on_new_job(client, chitra, ravi)
-        none_left = _credit_unlock(client, ravi, app3)
-        assert none_left.status_code == 409 and none_left.json()["code"] == "NO_UNLOCK_CREDIT"
-
-        # Chitra cancels gig 2 after the free unlock: the credit comes back (BR-12)
-        assert client.post(
-            f"/v1/jobs/{job2}/cancel", json={"reason": "plans changed"}, headers=chitra["auth"]
-        ).is_success
-        client.app.state.container.relay.drain()
-        assert _ref(client, ravi)["credits_available"] == 1
-        assert (
-            _sql("select status from payments.orders where id = $1", oid)[0]["status"] == "refunded"
-        )
-
-
-def test_credit_waits_while_a_gateway_payment_is_open() -> None:
-    with _client() as client:
-        chitra, ravi = _user(client, "Client Chitra"), _user(client, "Worker Ravi")
-        _, app_id = _accepted_on_new_job(client, chitra, ravi)
-        _sql(
-            "insert into payments.referrals (referee_id, referrer_id, code, qualified_at) "
-            "values ($1, $2, 'TESTCODE', now())",
-            uuid.UUID(ravi["user_id"]),
-            uuid.UUID(chitra["user_id"]),
-        )
-        _sql(
-            "insert into payments.unlock_credits (id, user_id, referee_id) values ($1, $2, $2)",
             uuid.uuid4(),
-            uuid.UUID(ravi["user_id"]),
+            {"client_id": str(uuid.uuid4()), "freelancer_ids": ravi["user_id"]},
         )
-        assert _order(client, ravi, app_id).status_code == 201  # checkout opened, not paid
-        res = _credit_unlock(client, ravi, app_id)
-        assert res.status_code == 409 and res.json()["code"] == "PAYMENT_PENDING"
-        assert _ref(client, ravi)["credits_available"] == 1  # nothing spent
+        rid = uuid.UUID(ravi["user_id"])
+        payments = client.app.state.payments
+        payments.id_approved = lambda who: False
+        assert payments.referrals().on_gig_completed(event) == 0
+        payments.id_approved = lambda who: who == rid
+        assert payments.referrals().on_gig_completed(event) == 2
+        assert payments.referrals().on_gig_completed(event) == 0
+
+
+def test_twelve_rewards_a_year_and_the_friend_still_gets_theirs() -> None:
+    with _client() as client:
+        asha, ravi = _user(client, "Asha Popular"), _new(client, "Ravi Thirteenth")
+        aid = uuid.UUID(asha["user_id"])
+        code = _ref(client, asha)["code"]
+        _until(client, asha)
+        for n in range(12):
+            friend = _user(client, f"Friend {n}")
+            fid = uuid.UUID(friend["user_id"])
+            _sql(
+                "insert into payments.referrals (referee_id, referrer_id, code, qualified_at) "
+                "values ($1, $2, $3, now())",
+                fid,
+                aid,
+                code,
+            )
+            _sql(
+                "insert into payments.plan_grants (id, user_id, source, days, starts_at, ends_at, "
+                "referee_id) values ($1, $2, 'referral', 30, now() - interval '31 days', "
+                "now() - interval '1 day', $3)",
+                uuid.uuid4(),
+                aid,
+                fid,
+            )
+        a0, r0 = _until(client, asha), _until(client, ravi)
+        _enter(client, ravi, code)
+        assert _id_decided(client, ravi) == 1
+        assert _until(client, asha) == a0
+        assert _until(client, ravi) == r0 + timedelta(days=30)
+
+        # a year later the oldest no longer counts
+        _sql(
+            "update payments.plan_grants set created_at = now() - interval '366 days' "
+            "where user_id = $1 and source = 'referral'",
+            aid,
+        )
+        again = _new(client, "Ravi Next Year")
+        _enter(client, again, code)
+        assert _id_decided(client, again) == 2

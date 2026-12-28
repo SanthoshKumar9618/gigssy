@@ -18,7 +18,7 @@ import {
   priceSummary,
   rowsFor,
 } from "./prices/logic";
-import { when } from "./users/logic";
+import { day, when } from "./users/logic";
 
 const KEY = ["admin", "prices"] as const;
 
@@ -33,14 +33,14 @@ function describeError(err: unknown): string {
 }
 
 /**
- * F5.2: unlock and boost prices. Admins change one category or all, now or on a date; every
+ * F5.2: boost prices (worker plans have their own page). Admins change one category or all, now or on a date; every
  * change is audited with its reason, and orders already made keep the price they were charged.
  */
 export function PricesPage() {
   const queryClient = useQueryClient();
   const { state } = useAuth();
   const isAdmin = state.status === "authenticated" && state.me.roles.includes("admin");
-  const [kind, setKind] = useState<PriceKind>("unlock");
+  const [kind, setKind] = useState<PriceKind>("boost_urgent");
   const [notice, setNotice] = useState<NoticeValue | null>(null);
   const [editing, setEditing] = useState<{ category: string } | null>(null);
   const [cancelling, setCancelling] = useState<PriceRow | null>(null);
@@ -67,7 +67,7 @@ export function PricesPage() {
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
         <PageTitle icon={Tag} title="Prices">
-          What people pay to unlock a contact or boost a gig. A change starts now or on a date you pick (up to 90
+          What clients pay to boost a gig. A change starts now or on a date you pick (up to 90
           days ahead). Orders already made keep the price they were charged.
         </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void prices.refetch()} disabled={prices.isFetching}>
@@ -75,26 +75,41 @@ export function PricesPage() {
         </button>
       </div>
 
-      <div className="tabs" role="tablist" aria-label="Price kind">
-        {PRICE_KINDS.map((k) => (
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.75rem 1rem", flexWrap: "wrap" }}>
+        <div className="segmented three" role="tablist" aria-label="Price kind">
+          {PRICE_KINDS.map((k) => (
+            <button
+              key={k.value}
+              type="button"
+              role="tab"
+              aria-selected={k.value === kind}
+              onClick={() => {
+                setKind(k.value);
+                setEditing(null);
+                setCancelling(null);
+              }}
+            >
+              {k.label}
+            </button>
+          ))}
+        </div>
+        {isAdmin && !editing && (
           <button
-            key={k.value}
             type="button"
-            role="tab"
-            aria-selected={k.value === kind}
-            className="tab"
+            className="btn btn-outline"
             onClick={() => {
-              setKind(k.value);
-              setEditing(null);
               setCancelling(null);
+              setEditing({ category: "" });
             }}
           >
-            {k.label}
+            Change for every category…
           </button>
-        ))}
+        )}
       </div>
-      <p style={{ margin: 0 }}>{kindInfo.what}</p>
-      {!isAdmin && <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>You can read prices. Only admins can change them.</p>}
+      <p className="muted-line">
+        {kindInfo.what}
+        {!isAdmin && " You can read prices. Only admins can change them."}
+      </p>
 
       {notice && <Notice value={notice} onClose={() => setNotice(null)} />}
 
@@ -121,87 +136,94 @@ export function PricesPage() {
         />
       )}
 
-      <div className="card" style={{ overflowX: "auto", display: "grid", gap: "0.75rem" }}>
-        {isAdmin && !editing && (
-          <div>
-            <button type="button" className="btn btn-teal" onClick={() => setEditing({ category: "" })}>
-              Change for every category…
-            </button>
-          </div>
-        )}
+      <div className="panel">
         {prices.isError ? (
-          <p role="alert" style={{ margin: 0 }}>
+          <p role="alert" className="panel-line">
             {describeError(prices.error)}
           </p>
         ) : prices.isLoading ? (
-          <p style={{ margin: 0 }}>Loading prices…</p>
+          <p className="panel-line">Loading prices…</p>
         ) : rows.length === 0 ? (
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>No categories yet.</p>
+          <p className="panel-line">No categories yet.</p>
         ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Category</th>
-                <th>Price now</th>
-                <th>Since</th>
-                <th>Scheduled change</th>
-                <th aria-label="Actions" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => {
-                const cur = r.item?.current ?? null;
-                const next = r.item?.scheduled ?? null;
-                return (
-                  <tr key={r.category}>
-                    <td>{r.name}</td>
-                    <td className="mono">{cur ? formatPaise(cur.amount_paise) : <StatusBadge label="Not priced" tone="coral" />}</td>
-                    <td>{cur ? when(cur.valid_from) : "—"}</td>
-                    <td>
-                      {next ? (
-                        <>
-                          <StatusBadge label={`${formatPaise(next.amount_paise)} from ${when(next.valid_from)}`} tone="amber" />
-                          {isAdmin && (
-                            <button
-                              type="button"
-                              className="btn btn-outline"
-                              style={{ marginLeft: "0.5rem" }}
-                              aria-label={`Cancel the scheduled change for ${r.name}`}
-                              onClick={() => {
-                                setEditing(null);
-                                setCancelling(r);
-                              }}
-                            >
-                              Cancel…
-                            </button>
-                          )}
-                        </>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td style={{ textAlign: "right" }}>
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Category</th>
+                  <th>Police check</th>
+                  <th className="num">Price now</th>
+                  <th>Since</th>
+                  <th>Scheduled change</th>
+                  {isAdmin && <th aria-label="Actions" />}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => {
+                  const cur = r.item?.current ?? null;
+                  const next = r.item?.scheduled ?? null;
+                  const police = categories.find((c) => c.code === r.category)?.requires_police_check;
+                  return (
+                    <tr key={r.category}>
+                      <td style={{ fontWeight: 600 }}>{r.name}</td>
+                      <td>
+                        {police ? (
+                          <StatusBadge label="needed" tone="amber" />
+                        ) : (
+                          <span className="split-row-sub">{police === undefined ? "—" : "not needed"}</span>
+                        )}
+                      </td>
+                      <td className="num mono" style={{ fontWeight: 600 }}>
+                        {cur ? formatPaise(cur.amount_paise) : <StatusBadge label="Not priced" tone="coral" />}
+                      </td>
+                      <td className="mono" title={cur ? when(cur.valid_from) : undefined}>
+                        {cur ? day(cur.valid_from) : "—"}
+                      </td>
+                      <td>
+                        {next ? (
+                          <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: "0.5rem" }}>
+                            <StatusBadge label={`${formatPaise(next.amount_paise)} from ${when(next.valid_from)}`} tone="amber" />
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                className="btn btn-outline"
+                                aria-label={`Cancel the scheduled change for ${r.name}`}
+                                onClick={() => {
+                                  setEditing(null);
+                                  setCancelling(r);
+                                }}
+                              >
+                                Cancel…
+                              </button>
+                            )}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
                       {isAdmin && (
-                        <button
-                          type="button"
-                          className="btn btn-outline"
-                          aria-label={`Change the price for ${r.name}`}
-                          disabled={!!next}
-                          title={next ? "Cancel the scheduled change first" : undefined}
-                          onClick={() => {
-                            setCancelling(null);
-                            setEditing({ category: r.category });
-                          }}
-                        >
-                          Change…
-                        </button>
+                        <td className="num">
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            aria-label={`Change the price for ${r.name}`}
+                            disabled={!!next}
+                            title={next ? "Cancel the scheduled change first" : undefined}
+                            onClick={() => {
+                              setCancelling(null);
+                              setEditing({ category: r.category });
+                            }}
+                          >
+                            Change…
+                          </button>
+                        </td>
                       )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>
@@ -244,9 +266,9 @@ function ChangeForm({
   return (
     <form onSubmit={submit} aria-label="Change price" className="card" style={{ display: "grid", gap: "0.75rem", borderColor: "var(--color-teal)" }}>
       <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Change the {kindLabel(kind)} price</h2>
-      <label style={{ display: "grid", gap: "0.3rem" }}>
+      <label className="field-label">
         Category
-        <select value={form.category} onChange={(e) => set({ category: e.target.value })} style={{ padding: "0.5rem" }}>
+        <select value={form.category} onChange={(e) => set({ category: e.target.value })}>
           <option value="">Every category</option>
           {categories.map((c) => (
             <option key={c.code} value={c.code}>
@@ -255,9 +277,9 @@ function ChangeForm({
           ))}
         </select>
       </label>
-      <label style={{ display: "grid", gap: "0.3rem" }}>
+      <label className="field-label">
         New price in rupees (₹1 to ₹1,000)
-        <input inputMode="decimal" value={form.amount} onChange={(e) => set({ amount: e.target.value })} placeholder="39" style={{ padding: "0.5rem" }} />
+        <input inputMode="decimal" value={form.amount} onChange={(e) => set({ amount: e.target.value })} placeholder="39" />
       </label>
       <fieldset style={{ border: 0, padding: 0, margin: 0, display: "flex", gap: "1rem", flexWrap: "wrap", alignItems: "center" }}>
         <legend style={{ marginBottom: "0.3rem" }}>Starts</legend>
@@ -273,16 +295,15 @@ function ChangeForm({
             aria-label="Start date and time"
             value={form.startsAt}
             onChange={(e) => set({ startsAt: e.target.value })}
-            style={{ padding: "0.5rem" }}
           />
         )}
       </fieldset>
-      <label style={{ display: "grid", gap: "0.3rem" }}>
+      <label className="field-label">
         Why? (audit log)
-        <input value={form.reason} onChange={(e) => set({ reason: e.target.value })} maxLength={300} style={{ padding: "0.5rem" }} />
+        <input value={form.reason} onChange={(e) => set({ reason: e.target.value })} maxLength={300} />
       </label>
       {problem && touched ? (
-        <p role="alert" style={{ margin: 0, color: "var(--color-coral)" }}>
+        <p role="alert" style={{ margin: 0, color: "var(--color-coral-ink)" }}>
           {problem}
         </p>
       ) : !problem ? (
@@ -334,9 +355,9 @@ function CancelForm({
       <h2 style={{ margin: 0, fontSize: "1.1rem" }}>
         Cancel {next ? `${formatPaise(next.amount_paise)} from ${when(next.valid_from)}` : "the scheduled change"} for {row.name}
       </h2>
-      <label style={{ display: "grid", gap: "0.3rem" }}>
+      <label className="field-label">
         Why? (audit log, 5 to 300 characters)
-        <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} style={{ padding: "0.5rem" }} />
+        <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} />
       </label>
       <div style={{ display: "flex", gap: "0.75rem" }}>
         <button type="submit" className="btn btn-coral" disabled={!ok || act.isPending}>

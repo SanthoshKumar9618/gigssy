@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, UUID
 
 from gigssy.modules.notifications import InboxItemDTO
 from gigssy.modules.notifications.application.use_cases import NewInboxItem
+from gigssy.modules.notifications.domain.availability import Availability, from_mask, to_mask
 from gigssy.modules.notifications.domain.models import NotificationPreferences
 from gigssy.shared.kernel import GeoPoint
 
@@ -212,6 +213,47 @@ class SqlNotifyStore:
                     "cap": prefs.max_job_pushes_per_day,
                     "lat": loc.lat if loc else None,
                     "lng": loc.lng if loc else None,
+                },
+            )
+
+    # ------------------------------------------------------------ availability (6.9)
+    def availability_for(self, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, Availability]:
+        """Only people who ever saved one; the others are there any time."""
+        if not user_ids:
+            return {}
+        with self._sf() as s:
+            rows = s.execute(
+                text(
+                    "SELECT user_id, week, free_on, paused_from, paused_to "
+                    "FROM notify.availability WHERE user_id = ANY(:ids)"
+                ).bindparams(bindparam("ids", type_=_UUIDS)),
+                {"ids": list(user_ids)},
+            ).all()
+        return {
+            r.user_id: Availability(
+                r.user_id, from_mask(r.week), r.free_on, r.paused_from, r.paused_to
+            )
+            for r in rows
+        }
+
+    def save_availability(self, a: Availability) -> None:
+        with self._sf.begin() as s:
+            s.execute(
+                text(
+                    """
+                    INSERT INTO notify.availability (user_id, week, free_on, paused_from, paused_to)
+                    VALUES (:u, :week, :free, :pf, :pt)
+                    ON CONFLICT (user_id) DO UPDATE SET week = EXCLUDED.week,
+                        free_on = EXCLUDED.free_on, paused_from = EXCLUDED.paused_from,
+                        paused_to = EXCLUDED.paused_to, updated_at = now()
+                    """
+                ),
+                {
+                    "u": a.user_id,
+                    "week": to_mask(a.week),
+                    "free": a.free_on,
+                    "pf": a.paused_from,
+                    "pt": a.paused_to,
                 },
             )
 

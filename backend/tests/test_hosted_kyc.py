@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from gigssy.config import InsecureConfiguration, get_settings
+from gigssy.config import InsecureConfiguration, _kyc_app_link, get_settings
 from gigssy.modules.trust.application.use_cases import (
     HandleKycWebhook,
     StartHostedKyc,
@@ -103,7 +103,11 @@ def _start(
     uow: InMemoryTrustUoW, provider: MockKycProvider | None = None, consent: Any = _yes
 ) -> StartHostedKyc:
     return StartHostedKyc(
-        uow, Clock(), provider or MockKycProvider(SECRET), consent, "gigssy://kyc/done"
+        uow,
+        Clock(),
+        provider or MockKycProvider(SECRET),
+        consent,
+        "https://api.example/v1/kyc/return",
     )
 
 
@@ -286,6 +290,45 @@ def test_servers_refuse_the_mock_provider_and_a_weak_kyc_secret() -> None:
         replace(prod, kyc_provider="mock", kyc_webhook_secret="short").assert_safe_for_environment()
 
 
+# ================================================================ the return page
+def test_the_return_page_opens_the_app_and_ignores_the_address() -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from gigssy.modules.trust.api.router import get_trust, router
+    from gigssy.modules.trust.infra.wiring import TrustServices
+
+    app = FastAPI()
+    app.include_router(router, prefix="/v1")
+    services = TrustServices(None, None, None, kyc_app_link="gigssy-staging://kyc/done")  # type: ignore[arg-type]
+    app.dependency_overrides[get_trust] = lambda: services
+    r = TestClient(app).get("/v1/kyc/return?status=approved&url=https://evil.example")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert "content='0;url=gigssy-staging://kyc/done'" in r.text  # by itself
+    assert "href='gigssy-staging://kyc/done'" in r.text  # or with a tap
+    assert "evil" not in r.text and "approved" not in r.text
+    assert r.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    ("app_env", "raw", "link"),
+    [
+        ("production", "", "gigssy://kyc/done"),
+        ("staging", "", "gigssy-staging://kyc/done"),
+        ("local", "", "gigssy-dev://kyc/done"),
+        ("local", " exp://192.168.1.5:8081/--/kyc/done ", "exp://192.168.1.5:8081/--/kyc/done"),
+    ],
+)
+def test_the_app_link_follows_the_app_build(app_env: str, raw: str, link: str) -> None:
+    assert _kyc_app_link(raw, app_env) == link
+
+
+@pytest.mark.parametrize("raw", ["https://evil.example", "javascript:alert(1)", "gigssy://a'b"])
+def test_the_app_link_must_be_our_app(raw: str) -> None:
+    with pytest.raises(ValueError, match="KYC_APP_LINK"):
+        _kyc_app_link(raw, "local")
+
+
 # ================================================================ end-to-end (real Postgres)
 def _start_http(client: Any, auth: dict[str, str]) -> dict[str, Any]:
     r = client.post("/v1/kyc/hosted/start", headers=auth)
@@ -317,7 +360,7 @@ def test_hosted_journey_verified_by_all_three_checks() -> None:
         assert (status["status"], status["method"]) == ("pending", "hosted")
 
         page = _finish_on_mock_page(client, started["verify_url"], "verified")
-        assert "approved" in page and "gigssy://kyc/done" in page
+        assert "approved" in page and "gigssy-dev://kyc/done" in page
 
         status = client.get("/v1/kyc/status", headers=user["auth"]).json()
         assert (status["status"], status["decided_by"], status["id_type"]) == (

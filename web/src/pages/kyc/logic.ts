@@ -1,4 +1,4 @@
-import type { FaceMatchLimits, IdType, KycCheckResult, KycQueueItem, KycRejectReason } from "../../api/types";
+import type { DecidedKyc, DecidedKycStatus, FaceMatchLimits, IdType, KycCheckResult, KycQueueItem, KycRejectReason } from "../../api/types";
 
 /** Doc 9 SLO: KYC queue age under 2 h in business hours; alert at 90 min. */
 export const KYC_SLO_MINUTES = 120;
@@ -43,9 +43,12 @@ export const HOSTED_REJECT_REASONS: Array<{ value: KycRejectReason; label: strin
   { value: "other", label: "Other (add a note)" },
 ];
 
+/** The profile name is shown next to this one. */
+export const NAME_CHECK = "The name on the ID matches the profile";
+
 /** What a reviewer confirms before approving: all of them, so one stray key can't approve an ID. */
 export const APPROVE_CHECKS = [
-  "The name on the ID matches the profile name above",
+  NAME_CHECK,
   "The selfie is the same person as the ID photo",
   "All text is readable and the ID is in date",
   "No signs of editing or tampering",
@@ -98,10 +101,27 @@ export function isHosted(item: { method?: string | null }): boolean {
 }
 
 /** The queue row's title: the ID type, or "DigiLocker" for a hosted check without one. */
-export function queueTitle(item: KycQueueItem): string {
-  const id = item.id_type ? ID_TYPE_LABEL[item.id_type] : null;
+export function queueTitle(item: Pick<KycQueueItem, "method"> & { id_type: string | null }): string {
+  const id = item.id_type ? (ID_TYPE_LABEL[item.id_type as IdType] ?? item.id_type) : null;
   if (isHosted(item)) return id ? `DigiLocker · ${id}` : "DigiLocker";
   return id ?? "ID";
+}
+
+export const DECIDED_KYC_TABS: Array<{ value: DecidedKycStatus; label: string; empty: string }> = [
+  { value: "approved", label: "Approved", empty: "Nobody has been approved yet." },
+  { value: "rejected", label: "Rejected", empty: "Nobody has been rejected." },
+];
+
+export function rejectLabel(reason: string | null): string {
+  if (!reason || reason === "other") return "Other";
+  return [...REJECT_REASONS, ...HOSTED_REJECT_REASONS].find((r) => r.value === reason)?.label ?? reason;
+}
+
+/** Hosted checks can be decided by the rule alone, without a person. */
+export function decidedBy(d: Pick<DecidedKyc, "decided_by" | "reviewer_id" | "reviewer_name">): string {
+  if (d.reviewer_name) return d.reviewer_name;
+  if (d.reviewer_id) return `…${shortId(d.reviewer_id)}`;
+  return d.decided_by === "auto" ? "Automatic check" : "—";
 }
 
 /** Image slots in the order a reviewer compares them. */

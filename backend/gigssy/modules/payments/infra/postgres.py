@@ -14,13 +14,13 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
 from gigssy.modules.payments.application.categories import CategoryRow
-from gigssy.modules.payments.application.plan import AccessRow, PlanSettings
+from gigssy.modules.payments.application.plan import AccessRow, GrantRow, PlanOption, PlanSettings
 from gigssy.modules.payments.application.pricing import PriceRow
 from gigssy.modules.payments.domain.models import LedgerLine
 from gigssy.shared.audit import SqlAuditLog
@@ -104,36 +104,19 @@ _PRICE_NOW = """
 
 @dataclass
 class SqlCatalog:
-    """Public category list for ``GET /v1/meta``: active categories that have an unlock price
-    in force, in the admin's order, with that price (so the app shows what will be charged)."""
+    """Public category list for ``GET /v1/meta``: active categories in the admin's order."""
 
     session_factory: sessionmaker[Session]
 
-    def public_categories(self, at: datetime) -> list[dict[str, Any]]:
+    def public_categories(self) -> list[dict[str, Any]]:
         with self.session_factory() as s:
             rows = s.execute(
                 text(
-                    f"""
-                    SELECT code, name, requires_police_check, unlock_paise FROM (
-                        SELECT c.code, c.name, c.requires_police_check, c.sort_order,
-                               {_PRICE_NOW.format(kind="unlock")} AS unlock_paise
-                        FROM kernel.categories c WHERE c.is_active
-                    ) x
-                    WHERE unlock_paise IS NOT NULL
-                    ORDER BY sort_order, name
-                    """
-                ),
-                {"at": at},
+                    "SELECT code, name, requires_police_check FROM kernel.categories "
+                    "WHERE is_active ORDER BY sort_order, name"
+                )
             ).mappings()
-            return [
-                {
-                    "code": r["code"],
-                    "name": r["name"],
-                    "requires_police_check": bool(r["requires_police_check"]),
-                    "unlock_paise": int(r["unlock_paise"]),
-                }
-                for r in rows
-            ]
+            return [dict(r) for r in rows]
 
 
 class SqlCategoryAdmin:
@@ -147,12 +130,14 @@ class SqlCategoryAdmin:
             text(
                 f"""
                 SELECT c.code, c.name, c.requires_police_check, c.is_active, c.sort_order,
-                       {_PRICE_NOW.format(kind="unlock")} AS unlock_paise,
                        {_PRICE_NOW.format(kind="boost_urgent")} AS urgent_paise,
                        {_PRICE_NOW.format(kind="boost_wide")} AS wide_paise,
-                       (SELECT count(*) FROM jobs.jobs j WHERE j.category_code = c.code
-                          AND j.status IN ('open', 'filled', 'in_progress')) AS open_jobs
+                       coalesce(o.open_jobs, 0) AS open_jobs
                 FROM kernel.categories c
+                -- Counted once for all: a count per category read the whole gigs table each time.
+                LEFT JOIN (SELECT category_code, count(*) AS open_jobs FROM jobs.jobs
+                           WHERE status IN ('open', 'filled', 'in_progress')
+                           GROUP BY category_code) o ON o.category_code = c.code
                 ORDER BY c.sort_order, c.name
                 """
             ),
@@ -169,7 +154,6 @@ class SqlCategoryAdmin:
                 bool(r["requires_police_check"]),
                 bool(r["is_active"]),
                 int(r["sort_order"]),
-                opt(r["unlock_paise"]),
                 opt(r["urgent_paise"]),
                 opt(r["wide_paise"]),
                 int(r["open_jobs"]),
@@ -346,37 +330,6 @@ class SqlPayments:
         )
         return _order(r) if r else None
 
-    def insert_unlock_order(
-        self,
-        order_id: uuid.UUID,
-        user_id: uuid.UUID,
-        application_id: uuid.UUID,
-        amount_paise: int,
-        gateway: str,
-        gateway_order_id: str,
-        idempotency_key: str,
-    ) -> None:
-        self._s.execute(
-            text(
-                """
-                INSERT INTO payments.orders
-                    (id, user_id, kind, application_id, amount_paise, gateway, gateway_order_id,
-                     idempotency_key)
-                VALUES (:id, :u, 'unlock', :a, :amt, :g, :go, :k)
-                ON CONFLICT DO NOTHING  -- lost a double-tap race: the other order stands
-                """
-            ),
-            {
-                "id": order_id,
-                "u": user_id,
-                "a": application_id,
-                "amt": amount_paise,
-                "g": gateway,
-                "go": gateway_order_id,
-                "k": idempotency_key,
-            },
-        )
-
     # ------------------------------------------------------------ boosts (B5, BR-18)
     def live_boost_order(self, job_id: uuid.UUID, tier: str) -> OrderRow | None:
         """The newest unpaid-or-paid boost order for this job and tier."""
@@ -496,9 +449,18 @@ class SqlPayments:
         after: tuple[datetime, uuid.UUID] | None = None,
     ) -> list[OrderRow]:
         """Oldest first, one page. ``after`` = the last (created_at, id) of the page before
-        (keyset paging: orders still waiting can't hide the ones behind them)."""
-        where = "status = 'created' AND created_at < :t"
-        params: dict[str, Any] = {"t": older_than, "n": limit}
+        (keyset paging: orders still waiting can't hide the ones behind them).
+        Orders we closed ourselves (another plan chosen, or a contact that became free) are
+        asked about for a day too: their checkout may still have been paid."""
+        where = (
+            "(status = 'created' OR (status = 'expired' AND kind IN ('subscription', 'unlock') "
+            "AND created_at > :since)) AND created_at < :t"
+        )
+        params: dict[str, Any] = {
+            "t": older_than,
+            "since": older_than - timedelta(days=1),
+            "n": limit,
+        }
         if after is not None:
             where += " AND (created_at, id) > (:after_at, :after_id)"
             params.update(after_at=after[0], after_id=after[1])
@@ -639,7 +601,7 @@ class ReferralRow:
 
 
 class SqlReferrals:
-    """F5.5 referral codes and free-unlock credits, on the unit of work's session."""
+    """F5.5 referral codes, on the unit of work's session."""
 
     def __init__(self, session: Session) -> None:
         self._s = session
@@ -682,7 +644,7 @@ class SqlReferrals:
         return r is not None
 
     def qualify(self, referee_id: uuid.UUID, at: datetime) -> uuid.UUID | None:
-        """First finished gig: mark the referral counted. Returns the referrer, or None if
+        """Mark the referral counted. Returns the referrer, or None if
         there is no referral or it was already counted (so a redelivered event does nothing)."""
         r = self._one(
             "UPDATE payments.referrals SET qualified_at = :t "
@@ -691,93 +653,17 @@ class SqlReferrals:
         )
         return r["referrer_id"] if r else None
 
-    def grant_credit(self, user_id: uuid.UUID, referee_id: uuid.UUID, at: datetime) -> bool:
-        r = self._one(
-            "INSERT INTO payments.unlock_credits (id, user_id, referee_id, granted_at) "
-            "VALUES (gen_random_uuid(), :u, :e, :t) ON CONFLICT DO NOTHING RETURNING id",
-            {"u": user_id, "e": referee_id, "t": at},
-        )
-        return r is not None
-
     def counts(self, user_id: uuid.UUID) -> dict[str, int]:
         r = self._one(
             """
             SELECT
               (SELECT count(*) FROM payments.referrals WHERE referrer_id = :u) AS invited,
               (SELECT count(*) FROM payments.referrals
-                WHERE referrer_id = :u AND qualified_at IS NOT NULL) AS qualified,
-              (SELECT count(*) FROM payments.unlock_credits
-                WHERE user_id = :u AND order_id IS NULL) AS available,
-              (SELECT count(*) FROM payments.unlock_credits
-                WHERE user_id = :u AND order_id IS NOT NULL) AS used
+                WHERE referrer_id = :u AND qualified_at IS NOT NULL) AS qualified
             """,
             {"u": user_id},
         )
-        return {k: int(r[k]) for k in ("invited", "qualified", "available", "used")}
-
-    def unused_credit_for_update(self, user_id: uuid.UUID) -> uuid.UUID | None:
-        r = self._one(
-            "SELECT id FROM payments.unlock_credits WHERE user_id = :u AND order_id IS NULL "
-            "ORDER BY granted_at, id LIMIT 1 FOR UPDATE SKIP LOCKED",
-            {"u": user_id},
-        )
-        return r["id"] if r else None
-
-    def use_credit(self, credit_id: uuid.UUID, order_id: uuid.UUID, at: datetime) -> None:
-        self._s.execute(
-            text("UPDATE payments.unlock_credits SET order_id = :o, used_at = :t WHERE id = :id"),
-            {"id": credit_id, "o": order_id, "t": at},
-        )
-
-    def insert_credit_order(
-        self,
-        order_id: uuid.UUID,
-        user_id: uuid.UUID,
-        application_id: uuid.UUID,
-        amount_paise: int,
-        credit_id: uuid.UUID,
-        idempotency_key: str,
-        at: datetime,
-    ) -> bool:
-        r = self._one(
-            """
-            INSERT INTO payments.orders
-                (id, user_id, kind, application_id, amount_paise, gateway, gateway_order_id,
-                 status, idempotency_key, paid_at)
-            VALUES (:id, :u, 'unlock', :a, :amt, 'credit', :go, 'paid', :k, :t)
-            ON CONFLICT DO NOTHING
-            RETURNING id
-            """,
-            {
-                "id": order_id,
-                "u": user_id,
-                "a": application_id,
-                "amt": amount_paise,
-                "go": f"credit:{credit_id}",
-                "k": idempotency_key,
-                "t": at,
-            },
-        )
-        return r is not None
-
-    def give_back_credit(self, application_id: uuid.UUID) -> bool:
-        """BR-12 for a free unlock: the gig was cancelled after the unlock, so the credit is
-        returned (there is no money to refund). The order turns 'refunded'; idempotent."""
-        r = self._one(
-            "UPDATE payments.orders SET status = 'refunded' WHERE application_id = :a "
-            "AND kind = 'unlock' AND gateway = 'credit' AND status = 'paid' RETURNING id",
-            {"a": application_id},
-        )
-        if r is None:
-            return False
-        self._s.execute(
-            text(
-                "UPDATE payments.unlock_credits SET order_id = NULL, used_at = NULL "
-                "WHERE order_id = :o"
-            ),
-            {"o": r["id"]},
-        )
-        return True
+        return {k: int(r[k]) for k in ("invited", "qualified")}
 
 
 @dataclass(frozen=True)
@@ -788,6 +674,7 @@ class RefundRow:
     user_id: uuid.UUID  # who paid (gets the money back)
     application_id: uuid.UUID | None
     gateway: str
+    gateway_order_id: str
     gateway_payment_id: str
     amount_paise: int
     reason: str
@@ -798,12 +685,14 @@ class RefundRow:
     attempts: int
     last_error: str | None
     created_at: datetime
+    gateway_refund_id: str | None  # set on an 'approved' one: accepted there, not finished
 
 
 _REFUND_SELECT = """
     SELECT r.id, r.payment_id, p.order_id, o.user_id, o.application_id, o.gateway,
-           p.gateway_payment_id, r.amount_paise, r.reason, r.status, r.source, r.requested_by,
-           r.approved_by, r.attempts, r.last_error, r.created_at
+           o.gateway_order_id, p.gateway_payment_id, r.amount_paise, r.reason, r.status,
+           r.source, r.requested_by, r.approved_by, r.attempts, r.last_error, r.created_at,
+           r.gateway_refund_id
     FROM payments.refunds r
     JOIN payments.payments p ON p.id = r.payment_id
     JOIN payments.orders o ON o.id = p.order_id
@@ -818,6 +707,7 @@ def _refund(r: Any) -> RefundRow:
         r["user_id"],
         r["application_id"],
         r["gateway"],
+        r["gateway_order_id"] or "",
         r["gateway_payment_id"],
         int(r["amount_paise"]),
         r["reason"],
@@ -828,6 +718,7 @@ def _refund(r: Any) -> RefundRow:
         int(r["attempts"]),
         r["last_error"],
         r["created_at"],
+        r["gateway_refund_id"],
     )
 
 
@@ -920,11 +811,21 @@ class SqlRefunds:
     def next_to_process(self) -> RefundRow | None:
         """One approved refund, locked; SKIP LOCKED lets several workers share the queue."""
         r = self._one(
-            _REFUND_SELECT + " WHERE r.status = 'approved' ORDER BY r.created_at LIMIT 1 "
-            "FOR UPDATE OF r SKIP LOCKED",
+            _REFUND_SELECT + " WHERE r.status = 'approved' AND r.gateway_refund_id IS NULL "
+            "ORDER BY r.created_at LIMIT 1 FOR UPDATE OF r SKIP LOCKED",
             {},
         )
         return _refund(r) if r else None
+
+    def waiting_at_gateway(self) -> list[RefundRow]:
+        """Accepted by the gateway, not finished there."""
+        rows = self._s.execute(
+            text(
+                _REFUND_SELECT + " WHERE r.status = 'approved' AND r.gateway_refund_id IS NOT NULL "
+                "ORDER BY r.created_at"
+            )
+        ).mappings()
+        return [_refund(r) for r in rows]
 
     def set_status(self, refund_id: uuid.UUID, status: str, **cols: Any) -> None:
         sets = ", ".join(["status = :status", *(f"{k} = :{k}" for k in cols)])
@@ -949,27 +850,29 @@ class SqlRefunds:
         )
         return attempts
 
-    def settle_order(self, payment_id: uuid.UUID, order_id: uuid.UUID) -> None:
-        """After a processed refund: full -> order 'refunded' + payment 'refunded';
-        otherwise order 'partially_refunded'."""
-        self._s.execute(
+    def settle_order(self, payment_id: uuid.UUID, order_id: uuid.UUID) -> bool:
+        """After a processed refund. An order can hold more than one payment (paid twice), so it
+        is judged by all its money: nothing left -> 'refunded' (True); its price is still there
+        (only the extra payment went back) -> 'paid'; otherwise 'partially_refunded'."""
+        status = self._s.execute(
             text(
                 """
                 WITH t AS (
-                    SELECT p.amount_paise AS paid,
-                           COALESCE(sum(r.amount_paise) FILTER (WHERE r.status = 'processed'), 0)
-                               AS back
-                    FROM payments.payments p
-                    LEFT JOIN payments.refunds r ON r.payment_id = p.id
-                    WHERE p.id = :p GROUP BY p.amount_paise
+                    SELECT (SELECT COALESCE(sum(amount_paise), 0) FROM payments.payments
+                             WHERE order_id = :o AND status IN ('captured', 'refunded'))
+                         - (SELECT COALESCE(sum(r.amount_paise), 0) FROM payments.refunds r
+                             JOIN payments.payments p ON p.id = r.payment_id
+                             WHERE p.order_id = :o AND r.status = 'processed') AS kept
                 )
-                UPDATE payments.orders o SET status = CASE WHEN t.back >= t.paid
-                    THEN 'refunded' ELSE 'partially_refunded' END
-                FROM t WHERE o.id = :o
+                UPDATE payments.orders o SET status = CASE
+                    WHEN t.kept <= 0 THEN 'refunded'
+                    WHEN o.paid_at IS NOT NULL AND t.kept >= o.amount_paise THEN 'paid'
+                    ELSE 'partially_refunded' END
+                FROM t WHERE o.id = :o RETURNING o.status
                 """
             ),
-            {"p": payment_id, "o": order_id},
-        )
+            {"o": order_id},
+        ).scalar_one()
         self._s.execute(
             text(
                 """
@@ -981,6 +884,7 @@ class SqlRefunds:
             ),
             {"p": payment_id},
         )
+        return bool(status == "refunded")
 
 
 _ACCESS_COLS = (
@@ -993,9 +897,7 @@ def _access(r: Any) -> AccessRow:
     return AccessRow(**{k: r[k] for k in _ACCESS_COLS.split(", ")})
 
 
-_SETTINGS_COLS = (
-    "unlock_model, base_paise, gst_bps, period_days, welcome_days, referral_days, updated_at"
-)
+_SETTINGS_COLS = "gst_bps, welcome_days, referral_days, gstin, updated_at"
 
 
 class SqlPlan:
@@ -1020,21 +922,34 @@ class SqlPlan:
         self._s.execute(
             text(
                 """
-                UPDATE payments.plan_settings SET unlock_model = :m, base_paise = :b,
-                    gst_bps = :g, period_days = :p, welcome_days = :w, referral_days = :r,
+                UPDATE payments.plan_settings SET
+                    gst_bps = :g, welcome_days = :w, referral_days = :r, gstin = :gstin,
                     updated_at = :at, updated_by = :by
                 """
             ),
             {
-                "m": s.unlock_model,
-                "b": s.base_paise,
                 "g": s.gst_bps,
-                "p": s.period_days,
                 "w": s.welcome_days,
                 "r": s.referral_days,
+                "gstin": s.gstin,
                 "at": at,
                 "by": staff_id,
             },
+        )
+
+    def options(self) -> list[PlanOption]:
+        rows = self._s.execute(
+            text(
+                "SELECT code, period_days, price_paise FROM payments.plan_options "
+                "ORDER BY sort_order"
+            )
+        ).mappings()
+        return [PlanOption(**r) for r in rows]
+
+    def set_price(self, code: str, price_paise: int) -> None:
+        self._s.execute(
+            text("UPDATE payments.plan_options SET price_paise = :p WHERE code = :c"),
+            {"c": code, "p": price_paise},
         )
 
     # ------------------------------------------------------------ access
@@ -1099,12 +1014,36 @@ class SqlPlan:
         )
         return r is not None
 
+    def grant_for_order(self, order_id: uuid.UUID) -> GrantRow | None:
+        r = self._one(
+            "SELECT id, user_id, starts_at, ends_at FROM payments.plan_grants "
+            "WHERE order_id = :o AND refunded_at IS NULL",
+            {"o": order_id},
+        )
+        return GrantRow(**r) if r else None
+
+    def refund_grant(self, grant: GrantRow, unused: timedelta, at: datetime) -> None:
+        """Mark it, and move the days that come after it forward by what was not used."""
+        self._s.execute(
+            text("UPDATE payments.plan_grants SET refunded_at = :at WHERE id = :id"),
+            {"id": grant.id, "at": at},
+        )
+        self._s.execute(
+            text(
+                "UPDATE payments.plan_grants SET starts_at = starts_at - :gap, "
+                "ends_at = ends_at - :gap "
+                "WHERE user_id = :u AND starts_at >= :end AND refunded_at IS NULL"
+            ),
+            {"u": grant.user_id, "end": grant.ends_at, "gap": unused},
+        )
+
     def paid_cover(self, user_id: uuid.UUID, at: datetime) -> bool:
         """A paid month is running, or is booked to start when the free days end."""
         return (
             self._one(
                 "SELECT 1 AS x FROM payments.plan_grants WHERE user_id = :u "
-                "AND source IN ('purchase', 'autopay') AND ends_at > :t LIMIT 1",
+                "AND source IN ('purchase', 'autopay') AND refunded_at IS NULL "
+                "AND ends_at > :t LIMIT 1",
                 {"u": user_id, "t": at},
             )
             is not None
@@ -1118,11 +1057,19 @@ class SqlPlan:
         )
         return int(r["d"])
 
+    def referral_rewards_since(self, user_id: uuid.UUID, since: datetime) -> int:
+        r = self._one(
+            "SELECT count(*) AS n FROM payments.plan_grants "
+            "WHERE user_id = :u AND source = 'referral' AND created_at > :t",
+            {"u": user_id, "t": since},
+        )
+        return int(r["n"])
+
     def grants(self, user_id: uuid.UUID, limit: int) -> list[dict[str, Any]]:
         rows = self._s.execute(
             text(
-                "SELECT source, days, starts_at, ends_at, order_id, note, created_at "
-                "FROM payments.plan_grants WHERE user_id = :u "
+                "SELECT source, days, starts_at, ends_at, order_id, note, refunded_at, "
+                "created_at FROM payments.plan_grants WHERE user_id = :u "
                 "ORDER BY created_at DESC LIMIT :n"
             ),
             {"u": user_id, "n": limit},
@@ -1289,7 +1236,7 @@ class SqlPlan:
                 AS with_access,
               (SELECT count(DISTINCT user_id) FROM payments.plan_grants
                 WHERE source IN ('purchase', 'autopay') AND starts_at <= :now
-                  AND ends_at > :now) AS paying,
+                  AND ends_at > :now AND refunded_at IS NULL) AS paying,
               (SELECT count(*) FROM payments.plan_access WHERE autopay_status = 'active')
                 AS autopay_active,
               (SELECT count(*) FROM payments.plan_access WHERE autopay_status = 'halted')

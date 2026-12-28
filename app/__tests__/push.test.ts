@@ -7,6 +7,7 @@ jest.mock("expo-notifications", () => ({}));
 jest.mock("expo-router", () => ({ router: { push: jest.fn() } }));
 
 import { createPush, isMissingFirebase, pushStateKey, pushSupport, type PushDeps } from "../src/lib/push";
+import { ApiError } from "../src/api/errors";
 
 type Perm = { granted: boolean; canAskAgain: boolean };
 
@@ -111,6 +112,16 @@ describe("enable", () => {
     expect(await p.enable({ ask: false })).toEqual({ kind: "failed", message: "No connection" });
     expect(p.registeredToken).toBeNull();
   });
+});
+
+it("an API failure is worded for people, never as NETWORK_ERROR", async () => {
+  const { deps } = fakeDeps({
+    register: async () => {
+      throw new ApiError(0, "NETWORK_ERROR");
+    },
+  });
+  const state = await createPush(deps).enable({ ask: false });
+  expect(state).toEqual({ kind: "failed", message: expect.stringMatching(/No internet connection/) });
 });
 
 describe("token changes and sign-out", () => {

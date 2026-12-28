@@ -3,6 +3,7 @@ import { Platform } from "react-native";
 import { router } from "expo-router";
 import { isRunningInExpoGo } from "expo";
 import Constants from "expo-constants";
+import { friendlyMessage, isApiError } from "../api/errors";
 import { api } from "../api/instance";
 import type { StringKey } from "../i18n";
 
@@ -93,6 +94,7 @@ export function createPush(deps: PushDeps) {
       try {
         await sendToken(token);
       } catch (err) {
+        if (isApiError(err)) return { kind: "failed", message: friendlyMessage(err) }; // never "NETWORK_ERROR"
         return { kind: "failed", message: err instanceof Error ? err.message : String(err) };
       }
       return { kind: "on" };

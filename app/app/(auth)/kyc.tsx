@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from "react";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { StyleSheet, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PhotoTile } from "../../src/components/PhotoTile";
 import { friendlyMessage } from "../../src/api/client";
 import { api } from "../../src/api/instance";
@@ -23,19 +22,18 @@ import {
   type Slot,
 } from "../../src/lib/kyc";
 import { pickPhoto, uploadPhoto, UploadFailed } from "../../src/media/upload";
-import { colors, radii, shadows, spacing } from "../../src/theme/tokens";
+import { colors, radii, spacing } from "../../src/theme/tokens";
 import {
   BadgeCheck,
-  Clock,
   CircleCheck,
   FileText,
   IdCard,
   Lock,
   RefreshCw,
-  ScanFace,
+  ArrowRight,
   ShieldCheck,
 } from "../../src/ui/icons";
-import { Badge, Button, Card, Checkbox, Chip, ErrorState, LoadingState, Screen, Text, TextField } from "../../src/ui";
+import { Badge, BottomBar, Button, Card, Checkbox, Chip, ErrorState, LoadingState, Screen, Text, TextField, TicketDivider } from "../../src/ui";
 import { type StringKey, translate, useT } from "../../src/i18n";
 
 type IdType = "pan" | "driving_licence" | "voter_id" | "aadhaar";
@@ -50,55 +48,58 @@ const ID_TYPES: { code: IdType; label: StringKey | "PAN" }[] = [
 
 const EMPTY: Record<Slot, string | null> = { front: null, back: null, selfie: null, business: null };
 
-function PhotoSlot({
-  label,
-  hint,
-  uri,
-  onPick,
-  selfie,
-  icon,
-}: {
+type SlotProps = {
   label: string;
   hint?: string;
   uri: string | null;
   onPick: (uri: string) => void;
   selfie?: boolean;
+  compact?: boolean;
   icon?: React.ReactNode;
-}) {
+};
+
+function PhotoSlot({ onPick, selfie, ...tile }: SlotProps) {
   return (
-    <Card>
-      <PhotoTile
-        label={label}
-        hint={hint}
-        uri={uri}
-        icon={icon}
-        aspectRatio={selfie ? 1 : 1.6}
-        onCamera={() => void pickPhoto("camera", selfie).then((u) => u && onPick(u))}
-        onGallery={selfie ? undefined : () => void pickPhoto("library").then((u) => u && onPick(u))}
-      />
-    </Card>
+    <PhotoTile
+      {...tile}
+      onCamera={() => void pickPhoto("camera", selfie).then((u) => u && onPick(u))}
+      onGallery={selfie ? undefined : () => void pickPhoto("library").then((u) => u && onPick(u))}
+    />
   );
 }
 
-/** U6: a decided or waiting check, as one calm status card with a big icon. */
+/** A decided or waiting check: icon and state on top, what it means, and the dates under a tear line. */
 function StatusHero({
   tone,
   icon,
   badge,
+  title,
+  meta,
   children,
 }: {
   tone: "teal" | "amber" | "coral";
   icon: React.ReactNode;
   badge: string;
+  title?: string;
+  meta?: string | null;
   children: React.ReactNode;
 }) {
   return (
     <Card>
-      <View style={[styles.bigIcon, { backgroundColor: SOFT[tone] }]}>
-        {icon}
+      <View style={styles.heroHead}>
+        <View style={[styles.bigIcon, { backgroundColor: SOFT[tone] }]}>{icon}</View>
+        <Badge label={badge} tone={tone} />
       </View>
-      <Badge label={badge} tone={tone} />
+      {title ? <Text variant="heading">{title}</Text> : null}
       {children}
+      {meta ? (
+        <>
+          <TicketDivider bleed={spacing.md + 2} />
+          <Text variant="caption" color="inkMuted">
+            {meta}
+          </Text>
+        </>
+      ) : null}
     </Card>
   );
 }
@@ -130,10 +131,9 @@ function uploadMessage(err: unknown): string {
  */
 export default function KycScreen() {
   const { t } = useT();
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const first = useLocalSearchParams<{ first?: string }>().first === "1";
-  const openApp = () => router.replace("/(tabs)/feed");
+  const openApp = () => router.replace("/allow-notifications" as Href); // the last sign-up step
   const queryClient = useQueryClient();
   const status = useKycStatus();
   const [idType, setIdType] = useState<IdType>("pan");
@@ -235,21 +235,21 @@ export default function KycScreen() {
     return <ErrorState message={friendlyMessage(status.error)} onRetry={() => void status.refetch()} />;
   }
   const isHosted = s.method === "hosted";
+  // "Submitted 22 Dec, 9:10 am · Aadhaar": the server never sends the last 4 characters back.
+  const idLabel = ID_TYPES.find((x) => x.code === s.id_type)?.label;
+  const when = (key: StringKey, at: string | null | undefined) =>
+    at
+      ? [t(key, { when: formatUtcToIst(at) }), idLabel && (idLabel === "PAN" ? idLabel : t(idLabel))].filter(Boolean).join(" · ")
+      : null;
 
   if (s.status === "approved") {
     return (
       <Screen scroll>
-        <Text variant="title">{t("kyc.title")}</Text>
-        <StatusHero tone="teal" icon={<CircleCheck color={colors.tealInk} size={30} />} badge={t("kyc.verified")}>
+        <StatusHero tone="teal" icon={<CircleCheck color={colors.tealInk} size={24} />} badge={t("kyc.verified")} meta={when("kyc.verifiedAt", s.decided_at)}>
           <Text variant="body">{t("kyc.verifiedBody")}</Text>
           {isHosted ? (
             <Text variant="caption" color="tealInk">
               {t("kyc.verifiedHosted")}
-            </Text>
-          ) : null}
-          {s.decided_at ? (
-            <Text variant="caption" color="inkMuted">
-              {t("kyc.verifiedAt", { when: formatUtcToIst(s.decided_at) })}
             </Text>
           ) : null}
         </StatusHero>
@@ -261,14 +261,8 @@ export default function KycScreen() {
   if (s.status === "in_review") {
     return (
       <Screen scroll>
-        <Text variant="title">{t("kyc.title")}</Text>
-        <StatusHero tone="amber" icon={<Clock color={colors.amberInk} size={30} />} badge={t("kyc.inReview")}>
+        <StatusHero tone="amber" icon={<IdCard color={colors.amberInk} size={24} />} badge={t("kyc.inReview")} title={t("kyc.reviewTitle")} meta={when("kyc.submittedAt", s.submitted_at)}>
           <Text variant="body">{isHosted ? t("kyc.hostedReviewBody") : t("kyc.inReviewBody")}</Text>
-          {s.submitted_at ? (
-            <Text variant="caption" color="inkMuted">
-              {t("kyc.submittedAt", { when: formatUtcToIst(s.submitted_at) })}
-            </Text>
-          ) : null}
           <Button
             title={t("unlock.checkAgain")}
             variant="secondary"
@@ -286,8 +280,7 @@ export default function KycScreen() {
     const stillWaiting = nextPollDelay(pollAttempt) == null;
     return (
       <Screen scroll>
-        <Text variant="title">{t("kyc.title")}</Text>
-        <StatusHero tone="amber" icon={<RefreshCw color={colors.amberInk} size={30} />} badge={t("kyc.finishing")}>
+        <StatusHero tone="amber" icon={<RefreshCw color={colors.amberInk} size={24} />} badge={t("kyc.finishing")}>
           <Text variant="body" accessibilityLiveRegion="polite">
             {stillWaiting ? t("kyc.finishingSlow") : t("kyc.finishingBody")}
           </Text>
@@ -327,13 +320,8 @@ export default function KycScreen() {
       <View style={styles.fill}>
         <Screen scroll edges={[]}>
           {rejected ? (
-            <StatusHero tone="coral" icon={<RefreshCw color={colors.coralInk} size={30} />} badge={t("kyc.retryRequired")}>
+            <StatusHero tone="coral" icon={<RefreshCw color={colors.coralInk} size={24} />} badge={t("kyc.retryRequired")} meta={when("kyc.checkedAt", s.decided_at)}>
               <Text variant="body">{rejectText(s.reject_reason)}</Text>
-              {s.decided_at ? (
-                <Text variant="caption" color="inkMuted">
-                  {t("kyc.checkedAt", { when: formatUtcToIst(s.decided_at) })}
-                </Text>
-              ) : null}
             </StatusHero>
           ) : (
             <View style={styles.privacy}>
@@ -369,7 +357,7 @@ export default function KycScreen() {
             </Text>
           ) : null}
         </Screen>
-        <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, spacing.sm) + spacing.sm }]}>
+        <BottomBar>
           {!consent ? (
             <Text variant="caption" color="inkMuted">
               {t("kyc.missConsent")}
@@ -393,7 +381,7 @@ export default function KycScreen() {
           {first ? (
             <Button title={t("kyc.later")} variant="ghost" block disabled={hosted.isPending} onPress={openApp} />
           ) : null}
-        </View>
+        </BottomBar>
       </View>
     );
   }
@@ -405,15 +393,14 @@ export default function KycScreen() {
       <Screen scroll edges={[]}>
         <Button title={t("kyc.useHosted")} variant="ghost" onPress={() => setMode("choice")} />
         {s.status === "rejected" ? (
-          <Card>
-            <Badge label={t("kyc.notAccepted")} tone="coral" />
+          <StatusHero
+            tone="coral"
+            icon={<IdCard color={colors.coralInk} size={24} />}
+            badge={t("kyc.notAccepted")}
+            meta={when("kyc.checkedAt", s.decided_at)}
+          >
             <Text variant="body">{rejectText(s.reject_reason)}</Text>
-            {s.decided_at ? (
-              <Text variant="caption" color="inkMuted">
-                {t("kyc.checkedAt", { when: formatUtcToIst(s.decided_at) })}
-              </Text>
-            ) : null}
-          </Card>
+          </StatusHero>
         ) : (
           <View style={styles.privacy}>
             <ShieldCheck color={colors.tealInk} size={22} />
@@ -437,21 +424,21 @@ export default function KycScreen() {
           ))}
         </View>
 
-        <TextField
-          label={t("kyc.last4")}
-          value={last4}
-          onChangeText={(v) => setLast4(v.replace(/[^0-9a-z]/gi, ""))}
-          maxLength={4}
-          autoCapitalize="characters"
-        />
-
-        <PhotoSlot
-          label={t("kyc.front")}
-          hint={t("kyc.frontHint")}
-          uri={photos.front}
-          onPick={setPhoto("front")}
-          icon={<IdCard color={colors.tealInk} size={18} />}
-        />
+        <View style={styles.pair}>
+          <View style={styles.flex}>
+            <PhotoSlot compact label={t("kyc.front")} hint={t("kyc.frontHint")} uri={photos.front} onPick={setPhoto("front")} />
+          </View>
+          <View style={styles.flex}>
+            <PhotoSlot
+              compact
+              selfie
+              label={t("kyc.selfie")}
+              hint={t("kyc.selfieHint")}
+              uri={photos.selfie}
+              onPick={setPhoto("selfie")}
+            />
+          </View>
+        </View>
         <PhotoSlot
           label={t("kyc.back")}
           uri={photos.back}
@@ -459,19 +446,19 @@ export default function KycScreen() {
           icon={<IdCard color={colors.tealInk} size={18} />}
         />
         <PhotoSlot
-          label={t("kyc.selfie")}
-          hint={t("kyc.selfieHint")}
-          selfie
-          uri={photos.selfie}
-          onPick={setPhoto("selfie")}
-          icon={<ScanFace color={colors.tealInk} size={18} />}
-        />
-        <PhotoSlot
           label={t("kyc.business")}
           hint={t("kyc.businessHint")}
           uri={photos.business}
           onPick={setPhoto("business")}
           icon={<FileText color={colors.tealInk} size={18} />}
+        />
+
+        <TextField
+          label={t("kyc.last4")}
+          value={last4}
+          onChangeText={(v) => setLast4(v.replace(/[^0-9a-z]/gi, ""))}
+          maxLength={4}
+          autoCapitalize="characters"
         />
 
         <Checkbox label={t("kyc.consent")} checked={consent} onChange={setConsent} />
@@ -489,7 +476,7 @@ export default function KycScreen() {
           </Text>
         ) : null}
       </Screen>
-      <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, spacing.sm) + spacing.sm }]}>
+      <BottomBar>
         {progress ? (
           <Text variant="caption" color="inkMuted" accessibilityLiveRegion="polite">
             {progress}
@@ -500,6 +487,7 @@ export default function KycScreen() {
           </Text>
         ) : null}
         <Button
+          iconAfter={<ArrowRight color={missing ? colors.inkMuted : colors.onPrimary} size={18} />}
           title={s.status === "rejected" ? t("kyc.submitAgain") : t("kyc.submit")}
           variant="accent"
           block
@@ -513,18 +501,19 @@ export default function KycScreen() {
         {first ? (
           <Button title={t("kyc.later")} variant="ghost" block disabled={submit.isPending} onPress={openApp} />
         ) : null}
-      </View>
+      </BottomBar>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
-  row: { flexDirection: "row", gap: spacing.sm, flexWrap: "wrap" },
   optionHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+  heroHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  pair: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm + 4 },
   fill: { flex: 1, backgroundColor: colors.paper },
   flex: { flex: 1 },
-  bigIcon: { width: 56, height: 56, borderRadius: radii.pill, alignItems: "center", justifyContent: "center" },
+  bigIcon: { width: 48, height: 48, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   privacy: {
     flexDirection: "row",
     alignItems: "center",
@@ -532,14 +521,5 @@ const styles = StyleSheet.create({
     padding: spacing.sm + 2,
     borderRadius: radii.button,
     backgroundColor: colors.tealSoft,
-  },
-  bar: {
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm + 2,
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radii.card,
-    borderTopRightRadius: radii.card,
-    ...shadows.card,
   },
 });

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { useRouter } from "expo-router";
+import { StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../src/api/client";
 import { useSaveProfile } from "../src/api/profile";
 import { useMe, useMeta } from "../src/api/queries";
@@ -9,7 +10,9 @@ import { CityPicker } from "../src/components/CityPicker";
 import { SkillPicker } from "../src/components/ProfilePickers";
 import { ProfilePhotoEditor } from "../src/components/ProfilePhotoEditor";
 import { type Address, BIO_MAX, editableName, EMPTY_ADDRESS, nameProblem, pincodeProblem, tidyName } from "../src/lib/profile";
-import { Button, ErrorState, LoadingState, Screen, Text, TextField } from "../src/ui";
+import { colors } from "../src/theme/tokens";
+import { BottomBar, Button, ErrorState, LoadingState, Screen, Text, TextField } from "../src/ui";
+import { Check } from "../src/ui/icons";
 import { useT } from "../src/i18n";
 
 /** Edit photo, name, home city, bio and skills. The photo saves at once; the rest on "Save". */
@@ -52,7 +55,10 @@ export default function EditProfileScreen() {
     setError(null);
     const problem = nameProblem(nameValue);
     setNameError(problem);
-    if (problem) return;
+    if (problem) {
+      setError(problem); // the field may be scrolled away: say it next to the button too
+      return;
+    }
     if (!cityValue) {
       setError(t("edit.pickCity"));
       return;
@@ -78,37 +84,50 @@ export default function EditProfileScreen() {
   };
 
   return (
-    <Screen scroll>
-      <ProfilePhotoEditor name={u.display_name} url={u.avatar_url} />
-      <TextField
-        label={t("edit.name")}
-        value={nameValue}
-        onChangeText={(v) => {
-          setName(v);
-          setNameError(null);
-        }}
-        error={nameError}
-        autoCapitalize="words"
-        autoComplete="name"
-        maxLength={80}
-      />
-      <CityPicker cities={meta.data.cities} value={cityValue} onChange={setCity} />
-      <AddressFields value={address ?? { ...EMPTY_ADDRESS, ...u.address }} onChange={setAddress} />
-      <TextField
-        label={t("edit.about")}
-        hint={t("edit.aboutHint", { n: bioValue.length, max: BIO_MAX })}
-        value={bioValue}
-        onChangeText={setBio}
-        multiline
-        maxLength={BIO_MAX}
-      />
-      {findsWork ? <SkillPicker categories={meta.data.categories} value={skillsValue} onChange={setSkills} /> : null}
-      {error ? (
-        <Text variant="caption" color="coralInk" accessibilityRole="alert">
-          {error}
-        </Text>
-      ) : null}
-      <Button title={t("edit.save")} variant="accent" block loading={save.isPending} onPress={submit} />
-    </Screen>
+    <View style={styles.page}>
+      <Screen scroll edges={[]}>
+        <ProfilePhotoEditor name={u.display_name} url={u.avatar_url} />
+        <TextField
+          label={t("edit.name")}
+          value={nameValue}
+          onChangeText={(v) => {
+            setName(v);
+            setNameError(null);
+          }}
+          error={nameError}
+          autoCapitalize="words"
+          autoComplete="name"
+          maxLength={80}
+        />
+        <TextField
+          label={t("edit.about")}
+          hint={t("edit.aboutHint", { n: bioValue.length, max: BIO_MAX })}
+          value={bioValue}
+          onChangeText={setBio}
+          multiline
+          maxLength={BIO_MAX}
+        />
+        <CityPicker cities={meta.data.cities} value={cityValue} onChange={setCity} />
+        <AddressFields value={address ?? { ...EMPTY_ADDRESS, ...u.address }} onChange={setAddress} />
+        {findsWork ? <SkillPicker categories={meta.data.categories} value={skillsValue} onChange={setSkills} /> : null}
+      </Screen>
+      <BottomBar>
+        {error ? (
+          <Text variant="caption" color="coralInk" accessibilityRole="alert">
+            {error}
+          </Text>
+        ) : null}
+        <Button
+          title={t("edit.save")}
+          variant="accent"
+          block
+          loading={save.isPending}
+          iconAfter={<Check color={colors.onPrimary} size={18} />}
+          onPress={submit}
+        />
+      </BottomBar>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({ page: { flex: 1, backgroundColor: colors.paper } });

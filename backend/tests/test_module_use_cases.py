@@ -26,26 +26,13 @@ from gigssy.modules.media.application.use_cases import (
 from gigssy.modules.media.domain.models import MediaBucket, MediaPurpose, MediaStatus
 from gigssy.modules.media.infra.adapters import InMemoryMediaRepository, LocalObjectStore
 from gigssy.modules.notifications.domain.models import NotificationPreferences
-from gigssy.modules.payments.application.use_cases import (
-    CreateUnlockOrder,
-    CreateUnlockOrderCmd,
-    StoreUnlockChecker,
-)
-from gigssy.modules.payments.domain.models import (
-    GatewayFactory,
-    PaymentsStore,
-    PriceBookRule,
-    PricingEngine,
-    ProSubscriberUnlockRule,
-)
-from gigssy.modules.payments.infra.adapters import FakePaymentGateway
 from gigssy.modules.reviews.application.use_cases import (
     InProcessReviewsGateway,
     SubmitRating,
     SubmitRatingCmd,
 )
 from gigssy.modules.reviews.infra.adapters import InMemoryRatingRepository
-from gigssy.shared.kernel import Conflict, DomainError, DomainEvent, Forbidden, Money, NotFound
+from gigssy.shared.kernel import Conflict, DomainError, DomainEvent, Forbidden, NotFound
 from gigssy.shared.outbox import InMemoryOutbox
 
 T0 = datetime(2026, 12, 6, 9, 0, tzinfo=UTC)
@@ -96,55 +83,6 @@ def test_daily_push_cap_and_push_disabled() -> None:
 def test_alert_radius_must_be_1_to_25_km(radius: int) -> None:
     with pytest.raises(DomainError):
         NotificationPreferences(uuid.uuid4(), job_alert_radius_km=radius)
-
-
-# ================================================================ Payments: unlock orders
-def _unlock_setup() -> tuple[CreateUnlockOrder, PaymentsStore]:
-    store = PaymentsStore()
-    pricing = PricingEngine(
-        [
-            ProSubscriberUnlockRule(),
-            PriceBookRule(
-                {("unlock", "tuition"): Money(4900), ("unlock", "delivery"): Money(2900)}
-            ),
-        ]
-    )
-    factory = GatewayFactory({"fake": FakePaymentGateway}, default="fake")
-    return CreateUnlockOrder(store, pricing, factory), store
-
-
-def _unlock_cmd(category: str = "tuition", pro: bool = False) -> CreateUnlockOrderCmd:
-    return CreateUnlockOrderCmd(
-        application_id=uuid.uuid4(),
-        freelancer_id=uuid.uuid4(),
-        job_id=uuid.uuid4(),
-        category=category,
-        city="BLR",
-        is_pro_subscriber=pro,
-    )
-
-
-def test_unlock_order_price_comes_from_price_book_and_is_stored() -> None:
-    create, store = _unlock_setup()
-    dto = create(_unlock_cmd("tuition"))
-    assert (dto.amount_paise, dto.currency, dto.gateway) == (4900, "INR", "fake")
-    order = store.orders_by_gateway_id[dto.gateway_order_id]
-    assert order.amount == Money(4900) and order.status == "created"
-    assert create(_unlock_cmd("delivery")).amount_paise == 2900  # BR-09: price by category
-
-
-def test_pro_subscriber_unlocks_for_free() -> None:
-    create, _ = _unlock_setup()
-    assert create(_unlock_cmd("tuition", pro=True)).amount_paise == 0
-
-
-def test_unlock_checker_is_true_only_after_a_granted_unlock() -> None:
-    _, store = _unlock_setup()
-    checker = StoreUnlockChecker(store)
-    app_id = uuid.uuid4()
-    assert checker.is_unlocked(app_id) is False  # an order alone never reveals contact
-    store.unlocks_by_application[app_id] = uuid.uuid4()
-    assert checker.is_unlocked(app_id) is True
 
 
 # ================================================================ Media: signed uploads

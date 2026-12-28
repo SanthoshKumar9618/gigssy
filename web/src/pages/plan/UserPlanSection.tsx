@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, gigssyWebApi } from "../../api/client";
+import { Muted, Section } from "../../components/Section";
 import { StatusBadge } from "../../components/StatusBadge";
 import { when } from "../users/logic";
 import { SOURCE_LABEL, grantProblem } from "./logic";
@@ -42,14 +43,13 @@ export function UserPlanSection({ userId, isAdmin }: { userId: string; isAdmin: 
 
   const p = plan.data;
   return (
-    <section className="card" style={{ display: "grid", gap: "0.75rem", overflowX: "auto" }}>
-      <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Worker plan</h2>
+    <Section title="Worker plan">
       {plan.isError ? (
         <p role="alert" style={{ margin: 0 }}>
           {describeError(plan.error)}
         </p>
       ) : plan.isLoading || !p ? (
-        <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>Loading…</p>
+        <Muted>Loading…</Muted>
       ) : (
         <>
           <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
@@ -61,33 +61,36 @@ export function UserPlanSection({ userId, isAdmin }: { userId: string; isAdmin: 
             {p.autopay_next_charge_at && <span>Next charge {when(p.autopay_next_charge_at)}</span>}
           </div>
           {p.grants.length === 0 ? (
-            <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>No plan days yet.</p>
+            <Muted>No plan days yet.</Muted>
           ) : (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Given</th>
-                  <th>Why</th>
-                  <th>Days</th>
-                  <th>From</th>
-                  <th>To</th>
-                </tr>
-              </thead>
-              <tbody>
-                {p.grants.map((g, i) => (
-                  <tr key={`${String(g.created_at)}-${i}`}>
-                    <td>{when(String(g.created_at))}</td>
-                    <td>
-                      {SOURCE_LABEL[String(g.source)] ?? String(g.source)}
-                      {g.note ? ` · ${String(g.note)}` : ""}
-                    </td>
-                    <td className="mono">{String(g.days)}</td>
-                    <td>{when(String(g.starts_at))}</td>
-                    <td>{when(String(g.ends_at))}</td>
+            <div className="table-scroll">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Given</th>
+                    <th>Why</th>
+                    <th>Days</th>
+                    <th>From</th>
+                    <th>To</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {p.grants.map((g, i) => (
+                    <tr key={`${String(g.created_at)}-${i}`}>
+                      <td>{when(String(g.created_at))}</td>
+                      <td>
+                        {SOURCE_LABEL[String(g.source)] ?? String(g.source)}
+                        {g.note ? ` · ${String(g.note)}` : ""}
+                        {g.refunded_at ? ` · Refunded ${when(String(g.refunded_at))}, unused days taken back` : ""}
+                      </td>
+                      <td className="mono">{String(g.days)}</td>
+                      <td>{when(String(g.starts_at))}</td>
+                      <td>{when(String(g.ends_at))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
           {isAdmin && (
             <form onSubmit={submit} aria-label="Give plan days" style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "end" }}>
@@ -116,6 +119,6 @@ export function UserPlanSection({ userId, isAdmin }: { userId: string; isAdmin: 
           )}
         </>
       )}
-    </section>
+    </Section>
   );
 }

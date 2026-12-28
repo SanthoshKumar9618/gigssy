@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WeekMetrics, WeeklyMetrics } from "../../api/types";
-import { cohortCsv, csvCell, csvName, fullWeeksWithData, minutesText, pctText, toCsv, weekLabel, weeklyCsv } from "./logic";
+import { axisTicks, cohortCsv, csvCell, csvName, fullWeeksWithData, minutesText, pctText, toCsv, weekLabel, weeklyCsv } from "./logic";
 
 const week = (over: Partial<WeekMetrics> = {}): WeekMetrics => ({
   week_start: "2026-12-07",
@@ -79,5 +79,18 @@ describe("CSV", () => {
 
   it("names files by kind and date", () => {
     expect(csvName("weekly", METRICS.generated_at)).toBe("gigssy-weekly-2026-12-09.csv");
+  });
+});
+
+describe("chart axis", () => {
+  it.each([
+    [1, [0, 1]],
+    [4, [0, 1, 2, 3, 4]],
+    [9, [0, 5, 10]],
+    [100, [0, 50, 100]],
+    [136, [0, 50, 100, 150]],
+    [2500, [0, 1000, 2000, 3000]],
+  ])("covers %i with round steps", (max, ticks) => {
+    expect(axisTicks(max)).toEqual(ticks);
   });
 });

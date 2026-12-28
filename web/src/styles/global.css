@@ -64,8 +64,8 @@ a {
 }
 
 .btn-primary {
-  background: var(--color-ink);
-  color: var(--color-paper);
+  background: var(--color-amber);
+  color: var(--color-on-primary);
 }
 
 .btn-teal {

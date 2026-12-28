@@ -20,8 +20,11 @@ from gigssy.config import get_settings
 from gigssy.main import create_app
 from gigssy.shared import rate_limit
 from gigssy.shared.rate_limit import (
+    ADDRESS_LOOKUP,
+    ADDRESS_SEARCH,
     ANON,
     FEED,
+    MAP_AREAS,
     READ,
     SIGN_IN,
     STAFF,
@@ -73,6 +76,10 @@ def small(monkeypatch: pytest.MonkeyPatch) -> None:
     [
         ("GET", "/v1/jobs", True, FEED),
         ("GET", "/v1/jobs/123", True, READ),
+        ("GET", "/v1/geocoding/autocomplete", True, ADDRESS_SEARCH),
+        ("GET", "/v1/geocoding/reverse", True, ADDRESS_LOOKUP),
+        ("GET", "/v1/geocoding/reverse", False, ANON),
+        ("GET", "/v1/maps/clusters", True, MAP_AREAS),
         ("POST", "/v1/jobs", True, WRITE),
         ("DELETE", "/v1/blocks/1", True, WRITE),
         ("GET", "/admin/v1/kpis", True, STAFF),

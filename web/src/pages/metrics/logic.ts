@@ -5,7 +5,7 @@ import type { Cohort, WeekMetrics, WeeklyMetrics } from "../../api/types";
  * F5.3 weekly metrics page: formatting and the CSV export, kept apart from the page so they're
  * unit-tested. The numbers come from the server; nothing here computes a metric.
  */
-export const WEEK_CHOICES = [8, 12, 26] as const;
+export const WEEK_CHOICES = [4, 8, 12, 26] as const;
 
 /** "8 Dec" for the Monday that starts an IST week (no timezone shift: it's a calendar date). */
 export function weekLabel(isoDate: string): string {
@@ -23,6 +23,19 @@ export function minutesText(v: number | null): string {
 /** The three seed-round numbers (doc 10) need at least 8 full weeks of data. */
 export function fullWeeksWithData(weeks: WeekMetrics[]): number {
   return weeks.filter((w) => !w.partial && w.unlocks + w.finished + w.applications > 0).length;
+}
+
+/** The week that's still running, or the newest one. The API sends the newest first. */
+export const currentWeek = (weeks: WeekMetrics[]): WeekMetrics | undefined => weeks.find((w) => w.partial) ?? weeks[0];
+
+/** Round grid lines from 0 to just above `max`, at most 5 of them, never a fraction. */
+export function axisTicks(max: number): number[] {
+  let step = 1;
+  for (let ten = 1; step * 4 < max; ten *= 10) step = [1, 2, 5, 10].map((n) => n * ten).find((n) => n * 4 >= max) ?? 10 * ten;
+  const ticks = [0];
+  do ticks.push(ticks.length * step);
+  while (ticks[ticks.length - 1] < max);
+  return ticks;
 }
 
 // ---------------------------------------------------------------- CSV

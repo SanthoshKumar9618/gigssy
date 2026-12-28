@@ -49,7 +49,7 @@ describe("KYC as the last sign-up step (17 Dec 2026)", () => {
     mockParams = { first: "1" };
     await render(<KycScreen />);
     await fireEvent.press(screen.getByRole("button", { name: "Do this later" }));
-    expect(mockReplace).toHaveBeenCalledWith("/(tabs)/feed");
+    expect(mockReplace).toHaveBeenCalledWith("/allow-notifications");
   });
 
   it("after sending, opens the app while the team checks", async () => {
@@ -57,7 +57,7 @@ describe("KYC as the last sign-up step (17 Dec 2026)", () => {
     mockStatus = { status: "in_review", submitted_at: null };
     await render(<KycScreen />);
     await fireEvent.press(screen.getByRole("button", { name: "Open Gigssy" }));
-    expect(mockReplace).toHaveBeenCalledWith("/(tabs)/feed");
+    expect(mockReplace).toHaveBeenCalledWith("/allow-notifications");
   });
 
   it("opened from Profile it has neither button", async () => {
@@ -96,6 +96,12 @@ describe("KYC screen", () => {
     expect(screen.getByText("In review")).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
     expect(mockRefetch).toHaveBeenCalled();
+  });
+
+  it("in review says when it was sent and which ID", async () => {
+    mockStatus = { status: "in_review", id_type: "aadhaar", submitted_at: "2026-12-22T03:40:00Z" };
+    await render(<KycScreen />);
+    expect(screen.getByText(/^Submitted 22 Dec.* · Aadhaar$/)).toBeOnTheScreen();
   });
 
   it("shows the verified state", async () => {

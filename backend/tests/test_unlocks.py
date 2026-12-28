@@ -14,7 +14,6 @@ import asyncio
 import json
 import random
 import uuid
-from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -23,6 +22,7 @@ import pytest
 
 from gigssy.config import get_settings
 from tests.legal_helper import accept_terms
+from tests.old_fee import fee_order
 
 
 def _dsn() -> str:
@@ -50,23 +50,6 @@ def _db_ready() -> bool:
 
 
 pytestmark = pytest.mark.skipif(not _db_ready(), reason="no Postgres at migration 0004")
-
-
-@pytest.fixture(autouse=True)
-def _price_in_force() -> Iterator[None]:
-    """The seeded launch prices start 2026-12-01 (doc 4). Before that date there is no
-    price, by design. Add the same price for the pre-launch window so tests run any day;
-    the range ends where the seeded one starts, so the EXCLUDE constraint is satisfied."""
-    _sql(
-        "insert into payments.price_book (kind, category_code, amount_paise, valid_from, "
-        "valid_to) values ('unlock', 'delivery', 2900, '2026-01-01', '2026-12-01') "
-        "on conflict do nothing"
-    )
-    yield
-    _sql(
-        "delete from payments.price_book where kind = 'unlock' and category_code = 'delivery' "
-        "and valid_from = '2026-01-01' and valid_to = '2026-12-01'"
-    )
 
 
 def _client() -> Any:
@@ -124,7 +107,7 @@ def _accepted(client: Any) -> tuple[dict[str, Any], dict[str, Any], str, str]:
     return owner, worker, job["job_id"], app["application_id"]
 
 
-def _order(client: Any, worker: dict[str, Any], app_id: str, key: str | None = None) -> Any:
+def _open(client: Any, worker: dict[str, Any], app_id: str, key: str | None = None) -> Any:
     headers = {**worker["auth"], **({"Idempotency-Key": key} if key else {})}
     return client.post("/v1/unlocks", json={"application_id": app_id}, headers=headers)
 
@@ -139,25 +122,24 @@ def _gateway(client: Any) -> Any:
     return client.app.state.payments.gateways.get("fake")
 
 
-def test_full_unlock_reveals_address_only_to_that_freelancer() -> None:
+def test_an_accepted_worker_opens_the_contact_free_and_only_they_see_the_address() -> None:
     with _client() as client:
-        owner, worker, job_id, app_id = _accepted(client)
+        _, worker, job_id, app_id = _accepted(client)
         before = client.get(f"/v1/jobs/{job_id}", headers=worker["auth"]).json()
         assert before["address_revealed"] is False
 
-        r = _order(client, worker, app_id)
+        r = _open(client, worker, app_id)
         assert r.status_code == 201, r.text
         order = r.json()
-        assert (order["amount_paise"], order["status"], order["unlocked"]) == (
-            2900,
-            "created",
-            False,
+        assert (order["gateway"], order["amount_paise"], order["status"], order["unlocked"]) == (
+            "plan",
+            0,
+            "paid",
+            True,
         )
-
-        body, sig = _gateway(client).capture(order["gateway_order_id"], 2900)
-        assert _webhook(client, body, sig).json()["status"] == "unlocked"
-        polled = client.get(f"/v1/unlocks/{order['order_id']}", headers=worker["auth"]).json()
-        assert polled["status"] == "paid" and polled["unlocked"] is True
+        oid = uuid.UUID(order["order_id"])  # no money moved: no payment row, no ledger line
+        for table in ("payments", "ledger_entries"):
+            assert _sql(f"select 1 from payments.{table} where order_id = $1", oid) == []
 
         client.app.state.container.relay.drain()  # ContactUnlocked -> Jobs + Notifications
         after = client.get(f"/v1/jobs/{job_id}", headers=worker["auth"]).json()
@@ -168,16 +150,15 @@ def test_full_unlock_reveals_address_only_to_that_freelancer() -> None:
         stranger = _user(client, "Stranger Sam")
         other = client.get(f"/v1/jobs/{job_id}", headers=stranger["auth"]).json()
         assert other["address_revealed"] is False
-        assert (
-            client.get(f"/v1/unlocks/{order['order_id']}", headers=stranger["auth"]).status_code
-            == 404
-        )
+        mine = f"/v1/unlocks/{order['order_id']}"
+        assert client.get(mine, headers=worker["auth"]).json()["unlocked"] is True
+        assert client.get(mine, headers=stranger["auth"]).status_code == 404
 
 
 def test_bad_signature_is_refused_and_logged() -> None:
     with _client() as client:
         _, worker, _, app_id = _accepted(client)
-        order = _order(client, worker, app_id).json()
+        order = fee_order(client, worker, app_id)
         body, _ = _gateway(client).capture(order["gateway_order_id"], 2900)
         assert _webhook(client, body, "0" * 64).status_code == 400
         tampered = body.replace(b"2900", b"2901")
@@ -199,7 +180,7 @@ def test_bad_signature_is_refused_and_logged() -> None:
 def test_duplicate_and_replayed_webhooks_give_exactly_one_unlock() -> None:
     with _client() as client:
         _, worker, _, app_id = _accepted(client)
-        order = _order(client, worker, app_id).json()
+        order = fee_order(client, worker, app_id)
         body, sig = _gateway(client).capture(order["gateway_order_id"], 2900)
         outcomes = [_webhook(client, body, sig).json()["status"] for _ in range(3)]
         assert outcomes == ["unlocked", "duplicate", "duplicate"]
@@ -224,7 +205,7 @@ def test_duplicate_and_replayed_webhooks_give_exactly_one_unlock() -> None:
 def test_ledger_lines_balance_per_transaction() -> None:
     with _client() as client:
         _, worker, _, app_id = _accepted(client)
-        order = _order(client, worker, app_id).json()
+        order = fee_order(client, worker, app_id)
         _webhook(client, *_gateway(client).capture(order["gateway_order_id"], 2900))
         rows = _sql(
             "select account, direction, amount_paise from payments.ledger_entries "
@@ -242,21 +223,57 @@ def test_ledger_lines_balance_per_transaction() -> None:
         assert unbalanced == []  # the nightly check's query, over the whole ledger
 
 
-def test_only_the_accepted_freelancer_can_order_and_double_tap_is_one_order() -> None:
+def test_only_the_accepted_freelancer_can_open_and_a_double_tap_is_one_order() -> None:
     with _client() as client:
         owner, worker, job_id, app_id = _accepted(client)
-        assert _order(client, owner, app_id).status_code == 403  # the client can't
-        first = _order(client, worker, app_id, key="tap-tap-0001").json()
-        again = _order(client, worker, app_id, key="tap-tap-0001").json()
-        other_key = _order(client, worker, app_id, key="tap-tap-0002").json()
-        assert first["order_id"] == again["order_id"] == other_key["order_id"]
+        assert _open(client, owner, app_id).status_code == 403  # the client can't
+        first = _open(client, worker, app_id, key="tap-tap-0001")
+        assert first.status_code == 201, first.text
+        again = _open(client, worker, app_id, key="tap-tap-0001")
+        assert again.json() == first.json()
+        client.app.state.container.relay.drain()  # Jobs now says 'unlocked'
+        assert _open(client, worker, app_id, key="tap-tap-0001").json() == first.json()
+        other_key = _open(client, worker, app_id, key="tap-tap-0002")
+        assert other_key.status_code == 409 and other_key.json()["code"] == "ALREADY_UNLOCKED"
 
+        start = datetime.now(UTC) + timedelta(days=1)
+        _sql(
+            "update jobs.jobs set slots = 2, status = 'open', starts_at = $2 where id = $1",
+            uuid.UUID(job_id),
+            start,
+        )
         pending = _user(client, "Pending Pia")
-        p_app = client.post(f"/v1/jobs/{job_id}/applications", json={}, headers=pending["auth"])
-        # Job is filled (1 slot), so the apply is refused; a not-accepted application can't pay
-        if p_app.status_code == 201:
-            r = _order(client, pending, p_app.json()["application_id"])
-            assert r.status_code == 409 and r.json()["code"] == "NOT_ACCEPTED"
+        applied = client.post(f"/v1/jobs/{job_id}/applications", json={}, headers=pending["auth"])
+        assert applied.status_code == 201, applied.text
+        r = _open(client, pending, applied.json()["application_id"])
+        assert r.status_code == 409 and r.json()["code"] == "NOT_ACCEPTED"
+        reused = _open(client, worker, applied.json()["application_id"], key="tap-tap-0001")
+        assert reused.status_code == 403  # not their application, whatever the key
+
+
+def test_an_unpaid_old_fee_order_does_not_block_the_free_contact() -> None:
+    """The fee ended while orders were open. The contact opens free; if the old checkout is
+    paid after all, that money goes back, with or without a webhook."""
+    with _client() as client:
+        for lost in (False, True):
+            _, worker, _, app_id = _accepted(client)
+            old = fee_order(client, worker, app_id)
+            opened = _open(client, worker, app_id)
+            assert opened.status_code == 201 and opened.json()["unlocked"] is True, opened.text
+            assert _order_status(old["order_id"]) == "expired"
+
+            body, sig = _gateway(client).capture(old["gateway_order_id"], 2900)
+            if lost:
+                _sql(
+                    "update payments.orders set created_at = now() - interval '20 minutes' "
+                    "where id = $1",
+                    uuid.UUID(old["order_id"]),
+                )
+                client.app.state.payments.reconcile()()
+            else:
+                assert _webhook(client, body, sig).json()["status"] == "duplicate_paid"
+            [refund] = _refunds_of_order(old["order_id"])
+            assert (refund["amount_paise"], refund["reason"]) == (2900, "duplicate")
 
 
 def test_reconciliation_grants_when_webhook_never_arrives_and_expires_unpaid() -> None:
@@ -264,8 +281,8 @@ def test_reconciliation_grants_when_webhook_never_arrives_and_expires_unpaid() -
         payments = client.app.state.payments
         _, w1, _, paid_app = _accepted(client)
         _, w2, _, unpaid_app = _accepted(client)
-        paid = _order(client, w1, paid_app).json()
-        unpaid = _order(client, w2, unpaid_app).json()
+        paid = fee_order(client, w1, paid_app)
+        unpaid = fee_order(client, w2, unpaid_app)
         _gateway(client).capture(paid["gateway_order_id"], 2900)  # captured, webhook lost
 
         _sql(
@@ -302,21 +319,20 @@ def test_reconciliation_grants_when_webhook_never_arrives_and_expires_unpaid() -
 def test_wrong_amount_never_unlocks() -> None:
     with _client() as client:
         _, worker, _, app_id = _accepted(client)
-        order = _order(client, worker, app_id).json()
+        order = fee_order(client, worker, app_id)
         body, sig = _gateway(client).capture(order["gateway_order_id"], 100)  # paid ₹1, not ₹29
         assert _webhook(client, body, sig).json()["status"] == "amount_mismatch"
         assert not client.get(f"/v1/unlocks/{order['order_id']}", headers=worker["auth"]).json()[
             "unlocked"
         ]
         # Audit P3: the ₹1 is not kept. It is refunded in full and the order is closed, so
-        # reconciliation stops asking about it and the worker can start a fresh order.
+        # reconciliation stops asking about it and the worker can still open the contact.
         refund = _refunds_of_order(order["order_id"])
         assert [(r["amount_paise"], r["reason"], r["source"]) for r in refund] == [
             (100, "other", "system")
         ]
         assert _order_status(order["order_id"]) == "failed"
-        fresh = _order(client, worker, app_id, key="after-mismatch-1").json()
-        assert fresh["order_id"] != order["order_id"] and fresh["status"] == "created"
+        assert _open(client, worker, app_id).json()["unlocked"] is True
 
 
 def _refunds_of_order(order_id: str) -> list[Any]:
@@ -343,9 +359,9 @@ def test_late_capture_after_another_order_was_paid_is_refunded_not_kept() -> Non
     after all. The contact is bought once; A's money goes back in full."""
     with _client() as client:
         _, worker, _, app_id = _accepted(client)
-        a = _order(client, worker, app_id, key="late-order-a").json()
+        a = fee_order(client, worker, app_id)
         _expire(a["order_id"])
-        b = _order(client, worker, app_id, key="late-order-b").json()
+        b = fee_order(client, worker, app_id)
         assert b["order_id"] != a["order_id"]
         assert (
             _webhook(client, *_gateway(client).capture(b["gateway_order_id"], 2900)).json()[
@@ -369,9 +385,9 @@ def test_late_capture_after_another_order_was_paid_is_refunded_not_kept() -> Non
 def test_late_capture_while_newer_order_is_unpaid_unlocks_and_closes_the_newer() -> None:
     with _client() as client:
         _, worker, _, app_id = _accepted(client)
-        a = _order(client, worker, app_id, key="late-order-c").json()
+        a = fee_order(client, worker, app_id)
         _expire(a["order_id"])
-        b = _order(client, worker, app_id, key="late-order-d").json()
+        b = fee_order(client, worker, app_id)
         late = _webhook(client, *_gateway(client).capture(a["gateway_order_id"], 2900))
         assert late.json()["status"] == "unlocked"
         assert (_order_status(a["order_id"]), _order_status(b["order_id"])) == ("paid", "expired")
@@ -379,20 +395,23 @@ def test_late_capture_while_newer_order_is_unpaid_unlocks_and_closes_the_newer()
 
 
 def test_no_unlock_on_a_finished_gig() -> None:
-    """Audit P4: completing a gig closes the accepted-but-unpaid application, the order is
-    refused, and money that was already on its way is refunded instead of unlocking."""
+    """Audit P4: a finished gig counts for a hired worker who never opened the contact; the
+    order is refused, and money that was already on its way is refunded instead of unlocking."""
     with _client() as client:
         owner, worker, job_id, app_id = _accepted(client)
-        in_flight = _order(client, worker, app_id).json()
+        in_flight = fee_order(client, worker, app_id)
+        from tests.gig_time import begin
+
+        begin(job_id)
         assert client.post(f"/v1/jobs/{job_id}/complete", headers=owner["auth"]).is_success
         status = _sql("select status from jobs.applications where id = $1", uuid.UUID(app_id))[0][0]
-        assert status == "cancelled"
-        r = _order(client, worker, app_id, key="after-complete-1")
+        assert status == "completed"
+        r = _open(client, worker, app_id, key="after-complete-1")
         assert r.status_code == 409
 
         # Rows from before this fix: an application left 'accepted' on a completed gig.
         _sql("update jobs.applications set status = 'accepted' where id = $1", uuid.UUID(app_id))
-        r = _order(client, worker, app_id, key="after-complete-2")
+        r = _open(client, worker, app_id, key="after-complete-2")
         assert r.status_code == 409 and r.json()["code"] == "JOB_CLOSED"
 
         paid = _webhook(client, *_gateway(client).capture(in_flight["gateway_order_id"], 2900))

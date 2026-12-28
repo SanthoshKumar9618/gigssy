@@ -1,7 +1,6 @@
 import React, { useState } from "react";
-import { Redirect, useRouter } from "expo-router";
+import { Redirect, useRouter, type Href } from "expo-router";
 import { Pressable, StyleSheet, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { friendlyMessage } from "../src/api/client";
 import { useSaveProfile } from "../src/api/profile";
 import { useMe, useMeta } from "../src/api/queries";
@@ -9,13 +8,14 @@ import { failedToLoad } from "../src/api/queryState";
 import { useSession } from "../src/auth/SessionContext";
 import { AddressFields } from "../src/components/AddressFields";
 import { CityPicker } from "../src/components/CityPicker";
+import { PageIntro } from "../src/components/PageIntro";
 import { SkillPicker } from "../src/components/ProfilePickers";
 import { ProfilePhotoEditor } from "../src/components/ProfilePhotoEditor";
 import { type Address, editableName, EMPTY_ADDRESS, nameProblem, pincodeProblem, rolesFor, startModeFor, tidyName, type Intent } from "../src/lib/profile";
 import { useRoleMode } from "../src/state/RoleContext";
-import { colors, radii, shadows, spacing } from "../src/theme/tokens";
-import { Briefcase, ClipboardList, LayoutGrid } from "../src/ui/icons";
-import { Button, Chip, ErrorState, LoadingState, Logo, Screen, Text, TextField } from "../src/ui";
+import { categoryColors, colors, radii, shadows, spacing } from "../src/theme/tokens";
+import { ArrowRight, Briefcase, Check, RefreshCw, Users } from "../src/ui/icons";
+import { BottomBar, Button, Chip, ErrorState, LoadingState, Screen, Text, TextField } from "../src/ui";
 import { LANGUAGES, type StringKey, useT } from "../src/i18n";
 
 /** U4: each choice is a card with what it means, not a bare chip. */
@@ -24,20 +24,26 @@ const INTENTS: {
   label: StringKey;
   sub: StringKey;
   Icon: typeof Briefcase;
+  bg: string;
+  fg: string;
 }[] = [
   {
     code: "freelancer",
     label: "onb.findWork",
     sub: "onb.findWorkSub",
     Icon: Briefcase,
+    bg: colors.amberSoft,
+    fg: colors.amberInk,
   },
   {
     code: "client",
     label: "onb.needHelp",
     sub: "onb.needHelpSub",
-    Icon: ClipboardList,
+    Icon: Users,
+    bg: categoryColors.event_staff.bg,
+    fg: categoryColors.event_staff.fg,
   },
-  { code: "both", label: "onb.both", sub: "onb.bothSub", Icon: LayoutGrid },
+  { code: "both", label: "onb.both", sub: "onb.bothSub", Icon: RefreshCw, bg: colors.tealSoft, fg: colors.tealInk },
 ];
 
 /**
@@ -48,7 +54,6 @@ const INTENTS: {
 export default function OnboardingScreen() {
   const router = useRouter();
   const { t, lang, setLang } = useT();
-  const insets = useSafeAreaInsets();
   const { status, signOut } = useSession();
   const { setMode } = useRoleMode();
   const me = useMe();
@@ -92,7 +97,10 @@ export default function OnboardingScreen() {
     const problem = nameProblem(nameValue);
     setNameError(problem);
     setPhotoMissing(!photoUrl);
-    if (problem) return;
+    if (problem) {
+      setError(problem); // the field may be scrolled away: say it next to the button too
+      return;
+    }
     if (!photoUrl) return;
     if (!cityValue) {
       setError(t("onb.cityMissing"));
@@ -115,7 +123,7 @@ export default function OnboardingScreen() {
         onSuccess: () => {
           setMode(startModeFor(intent));
           if (needsKyc) router.replace({ pathname: "/(auth)/kyc", params: { first: "1" } });
-          else router.replace("/(tabs)/feed");
+          else router.replace("/allow-notifications" as Href);
         },
         onError: (err) => setError(friendlyMessage(err)),
       },
@@ -125,11 +133,16 @@ export default function OnboardingScreen() {
   return (
     <View style={styles.fill}>
       <Screen scroll edges={["top"]}>
-        <Logo size={44} />
-        <Text variant="display">{t("onb.title")}</Text>
-        <Text variant="body" color="inkMuted">
-          {t("onb.intro")}
+        {/* 1 the account, 2 this page, 3 the ID check. */}
+        <View style={styles.steps} importantForAccessibility="no-hide-descendants">
+          {[1, 2, 3].map((n) => (
+            <View key={n} style={[styles.step, n <= 2 && styles.stepDone]} />
+          ))}
+        </View>
+        <Text variant="caption" color="inkMuted">
+          {t("auth.step", { n: 2, total: 3 })}
         </Text>
+        <PageIntro title={t("onb.title")} body={t("onb.intro")} />
 
         <ProfilePhotoEditor
           name={nameValue || me.data.display_name}
@@ -158,7 +171,7 @@ export default function OnboardingScreen() {
             {t("onb.question")}
           </Text>
           <View style={styles.intents} accessibilityRole="radiogroup">
-            {INTENTS.map(({ code, label, sub, Icon }) => {
+            {INTENTS.map(({ code, label, sub, Icon, bg, fg }) => {
               const on = intent === code;
               return (
                 <Pressable
@@ -170,8 +183,8 @@ export default function OnboardingScreen() {
                   onPress={() => setIntent(code)}
                   style={[styles.intent, on ? styles.intentOn : null]}
                 >
-                  <View style={[styles.intentIcon, on ? styles.intentIconOn : null]}>
-                    <Icon color={on ? colors.navy : colors.inkMuted} size={20} />
+                  <View style={[styles.intentIcon, { backgroundColor: bg }]}>
+                    <Icon color={fg} size={22} />
                   </View>
                   <View style={styles.flex}>
                     <Text variant="bodyStrong">{t(label)}</Text>
@@ -179,6 +192,11 @@ export default function OnboardingScreen() {
                       {t(sub)}
                     </Text>
                   </View>
+                  {on ? (
+                    <View style={styles.tick}>
+                      <Check color={colors.onPrimary} size={14} />
+                    </View>
+                  ) : null}
                 </Pressable>
               );
             })}
@@ -207,9 +225,16 @@ export default function OnboardingScreen() {
         <Button title={t("profile.signOut")} variant="ghost" block onPress={() => void signOut()} />
       </Screen>
       {/* U4: Continue stays in reach however long the skills list gets. */}
-      <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, spacing.sm) + spacing.sm }]}>
-        <Button title={t("onb.continue")} variant="accent" block loading={save.isPending} onPress={submit} />
-      </View>
+      <BottomBar>
+        <Button
+          title={t("onb.continue")}
+          variant="accent"
+          block
+          loading={save.isPending}
+          iconAfter={<ArrowRight color={colors.onPrimary} size={18} />}
+          onPress={submit}
+        />
+      </BottomBar>
     </View>
   );
 }
@@ -217,6 +242,17 @@ export default function OnboardingScreen() {
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: colors.paper },
   flex: { flex: 1 },
+  steps: { flexDirection: "row", gap: spacing.xs + 2 },
+  step: { flex: 1, height: 5, borderRadius: radii.pill, backgroundColor: colors.track },
+  stepDone: { backgroundColor: colors.amber },
+  tick: {
+    width: 24,
+    height: 24,
+    borderRadius: radii.pill,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.amber,
+  },
   intents: { gap: spacing.sm },
   intent: {
     flexDirection: "row",
@@ -229,23 +265,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     ...shadows.card,
   },
-  intentOn: { borderColor: colors.amberDeep, backgroundColor: colors.amberSoft },
+  intentOn: { borderColor: colors.amber },
   intentIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: radii.pill,
-    backgroundColor: colors.surfaceMuted,
+    width: 46,
+    height: 46,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
-  },
-  intentIconOn: { backgroundColor: colors.amber },
-  bar: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm + 2,
-    backgroundColor: colors.surface,
-    borderTopLeftRadius: radii.card,
-    borderTopRightRadius: radii.card,
-    ...shadows.card,
   },
   group: { gap: spacing.sm },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },

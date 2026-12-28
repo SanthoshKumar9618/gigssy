@@ -49,6 +49,10 @@ class Rule:
 # Per minute. A real person in the app stays far below these; a loop or a scraper does not.
 READ = Rule("read", 120)  # signed in, GET
 FEED = Rule("feed", 60)  # signed in, the job feed and search (the costly map query)
+ADDRESS_SEARCH = Rule("address_search", 40)  # signed in; every call costs provider credits
+ADDRESS_LOOKUP = Rule("address_lookup", 20)  # signed in; same
+ROUTES = Rule("routes", 10)  # signed in; each one costs a provider credit
+MAP_AREAS = Rule("map_areas", 60)  # signed in; one call per stop of the map
 WRITE = Rule("write", 30)  # signed in, POST / PUT / PATCH / DELETE
 STAFF = Rule("staff", 300)  # admin console: tables load many rows at once
 SIGN_IN = Rule("sign_in", 60)  # per IP: sign-up, password and code endpoints
@@ -72,10 +76,18 @@ def pick_rule(method: str, path: str, signed_in: bool) -> Rule | None:
         return ANON
     if path.startswith("/admin/"):
         return STAFF
+    if path == "/v1/maps/routes":
+        return ROUTES
     if method in WRITES:
         return WRITE
     if path == "/v1/jobs":
         return FEED
+    if path == "/v1/geocoding/autocomplete":
+        return ADDRESS_SEARCH
+    if path == "/v1/geocoding/reverse":
+        return ADDRESS_LOOKUP
+    if path == "/v1/maps/clusters":
+        return MAP_AREAS
     return READ
 
 

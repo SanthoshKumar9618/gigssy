@@ -5,11 +5,12 @@ import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
 import type { NoShowItem } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { ListTabs } from "../components/ListTabs";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { shortId } from "./kyc/logic";
-import { NO_SHOW_TABS, parseNoShowStatus, strikeLabel, voidedMessage } from "./ops/logic";
+import { NO_SHOW_TABS, banLabel, noShowMatches, parseNoShowStatus, voidedMessage } from "./ops/logic";
 import { noteValid } from "./safety/logic";
 import { when } from "./users/logic";
 
@@ -46,6 +47,8 @@ export function NoShowsPage() {
     refetchInterval: 60_000,
   });
   const rows = list.data ?? [];
+  const [search, setSearch] = useState("");
+  const shown = rows.filter((r) => noShowMatches(r, search));
 
   function show(next: string, user?: string) {
     setOpen(null);
@@ -56,7 +59,7 @@ export function NoShowsPage() {
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
         <PageTitle icon={UserX} title="No-shows">
-          Two counted no-shows in 30 days pause applying for 7 days; three go to the reports queue (BR-15). If a
+          Marked by clients. Two counted no-shows in 30 days pause applying for 7 days; three go to the reports queue (BR-15). If a
           worker disputes one and you agree, void it: it stops counting and a ban it caused ends.
         </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void list.refetch()} disabled={list.isFetching}>
@@ -64,30 +67,6 @@ export function NoShowsPage() {
         </button>
       </div>
 
-      <div className="tabs">
-        {NO_SHOW_TABS.map((t) => (
-          <button
-            key={t.value}
-            type="button"
-            className="tab"
-            aria-pressed={t.value === status}
-            onClick={() => show(t.value, userId)}
-          >
-            {t.label}
-          </button>
-        ))}
-        {userId && (
-          <span>
-            Only about{" "}
-            <Link to={`/admin/users/${encodeURIComponent(userId)}`} className="mono">
-              {userId.slice(0, 8)}…
-            </Link>{" "}
-            <button type="button" className="btn btn-outline" onClick={() => show(status)}>
-              Show everyone
-            </button>
-          </span>
-        )}
-      </div>
       {!isAdmin && (
         <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>You can read no-shows. Only admins can void one.</p>
       )}
@@ -114,61 +93,90 @@ export function NoShowsPage() {
         />
       )}
 
-      <div className="card" style={{ overflowX: "auto" }}>
+      <div className="panel">
+        <ListTabs
+          tabs={NO_SHOW_TABS}
+          value={status}
+          count={list.data && (rows.length === LIMIT ? `${LIMIT}+` : String(rows.length))}
+          onChange={(next) => show(next, userId)}
+          userId={userId}
+          onShowEveryone={() => show(status)}
+        />
+        {rows.length > 0 && (
+          <div className="panel-bar">
+            <input
+              type="search"
+              aria-label="Worker or gig"
+              placeholder="Worker or gig"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <span>
+              {shown.length} {shown.length === 1 ? "no-show" : "no-shows"}
+            </span>
+          </div>
+        )}
         {list.isError ? (
-          <p role="alert" style={{ margin: 0 }}>
+          <p role="alert" className="panel-line">
             {describeError(list.error)}
           </p>
         ) : list.isLoading ? (
-          <p style={{ margin: 0 }}>Loading no-shows…</p>
+          <p className="panel-line">Loading no-shows…</p>
         ) : rows.length === 0 ? (
-          <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>{tab.empty}</p>
+          <p className="panel-line">{tab.empty}</p>
+        ) : shown.length === 0 ? (
+          <p className="panel-line">Nothing here matches “{search.trim()}”.</p>
         ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Marked</th>
-                <th>Worker</th>
-                <th>Gig</th>
-                <th>Counted no-shows</th>
-                {status === "voided" ? <th>Voided</th> : <th aria-label="Actions" />}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.strike_id}>
-                  <td>{when(r.created_at)}</td>
-                  <td>
-                    <Link to={`/admin/users/${r.user_id}`} className="mono" title={r.user_id}>
-                      …{shortId(r.user_id)}
-                    </Link>
-                  </td>
-                  <td>
-                    <Link to={`/admin/jobs/${r.job_id}`}>Open the gig</Link>
-                  </td>
-                  <td>
-                    <StatusBadge label={strikeLabel(r)} tone={r.ban_until ? "coral" : r.strikes_30d > 1 ? "amber" : "ink"} />
-                  </td>
-                  {status === "voided" ? (
-                    <td>
-                      {when(r.voided_at)}
-                      <div style={{ color: "var(--color-ink-muted)", fontSize: "0.85rem" }}>{r.void_note}</div>
-                    </td>
-                  ) : (
-                    <td style={{ textAlign: "right" }}>
-                      {isAdmin && (
-                        <button type="button" className="btn btn-outline" onClick={() => setOpen(r)}>
-                          Void…
-                        </button>
-                      )}
-                    </td>
-                  )}
+          <div className="table-scroll">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Marked</th>
+                  <th>Worker</th>
+                  <th>Gig</th>
+                  <th className="num">Counted in 30 days</th>
+                  <th>Apply ban</th>
+                  {status === "voided" ? <th>Voided</th> : isAdmin && <th aria-label="Actions" />}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {shown.map((r) => (
+                  <tr key={r.strike_id}>
+                    <td className="mono">{when(r.created_at)}</td>
+                    <td>
+                      <Link to={`/admin/users/${r.user_id}`} title={r.user_id}>
+                        {r.user_name ?? `…${shortId(r.user_id)}`}
+                      </Link>
+                    </td>
+                    <td>
+                      <Link to={`/admin/jobs/${r.job_id}`}>{r.job_title ?? "Open the gig"}</Link>
+                      {r.client_name && <div className="split-row-sub">{r.client_name}</div>}
+                    </td>
+                    <td className="num mono" style={r.strikes_30d > 1 ? { color: "var(--color-coral-ink)", fontWeight: 600 } : undefined}>
+                      {r.strikes_30d}
+                    </td>
+                    <td>{r.ban_until ? <StatusBadge label={banLabel(r.ban_until)} tone="coral" /> : "—"}</td>
+                    {status === "voided" ? (
+                      <td>
+                        {when(r.voided_at)}
+                        <div style={{ color: "var(--color-ink-muted)", fontSize: "0.85rem" }}>{r.void_note}</div>
+                      </td>
+                    ) : (
+                      isAdmin && (
+                        <td className="num">
+                          <button type="button" className="btn btn-outline" onClick={() => setOpen(r)}>
+                            Void…
+                          </button>
+                        </td>
+                      )
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-        {rows.length === LIMIT && <p style={{ color: "var(--color-ink-muted)" }}>Showing the newest {LIMIT}.</p>}
+        {rows.length === LIMIT && <p className="panel-line">Showing and searching the newest {LIMIT}.</p>}
       </div>
     </div>
   );
@@ -209,9 +217,9 @@ function VoidForm({
         Do it only after checking (the chat, a call with the client). The gig still shows "no-show"; only the
         penalty is withdrawn.
       </p>
-      <label style={{ display: "grid", gap: "0.3rem" }}>
+      <label className="field-label">
         Why? (audit log; the worker doesn't see it)
-        <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} style={{ padding: "0.5rem" }} />
+        <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} />
       </label>
       <div style={{ display: "flex", gap: "0.75rem" }}>
         <button type="submit" className="btn btn-teal" disabled={!noteValid(note) || act.isPending}>

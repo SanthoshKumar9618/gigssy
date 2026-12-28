@@ -14,7 +14,8 @@
       "supportsTablet": false,
       "icon": "./assets/images/icon.png",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "LSApplicationQueriesSchemes": ["upi", "phonepe", "tez", "bhim", "paytmmp", "whatsapp"]
       },
       "privacyManifests": {
         "NSPrivacyTracking": false,
@@ -106,7 +107,8 @@
           "microphonePermission": false
         }
       ],
-      "expo-web-browser"
+      "expo-web-browser",
+      "@maplibre/maplibre-react-native"
     ],
     "experiments": {
       "typedRoutes": true
@@ -114,6 +116,7 @@
     "icon": "./assets/images/icon.png",
     "web": {
       "favicon": "./assets/images/logo-mark.png"
-    }
+    },
+    "owner": "santhosh6"
   }
 }

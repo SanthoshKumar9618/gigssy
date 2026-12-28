@@ -21,7 +21,6 @@ const cat = (over: Partial<AdminCategory>): AdminCategory => ({
   requires_police_check: true,
   is_active: true,
   sort_order: 20,
-  unlock_paise: 4900,
   boost_urgent_paise: 4900,
   boost_wide_paise: 2900,
   open_jobs: 2,
@@ -37,8 +36,8 @@ beforeEach(() => {
   auth.roles = ["admin"];
   LIST = [
     cat({}),
-    cat({ code: "catering", name: "Catering and serving", requires_police_check: false, sort_order: 62, unlock_paise: 2900, open_jobs: 0 }),
-    cat({ code: "other", name: "Other", requires_police_check: false, sort_order: 99, unlock_paise: null, open_jobs: 0 }),
+    cat({ code: "catering", name: "Catering and serving", requires_police_check: false, sort_order: 62, open_jobs: 0 }),
+    cat({ code: "other", name: "Other", requires_police_check: false, sort_order: 99, boost_wide_paise: null, open_jobs: 0 }),
   ];
   vi.stubGlobal(
     "fetch",
@@ -74,7 +73,7 @@ describe("Categories page", () => {
     const row = (await screen.findByText("Tuition")).closest("tr")!;
     expect(within(row).getByText("Required")).toBeTruthy();
     expect(within(row).getByText("On")).toBeTruthy();
-    expect(within(row).getAllByText("₹49")).toHaveLength(2);
+    expect(within(row).getAllByText("₹49")).toHaveLength(1);
     expect(within(screen.getByText("Other").closest("tr")!).getByText("Not priced")).toBeTruthy();
     expect(screen.getByText("3 on, 0 off. Shown in the app in this order.")).toBeTruthy();
   });
@@ -87,7 +86,7 @@ describe("Categories page", () => {
     fireEvent.change(within(form).getByLabelText("Name (what people see)"), { target: { value: "Security guard" } });
     expect((within(form).getByLabelText("Code (can't be changed later)") as HTMLInputElement).value).toBe("security_guard");
     fireEvent.click(within(form).getByRole("checkbox"));
-    fireEvent.change(within(form).getByLabelText("Unlock"), { target: { value: "59" } });
+    fireEvent.change(within(form).getByLabelText("URGENT boost"), { target: { value: "59" } });
     fireEvent.change(within(form).getByLabelText("Why? (audit log)"), { target: { value: "Apartments hire night guards" } });
     fireEvent.click(within(form).getByRole("button", { name: "Add category" }));
 
@@ -99,7 +98,7 @@ describe("Categories page", () => {
       name: "Security guard",
       requires_police_check: true,
       sort_order: 80,
-      unlock_paise: 5900,
+      boost_urgent_paise: 5900,
       reason: "Apartments hire night guards",
     });
     expect(await screen.findByText("Security guard was added and is on in the app now.")).toBeTruthy();

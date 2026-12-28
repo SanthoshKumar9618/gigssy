@@ -6,14 +6,24 @@ Thin routers (doc 2): validate shape, call one use case or one read query, map t
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from dataclasses import asdict
+from datetime import date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
+from gigssy.modules.jobs.application.address_access import HiddenBecause
 from gigssy.modules.jobs.application.use_cases import ApplicationCmd, ApplyToJobCmd, PostJobCmd
-from gigssy.modules.jobs.domain.models import Application, Job, PayUnit, Urgency
+from gigssy.modules.jobs.domain.models import (
+    MAX_INVITES,
+    Application,
+    Job,
+    JobEdit,
+    PayUnit,
+    StartsWhen,
+    Urgency,
+)
 from gigssy.modules.jobs.infra.postgres import (
     Applicant,
     FeedItem,
@@ -24,6 +34,7 @@ from gigssy.modules.jobs.infra.postgres import (
 from gigssy.modules.jobs.infra.wiring import JobsServices
 from gigssy.shared.auth import CurrentUser
 from gigssy.shared.kernel import GeoPoint, Money
+from gigssy.shared.months import MONTH_PATTERN
 
 router = APIRouter(tags=["jobs"])
 
@@ -59,6 +70,60 @@ class PostJobBody(BaseModel):
     area_label: str = Field(..., min_length=2, max_length=60, examples=["Indiranagar"])
     address: str = Field(..., min_length=5, max_length=300, description="Encrypted at rest")
     urgency: Urgency = Field(default=Urgency.NORMAL, description="'urgent' needs a paid boost")
+    draft_id: uuid.UUID | None = Field(None, description="The draft it came from; it is deleted")
+    invite: list[uuid.UUID] = Field(
+        default_factory=list,
+        max_length=MAX_INVITES,
+        description="From GET /v1/me/favourite-workers: they hear about it 30 minutes before "
+        "everybody else, or at the same time when it starts within the hour",
+    )
+
+
+class EditJobBody(BaseModel):
+    """Leave out what stays the same."""
+
+    title: str | None = Field(None, min_length=5, max_length=120)
+    description: str | None = Field(None, min_length=10, max_length=2000)
+    pay_amount_paise: int | None = Field(None, ge=5000, le=10_000_000)
+    slots: int | None = Field(None, ge=1, le=20)
+    starts_at: AwareDatetime | None = None
+    ends_at: AwareDatetime | None = None
+
+
+class DraftForm(BaseModel):
+    """The post form as far as it is filled in. Checked only when the gig is posted."""
+
+    category_code: str | None = Field(None, max_length=32)
+    title: str = Field("", max_length=120)
+    description: str = Field("", max_length=2000)
+    pay: str = Field("", max_length=12, description="Rupees, as typed")
+    pay_unit: PayUnit = PayUnit.FIXED
+    pay_note: str = Field("", max_length=80)
+    slots: int = Field(1, ge=1, le=20)
+    day: date | None = Field(None, description="A calendar day, never 'tomorrow'")
+    start_time: str = Field("", max_length=5, description="HH:MM in India, or empty")
+    hours: str = Field("", max_length=5)
+    lat: float | None = Field(None, ge=-90, le=90)
+    lng: float | None = Field(None, ge=-180, le=180)
+    area_label: str = Field("", max_length=60)
+    address: str = Field("", max_length=300, description="Encrypted at rest")
+    map_address: str = Field("", max_length=300)
+    invite: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_INVITES)
+
+
+class DraftBody(BaseModel):
+    step: int = Field(..., ge=1, le=3, description="The page of the form it was saved on")
+    form: DraftForm
+
+
+class DraftOut(DraftBody):
+    draft_id: uuid.UUID
+    updated_at: datetime = Field(description="Deleted 30 days after this")
+
+
+class DraftSaved(BaseModel):
+    draft_id: uuid.UUID
+    updated_at: datetime
 
 
 class JobCreated(BaseModel):
@@ -66,6 +131,19 @@ class JobCreated(BaseModel):
     status: str
     urgency: str
     slots: int
+    invited: int = Field(0, description="How many people were invited; others were left out")
+    public_from: datetime | None = Field(
+        None, description="Only the invited see it before this; null = public now (6.8)"
+    )
+
+
+class FavouriteOut(BaseModel):
+    user_id: uuid.UUID
+    display_name: str
+    rating_avg: float | None
+    gigs_with_me: int = Field(description="Gigs they finished for me")
+    last_gig_at: datetime
+    available_today: bool = Field(default=False, description="They said so for today (6.9)")
 
 
 class FeedItemOut(BaseModel):
@@ -90,6 +168,18 @@ class FeedItemOut(BaseModel):
         default=None,
         description="The poster. The app reads their photo from GET /v1/users/{id}/public.",
     )
+
+
+class SavedJobOut(BaseModel):
+    job_id: uuid.UUID
+    title: str
+    category: str
+    pay_paise: int
+    pay_unit: str
+    area_label: str
+    status: str = Field(description="Not open: leaves the list a day after it closed")
+    starts_at: datetime
+    saved_at: datetime
 
 
 class FeedOut(BaseModel):
@@ -119,14 +209,32 @@ class JobDetailOut(BaseModel):
     client_verified: bool
     client_rating: float | None
     is_mine: bool
+    can_edit: bool = Field(description="Your own gig, nobody accepted yet and not started (6.4)")
     my_application_id: uuid.UUID | None
     my_application_status: str | None
-    address_revealed: bool = Field(description="Exact address and pin only after unlock (BR-06)")
+    address_revealed: bool = Field(
+        description="The contact is unlocked, or it is your own gig (BR-06). Not whether the "
+        "address is shown: that is address_visible"
+    )
+    address_visible: bool = Field(
+        description="address, lat and lng are filled. Also before an unlock, for ID-verified "
+        "workers while the gig is open and for the hired one until it is finished, on gigs "
+        "posted since /v1/meta address_visible_from"
+    )
+    address_hidden_because: HiddenBecause | None
     address: str | None
     lat: float | None
     lng: float | None
     has_pano: bool = Field(
         default=False, description="A 360° photo exists; viewable after unlock (GET .../pano)"
+    )
+    saved: bool = Field(default=False, description="In your saved gigs (6.5)")
+    my_accepted_at: datetime | None = None
+    my_unlocked_at: datetime | None = None
+    my_arrived_at: datetime | None = Field(default=None, description="When you said so (6.7)")
+    invited: bool = Field(default=False, description="The client invited you (6.8)")
+    public_from: datetime | None = Field(
+        default=None, description="In the future: only the invited can see it until then"
     )
 
 
@@ -176,6 +284,11 @@ class ApplicantOut(BaseModel):
     police_cleared: bool
     rating_avg: float | None
     jobs_done: int
+    arrived_at: datetime | None = Field(
+        default=None, description="When the worker said they were there; not a position (6.7)"
+    )
+    category_gigs: int = Field(0, description="Finished gigs in this gig's category (6.8)")
+    gigs_with_me: int = Field(0, description="Finished gigs for this client (6.8)")
 
 
 class MyJobOut(BaseModel):
@@ -191,6 +304,7 @@ class MyJobOut(BaseModel):
     area_label: str = Field("", description="Public area name, never the address (BR-06)")
     pending: int = Field(0, description="Applications waiting for accept / decline")
     unlocked: int = Field(0, description="Applicants whose contact was unlocked")
+    public_from: datetime | None = Field(None, description="Only the invited see it before (6.8)")
 
 
 class MyApplicationOut(BaseModel):
@@ -242,7 +356,7 @@ def _feed_item(f: FeedItem) -> FeedItemOut:
     )
 
 
-def _detail(d: JobDetail, viewer: uuid.UUID) -> JobDetailOut:
+def _detail(d: JobDetail, viewer: uuid.UUID, now: datetime, saved: bool) -> JobDetailOut:
     return JobDetailOut(
         job_id=d.job_id,
         title=d.title,
@@ -264,13 +378,25 @@ def _detail(d: JobDetail, viewer: uuid.UUID) -> JobDetailOut:
         client_verified=d.client_verified,
         client_rating=d.client_rating,
         is_mine=d.client_id == viewer,
+        can_edit=d.client_id == viewer
+        and d.status == "open"
+        and d.filled_slots == 0
+        and d.starts_at > now,
         my_application_id=d.my_application_id,
         my_application_status=d.my_application_status,
         address_revealed=d.address_revealed,
+        address_visible=d.address_hidden is None,
+        address_hidden_because=d.address_hidden,
         address=d.address,
         lat=d.lat,
         lng=d.lng,
         has_pano=d.has_pano,
+        saved=saved,
+        my_accepted_at=d.my_accepted_at,
+        my_unlocked_at=d.my_unlocked_at,
+        my_arrived_at=d.my_arrived_at,
+        invited=d.invited,
+        public_from=d.public_from,
     )
 
 
@@ -286,6 +412,9 @@ def _applicant(a: Applicant) -> ApplicantOut:
         police_cleared=a.police_cleared,
         rating_avg=a.rating_avg,
         jobs_done=a.jobs_done,
+        arrived_at=a.arrived_at,
+        category_gigs=a.category_gigs,
+        gigs_with_me=a.gigs_with_me,
     )
 
 
@@ -302,6 +431,7 @@ def _my_job(m: MyJob) -> MyJobOut:
         area_label=m.area_label,
         pending=m.pending_count,
         unlocked=m.unlocked_count,
+        public_from=m.public_from,
     )
 
 
@@ -326,8 +456,21 @@ def list_nearby_jobs(
     lat: Annotated[float, Query(ge=-90, le=90)] = BENGALURU[0],
     lng: Annotated[float, Query(ge=-180, le=180)] = BENGALURU[1],
     radius_km: Annotated[float, Query(ge=1.0, le=50.0)] = 10.0,
-    category: Annotated[str | None, Query(pattern=r"^[a-z_]{2,32}$")] = None,
+    category: Annotated[
+        str | None,
+        Query(
+            pattern=r"^[a-z_]{2,32}(,[a-z_]{2,32}){0,39}$",
+            description="One or more category codes, separated by commas",
+        ),
+    ] = None,
     q: Annotated[str | None, Query(max_length=80)] = None,
+    starts: Annotated[
+        StartsWhen | None, Query(description="soon = within 2 hours; days are days in India")
+    ] = None,
+    min_pay_paise: Annotated[
+        int | None,
+        Query(ge=0, le=100_000_000, description="For the gig: hourly pay counts all its hours"),
+    ] = None,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> FeedOut:
@@ -338,11 +481,10 @@ def list_nearby_jobs(
     page = jobs.read.nearby_feed(
         GeoPoint(lat, lng),
         radius_km,
-        category,
+        jobs.wanted(tuple(category.split(",")) if category else None, q, starts, min_pay_paise),
         limit,
         cursor,
         hidden=jobs.hidden(user_id),
-        search=q,
     )
     return FeedOut(
         items=[_feed_item(i) for i in page.items], next_cursor=page.next_cursor, radius_km=radius_km
@@ -351,7 +493,8 @@ def list_nearby_jobs(
 
 @router.get("/jobs/{job_id}", response_model=JobDetailOut)
 def get_job_detail(job_id: uuid.UUID, user_id: CurrentUser, jobs: Jobs) -> JobDetailOut:
-    return _detail(jobs.read.job_detail(job_id, user_id), user_id)
+    d = jobs.job_detail(job_id, user_id)
+    return _detail(d, user_id, jobs.clock.now(), jobs.saved.has(user_id, job_id))
 
 
 # ---------------------------------------------------------------- client side
@@ -385,11 +528,221 @@ def post_job(
             address=body.address,
             pay_note=body.pay_note,
             idempotency_key=idempotency_key,
+            draft_id=body.draft_id,
+            invite=tuple(body.invite),
         )
     )
     return JobCreated(
-        job_id=job.id, status=job.status.value, urgency=job.urgency.value, slots=job.slots
+        job_id=job.id,
+        status=job.status.value,
+        urgency=job.urgency.value,
+        slots=job.slots,
+        invited=len(job.invited),
+        public_from=job.public_from,
     )
+
+
+@router.get("/me/favourite-workers", response_model=list[FavouriteOut])
+def my_favourites(user_id: CurrentUser, jobs: Jobs) -> list[FavouriteOut]:
+    """People who finished a gig for me and whose newest rating from me is 5 stars."""
+    found = jobs.favourites(user_id)
+    free = jobs.free_today([f.user_id for f in found]) if jobs.free_today and found else set()
+    return [FavouriteOut(**f.__dict__, available_today=f.user_id in free) for f in found]
+
+
+@router.patch("/jobs/{job_id}", response_model=JobStatusOut)
+def edit_job(
+    job_id: uuid.UUID, body: EditJobBody, user_id: CurrentUser, jobs: Jobs
+) -> JobStatusOut:
+    """Your own open gig, until you accept someone (then ``409 GIG_LOCKED``). People waiting for
+    an answer are told when the pay or the time changes. Sending the same again changes nothing."""
+    change = JobEdit(
+        title=body.title,
+        description=body.description,
+        pay=Money(body.pay_amount_paise) if body.pay_amount_paise is not None else None,
+        slots=body.slots,
+        starts_at=body.starts_at,
+        ends_at=body.ends_at,
+    )
+    return _job_status(jobs.edit()(job_id, user_id, change))
+
+
+# ---------------------------------------------------------------- saved gigs (6.5)
+@router.get("/me/saved-jobs", response_model=list[SavedJobOut])
+def my_saved_jobs(user_id: CurrentUser, jobs: Jobs) -> list[SavedJobOut]:
+    """Open gigs first, newest first. A closed one stays a day, then leaves the list."""
+    return [
+        SavedJobOut(
+            job_id=v.job_id,
+            title=v.title,
+            category=v.category,
+            pay_paise=v.pay_paise,
+            pay_unit=v.pay_unit,
+            area_label=v.area_label,
+            status=v.status,
+            starts_at=v.starts_at,
+            saved_at=v.saved_at,
+        )
+        for v in jobs.saved.mine(user_id, jobs.hidden(user_id))
+    ]
+
+
+@router.put("/me/saved-jobs/{job_id}", status_code=204)
+def save_job(job_id: uuid.UUID, user_id: CurrentUser, jobs: Jobs) -> None:
+    """Again = no change. ``409 JOB_NOT_OPEN``; ``409 SAVED_FULL`` at 100."""
+    jobs.saved.save(user_id, job_id)
+
+
+@router.delete("/me/saved-jobs/{job_id}", status_code=204)
+def unsave_job(job_id: uuid.UUID, user_id: CurrentUser, jobs: Jobs) -> None:
+    jobs.saved.remove(user_id, job_id)
+
+
+# ---------------------------------------------------------------- earnings (6.6)
+class EarnedGigOut(BaseModel):
+    application_id: uuid.UUID
+    job_id: uuid.UUID
+    title: str
+    category: str
+    client_name: str | None
+    pay_paise: int = Field(description="Agreed pay for the whole gig (hourly pay x its hours)")
+    completed_at: datetime
+    received_at: datetime | None = Field(description="When the worker ticked it; null = to collect")
+
+
+class EarningsOut(BaseModel):
+    month: str = Field(description="YYYY-MM, a month in India")
+    first_month: str | None = Field(description="Month of the first finished gig, if any")
+    items: list[EarnedGigOut] = Field(description="Gigs finished in this month, newest first")
+    earned_paise: int
+    received_paise: int
+    to_collect_paise: int
+    to_collect_before_paise: int = Field(description="Still to collect from earlier months")
+
+
+@router.get("/me/earnings", response_model=EarningsOut)
+def my_earnings(
+    user_id: CurrentUser,
+    jobs: Jobs,
+    month: Annotated[
+        str | None, Query(pattern=MONTH_PATTERN, description="YYYY-MM; leave out for this month")
+    ] = None,
+) -> EarningsOut:
+    """Pay for gigs I finished as a worker. The client pays me directly, so "received" is only
+    what I ticked myself."""
+    e = jobs.earned(user_id, month)
+    return EarningsOut(**{**e.__dict__, "items": [EarnedGigOut(**i.__dict__) for i in e.items]})
+
+
+@router.put("/me/earnings/{application_id}/received", status_code=204)
+def mark_pay_received(application_id: uuid.UUID, user_id: CurrentUser, jobs: Jobs) -> None:
+    """Again = no change. ``409 GIG_NOT_FINISHED`` before the client marks the gig done."""
+    jobs.earnings.set_received(user_id, application_id, received=True)
+
+
+@router.delete("/me/earnings/{application_id}/received", status_code=204)
+def unmark_pay_received(application_id: uuid.UUID, user_id: CurrentUser, jobs: Jobs) -> None:
+    jobs.earnings.set_received(user_id, application_id, received=False)
+
+
+# ---------------------------------------------------------------- your performance, goal (6.9)
+class WorkWeekOut(BaseModel):
+    starts_on: date = Field(description="A Monday")
+    earned_paise: int
+
+
+class WorkStatsOut(BaseModel):
+    month: str = Field(description="This month in India, YYYY-MM")
+    earned_paise: int = Field(description="Agreed pay of the gigs finished this month")
+    earned_before_paise: int = Field(description="Last month, up to the same day and time")
+    goal_paise: int | None
+    last_gig_title: str | None
+    last_gig_paise: int | None
+    weeks: list[WorkWeekOut] = Field(description="The last 8 weeks, this one last")
+    streak_weeks: int = Field(description="Weeks in a row with a finished gig")
+    gigs_done: int
+    gigs_this_month: int
+    rating_avg: float | None = Field(description="From clients only")
+    rating_count: int
+    five_star_count: int
+    decided: int = Field(description="Applications a client said yes or no to")
+    hired: int = Field(description="Of those: yes")
+    no_shows: int = Field(description="Without the ones withdrawn after a dispute")
+    repeat_clients: int = Field(description="Clients I finished 2 or more gigs for")
+
+
+class HiringWeekOut(BaseModel):
+    starts_on: date = Field(description="A Monday")
+    posted: int
+    filled: int = Field(description="Of the gigs posted in this week")
+
+
+class HiringStatsOut(BaseModel):
+    weeks: list[HiringWeekOut] = Field(description="The last 6 weeks, this one last")
+    posted: int
+    filled: int = Field(description="Every place was taken at some moment")
+    still_open: int
+    first_applicant_minutes: int | None = Field(description="Median, posted to first application")
+    fill_minutes: int | None = Field(description="Median, posted to filled")
+    rehired: int = Field(description="Workers who finished 2 or more gigs for me, ever")
+    rating_avg: float | None = Field(description="From workers only")
+    rating_count: int
+
+
+class GoalBody(BaseModel):
+    monthly_paise: int = Field(ge=10_000, le=100_000_000)
+
+
+@router.get("/me/stats/work", response_model=WorkStatsOut)
+def my_work_stats(user_id: CurrentUser, jobs: Jobs) -> WorkStatsOut:
+    """Only for me: nobody else can read these numbers."""
+    return WorkStatsOut(**asdict(jobs.stats().work(user_id, jobs.clock.now())))
+
+
+@router.get("/me/stats/hiring", response_model=HiringStatsOut)
+def my_hiring_stats(user_id: CurrentUser, jobs: Jobs) -> HiringStatsOut:
+    return HiringStatsOut(**asdict(jobs.stats().hiring(user_id, jobs.clock.now())))
+
+
+@router.put("/me/goal", status_code=204)
+def set_goal(body: GoalBody, user_id: CurrentUser, jobs: Jobs) -> None:
+    """What I want to earn each month. It stays until I change or remove it."""
+    jobs.stats().set_goal(user_id, body.monthly_paise)
+
+
+@router.delete("/me/goal", status_code=204)
+def remove_goal(user_id: CurrentUser, jobs: Jobs) -> None:
+    jobs.stats().remove_goal(user_id)
+
+
+# ---------------------------------------------------------------- drafts (6.4)
+@router.get("/me/job-drafts", response_model=list[DraftOut])
+def my_drafts(user_id: CurrentUser, jobs: Jobs) -> list[DraftOut]:
+    """Newest first. Nobody else can see them."""
+    return [
+        DraftOut(
+            draft_id=d.id,
+            step=d.step,
+            form=DraftForm.model_validate(d.form),
+            updated_at=d.updated_at,
+        )
+        for d in jobs.drafts.mine(user_id)
+    ]
+
+
+@router.put("/me/job-drafts/{draft_id}", response_model=DraftSaved)
+def save_draft(
+    draft_id: uuid.UUID, body: DraftBody, user_id: CurrentUser, jobs: Jobs
+) -> DraftSaved:
+    """The app makes the id, so a retry saves the same draft. At most 10 (``DRAFTS_FULL``)."""
+    form = body.form.model_dump(mode="json")
+    saved = jobs.drafts.save(draft_id, user_id, body.step, form)
+    return DraftSaved(draft_id=draft_id, updated_at=saved)
+
+
+@router.delete("/me/job-drafts/{draft_id}", status_code=204)
+def delete_draft(draft_id: uuid.UUID, user_id: CurrentUser, jobs: Jobs) -> None:
+    jobs.drafts.delete(draft_id, user_id)
 
 
 @router.get("/jobs/{job_id}/applications", response_model=list[ApplicantOut])
@@ -456,6 +809,13 @@ def withdraw_application(
     application_id: uuid.UUID, user_id: CurrentUser, jobs: Jobs
 ) -> ApplicationOut:
     return _app_out(jobs.withdraw()(ApplicationCmd(application_id, user_id)))
+
+
+@router.put("/applications/{application_id}/arrived", status_code=204)
+def mark_arrived(application_id: uuid.UUID, user_id: CurrentUser, jobs: Jobs) -> None:
+    """The worker is at the gig: the client is told, no position is sent. From 2 h before the start
+    until the end (409 ARRIVAL_CLOSED), on an unlocked gig (409 NOT_ON_GIG). Safe to repeat."""
+    jobs.arrive()(ApplicationCmd(application_id, user_id))
 
 
 @router.get("/me/applications", response_model=list[MyApplicationOut])

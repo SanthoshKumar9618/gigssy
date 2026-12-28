@@ -1,18 +1,18 @@
 import React from "react";
 import { Alert } from "react-native";
 import { fireEvent, render, screen, within } from "@testing-library/react-native";
-import ApplicationsScreen from "../app/applications";
+import ApplicationsScreen from "../app/(tabs)/applications";
 import { ApiError } from "../src/api/errors";
 import { trackerView } from "../src/lib/myApplications";
 
 const mockPush = jest.fn();
 const mockMutate = jest.fn();
-const mockDismissTo = jest.fn();
-const mockSetMode = jest.fn();
+const mockNavigate = jest.fn();
+const mockSide = jest.fn();
 let mockApps: Record<string, unknown>;
 
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush, dismissTo: mockDismissTo, replace: jest.fn() }) }));
-jest.mock("../src/state/RoleContext", () => ({ useRoleMode: () => ({ mode: "client", setMode: mockSetMode }) }));
+jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush, navigate: mockNavigate, replace: jest.fn() }) }));
+jest.mock("../src/state/RoleContext", () => ({ useSide: (side: string) => mockSide(side) }));
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
@@ -50,7 +50,7 @@ beforeEach(() => {
 
 describe("trackerView", () => {
   it("lets a pending or accepted person withdraw only while the gig is live", () => {
-    expect(trackerView({ status: "pending", job_status: "open" })).toMatchObject({ label: "Applied", canWithdraw: true });
+    expect(trackerView({ status: "pending", job_status: "open" })).toMatchObject({ label: "Waiting", canWithdraw: true });
     expect(trackerView({ status: "accepted", job_status: "filled" })).toMatchObject({ canWithdraw: true, canUnlock: true });
     expect(trackerView({ status: "unlocked", job_status: "filled" })).toMatchObject({ canWithdraw: false, active: true });
   });
@@ -95,7 +95,7 @@ describe("Applications screen", () => {
   it("links an accepted application to unlock, and the card to its gig", async () => {
     mockApps = loaded([app("a", "Desk staff", "accepted")]);
     await render(<ApplicationsScreen />);
-    await fireEvent.press(screen.getByText("Unlock contact"));
+    await fireEvent.press(screen.getByText("Open contact"));
     expect(mockPush).toHaveBeenCalledWith("/unlock/a?jobId=job-a");
     await fireEvent.press(screen.getByText("Desk staff"));
     expect(mockPush).toHaveBeenCalledWith("/jobs/job-a");
@@ -106,15 +106,26 @@ describe("Applications screen", () => {
     await render(<ApplicationsScreen />);
     expect(screen.getByText("Active · 2")).toBeTruthy();
     expect(screen.getByText("Past · 1")).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Unlock contact" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Open contact" })).toHaveLength(1);
+  });
+
+  it("says Today for a gig ahead, and keeps the year on past ones (redesign step 4.8)", async () => {
+    mockApps = loaded([
+      { ...app("a", "Desk staff", "pending"), starts_at: new Date().toISOString() },
+      { ...app("b", "Old move", "declined"), starts_at: "2025-12-06T03:30:00Z" },
+    ]);
+    await render(<ApplicationsScreen />);
+    expect(screen.getByText(/^Indiranagar · Today, /)).toBeTruthy();
+    await fireEvent.press(screen.getByText("Past · 1"));
+    expect(screen.getByText(/^Indiranagar · 6 Dec 2025/)).toBeTruthy();
   });
 
   it("sends a newcomer to the feed", async () => {
     mockApps = loaded([]);
     await render(<ApplicationsScreen />);
     await fireEvent.press(screen.getByText("Find gigs"));
-    expect(mockSetMode).toHaveBeenCalledWith("freelancer"); // even when opened from the client side
-    expect(mockDismissTo).toHaveBeenCalledWith("/(tabs)/feed");
+    expect(mockSide).toHaveBeenCalledWith("freelancer"); // even when opened from the client side
+    expect(mockNavigate).toHaveBeenCalledWith("/(tabs)/feed");
   });
 });
 
@@ -130,9 +141,19 @@ describe("applications screen polish", () => {
     mockApps = loaded([app("1", "Desk staff", "accepted")]);
     await render(<ApplicationsScreen />);
     const open = screen.getByRole("button", { name: /Desk staff/ });
-    expect(within(open).queryByText("Unlock contact")).toBeNull();
-    expect(screen.getByRole("button", { name: "Unlock contact" })).toBeOnTheScreen();
+    expect(within(open).queryByText("Open contact")).toBeNull();
+    expect(screen.getByRole("button", { name: "Open contact" })).toBeOnTheScreen();
     await fireEvent.press(open);
     expect(mockPush).toHaveBeenCalledWith("/jobs/job-1");
+  });
+});
+
+describe("Gig day (6.7)", () => {
+  it("opens from an unlocked gig only", async () => {
+    mockApps = loaded([app("1", "Desk staff", "unlocked", "filled"), app("2", "Packing", "accepted")]);
+    await render(<ApplicationsScreen />);
+    expect(screen.getAllByText("Open gig day")).toHaveLength(1);
+    await fireEvent.press(screen.getByText("Open gig day"));
+    expect(mockPush).toHaveBeenCalledWith("/gig-day/job-1");
   });
 });

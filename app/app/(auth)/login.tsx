@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Redirect, useRouter } from "expo-router";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from "react-native";
+import { BackHandler, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { friendlyMessage, isApiError } from "../../src/api/client";
 import { useCodeChannel } from "../../src/api/queries";
@@ -8,8 +8,10 @@ import { useSession } from "../../src/auth/SessionContext";
 import { toEmail, toLoginIdentifier } from "../../src/lib/identifier";
 import { toIndianE164 } from "../../src/lib/phone";
 import { colors, radii, spacing } from "../../src/theme/tokens";
-import { Button, HeroGradient, Logo, OfflineBanner, PasswordField, Text, TextField, TextLink } from "../../src/ui";
-import { KeyRound, Mail, ShieldCheck, Smartphone } from "../../src/ui/icons";
+import { PageIntro } from "../../src/components/PageIntro";
+import { RoundButton } from "../../src/components/RoundButton";
+import { BottomBar, Button, HeroGradient, Logo, OfflineBanner, PasswordField, Text, TextField, TextLink } from "../../src/ui";
+import { ArrowRight, KeyRound, Mail, ShieldCheck, Smartphone } from "../../src/ui/icons";
 import { useT } from "../../src/i18n";
 
 /**
@@ -32,6 +34,16 @@ export default function LoginScreen() {
   const [busy, setBusy] = useState(false);
   const [idError, setIdError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // The password form looks like a page of its own, so the phone's back button leaves it too.
+  useEffect(() => {
+    if (mode !== "password") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setMode("otp");
+      return true;
+    });
+    return () => sub.remove();
+  }, [mode]);
 
   if (status === "signedIn") return <Redirect href="/(tabs)/feed" />;
 
@@ -97,6 +109,8 @@ export default function LoginScreen() {
 
   const typed = toLoginIdentifier(identifier) ?? "";
 
+  const arrow = <ArrowRight color={colors.onPrimary} size={18} />;
+
   const otpCard = byEmail ? (
     <>
       <TextField
@@ -118,7 +132,7 @@ export default function LoginScreen() {
         hint={t("auth.otpIntroEmail")}
         onSubmitEditing={() => void sendOtp()}
       />
-      <Button title={t("auth.sendCode")} variant="accent" block loading={busy} onPress={() => void sendOtp()} />
+      <Button title={t("auth.sendCode")} iconAfter={arrow} variant="accent" block loading={busy} onPress={() => void sendOtp()} />
     </>
   ) : (
     <>
@@ -139,15 +153,98 @@ export default function LoginScreen() {
         error={phoneError}
         onSubmitEditing={() => void sendOtp()}
       />
-      <Button title={t("auth.sendOtp")} variant="accent" block loading={busy} onPress={() => void sendOtp()} />
+      <Button title={t("auth.sendOtp")} iconAfter={arrow} variant="accent" block loading={busy} onPress={() => void sendOtp()} />
     </>
   );
 
+  const or = (
+    <View style={styles.or} importantForAccessibility="no-hide-descendants">
+      <View style={styles.rule} />
+      <Text variant="caption" color="inkMuted">
+        {t("auth.or")}
+      </Text>
+      <View style={styles.rule} />
+    </View>
+  );
+  const signUpLine = (
+    <View style={styles.signup}>
+      <Text variant="body" color="inkMuted">
+        {t("auth.newHere")}
+      </Text>
+      <TextLink title={t("auth.createAccountLink")} disabled={busy} onPress={() => router.push("/(auth)/signup")} />
+    </View>
+  );
+
+  if (mode === "password") {
+    return (
+      <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <View style={[styles.back, { paddingTop: insets.top + spacing.sm }]}>
+          <RoundButton onPress={() => setMode("otp")} />
+        </View>
+        <OfflineBanner />
+        <ScrollView style={styles.fill} contentContainerStyle={styles.passwordPage} keyboardShouldPersistTaps="handled">
+          <Logo size={40} tagline={false} />
+          <PageIntro title={t("auth.welcomeBack")} body={t("auth.withPasswordSub")} />
+          <TextField
+            label={t("auth.idLabel")}
+            value={identifier}
+            onChangeText={setIdentifier}
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="username"
+            textContentType="username"
+            keyboardType="email-address"
+            returnKeyType="next"
+            placeholder={t("auth.idPlaceholder")}
+            editable={!busy}
+            error={idError}
+          />
+          <PasswordField
+            label={t("auth.password")}
+            value={password}
+            onChangeText={setPassword}
+            autoComplete="current-password"
+            textContentType="password"
+            returnKeyType="go"
+            placeholder={t("auth.passwordPlaceholder")}
+            editable={!busy}
+            error={error}
+            onSubmitEditing={() => void signIn()}
+          />
+          <View style={styles.forgot}>
+            <TextLink
+              title={t("auth.forgot")}
+              color="amberInk"
+              disabled={busy}
+              onPress={() => router.push({ pathname: "/(auth)/forgot-password", params: { identifier: typed } })}
+            />
+          </View>
+          {or}
+          <Button
+            title={t(byEmail ? "auth.withEmailCode" : "auth.withOtp")}
+            variant="secondary"
+            block
+            disabled={busy}
+            icon={byEmail ? <Mail size={18} color={colors.ink} /> : <Smartphone size={18} color={colors.ink} />}
+            onPress={() => setMode("otp")}
+          />
+          {signUpLine}
+        </ScrollView>
+        <BottomBar>
+          <View style={styles.trustSmall}>
+            <ShieldCheck size={14} color={colors.tealInk} />
+            <Text variant="caption" color="inkMuted" style={styles.flex}>
+              {t("auth.trust")}
+            </Text>
+          </View>
+          <Button title={t("profile.signIn")} iconAfter={arrow} variant="accent" block loading={busy} onPress={() => void signIn()} />
+        </BottomBar>
+      </KeyboardAvoidingView>
+    );
+  }
+
   return (
-    <KeyboardAvoidingView
-      style={styles.fill}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-    >
+    <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView
         style={styles.fill}
         contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + spacing.xl }]}
@@ -155,7 +252,7 @@ export default function LoginScreen() {
       >
         {/* Brand header (Visual system v3): the logo on the soft peach panel. */}
         <HeroGradient style={[styles.hero, { paddingTop: insets.top + spacing.xl }]}>
-          <Logo size={52} />
+          <Logo size={48} />
           <Text variant="display" style={styles.heroTitle} role="heading">
             {t("auth.welcomeBack")}
           </Text>
@@ -166,99 +263,23 @@ export default function LoginScreen() {
 
         <View style={styles.card}>
           <OfflineBanner />
-          {mode === "otp" ? (
-            otpCard
-          ) : (
-            <>
-              <TextField
-                label={t("auth.idLabel")}
-                value={identifier}
-                onChangeText={setIdentifier}
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoComplete="username"
-                textContentType="username"
-                keyboardType="email-address"
-                returnKeyType="next"
-                placeholder={t("auth.idPlaceholder")}
-                editable={!busy}
-                error={idError}
-              />
-              <PasswordField
-                label={t("auth.password")}
-                value={password}
-                onChangeText={setPassword}
-                autoComplete="current-password"
-                textContentType="password"
-                returnKeyType="go"
-                placeholder={t("auth.passwordPlaceholder")}
-                editable={!busy}
-                error={error}
-                onSubmitEditing={() => void signIn()}
-              />
-              <View style={styles.forgot}>
-                <TextLink
-                  title={t("auth.forgot")}
-                  disabled={busy}
-                  onPress={() =>
-                    router.push({ pathname: "/(auth)/forgot-password", params: { identifier: typed } })
-                  }
-                />
-              </View>
-              <Button title={t("profile.signIn")} variant="accent" block loading={busy} onPress={() => void signIn()} />
-
-            </>
-          )}
-
-          <View style={styles.or} importantForAccessibility="no-hide-descendants">
-            <View style={styles.rule} />
-            <Text variant="caption" color="inkMuted">
-              {t("auth.or")}
-            </Text>
-            <View style={styles.rule} />
-          </View>
-
-          {mode === "otp" ? (
-            <Button
-              title={t("auth.withPassword")}
-              variant="secondary"
-              block
-              disabled={busy}
-              icon={<KeyRound size={18} color={colors.ink} />}
-              onPress={() => setMode("password")}
-            />
-          ) : (
-            <Button
-              title={t(byEmail ? "auth.withEmailCode" : "auth.withOtp")}
-              variant="secondary"
-              block
-              disabled={busy}
-              icon={
-                byEmail ? (
-                  <Mail size={18} color={colors.ink} />
-                ) : (
-                  <Smartphone size={18} color={colors.ink} />
-                )
-              }
-              onPress={() => setMode("otp")}
-            />
-          )}
+          {otpCard}
+          {or}
+          <Button
+            title={t("auth.withPassword")}
+            variant="secondary"
+            block
+            disabled={busy}
+            icon={<KeyRound size={18} color={colors.ink} />}
+            onPress={() => setMode("password")}
+          />
         </View>
 
         <View style={styles.footer}>
-          <View style={styles.signup}>
-            <Text variant="body" color="inkMuted">
-              {t("auth.newHere")}
-            </Text>
-            <TextLink
-              title={t("auth.createAccountLink")}
-              disabled={busy}
-              onPress={() => router.push("/(auth)/signup")}
-            />
-          </View>
+          {signUpLine}
           <View style={styles.trust}>
-            <ShieldCheck size={16} color={colors.tealInk} />
-            <Text variant="caption" color="inkMuted" style={styles.trustText}>
+            <ShieldCheck size={20} color={colors.tealInk} />
+            <Text variant="caption" color="tealInk" style={styles.flex}>
               {t("auth.trust")}
             </Text>
           </View>
@@ -303,6 +324,16 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: spacing.xs,
   },
-  trust: { flexDirection: "row", gap: spacing.sm, alignItems: "flex-start" },
-  trustText: { flex: 1 },
+  trust: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm + 4,
+    padding: 14,
+    borderRadius: radii.button,
+    backgroundColor: colors.tealSoft,
+  },
+  trustSmall: { flexDirection: "row", alignItems: "center", gap: spacing.xs + 2 },
+  flex: { flex: 1 },
+  back: { paddingHorizontal: spacing.md, paddingBottom: spacing.sm },
+  passwordPage: { gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
 });

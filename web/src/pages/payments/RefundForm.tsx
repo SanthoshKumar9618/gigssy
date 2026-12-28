@@ -60,24 +60,23 @@ export function RefundForm({ order, onClose }: { order: AdminOrder; onClose: () 
     );
   }
 
-  const field = {
-    padding: "0.5rem",
-    borderRadius: "var(--radius-sm)",
-    border: "1px solid var(--color-border)",
-  };
-
   return (
-    <form onSubmit={onSubmit} style={{ display: "grid", gap: "0.6rem", maxWidth: "32rem" }}>
+    <form onSubmit={onSubmit} aria-label="Request refund" style={{ display: "grid", gap: "0.75rem", maxWidth: "32rem" }}>
       <strong>
         Refund to {order.user_name ?? "this user"} · up to {formatPaise(order.refundable_paise)}
       </strong>
-      <label style={{ display: "grid", gap: "0.2rem" }}>
+      <label className="field-label">
         Amount (₹)
-        <input style={field} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+        <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
       </label>
-      <label style={{ display: "grid", gap: "0.2rem" }}>
+      {order.kind === "subscription" && (
+        <span style={{ color: "var(--color-ink-muted)" }}>
+          A full refund also takes back this plan&apos;s unused days. A part refund leaves all its days.
+        </span>
+      )}
+      <label className="field-label">
         Reason
-        <select style={field} value={reason} onChange={(e) => setReason(e.target.value)}>
+        <select value={reason} onChange={(e) => setReason(e.target.value)}>
           {REFUND_REASONS.map((r) => (
             <option key={r.value} value={r.value}>
               {r.label}
@@ -85,12 +84,12 @@ export function RefundForm({ order, onClose }: { order: AdminOrder; onClose: () 
           ))}
         </select>
       </label>
-      <label style={{ display: "grid", gap: "0.2rem" }}>
+      <label className="field-label">
         Note for the audit log
-        <textarea style={field} rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
+        <textarea rows={2} maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} />
       </label>
       {(problem || submit.isError) && (
-        <p role="alert" style={{ margin: 0, color: "var(--color-coral)" }}>
+        <p role="alert" style={{ margin: 0, color: "var(--color-coral-ink)" }}>
           {problem ?? describeError(submit.error)}
         </p>
       )}

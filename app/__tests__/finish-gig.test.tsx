@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react-nativ
 import RateGigScreen from "../app/rate/[jobId]";
 import { ApiError } from "../src/api/errors";
 import {
+  canCancelGig,
   canMarkDone,
   noShowState,
   rateeName,
@@ -30,10 +31,10 @@ jest.mock("@tanstack/react-query", () => {
 });
 jest.mock("../src/api/instance", () => ({ api: { post: (...a: unknown[]) => mockPost(...a) } }));
 jest.mock("../src/api/queries", () => ({
-  queryKeys: { pendingRatings: (id: string) => ["job", id, "ratings", "pending"] },
+  queryKeys: { pendingRatings: (id: string) => ["job", id, "ratings", "pending"], favourites: ["me", "favourite-workers"] },
   useJob: () => ({ isPending: false, isError: false, data: mockJob }),
   usePendingRatings: () => ({ isPending: false, isError: false, data: { ratee_ids: mockPending } }),
-  useApplicants: () => ({ data: [{ freelancer_id: "w1", display_name: "Asha K" }] }),
+  useApplicants: () => ({ data: [{ freelancer_id: "w1", display_name: "Asha K" }, { freelancer_id: "w2", display_name: "Ravi M" }] }),
   usePublicProfile: () => ({ data: undefined }),
 }));
 
@@ -52,12 +53,25 @@ beforeEach(() => {
 });
 
 describe("finish a gig: rules shown in the app", () => {
-  it("offers Mark done only once someone is on the gig", () => {
-    expect(canMarkDone({ status: "filled", filled_slots: 1 })).toBe(true);
-    expect(canMarkDone({ status: "in_progress", filled_slots: 1 })).toBe(true);
-    expect(canMarkDone({ status: "open", filled_slots: 1 })).toBe(true);
-    expect(canMarkDone({ status: "open", filled_slots: 0 })).toBe(false);
-    expect(canMarkDone({ status: "completed", filled_slots: 1 })).toBe(false);
+  const starts_at = "2026-12-06T04:30:00Z";
+  const ends_at = "2026-12-06T08:30:00Z";
+
+  it("offers Mark done only once someone is on the gig and it has started", () => {
+    const at = (status: string, filled_slots: number, now = starts_at) => canMarkDone({ status, filled_slots, starts_at }, new Date(now));
+    expect(at("filled", 1)).toBe(true);
+    expect(at("in_progress", 1)).toBe(true);
+    expect(at("open", 1)).toBe(true);
+    expect(at("open", 0)).toBe(false);
+    expect(at("completed", 1)).toBe(false);
+    expect(at("filled", 1, "2026-12-06T04:29:59Z")).toBe(false);
+  });
+
+  it("offers Cancel until the end, and after it only when nobody was hired", () => {
+    const at = (status: string, filled_slots: number, now: string) => canCancelGig({ status, filled_slots, ends_at }, new Date(now));
+    expect(at("filled", 1, "2026-12-06T08:29:59Z")).toBe(true);
+    expect(at("filled", 1, ends_at)).toBe(false);
+    expect(at("open", 0, ends_at)).toBe(true);
+    expect(at("completed", 1, starts_at)).toBe(false);
   });
 
   it("allows a no-show only for an accepted worker from start + 30 min", () => {
@@ -96,7 +110,7 @@ describe("Rate your gig screen", () => {
     await render(withClient(<RateGigScreen />));
     expect(screen.getByText("Rate Asha K")).toBeTruthy();
     await fireEvent.press(screen.getByText("Send rating"));
-    expect(screen.getByText(/1 to 5/)).toBeTruthy();
+    expect(screen.getByRole("alert")).toHaveTextContent(/1 to 5/);
     expect(mockPost).not.toHaveBeenCalled();
     await fireEvent.press(screen.getByLabelText("4 stars"));
     await fireEvent.changeText(screen.getByPlaceholderText(/What went well/), "  On time, tidy  ");
@@ -106,6 +120,34 @@ describe("Rate your gig screen", () => {
       path: { job_id: "j1" },
       body: { ratee_id: "w1", stars: 4, comment: "On time, tidy" },
     });
+  });
+
+  it("a team: choose who, a half-filled rating is kept, and after sending the next person is up", async () => {
+    mockPending = ["w1", "w2"];
+    mockPost.mockResolvedValue({ rating_id: "r1" });
+    await render(withClient(<RateGigScreen />));
+    await fireEvent.press(screen.getByLabelText("2 stars")); // Asha
+    await fireEvent.press(screen.getByRole("button", { name: "Ravi M" }));
+    expect(screen.getByText("Rate Ravi M")).toBeTruthy();
+    expect(screen.getByLabelText("2 stars")).not.toBeChecked();
+    await fireEvent.press(screen.getByLabelText("5 stars"));
+    await fireEvent.press(screen.getByText("Send rating"));
+    await waitFor(() => expect(screen.getByText("Rate Asha K")).toBeTruthy());
+    expect(mockPost.mock.calls[0][1].body).toMatchObject({ ratee_id: "w2", stars: 5 });
+    expect(screen.getByText("Thanks for rating")).toBeTruthy();
+    expect(screen.getByLabelText("2 stars")).toBeChecked();
+  });
+
+  it("names the client, and doesn't thank anyone when the window had closed", async () => {
+    mockJob = { ...mockJob, is_mine: false };
+    mockPending = ["c1"];
+    mockPost.mockRejectedValue(new ApiError(409, "CONFLICT", "window"));
+    await render(withClient(<RateGigScreen />));
+    expect(screen.getByText("Rate Ravi, the client")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("4 stars"));
+    await fireEvent.press(screen.getByText("Send rating"));
+    await waitFor(() => expect(screen.getByText("The 72-hour rating window has closed.")).toBeTruthy());
+    expect(screen.queryByText("Thanks for rating")).toBeNull();
   });
 
   it("says why there is nothing to rate before the gig is done", async () => {

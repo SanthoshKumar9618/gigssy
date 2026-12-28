@@ -1,4 +1,4 @@
-"""Admin-managed prices (B5): unlock fees and boost prices are set from the admin console,
+"""Admin-managed prices (B5): boost prices are set from the admin console,
 not from code or migrations.
 
 The price book is a timeline per (kind, category): each row is valid over
@@ -26,7 +26,7 @@ from typing import Any, Protocol
 from gigssy.shared.audit import AuditEntry
 from gigssy.shared.kernel import Clock, Conflict, DomainError, NotFound
 
-PRICE_KINDS = ("unlock", "boost_urgent", "boost_wide")
+PRICE_KINDS = ("boost_urgent", "boost_wide")
 MIN_PAISE, MAX_PAISE = 100, 100_000  # ₹1 .. ₹1,000 (doc 4 CHECK)
 MAX_SCHEDULE_AHEAD = timedelta(days=90)
 NOW_TOLERANCE = timedelta(minutes=1)  # "now" from the admin's clock vs ours
@@ -97,6 +97,8 @@ class ManagePrices:
             rows = uow.prices.listing(now)
         out: dict[tuple[str, str], dict[str, Any]] = {}
         for r in rows:
+            if r.kind not in PRICE_KINDS:
+                continue  # contact fees, sold until 24 Dec 2026: kept for the old orders
             item = out.setdefault(
                 (r.kind, r.category),
                 {"kind": r.kind, "category": r.category, "current": None, "scheduled": None},

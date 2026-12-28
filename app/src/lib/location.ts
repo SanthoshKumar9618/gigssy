@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { AppState } from "react-native";
 import * as Location from "expo-location";
+import { translate } from "../i18n";
 import { areaLabelTooExact } from "./postJob";
 
 export interface Coords {
@@ -9,22 +11,28 @@ export interface Coords {
 
 export type LocationState =
   | { status: "loading" }
+  | { status: "ask" } // never asked: say why first, then `retry` opens the phone's question
   | { status: "denied"; canAskAgain: boolean }
   | { status: "error"; message: string }
   | { status: "ready"; coords: Coords };
 
 /**
  * The phone's current position, for the nearby feed and for pinning a new gig.
- * Asks for "while using the app" permission only; never background location.
+ * Never opens the phone's question by itself (step 6.1): the screen says why, and its button calls
+ * `retry`. "While using the app" permission only; never background location.
  */
 export function useCurrentLocation() {
   const [state, setState] = useState<LocationState>({ status: "loading" });
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (ask: boolean) => {
     setState({ status: "loading" });
     try {
-      const perm = await Location.requestForegroundPermissionsAsync();
+      const perm = await (ask ? Location.requestForegroundPermissionsAsync() : Location.getForegroundPermissionsAsync());
       if (perm.status !== "granted") {
+        if (!ask && perm.status === "undetermined" && perm.canAskAgain) {
+          setState({ status: "ask" });
+          return;
+        }
         setState({ status: "denied", canAskAgain: perm.canAskAgain });
         return;
       }
@@ -34,15 +42,29 @@ export function useCurrentLocation() {
         last ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
       setState({ status: "ready", coords: { lat: pos.coords.latitude, lng: pos.coords.longitude } });
     } catch {
-      setState({ status: "error", message: "Couldn't get your location. Turn on GPS and try again." });
+      setState({ status: "error", message: translate("nset.gpsFailed") });
     }
   }, []);
 
   useEffect(() => {
-    void load();
+    void load(false);
   }, [load]);
 
-  return { state, retry: load };
+  // Refused for good: only the phone's settings can allow it. Notice it when they come back.
+  const denied = state.status === "denied";
+  useEffect(() => {
+    if (!denied) return;
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s !== "active") return;
+      Location.getForegroundPermissionsAsync()
+        .then((p) => (p.granted ? load(false) : undefined))
+        .catch(() => undefined);
+    });
+    return () => sub.remove();
+  }, [denied, load]);
+
+  const retry = useCallback(() => load(true), [load]);
+  return { state, retry };
 }
 
 export interface Place {
@@ -76,10 +98,25 @@ export async function findAddress(text: string): Promise<Coords | null> {
   }
 }
 
-/** Exact precise fix for posting a gig (the worker navigates to it). */
+/** Exact precise fix for posting a gig (the worker navigates to it). Asks for permission; throws if refused. */
 export async function preciseFix(): Promise<Coords> {
+  const perm = await Location.requestForegroundPermissionsAsync();
+  if (perm.status !== "granted") throw new Error("LOCATION_DENIED");
   const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High });
   return { lat: pos.coords.latitude, lng: pos.coords.longitude };
+}
+
+/** Where the phone is, only if location is already allowed: never opens a permission question. */
+export async function positionIfAllowed(): Promise<Coords | null> {
+  try {
+    if (!(await Location.getForegroundPermissionsAsync()).granted) return null;
+    const pos =
+      (await Location.getLastKnownPositionAsync({ maxAge: 5 * 60_000 })) ??
+      (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+    return { lat: pos.coords.latitude, lng: pos.coords.longitude };
+  } catch {
+    return null;
+  }
 }
 
 /** One approximate fix, asking for permission first. City level is enough for its caller. */
@@ -94,4 +131,25 @@ export async function locateOnce(): Promise<Coords | "denied" | "unavailable"> {
   } catch {
     return "unavailable";
   }
+}
+
+/** Whether the app may use the location, read without asking. Null until known; looks again on return. */
+export function useLocationAllowed(): boolean | null {
+  const [allowed, setAllowed] = useState<boolean | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const look = () =>
+      Location.getForegroundPermissionsAsync()
+        .then((p) => alive && setAllowed(p.granted))
+        .catch(() => undefined);
+    void look();
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active") void look();
+    });
+    return () => {
+      alive = false;
+      sub.remove();
+    };
+  }, []);
+  return allowed;
 }

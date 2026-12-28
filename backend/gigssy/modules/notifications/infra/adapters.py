@@ -29,13 +29,6 @@ class ConsolePushChannel:
         logger.info("push_console_sent", extra={"user_id": str(user_id), "title": title})
 
 
-class ConsoleSmsChannel:
-    name: str = "sms"
-
-    def send(self, user_id: uuid.UUID, title: str, body: str) -> None:
-        logger.info("sms_console_sent", extra={"user_id": str(user_id), "title": title})
-
-
 FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 # FCM v1 error codes meaning "this token will never work again": delete it.
 _DEAD_TOKEN_CODES = frozenset({"UNREGISTERED", "INVALID_ARGUMENT", "NOT_FOUND"})

@@ -39,6 +39,8 @@ export interface ApiClientOptions {
   onSessionEnded?: () => void;
   /** After every request: did the server answer at all? (drives the offline banner) */
   onReachable?: (reachable: boolean) => void;
+  /** The server refused this app version (true), or accepted a request again (false). */
+  onTooOld?: (tooOld: boolean) => void;
 }
 
 export function makeIdempotencyKey(): string {
@@ -118,6 +120,7 @@ export function createApiClient(opts: ApiClientOptions) {
       signal?.removeEventListener("abort", onAbort);
     }
     opts.onReachable?.(true);
+    if (res.ok || res.status === 304) opts.onTooOld?.(false);
     if (res.status === 204) return undefined;
     if (res.status === 304 && kept) return kept.body;
     const text = await res.text();
@@ -129,7 +132,11 @@ export function createApiClient(opts: ApiClientOptions) {
         json = undefined; // e.g. an HTML error page from a proxy
       }
     }
-    if (!res.ok) throw errorFromResponse(res.status, json);
+    if (!res.ok) {
+      const error = errorFromResponse(res.status, json);
+      if (error.code === "UPGRADE_REQUIRED") opts.onTooOld?.(true);
+      throw error;
+    }
     const etag = revalidate ? res.headers?.get?.("etag") : null;
     if (etag && json !== undefined) revalidated.set(url, { etag, body: json });
     return json;
@@ -253,5 +260,4 @@ export function createApiClient(opts: ApiClientOptions) {
   };
 }
 
-export type ApiClient = ReturnType<typeof createApiClient>;
 export type { paths };

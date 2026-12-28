@@ -1,9 +1,11 @@
+import { readFileSync } from "fs";
+import { join } from "path";
 import React from "react";
 import { StyleSheet } from "react-native";
 import { fireEvent, render, screen } from "@testing-library/react-native";
-import { categoryColors, colors } from "../src/theme/tokens";
+import { avatarColors, categoryColors, colors, type } from "../src/theme/tokens";
 import { CategoryIcon, categoryStyle } from "../src/components/CategoryIcon";
-import { Badge, Button, TextField } from "../src/ui";
+import { Avatar, avatarTone, Badge, Button, EmptyState, ErrorState, SkeletonList, TextField, TicketDivider } from "../src/ui";
 
 // Visual system v3 (design canvas, applied 17 Dec 2026). These pairs are the ones the app draws text
 // with; if a token change drops one below WCAG AA (4.5:1), this fails and names the pair.
@@ -23,7 +25,7 @@ const TEXT_PAIRS: [keyof typeof colors, keyof typeof colors][] = [
   ["inkMuted", "paper"],
   ["inkMuted", "surface"],
   ["inkFaint", "paper"],
-  ["navy", "amber"],
+  ["onPrimary", "amber"],
   ["onDark", "ink"],
   ["onDark", "teal"],
   ["inkMuted", "track"],
@@ -33,6 +35,7 @@ const TEXT_PAIRS: [keyof typeof colors, keyof typeof colors][] = [
   ["coralInk", "coralSoft"],
   ["coralInk", "surface"],
   ["inkMuted", "surfaceMuted"],
+  ["neutralInk", "neutralSoft"],
 ];
 
 describe("Visual system v3 tokens", () => {
@@ -41,17 +44,53 @@ describe("Visual system v3 tokens", () => {
   });
 
   it("uses a warm light page with white cards on it", () => {
-    expect(colors.paper).toBe("#F6F4EF");
+    expect(colors.paper).toBe("#FAF7F0");
     expect(colors.surface).toBe("#FFFFFF");
+  });
+
+  it("uses terracotta for the one main action (22 Dec 2026)", () => {
+    expect(colors.amber).toBe("#C2521D");
+    expect(contrast(colors.amberInk, colors.surface)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("sets headings in Anek Latin", () => {
+    expect(type.display.fontFamily).toBe("AnekLatin_700Bold");
+    expect(type.title.fontFamily).toBe("AnekLatin_700Bold");
+  });
+});
+
+describe("Admin console colours", () => {
+  // web/src/styles/tokens.css repeats the app's values: a phone app and a web page can't share a file.
+  const css = readFileSync(join(__dirname, "../../web/src/styles/tokens.css"), "utf8");
+  const PAIRS: [string, string][] = [
+    ["ink", colors.ink],
+    ["ink-muted", colors.inkMuted],
+    ["paper", colors.paper],
+    ["surface", colors.surface],
+    ["border", colors.border],
+    ["amber", colors.amber],
+    ["on-primary", colors.onPrimary],
+    ["amber-soft", colors.amberSoft],
+    ["amber-ink", colors.amberInk],
+    ["teal", colors.teal],
+    ["teal-soft", colors.tealSoft],
+    ["teal-ink", colors.tealInk],
+    ["coral", colors.coralInk], // the web draws coral as text, so it uses the dark one
+    ["coral-soft", colors.coralSoft],
+    ["coral-ink", colors.coralInk],
+  ];
+  it.each(PAIRS)("--color-%s is the app's value", (name, value) => {
+    const found = new RegExp(`--color-${name}:\\s*(#[0-9a-f]{6})`, "i").exec(css)?.[1];
+    expect(found?.toUpperCase()).toBe(value);
   });
 });
 
 describe("Visual system v3 components", () => {
-  it("draws the accent button in the action colour with navy text", async () => {
+  it("draws the accent button in the action colour with white text", async () => {
     await render(<Button title="Accept" variant="accent" onPress={jest.fn()} />);
     const style = StyleSheet.flatten(screen.getByRole("button", { name: "Accept" }).props.style);
     expect(style.backgroundColor).toBe(colors.amber);
-    expect(StyleSheet.flatten(screen.getByText("Accept").props.style).color).toBe(colors.navy);
+    expect(StyleSheet.flatten(screen.getByText("Accept").props.style).color).toBe(colors.onPrimary);
   });
 
   it("draws a button that is off in plain grey with readable text", async () => {
@@ -65,6 +104,45 @@ describe("Visual system v3 components", () => {
     const { toJSON } = await render(<Badge label="Urgent" tone="coral" />);
     expect(screen.getByText("Urgent")).toBeOnTheScreen();
     expect(JSON.stringify(toJSON())).toContain(colors.coralInk);
+  });
+});
+
+describe("Shared parts (redesign step 2)", () => {
+  it("keeps the words on a busy button: never only a dot", async () => {
+    await render(<Button title="Send OTP" loading />);
+    expect(screen.getByText("Send OTP")).toBeOnTheScreen();
+    expect(screen.getByTestId("button-spinner")).toBeOnTheScreen();
+  });
+
+  it.each(avatarColors.map((c) => [c.bg, c.fg]))("initials on %s are at least 4.5:1", (bg, fg) => {
+    expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("gives a person the same avatar colour everywhere, and people different ones", async () => {
+    expect(avatarTone(" asha rao ")).toBe(avatarTone("Asha Rao"));
+    const names = ["Asha Rao", "Priya Sharma", "Arjun Menon", "Sneha Kulkarni", "Rohan S", "ರವಿ", ""];
+    expect(new Set(names.map((n) => avatarTone(n).bg)).size).toBeGreaterThan(1);
+    await render(<Avatar name="Asha Rao" />);
+    expect(StyleSheet.flatten(screen.getByText("AR").props.style).color).toBe(avatarTone("Asha Rao").fg);
+  });
+
+  it("draws the tear line for the eye only", async () => {
+    await render(<TicketDivider bleed={16} />);
+    expect(screen.queryByTestId("ticket-divider")).toBeNull();
+    const line = screen.getByTestId("ticket-divider", { includeHiddenElements: true });
+    expect(StyleSheet.flatten(line.props.style).marginHorizontal).toBe(-16);
+  });
+
+  it("reads a loading list as one thing, not as empty boxes", async () => {
+    await render(<SkeletonList label="Finding gigs near you…" />);
+    expect(screen.getByRole("progressbar", { name: "Finding gigs near you…" })).toBeOnTheScreen();
+  });
+
+  it("shows an empty page and a problem on different tiles", async () => {
+    const empty = await render(<EmptyState title="No gigs" />);
+    expect(JSON.stringify(empty.toJSON())).toContain(colors.amberSoft);
+    const problem = await render(<ErrorState message="No internet" />);
+    expect(JSON.stringify(problem.toJSON())).toContain(colors.coralSoft);
   });
 });
 

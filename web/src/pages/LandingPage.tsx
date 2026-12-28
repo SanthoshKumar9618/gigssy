@@ -11,12 +11,12 @@ const STEPS = [
   {
     icon: MapPin,
     title: "2. Post or find nearby gigs",
-    text: "Clients post a job ticket; freelancers nearby see the area and pay, never the address.",
+    text: "Clients post a job ticket; freelancers nearby see the area and the pay.",
   },
   {
     icon: Lock,
-    title: "3. Unlock after acceptance",
-    text: "Only when the client accepts does the freelancer pay a small unlock fee to see the phone, exact address and entrance photo.",
+    title: "3. Contact opens after acceptance",
+    text: "When the client accepts, the freelancer opens the contact free: phone numbers in chat and the entrance photo. Applying needs a plan; the first days are free.",
   },
 ];
 
@@ -32,13 +32,13 @@ export function LandingPage() {
           Same-day local work, built on trust before contact.
         </h1>
         <p style={{ color: "var(--color-ink-muted)", maxWidth: "62ch", fontSize: "1.02rem" }}>
-          Clients post a job ticket in seconds. Nearby verified freelancers apply. Only when a
-          client accepts does the freelancer pay a small unlock fee to reveal phone, exact
-          address, and the 360° entrance view.
+          Clients post a job ticket in seconds. Nearby verified freelancers apply with a plan
+          that starts with free days. Once a client accepts, the contact opens free: phone
+          numbers in chat and the 360° entrance view.
         </p>
         <div style={{ display: "flex", gap: "0.75rem", marginTop: "1.25rem", flexWrap: "wrap" }}>
           <Link to="/safety" className="btn btn-primary">
-            How Trust &amp; Unlock Works <ArrowRight size={16} />
+            How Trust Works <ArrowRight size={16} />
           </Link>
           <Link to="/admin" className="btn btn-outline">
             Open Staff Ops Console
@@ -58,7 +58,7 @@ export function LandingPage() {
         >
           {STEPS.map(({ icon: Icon, title, text }) => (
             <article key={title} className="card" style={{ display: "grid", gap: "0.5rem" }}>
-              <Icon size={22} color="#0d9488" />
+              <Icon size={22} color="var(--color-teal)" />
               <h3 style={{ fontSize: "1.05rem", margin: 0 }}>{title}</h3>
               <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>{text}</p>
             </article>
@@ -73,10 +73,10 @@ export function LandingPage() {
             "Both sides pass ID + live selfie KYC before posting or applying.",
             "In-home, driving, and tuition categories require police clearance.",
             "Slot reservation uses database row locks so multi-slot gigs never overbook.",
-            "Contact details unlock only after a signature-verified Razorpay/Cashfree webhook.",
+            "Plan days are added only after a signature-verified payment webhook.",
           ].map((rule) => (
             <div key={rule} style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start", fontSize: "0.9rem" }}>
-              <CheckCircle2 size={18} color="#0d9488" style={{ flexShrink: 0, marginTop: 2 }} />
+              <CheckCircle2 size={18} color="var(--color-teal)" style={{ flexShrink: 0, marginTop: 2 }} />
               <span>{rule}</span>
             </div>
           ))}

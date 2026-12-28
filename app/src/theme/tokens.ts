@@ -9,24 +9,27 @@ import type { TextStyle } from "react-native";
 
 export const colors = {
   // Visual system v3 (design canvas, applied 17 Dec 2026): warm page, white cards, no big dark
-  // areas, soft peach for the one action that moves a gig forward. Only the logo keeps its own
-  // navy and amber. Contrast is checked in __tests__/visual-system.test.tsx (WCAG AA, 4.5:1).
-  navy: "#0E1630", // text on the peach buttons
+  // areas, one vivid terracotta for the action that moves a gig forward (22 Dec 2026; it was a
+  // soft peach before). Only the logo keeps its own navy and amber. Contrast is checked in __tests__/visual-system.test.tsx (WCAG AA, 4.5:1).
+  navy: "#0E1630", // shadows, and the place dot on the route map
   ink: "#16213D", // logo navy: text, splash and app icon background
   inkMuted: "#5A5F6E", // secondary text
   inkFaint: "#636878", // placeholders, quiet icons, input outlines
-  paper: "#F6F4EF", // page background; cards sit on it in white
+  paper: "#FAF7F0", // page background; cards sit on it in white
   cream: "#F7F4EB", // logo ticket body
   surface: "#FFFFFF",
-  surfaceMuted: "#F1EEE8", // neutral chips, tags and pressed rows
+  surfaceMuted: "#F1EEE8", // pressed rows, skeleton shapes, empty meters
+  neutralSoft: "#EEF0F5", // a status that is over or says nothing special (Declined, Closed)
+  neutralInk: "#46506A", // text on neutralSoft
   track: "#ECE8E0", // behind a segmented control; a button that can't be pressed yet
   border: "#E9E5DD",
   borderStrong: "#D3CEC4",
-  // The names stay "amber" (they mean "the action colour"); since v3 the values are peach.
-  amber: "#FFCDA8", // main button, selected chip, unread count
-  amberDeep: "#E0875B", // thin lines that must show on white: progress, meters, selected outline
-  amberSoft: "#FFF0E4",
-  amberInk: "#8F3F12", // text on amberSoft
+  // The names stay "amber" (they mean "the action colour"); since 22 Dec 2026 the values are terracotta.
+  amber: "#C2521D", // main button, selected chip, unread count
+  onPrimary: "#FFFFFF", // text and icons on amber: 4.6:1
+  amberDeep: "#C2521D", // thin lines that must show on white: progress, meters, selected outline
+  amberSoft: "#FCEBE1",
+  amberInk: "#A3461A", // text on amberSoft
   star: "#F1A93B", // rating stars (the logo's amber)
   teal: "#0F766E", // verified, success; white text on it is 5.5:1
   tealSoft: "#DDF5F0",
@@ -70,6 +73,17 @@ export const categoryColors = {
 
 export type CategoryCode = keyof typeof categoryColors;
 
+/** Bars. `first` and `second` stand side by side: checked for colour blindness and 3:1 on white. */
+export const chartColors = { quiet: "#F1C3A8", first: "#2F5DB3", second: "#14907F" } as const;
+
+/** Behind initials, when there is no photo. The same name always gets the same pair. */
+export const avatarColors = [
+  { bg: "#E8E4FF", fg: "#3B2E8F" },
+  { bg: colors.tealSoft, fg: colors.tealInk },
+  { bg: colors.amberSoft, fg: colors.amberInk },
+  { bg: "#DBEAFE", fg: "#1E40AF" },
+] as const;
+
 /** Peach to lilac, behind the logo on the home tabs and sign-in (src/ui/HeroGradient.tsx). */
 export const heroGradient = [
   { offset: "0", color: "#FFE9DC" },
@@ -87,7 +101,7 @@ export const shadows = {
     elevation: 2,
   },
   accent: {
-    shadowColor: "#F08C5A",
+    shadowColor: "#C2521D",
     shadowOpacity: 0.22,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 8 },
@@ -99,7 +113,8 @@ export type ColorName = keyof typeof colors;
 
 /** Loaded in app/_layout.tsx with expo-font; the names are the @expo-google-fonts exports. */
 export const fonts = {
-  display: "SpaceGrotesk_700Bold",
+  display: "AnekLatin_700Bold", // headings
+  displaySemi: "AnekLatin_600SemiBold",
   sans: "Inter_400Regular",
   sansSemi: "Inter_600SemiBold",
   sansBold: "Inter_700Bold",
@@ -121,7 +136,7 @@ export const radii = {
   md: 12,
   button: 16,
   lg: 18,
-  card: 20,
+  card: 22,
   xl: 28,
   pill: 999,
 } as const;

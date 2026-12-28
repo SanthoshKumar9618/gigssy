@@ -1,22 +1,25 @@
 import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Share, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import { shareText } from "../src/lib/links";
 import { friendlyMessage } from "../src/api/client";
 import { api } from "../src/api/instance";
 import { queryKeys, useReferral } from "../src/api/queries";
 import { failedToLoad } from "../src/api/queryState";
 import { formatUtcToIst } from "../src/lib/format";
 import { CODE_LENGTH, codeProblem, displayCode, shareMessage, tidyCode } from "../src/lib/referral";
-import { spacing } from "../src/theme/tokens";
-import { Badge, Button, Card, ErrorState, LoadingState, Screen, Text, TextField } from "../src/ui";
+import { StatTile } from "../src/components/StatTile";
+import { colors, radii, spacing } from "../src/theme/tokens";
+import { Gift, SendHorizontal } from "../src/ui/icons";
+import { Button, Card, ErrorState, HeroGradient, LoadingState, Screen, Text, TextField, TicketDivider } from "../src/ui";
 import { useT } from "../src/i18n";
 
 type Referral = NonNullable<ReturnType<typeof useReferral>["data"]>;
 
 /**
- * Profile → Invite friends (F5.5). My code to share, how many people it brought, my free
- * unlocks, and (for a new account) a box to enter a friend's code. A free unlock is earned
- * when the invited person finishes their first gig; then both of you get one.
+ * Profile → Invite friends (F5.5). My code to share, how many people it brought, the plan days
+ * it earned, and (for a new account) a box to enter a friend's code. Both people get the days
+ * when the new person's ID is approved.
  */
 export default function InviteScreen() {
   const { t } = useT();
@@ -31,83 +34,64 @@ export default function InviteScreen() {
   return (
     <Screen scroll>
       <MyCodeCard r={r} />
-      {planDays(r) > 0 ? <PlanDaysCard r={r} /> : null}
-      {planDays(r) === 0 || r.credits_available > 0 ? <CreditsCard r={r} /> : null}
+      <Rewards r={r} />
       {r.can_enter_code ? <EnterCodeCard until={r.enter_code_until} /> : null}
       {r.referred_by_code ? (
         <Text variant="caption" color="inkMuted">
-          {planDays(r) > 0
-            ? t("invite.usedCodePlan", { code: displayCode(r.referred_by_code), days: planDays(r) })
-            : t("invite.usedCode", { code: displayCode(r.referred_by_code) })}
+          {t("invite.usedCode", { code: displayCode(r.referred_by_code), days: r.reward_days })}
         </Text>
       ) : null}
     </Screen>
   );
 }
 
-/** Worker plan on: a referral gives each person this many plan days (else 0: a free unlock). */
-const planDays = (r: Referral) => (r.reward === "plan_days" ? r.reward_days : 0);
-
-function PlanDaysCard({ r }: { r: Referral }) {
-  const { t } = useT();
-  return (
-    <Card>
-      <View style={styles.row}>
-        <Text variant="heading" style={styles.flex}>
-          {t("invite.planDays")}
-        </Text>
-        <Badge label={String(r.plan_days_earned)} tone={r.plan_days_earned > 0 ? "teal" : undefined} />
-      </View>
-      <Text variant="caption" color="inkMuted">
-        {r.plan_days_earned > 0 ? t("invite.planDaysAdded") : t("invite.planDaysNone", { days: planDays(r) })}
-      </Text>
-      <Text variant="caption" color="inkMuted">
-        {t("invite.statsPlan", { invited: r.invited, qualified: r.qualified })}
-      </Text>
-    </Card>
-  );
-}
-
+/** The code on a ticket, with the button to share it. */
 function MyCodeCard({ r }: { r: Referral }) {
   const { t } = useT();
   return (
-    <Card>
-      <Text variant="label" color="inkMuted">
-        {t("invite.yourCode")}
-      </Text>
-      <Text variant="title" accessibilityLabel={r.code.split("").join(" ")} selectable>
-        {displayCode(r.code)}
-      </Text>
-      <Text variant="caption" color="inkMuted">
-        {planDays(r) > 0 ? t("invite.howPlan", { days: planDays(r) }) : t("invite.how")}
-      </Text>
-      <Button
-        title={t("invite.share")}
-        variant="accent"
-        block
-        onPress={() => void Share.share({ message: shareMessage(r.code, planDays(r)) })}
-      />
+    <Card style={styles.ticket}>
+      <HeroGradient straight style={styles.top}>
+        <View style={styles.gift}>
+          <Gift color={colors.amberInk} size={26} />
+        </View>
+        <Text variant="label" color="inkMuted">
+          {t("invite.yourCode")}
+        </Text>
+        <Text variant="money" accessibilityLabel={r.code.split("").join(" ")} selectable style={styles.code}>
+          {displayCode(r.code)}
+        </Text>
+      </HeroGradient>
+      <TicketDivider />
+      <View style={styles.bottom}>
+        <Text variant="body" style={styles.center}>
+          {t("invite.how", { days: r.reward_days })}
+        </Text>
+        <Button
+          title={t("invite.share")}
+          variant="accent"
+          block
+          iconAfter={<SendHorizontal color={colors.onPrimary} size={18} />}
+          onPress={() => shareText(shareMessage(r.code, r.reward_days))}
+        />
+      </View>
     </Card>
   );
 }
 
-function CreditsCard({ r }: { r: Referral }) {
+/** What the code brought so far. */
+function Rewards({ r }: { r: Referral }) {
   const { t } = useT();
   return (
-    <Card>
+    <>
       <View style={styles.row}>
-        <Text variant="heading" style={styles.flex}>
-          {t("invite.freeUnlocks")}
-        </Text>
-        <Badge label={String(r.credits_available)} tone={r.credits_available > 0 ? "teal" : undefined} />
+        <StatTile value={String(r.invited)} label={t("invite.joined")} />
+        <StatTile value={String(r.qualified)} label={t("invite.approved")} />
+        <StatTile value={String(r.plan_days_earned)} label={t("invite.daysEarned")} />
       </View>
       <Text variant="caption" color="inkMuted">
-        {r.credits_available > 0 ? t("invite.useOnUnlock") : t("invite.noneYet")}
+        {`${r.plan_days_earned > 0 ? t("invite.daysAdded") : t("invite.noneYet", { days: r.reward_days })} ${t("invite.limit")}`}
       </Text>
-      <Text variant="caption" color="inkMuted">
-        {t("invite.stats", { invited: r.invited, qualified: r.qualified, used: r.credits_used })}
-      </Text>
-    </Card>
+    </>
   );
 }
 
@@ -153,6 +137,24 @@ function EnterCodeCard({ until }: { until: string | null }) {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  flex: { flex: 1 },
+  row: { flexDirection: "row", gap: spacing.sm },
+  center: { textAlign: "center" },
+  ticket: { padding: 0, gap: 0 },
+  top: {
+    alignItems: "center",
+    gap: spacing.sm,
+    padding: spacing.lg,
+    borderTopLeftRadius: radii.card,
+    borderTopRightRadius: radii.card,
+  },
+  gift: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.surface,
+  },
+  code: { fontSize: 30, lineHeight: 38, letterSpacing: 3 },
+  bottom: { gap: spacing.md, padding: spacing.md + 2 },
 });

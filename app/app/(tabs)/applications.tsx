@@ -2,33 +2,33 @@ import React, { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
-import { friendlyMessage } from "../src/api/client";
-import { api } from "../src/api/instance";
-import { queryKeys, useMyApplications } from "../src/api/queries";
-import { failedToLoad } from "../src/api/queryState";
-import { RefreshNote } from "../src/components/RefreshNote";
-import { formatUtcToIst } from "../src/lib/format";
-import { trackerView } from "../src/lib/myApplications";
-import { useRoleMode } from "../src/state/RoleContext";
-import { colors, radii, spacing } from "../src/theme/tokens";
-import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, Screen, Segmented, Text } from "../src/ui";
-import { useT } from "../src/i18n";
+import { friendlyMessage } from "../../src/api/client";
+import { api } from "../../src/api/instance";
+import { queryKeys, useMyApplications } from "../../src/api/queries";
+import { failedToLoad } from "../../src/api/queryState";
+import { RefreshNote } from "../../src/components/RefreshNote";
+import { formatStart, formatUtcToIst } from "../../src/lib/format";
+import { hasGigDay } from "../../src/lib/gigDay";
+import { trackerView } from "../../src/lib/myApplications";
+import { usePullRefresh } from "../../src/lib/usePullRefresh";
+import { useSide } from "../../src/state/RoleContext";
+import { colors, fonts, spacing } from "../../src/theme/tokens";
+import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, Screen, Segmented, Text } from "../../src/ui";
+import { Lock } from "../../src/ui/icons";
+import { useT } from "../../src/i18n";
 
 type Filter = "active" | "past";
 
 export default function ApplicationsScreen() {
   const router = useRouter();
   const { t } = useT();
-  const { setMode } = useRoleMode();
   const queryClient = useQueryClient();
+  useSide("freelancer");
   const apps = useMyApplications();
   const [filter, setFilter] = useState<Filter>("active");
+  const pull = usePullRefresh(apps.refetch, apps.isRefetching);
 
-  /** Back to the gigs, on the worker's side even when this page was opened from an alert. */
-  function findGigs() {
-    setMode("freelancer");
-    router.dismissTo("/(tabs)/feed");
-  }
+  const findGigs = () => router.navigate("/(tabs)/feed");
 
   const withdraw = useMutation({
     mutationFn: (applicationId: string) =>
@@ -78,7 +78,7 @@ export default function ApplicationsScreen() {
         keyExtractor={(a) => a.application_id}
         contentContainerStyle={styles.list}
         refreshControl={
-          <RefreshControl refreshing={apps.isRefetching} onRefresh={() => void apps.refetch()} colors={[colors.teal]} />
+          <RefreshControl {...pull} colors={[colors.teal]} />
         }
         ListEmptyComponent={
           apps.data.length === 0 ? (
@@ -101,6 +101,8 @@ export default function ApplicationsScreen() {
         }
         renderItem={({ item }) => {
           const v = trackerView(item);
+          // "Today, 3:30 pm" for what is still ahead; old ones keep the year.
+          const when = v.active ? formatStart : formatUtcToIst;
           return (
             // Only the text part opens the gig: VoiceOver can't reach buttons inside a button.
             <Card>
@@ -111,16 +113,16 @@ export default function ApplicationsScreen() {
               >
                 {/* U5: title first with the status pill on the right, then where and when. */}
                 <View style={styles.row}>
-                  <Text variant="heading" style={styles.flex}>
+                  <Text variant="bodyStrong" style={styles.title}>
                     {item.job_title}
                   </Text>
                   <Badge label={v.label} tone={v.tone} />
                 </View>
                 <Text variant="caption" color="inkMuted">
-                  {item.area_label} · {formatUtcToIst(item.starts_at)}
+                  {item.area_label} · {when(item.starts_at)}
                 </Text>
-                <Text variant="caption" color="inkFaint">
-                  {t("apps.appliedWhen", { when: formatUtcToIst(item.applied_at) })}
+                <Text variant="caption" color="inkMuted">
+                  {t("apps.appliedWhen", { when: when(item.applied_at) })}
                 </Text>
                 {v.hint && !v.canUnlock ? (
                   <Text variant="caption" color={v.tone === "teal" ? "tealInk" : "inkMuted"}>
@@ -132,7 +134,7 @@ export default function ApplicationsScreen() {
                 // Accepted: the next step sits in its own amber box, as on the design.
                 <View style={styles.nextStep}>
                   {v.hint ? (
-                    <Text variant="caption" color="amberInk">
+                    <Text variant="bodyStrong" color="amberInk" style={styles.hint}>
                       {v.hint}
                     </Text>
                   ) : null}
@@ -140,9 +142,13 @@ export default function ApplicationsScreen() {
                     title={t("apps.unlockContact")}
                     variant="accent"
                     block
+                    iconAfter={<Lock color={colors.onPrimary} size={18} />}
                     onPress={() => router.push(`/unlock/${item.application_id}?jobId=${item.job_id}`)}
                   />
                 </View>
+              ) : null}
+              {hasGigDay({ status: item.job_status, my_application_status: item.status }) ? (
+                <Button title={t("gigday.open")} variant="secondary" block onPress={() => router.push(`/gig-day/${item.job_id}` as never)} />
               ) : null}
               {v.canWithdraw ? (
                 <View style={styles.actions}>
@@ -166,16 +172,17 @@ export default function ApplicationsScreen() {
 }
 
 const styles = StyleSheet.create({
-  list: { gap: spacing.md, paddingVertical: spacing.md, flexGrow: 1 },
-  info: { gap: spacing.sm },
+  list: { gap: spacing.sm + 4, paddingVertical: spacing.md, flexGrow: 1 },
+  info: { gap: spacing.xs },
   pressed: { opacity: 0.7 },
   row: { flexDirection: "row", gap: spacing.sm, justifyContent: "space-between", alignItems: "flex-start" },
-  flex: { flex: 1 },
+  title: { flex: 1, fontFamily: fonts.sansBold, fontSize: 16 },
+  hint: { fontSize: 14, lineHeight: 20 },
   nextStep: {
     gap: spacing.sm,
     marginTop: spacing.sm,
-    padding: spacing.sm + 2,
-    borderRadius: radii.button,
+    padding: spacing.sm + 4,
+    borderRadius: 16,
     backgroundColor: colors.amberSoft,
   },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.sm },

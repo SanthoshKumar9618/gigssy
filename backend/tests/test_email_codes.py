@@ -62,6 +62,7 @@ from gigssy.modules.identity.infra.adapters import (
     JwtAccessTokens,
     Msg91EmailCodeSender,
 )
+from gigssy.shared.observability import TextFormatter
 from tests.test_identity import KEY, SECRET_A, Clock, _app, _row, needs_db, random_phone
 
 PEPPER = b"pepper"
@@ -384,6 +385,36 @@ def test_msg91_email_error_body_is_a_clear_503_and_the_address_is_not_logged(
     assert "asha@" not in caplog.text and "482913" not in caplog.text
 
 
+def _refusal_log(caplog: pytest.LogCaptureFixture, body: dict[str, Any]) -> str:
+    """The log line, as the terminal shows it, when MSG91 answers 401 with ``body``."""
+    with caplog.at_level("ERROR"), pytest.raises(EmailUnavailable):
+        _msg91(lambda _r: httpx.Response(401, json=body)).send("asha@example.com", "482913")
+    (record,) = [r for r in caplog.records if r.getMessage() == "email_rejected"]
+    return TextFormatter().format(record)
+
+
+def test_msg91_refusal_logs_why(caplog: pytest.LogCaptureFixture) -> None:
+    """23 Dec 2026: every refusal read "status=401"; the real cause was a blocked IP (418)."""
+    line = _refusal_log(
+        caplog,
+        {"status": "fail", "hasError": True, "errors": "Unauthorized", "apiError": "418"},
+    )
+    assert "status=401" in line and "msg91_error=418" in line and "IP is not whitelisted" in line
+    assert "test-auth-key" not in line and "asha@" not in line and "482913" not in line
+
+
+@pytest.mark.parametrize(
+    ("api_error", "expected"),
+    [(999, "msg91_error=999"), ("bad address asha@example.com", None), (None, None)],
+)
+def test_msg91_refusal_logs_only_a_numeric_code(
+    caplog: pytest.LogCaptureFixture, api_error: object, expected: str | None
+) -> None:
+    line = _refusal_log(caplog, {"hasError": True, "errors": "asha", "apiError": api_error})
+    assert (expected in line) if expected else ("msg91_error" not in line)
+    assert "reason=" not in line and "asha" not in line and "bad address" not in line
+
+
 def test_msg91_email_retries_once_on_a_server_error() -> None:
     calls = []
 
@@ -394,6 +425,20 @@ def test_msg91_email_retries_once_on_a_server_error() -> None:
     with pytest.raises(EmailUnavailable):
         _msg91(handler).send("asha@example.com", "482913")
     assert len(calls) == 2
+
+
+def test_msg91_email_connects_over_ipv4(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MSG91 whitelists by IP, and a PC's IPv6 address changes too often to whitelist."""
+    seen: list[Any] = []
+    real = httpx.HTTPTransport
+
+    def transport(**kwargs: Any) -> httpx.HTTPTransport:
+        seen.append(kwargs.get("local_address"))
+        return real(**kwargs)
+
+    monkeypatch.setattr(httpx, "HTTPTransport", transport)
+    Msg91EmailCodeSender("key", "mail.gigssy.test", "no-reply@mail.gigssy.test", "tpl")
+    assert seen == ["0.0.0.0"]
 
 
 def test_msg91_email_refuses_to_start_without_its_settings() -> None:

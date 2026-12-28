@@ -58,7 +58,7 @@ class Catalog:
 
     def build(self) -> dict[str, Any]:
         self.reads += 1
-        return {"cities": [], "categories": [{"code": "x", "unlock_paise": self.price}]}
+        return {"cities": [], "categories": [{"code": "x", "price": self.price}]}
 
 
 def _meta(store: FakeRedis, db: Catalog, version: str = "0023") -> PublicMeta:
@@ -79,7 +79,7 @@ def test_an_admin_change_on_one_copy_shows_on_every_copy_at_once() -> None:
     two.catalog()
     db.price = 5900
     one.forget()  # the admin's request landed on copy one
-    assert two.catalog()["categories"][0]["unlock_paise"] == 5900
+    assert two.catalog()["categories"][0]["price"] == 5900
 
 
 def test_a_new_migration_starts_with_an_empty_cache() -> None:
@@ -94,7 +94,7 @@ def test_redis_down_reads_the_database_and_stops_asking_for_a_while() -> None:
     store.down = True
     meta = _meta(store, db)
     for _ in range(5):
-        assert meta.catalog()["categories"][0]["unlock_paise"] == 4900
+        assert meta.catalog()["categories"][0]["price"] == 4900
     assert db.reads == 5
     assert store.calls == 1  # paused after the first error: no timeout per request
 
@@ -147,7 +147,7 @@ def test_unchanged_meta_is_304_with_no_body_and_a_change_is_200() -> None:
     assert first.status_code == 200
     tag = first.headers["etag"]
     assert first.headers["cache-control"] == "public, no-cache"
-    assert first.json()["categories"][0]["unlock_paise"] == 4900
+    assert first.json()["categories"][0]["price"] == 4900
     assert "min_app_version" in first.json() and "legal" in first.json()  # same shape as before
 
     again = client.get("/v1/meta", headers={"If-None-Match": tag})
@@ -158,7 +158,7 @@ def test_unchanged_meta_is_304_with_no_body_and_a_change_is_200() -> None:
     client.app.state.public_meta.forget()
     changed = client.get("/v1/meta", headers={"If-None-Match": tag})
     assert changed.status_code == 200 and changed.headers["etag"] != tag
-    assert changed.json()["categories"][0]["unlock_paise"] == 5900
+    assert changed.json()["categories"][0]["price"] == 5900
 
 
 # ---------------------------------------------------------------- with the database
@@ -166,7 +166,7 @@ needs_db = pytest.mark.skipif(not _db_ready(), reason="no Postgres with the Gigs
 
 
 @needs_db
-def test_admin_price_change_clears_the_cache_for_both_copies() -> None:
+def test_an_admin_change_clears_the_cache_for_both_copies() -> None:
     from tests.test_categories import _create
     from tests.test_refunds import _user
 
@@ -182,20 +182,21 @@ def test_admin_price_change_clears_the_cache_for_both_copies() -> None:
     one, two = copy(), copy()
     try:
         admin = _user(one, "Meta Admin", "admin")
-        code = _create(one, admin, made, unlock_paise=3900).json()["code"]
+        code = _create(one, admin, made).json()["code"]
         listed = {c["code"]: c for c in two.get("/v1/meta").json()["categories"]}
-        assert listed[code]["unlock_paise"] == 3900  # creating cleared the cache
+        assert listed[code]["requires_police_check"] is False  # creating cleared the cache
         assert shared.data  # and copy two filled it again
 
-        r = one.post(
-            "/admin/v1/prices",
-            json={"kind": "unlock", "category_code": code, "amount_paise": 4400,
-                  "reason": "S8 test"},
+        r = one.patch(
+            f"/admin/v1/categories/{code}",
+            json={"requires_police_check": True, "reason": "S8 test"},
             headers=admin["auth"],
-        )  # fmt: skip
-        assert r.status_code == 201, r.text
+        )
+        assert r.status_code == 200, r.text
         listed = {c["code"]: c for c in two.get("/v1/meta").json()["categories"]}
-        assert listed[code]["unlock_paise"] == 4400  # copy two sees copy one's change at once
+        assert (
+            listed[code]["requires_police_check"] is True
+        )  # copy two sees copy one's change at once
     finally:
         for c in made:
             _sql("delete from payments.price_book where category_code = $1", c)

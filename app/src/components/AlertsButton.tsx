@@ -48,7 +48,7 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: radii.pill,
-    backgroundColor: colors.coralInk,
+    backgroundColor: colors.amber,
     borderWidth: 2,
     borderColor: colors.surface,
   },

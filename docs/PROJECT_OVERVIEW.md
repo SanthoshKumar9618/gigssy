@@ -4,10 +4,10 @@
 ("Need help", clients) post short local jobs; nearby verified workers ("Find work",
 freelancers) apply. One account can switch between both roles. Gigssy is open across India (since 17 Dec 2026; the pilot was Bengaluru).
 
-**How it earns:** after a client accepts a worker, the worker pays a small fee to **unlock**
-the job's exact address and the client's contact (Razorpay). Clients can pay to **boost** a
-job (URGENT, wider alert radius). Prices are set by admins in the console (seed values:
-Rs 49 unlock, Rs 29 boost).
+**How it earns:** a worker needs an active **plan** to apply (Cashfree): Rs 59 for 1 month,
+Rs 299 for 6 months or Rs 529 for 1 year, GST included, after 30 free days. Looking at gigs is
+free, and opening the client's contact is free once accepted. Clients can pay to **boost** a
+job (URGENT, wider alert radius). Admins set all prices in the console.
 
 **Trust and safety:** phone verified by OTP; KYC (ID + selfie) reviewed by staff before
 applying; police-check gate for sensitive categories; ratings after a gig; no-show strikes
@@ -22,8 +22,8 @@ auto-hides); DPDP-compliant data export and account deletion (7-day undo).
 | Staff: reviewers and admins | Admin and ops console in the browser | `web/` (`/admin/*`) |
 | Everything | One API + one worker | `backend/` |
 
-**Core loop:** post job -> nearby workers alerted -> apply -> client accepts -> worker pays
-to unlock contact and address -> chat -> gig done -> both rate each other.
+**Core loop:** post job -> nearby workers alerted -> apply (needs a plan) -> client accepts ->
+worker opens the contact and address, free -> chat -> gig done -> both rate each other.
 
 **Repository map**
 

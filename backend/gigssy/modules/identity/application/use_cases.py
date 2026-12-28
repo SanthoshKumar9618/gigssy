@@ -453,7 +453,7 @@ class OnSafetyDecisionUpdateStatus:
 
 @dataclass
 class InProcessIdentityGateway:
-    """Implements IdentityGateway for other modules inside the modular monolith."""
+    """Identity's answers for other modules inside the modular monolith."""
 
     users: UserRepository
     cipher: PhoneCipher
@@ -482,11 +482,6 @@ class InProcessIdentityGateway:
             rating_count=user.rating_count,
             jobs_done=user.jobs_done,
         )
-
-    def phone_for_unlocked_party(self, user_id: uuid.UUID) -> str:
-        """Only Payments' unlock path may call this (BR-06)."""
-        user = self.users.get(user_id)
-        return self.cipher.decrypt(user.phone_enc)
 
 
 # ---------------------------------------------------------------- skills
@@ -596,7 +591,7 @@ CONSENT_PURPOSES = frozenset({"terms", "privacy", "kyc_processing", "location", 
 # Google Play (user-generated content) + DPDP: everyone accepts the Terms of use and the
 # Privacy policy before posting or applying. Change the version when either text changes:
 # everyone is then asked again (their old acceptance stays as history).
-LEGAL_VERSION = "2026-12"
+LEGAL_VERSION = "2026-12-24"  # payments by Cashfree, which gets the payer's mobile number
 LEGAL_PURPOSES = ("terms", "privacy")
 
 

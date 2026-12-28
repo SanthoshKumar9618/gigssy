@@ -1,17 +1,15 @@
 """Admin-managed categories (owner, 11 Dec 2026). Lives next to the price book on purpose.
 
-A category is only useful once it has prices: a gig in an unpriced category can be posted
-and accepted, and then the worker is stuck at "pay to unlock" with ``PRICE_NOT_SET``. So a
-new category is created TOGETHER with its three prices (unlock, boost URGENT, boost WIDE) in
-one transaction, and the public list (``GET /v1/meta``) shows only active categories that
-have an unlock price in force.
+A new category is created TOGETHER with its two boost prices (URGENT, WIDE) in one
+transaction, so a client can boost a gig in it from the first minute. The public list
+(``GET /v1/meta``) shows the active categories.
 
 Rules:
 * admin role only (checked at the API); every change in the audit log with a reason;
 * code: 2-32 lower-case letters or ``_``, never changed after creation (gigs, skills and the
   price book point at it); a category is never deleted, only turned off;
 * turning a category off hides it from the app and stops NEW gigs in it; gigs already posted
-  run on (their applicants already paid or may pay);
+  run on;
 * ``other`` can't be turned off: it is the fallback for anything not listed;
 * prices: same ₹1 .. ₹1,000 bounds as the price book; later price changes go through
   ``/admin/v1/prices`` like any other category.
@@ -33,7 +31,6 @@ from gigssy.shared.kernel import Clock, Conflict, DomainError, NotFound
 CODE_RE = re.compile(r"^[a-z_]{2,32}$")
 FALLBACK_CATEGORY = "other"
 # Launch prices (paise, GST included), used when the admin gives none.
-DEFAULT_UNLOCK_POLICE, DEFAULT_UNLOCK = 4900, 2900
 DEFAULT_BOOST_URGENT, DEFAULT_BOOST_WIDE = 4900, 2900
 
 
@@ -53,8 +50,7 @@ class CategoryRow:
     requires_police_check: bool
     is_active: bool
     sort_order: int
-    unlock_paise: int | None  # in force now; None = no price
-    boost_urgent_paise: int | None
+    boost_urgent_paise: int | None  # in force now; None = no price
     boost_wide_paise: int | None
     open_jobs: int
 
@@ -110,7 +106,6 @@ class ManageCategories:
         requires_police_check: bool,
         reason: str,
         sort_order: int = 100,
-        unlock_paise: int | None = None,
         boost_urgent_paise: int | None = None,
         boost_wide_paise: int | None = None,
         ip: str | None = None,
@@ -120,11 +115,6 @@ class ManageCategories:
             raise InvalidCategory("code must be 2 to 32 lower-case letters or _")
         name = _clean_name(name)
         prices = {
-            "unlock": _price(
-                unlock_paise,
-                DEFAULT_UNLOCK_POLICE if requires_police_check else DEFAULT_UNLOCK,
-                "unlock price",
-            ),
             "boost_urgent": _price(boost_urgent_paise, DEFAULT_BOOST_URGENT, "URGENT boost"),
             "boost_wide": _price(boost_wide_paise, DEFAULT_BOOST_WIDE, "WIDE boost"),
         }

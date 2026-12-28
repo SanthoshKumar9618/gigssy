@@ -9,10 +9,17 @@ import { type StringKey, translate as tr } from "../i18n";
 export const NO_SHOW_AFTER_MIN = 30; // BR-14: start time + 30 minutes
 export const RATING_WINDOW_HOURS = 72; // BR-16
 
-/** The client can mark done once someone is on the gig (server: open/filled -> in progress -> completed). */
-export function canMarkDone(job: { status: string; filled_slots: number }): boolean {
+/** The client can mark done once someone is on the gig and it has started (GIG_NOT_STARTED before). */
+export function canMarkDone(job: { status: string; filled_slots: number; starts_at: string }, now = new Date()): boolean {
+  if (now.getTime() < Date.parse(job.starts_at)) return false;
   if (job.status === "filled" || job.status === "in_progress") return true;
   return job.status === "open" && job.filled_slots > 0;
+}
+
+/** Once people were hired and the time is over, the gig is marked done, not cancelled (GIG_OVER). */
+export function canCancelGig(job: { status: string; filled_slots: number; ends_at: string }, now = new Date()): boolean {
+  if (job.status !== "open" && job.status !== "filled") return false;
+  return job.filled_slots === 0 || now.getTime() < Date.parse(job.ends_at);
 }
 
 /** When the "Didn't show up" button may be used (BR-14). */
@@ -22,7 +29,7 @@ export function noShowOpensAt(startsAtIso: string): Date {
 
 export type NoShowState = { kind: "hidden" } | { kind: "later"; at: Date } | { kind: "allowed" };
 
-/** Only for a worker who was accepted (paid or not) on a gig that hasn't ended or been cancelled. */
+/** Only for a worker who was accepted (contact opened or not) on a gig that hasn't ended or been cancelled. */
 export function noShowState(appStatus: string, jobStatus: string, startsAtIso: string, now: Date): NoShowState {
   const onGig = appStatus === "accepted" || appStatus === "unlocked";
   const jobLive = jobStatus === "filled" || jobStatus === "in_progress" || jobStatus === "open";

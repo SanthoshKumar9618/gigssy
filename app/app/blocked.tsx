@@ -8,7 +8,8 @@ import { failedToLoad } from "../src/api/queryState";
 import { PosterAvatar } from "../src/components/PosterAvatar";
 import { formatUtcToIst } from "../src/lib/format";
 import { refreshAfterBlock } from "../src/lib/safety";
-import { spacing } from "../src/theme/tokens";
+import { colors, spacing } from "../src/theme/tokens";
+import { Ban } from "../src/ui/icons";
 import { Button, Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../src/ui";
 import { useT } from "../src/i18n";
 
@@ -48,15 +49,18 @@ export default function BlockedScreen() {
 
   return (
     <Screen scroll>
-      <Text variant="caption" color="inkMuted">
-        {t("blocked.bothWays")}
-      </Text>
+      <View style={styles.note}>
+        <Ban color={colors.neutralInk} size={18} />
+        <Text variant="caption" color="neutralInk" style={styles.flex}>
+          {`${t("blocked.bothWays")} ${t("report.private")}`}
+        </Text>
+      </View>
       {blocks.data.map((b) => {
         const name = b.display_name ?? t("chats.someone");
         return (
           <Card key={b.user_id}>
             <View style={styles.row}>
-              <PosterAvatar userId={b.user_id} name={name} size={40} />
+              <PosterAvatar userId={b.user_id} name={name} size={42} />
               <View style={styles.flex}>
                 <Text variant="bodyStrong">{name}</Text>
                 <Text variant="caption" color="inkMuted">
@@ -78,6 +82,13 @@ export default function BlockedScreen() {
 }
 
 const styles = StyleSheet.create({
+  note: {
+    flexDirection: "row",
+    gap: spacing.sm + 2,
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: colors.neutralSoft,
+  },
   row: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
   flex: { flex: 1 },
 });

@@ -5,9 +5,29 @@ import type {
   CategoryCreate,
   CategoryUpdate,
   AdminJobDetail,
+  AuditExport,
+  AuditPage,
+  DisputeDecision,
+  ReviewerChange,
+  Boosts,
+  Feedback,
+  Growth,
+  RatingDecision,
+  Rules,
+  Signal,
+  Signals,
+  StaffMember,
+  SystemHealth,
+  StaffDispute,
+  StaffDisputeDetail,
   AdminJobList,
   AdminUser,
   AdminUserDetail,
+  AccountStatus,
+  DecidedKyc,
+  DecidedKycStatus,
+  DecidedPolice,
+  DecidedPoliceStatus,
   KycDecision,
   KycQueueResponse,
   KycStatus,
@@ -21,6 +41,7 @@ import type {
   UserPlan,
   WeeklyMetrics,
   DeletionRequestItem,
+  MapUsage,
   OpsKpiSnapshot,
   PoliceCheckDetail,
   PoliceCheckResult,
@@ -238,17 +259,21 @@ export function createApiClient(
           code: string;
           name: string;
           requires_police_check: boolean;
-          unlock_paise: number;
         }>;
       }>("/v1/meta", { auth: false }),
 
     getAdminKpis: () => request<OpsKpiSnapshot>("/admin/v1/kpis"),
+    getMapUsage: () => request<MapUsage>("/admin/v1/maps/usage"),
 
     /** Admins only (F5.3). Counts, rates and money per IST week, plus signup cohorts. */
     getWeeklyMetrics: (weeks = 12) => request<WeeklyMetrics>(`/admin/v1/metrics/weekly?weeks=${weeks}`),
 
     // ---------------------------------------------------------------- KYC review (Trust)
     getKycQueue: (limit = 50) => request<KycQueueResponse>(`/admin/v1/kyc/queue?limit=${limit}`),
+
+    /** Approved or rejected ones, newest decision first. No images, so nothing is audited. */
+    getDecidedKyc: (status: DecidedKycStatus, limit = 50, offset = 0) =>
+      request<DecidedKyc[]>(`/admin/v1/kyc/decided?status=${status}&limit=${limit}&offset=${offset}`),
 
     /** Opens the ID images. The server writes a `pii.view` audit row on EVERY call. */
     openKycSubmission: (submissionId: string) =>
@@ -263,6 +288,9 @@ export function createApiClient(
     // ---------------------------------------------------------------- police checks (Trust)
     getPoliceQueue: (limit = 100) =>
       request<PoliceQueueItem[]>(`/admin/v1/police-checks/queue?limit=${limit}`),
+
+    getDecidedPolice: (status: DecidedPoliceStatus, limit = 50, offset = 0) =>
+      request<DecidedPolice[]>(`/admin/v1/police-checks/decided?status=${status}&limit=${limit}&offset=${offset}`),
 
     /** Opens the certificate. The server writes a `pii.view` audit row on EVERY call. */
     openPoliceCheck: (checkId: string) => request<PoliceCheckDetail>(`/admin/v1/police-checks/${encodeURIComponent(checkId)}`),
@@ -346,6 +374,14 @@ export function createApiClient(
     searchUsers: (q: string, limit = 50) =>
       request<AdminUser[]>(`/admin/v1/users?q=${encodeURIComponent(q)}&limit=${limit}`),
 
+    /** Everyone, newest account first; `q` and `status` narrow it. */
+    listUsers: (f: { q?: string; status?: AccountStatus; limit: number; offset: number }) => {
+      const p = new URLSearchParams({ limit: String(f.limit), offset: String(f.offset) });
+      if (f.q) p.set("q", f.q);
+      if (f.status) p.set("status", f.status);
+      return request<AdminUser[]>(`/admin/v1/users?${p}`);
+    },
+
     getUserDetail: (userId: string) =>
       request<AdminUserDetail>(`/admin/v1/users/${encodeURIComponent(userId)}`),
 
@@ -382,6 +418,81 @@ export function createApiClient(
       request<{ user_id: string; status: string }>(`/admin/v1/users/${encodeURIComponent(userId)}/suspend`, {
         method: "POST",
         body: JSON.stringify(payload),
+      }),
+
+    // ---------------------------------------------------------------- the pages of step 6.10
+    getHealth: () => request<SystemHealth>("/admin/v1/health"),
+    getRules: () => request<Rules>("/admin/v1/rules"),
+    getBoosts: (state: "running" | "ended" | "refunded", limit = 100) =>
+      request<Boosts>(`/admin/v1/boosts?state=${state}&limit=${limit}`),
+    /** Admins only. */
+    getGrowth: (months = 6) => request<Growth>(`/admin/v1/growth?months=${months}`),
+    getSignals: () => request<Signals>("/admin/v1/signals"),
+
+    /** Admins only, audited. It comes back when something new happens. */
+    dismissSignal: (kind: Signal["kind"], userId: string, note: string) =>
+      request<void>(`/admin/v1/signals/${kind}/${encodeURIComponent(userId)}/dismiss`, {
+        method: "POST",
+        body: JSON.stringify({ note }),
+      }),
+    getFeedback: (tab: "flagged" | "hidden" | "kept" | "all", userId?: string, limit = 100) => {
+      const q = new URLSearchParams({ tab, limit: String(limit) });
+      if (userId) q.set("user_id", userId);
+      return request<Feedback[]>(`/admin/v1/feedback?${q}`);
+    },
+
+    /** Admins only, audited; can be changed later. */
+    moderateRating: (ratingId: string, b: RatingDecision) =>
+      request<{ rating_id: string; decision: RatingDecision["decision"] }>(
+        `/admin/v1/ratings/${encodeURIComponent(ratingId)}/moderation`,
+        { method: "PUT", body: JSON.stringify(b) }
+      ),
+
+    // ---------------------------------------------------------------- audit log and staff (6.3)
+    /** Admins only. `before` = the last page's `next_before`. */
+    listAudit: (filter: object, before?: number, limit = 50) => {
+      const q = new URLSearchParams({ ...filter, limit: String(limit) });
+      if (before) q.set("before", String(before));
+      return request<AuditPage>(`/admin/v1/audit?${q}`);
+    },
+
+    /** Admins only. The export is itself written to the log. */
+    exportAudit: (filter: object) =>
+      request<AuditExport>(`/admin/v1/audit/export?${new URLSearchParams({ ...filter })}`, { method: "POST" }),
+
+    listStaff: () => request<StaffMember[]>("/admin/v1/staff"),
+
+    /** Admins only, audited. 409 = the account is an admin's, or not active. */
+    setReviewer: (userId: string, body: ReviewerChange) =>
+      request<{ user_id: string; changed: boolean }>(`/admin/v1/staff/${encodeURIComponent(userId)}/reviewer`, {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
+
+    // ---------------------------------------------------------------- cases about gigs (6.2)
+    getDisputes: (f: { status?: StaffDispute["status"]; userId?: string; limit?: number } = {}) => {
+      const q = new URLSearchParams({ status: f.status ?? "open", limit: String(f.limit ?? 100) });
+      if (f.userId) q.set("user_id", f.userId);
+      return request<StaffDispute[]>(`/admin/v1/disputes?${q}`);
+    },
+
+    getDispute: (id: string) => request<StaffDisputeDetail>(`/admin/v1/disputes/${encodeURIComponent(id)}`),
+
+    /** Admins only, audited, like the two below. 409 = already decided. */
+    assignDispute: (id: string) =>
+      request<StaffDisputeDetail>(`/admin/v1/disputes/${encodeURIComponent(id)}/assign`, { method: "POST" }),
+
+    replyDispute: (id: string, message: string) =>
+      request<StaffDisputeDetail>(`/admin/v1/disputes/${encodeURIComponent(id)}/reply`, {
+        method: "POST",
+        body: JSON.stringify({ message }),
+      }),
+
+    /** Final. Moves no money: refunds and no-shows are handled on their own pages. */
+    resolveDispute: (id: string, decision: DisputeDecision) =>
+      request<StaffDisputeDetail>(`/admin/v1/disputes/${encodeURIComponent(id)}/resolve`, {
+        method: "POST",
+        body: JSON.stringify(decision),
       }),
 
     // ---------------------------------------------------------------- no-shows + deletions (F4.7)
@@ -455,7 +566,6 @@ export function createApiClient(
   };
 }
 
-export type GigssyApi = ReturnType<typeof createApiClient>;
 
 /** Session-expired listeners (the auth context logs the reviewer out). */
 const sessionExpiredListeners = new Set<() => void>();

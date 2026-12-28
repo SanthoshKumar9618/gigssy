@@ -291,7 +291,8 @@ def test_full_kyc_journey_badge_goes_in_review_then_verified() -> None:
 
         reviewer = _make_reviewer(client)
         queue = client.get("/admin/v1/kyc/queue?limit=200", headers=reviewer["auth"]).json()
-        assert submission_id in [i["submission_id"] for i in queue["items"]]
+        item = next(i for i in queue["items"] if i["submission_id"] == submission_id)
+        assert item["display_name"] == "Kavya Client"
 
         detail = client.get(f"/admin/v1/kyc/{submission_id}", headers=reviewer["auth"]).json()
         assert set(detail["image_urls"]) == {"front", "back", "selfie"}
@@ -303,6 +304,21 @@ def test_full_kyc_journey_badge_goes_in_review_then_verified() -> None:
             headers=reviewer["auth"],
         )
         assert decision.status_code == 200 and decision.json()["status"] == "approved"
+
+        # It moves from the queue to the Approved list, with who decided it and no ID digits.
+        decided = "/admin/v1/kyc/decided"
+        done = client.get(f"{decided}?status=approved&limit=1", headers=reviewer["auth"]).json()
+        assert [d["submission_id"] for d in done] == [submission_id]  # newest decision first
+        assert done[0]["display_name"] == "Kavya Client"
+        assert done[0]["reviewer_id"] == reviewer["user_id"] and done[0]["decided_by"] == "staff"
+        assert "id_last4" not in done[0] and "image_urls" not in done[0]
+        nxt = client.get(f"{decided}?limit=1&offset=1", headers=reviewer["auth"]).json()
+        assert submission_id not in [d["submission_id"] for d in nxt]
+        no = client.get(f"{decided}?status=rejected&limit=200", headers=reviewer["auth"]).json()
+        assert submission_id not in [d["submission_id"] for d in no]
+        assert client.get(decided, headers=user["auth"]).status_code == 403
+        bad = client.get(f"{decided}?status=pending", headers=reviewer["auth"])
+        assert bad.status_code == 422
 
         _relay(client)  # KycDecided -> Identity badge
         me = client.get("/v1/me", headers=user["auth"]).json()

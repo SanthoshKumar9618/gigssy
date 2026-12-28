@@ -1,4 +1,4 @@
-"""FastAPI application factory mounting all 10 modular-monolith routers."""
+"""FastAPI application factory mounting all modular-monolith routers."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from gigssy.composition import build_container
 from gigssy.config import Settings, get_settings
+from gigssy.modules.admin.api.pages_router import router as admin_pages_router
 from gigssy.modules.admin.api.router import router as admin_router
 from gigssy.modules.chat.api.router import router as chat_router
 from gigssy.modules.chat.infra.realtime import PgNotifyBridge
@@ -22,11 +23,14 @@ from gigssy.modules.identity.api.router import router as identity_router
 from gigssy.modules.identity.application.use_cases import LEGAL_VERSION
 from gigssy.modules.jobs.api.admin_router import admin_router as jobs_admin_router
 from gigssy.modules.jobs.api.router import router as jobs_router
+from gigssy.modules.maps.api.admin_router import admin_router as maps_admin_router
+from gigssy.modules.maps.api.router import router as maps_router
 from gigssy.modules.media.api.router import router as media_router
 from gigssy.modules.notifications.api.router import router as notifications_router
 from gigssy.modules.payments.api.admin_router import admin_router as payments_admin_router
 from gigssy.modules.payments.api.router import router as payments_router
 from gigssy.modules.payments.domain.models import GatewayUnavailable
+from gigssy.modules.reviews.api.admin_router import admin_router as reviews_admin_router
 from gigssy.modules.reviews.api.router import router as reviews_router
 from gigssy.modules.safety.api.router import admin_router as safety_admin_router
 from gigssy.modules.safety.api.router import router as safety_router
@@ -145,6 +149,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.chat = container.chat
     app.state.safety = container.safety
     app.state.reviews = container.reviews
+    app.state.maps = container.maps
     app.state.token_verifier = container.identity.tokens  # used by shared.auth
     # S7: shared counters in Redis; None = no general limits (local dev without Redis).
     app.state.rate_counter = RedisCounter(cfg.redis_url) if cfg.redis_url else None
@@ -252,7 +257,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lambda: {
             "cities": cities.public_list(),
             "categories": container.payments.public_categories(),
-            # Worker plan (12 Dec 2026): which unlock model is on, and the plan price.
+            # The three worker plans with their prices and the free days.
             "plan": container.payments.public_plan(),
         },
         SharedCache(cfg.redis_url) if cfg.redis_url else None,
@@ -262,8 +267,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/v1/meta", tags=["kernel"], response_model=dict[str, object])
     def meta(request: Request) -> Response:
         """App start-up data. Categories come from the database (admins manage them in the
-        console): active ones with an unlock price in force, in the admin's order, with that
-        price, so the app always shows what the gateway will charge.
+        console): the active ones, in the admin's order. The plans come with their prices, so the
+        app always shows what the gateway will charge.
 
         Cached for up to a minute and cleared when an admin changes prices, categories or
         the plan (S8). ``ETag`` + ``If-None-Match``: an unchanged answer is ``304`` with no body."""
@@ -272,6 +277,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             **app.state.public_meta.catalog(),
             # Where sign-up / sign-in / reset codes go: "email" until SMS (DLT) is approved.
             "auth": {"code_channel": cfg.otp_channel},
+            # M6a: once this is set, the posting form tells clients who can see the address.
+            # Sent as soon as it is planned, so no client posts under the old promise.
+            "address_visible_from": cfg.address_visible_from
+            and cfg.address_visible_from.isoformat(),
+            # Help page (6.2). null = not set up yet: the app shows nothing, never a made-up one.
+            "support": {
+                "email": cfg.support_email or None,
+                "phone": cfg.support_phone or None,
+                "reply_hours": cfg.support_reply_hours or None,
+            },
             # Play + DPDP: the texts people accept, and the no-app deletion page.
             "legal": {
                 "version": LEGAL_VERSION,
@@ -298,11 +313,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         reviews_router,
         safety_router,
         notifications_router,
+        maps_router,
     ):
         app.include_router(router, prefix="/v1")
 
     app.include_router(admin_router)
+    app.include_router(admin_pages_router)  # /admin/v1/health|rules|boosts|growth|signals|feedback
+    app.include_router(reviews_admin_router)  # /admin/v1/ratings/{id}/moderation
     app.include_router(trust_admin_router)  # /admin/v1/kyc/*, /admin/v1/police-checks/*
+    app.include_router(maps_admin_router)  # /admin/v1/maps/usage
     app.include_router(jobs_admin_router)  # /admin/v1/jobs/*
     app.include_router(identity_admin_router)  # /admin/v1/users (search, detail)
     app.include_router(payments_admin_router)  # /admin/v1/orders|refunds|webhooks|ledger

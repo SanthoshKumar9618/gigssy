@@ -119,6 +119,11 @@ describe("My posts helpers", () => {
 
   it("labels statuses, and survives one it doesn't know", () => {
     expect(jobStatusInfo("in_progress")).toEqual({ label: "In progress", tone: "amber" });
+    // The server keeps a full gig "filled" until it is done; the words follow the clock.
+    const start = "2026-12-06T04:30:00Z";
+    expect(jobStatusInfo("filled", start, new Date("2026-12-06T04:29:00Z")).label).toBe("Filled");
+    expect(jobStatusInfo("filled", start, new Date(start)).label).toBe("In progress");
+    expect(jobStatusInfo("completed", start, new Date(start)).label).toBe("Completed");
     expect(jobStatusInfo("on_hold").label).toBe("on hold");
   });
 });

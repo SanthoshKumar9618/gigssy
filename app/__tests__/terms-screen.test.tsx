@@ -78,6 +78,36 @@ describe("Terms screen (Google Play user-content rule)", () => {
     expect(screen.getByText("Version 2026-12")).toBeOnTheScreen();
   });
 
+  it("shows the three promises, and a dated version as a date", async () => {
+    mockLegal!.version = "2026-12-22";
+    await render(withClient(<TermsScreen />));
+    for (const title of ["You're 18 or older", "Keep gigs and chats safe", "Your data stays yours"]) {
+      expect(screen.getByText(title)).toBeOnTheScreen();
+    }
+    expect(screen.getByText("Updated 22 Dec 2026")).toBeOnTheScreen();
+  });
+
+  it("starts unticked: agreeing must be the person's own act", async () => {
+    await render(withClient(<TermsScreen />));
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+  });
+
+  it("says 'Saving…' while the server records it, and can't be sent twice", async () => {
+    mockPost.mockReturnValue(new Promise(() => undefined));
+    await render(withClient(<TermsScreen />));
+    await fireEvent.press(screen.getByRole("checkbox"));
+    await fireEvent.press(screen.getByRole("button", { name: "Agree and continue" }));
+    expect(await screen.findByText("Saving…")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Agree and continue" }));
+    expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers sign out", async () => {
+    await render(withClient(<TermsScreen />));
+    await fireEvent.press(screen.getByRole("button", { name: "Sign out" }));
+    expect(mockSignOut).toHaveBeenCalled();
+  });
+
   it("explains a changed version and reloads it", async () => {
     mockPost.mockRejectedValue(new ApiError(409, "TERMS_OUTDATED", "the terms changed"));
     await render(withClient(<TermsScreen />));

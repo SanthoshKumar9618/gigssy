@@ -4,8 +4,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useT } from "../i18n";
 import { endTime, formatTime, stepHours, timeFrom12h, timeTo12h } from "../lib/time";
 import { colors, radii, spacing, touch } from "../theme/tokens";
-import { Button, Chip, Text } from "../ui";
-import { ChevronDown, Clock, Minus, Plus } from "../ui/icons";
+import { Button, Chip, Stepper, Text } from "../ui";
+import { ChevronDown } from "../ui/icons";
 
 const HOURS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 const MINUTES = [0, 15, 30, 45];
@@ -49,7 +49,6 @@ export function TimeField({
         onPress={() => setDraft(value || suggested)}
         style={({ pressed }) => [styles.field, error ? styles.fieldError : null, pressed && styles.pressed]}
       >
-        <Clock color={colors.inkMuted} size={20} />
         <Text variant={value ? "bodyStrong" : "body"} color={value ? "ink" : "inkMuted"} style={styles.flex}>
           {value ? formatTime(value) : t("when.choose")}
         </Text>
@@ -134,15 +133,32 @@ function Option({ label, a11y, on, onPress }: { label: string; a11y?: string; on
       onPress={onPress}
       style={[styles.option, on && styles.optionOn]}
     >
-      <Text variant="bodyStrong" color={on ? "navy" : "ink"}>
+      <Text variant="bodyStrong" color={on ? "onPrimary" : "ink"}>
         {label}
       </Text>
     </Pressable>
   );
 }
 
-/** How long the gig takes: − and + one hour at a time, common lengths, and when it ends. */
-export function HoursField({
+/** How long the gig takes, one hour at a time. Stands next to the start time. */
+export function HoursStepper({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const { t } = useT();
+  return (
+    <Stepper
+      label={t("newJob.hours")}
+      value={value}
+      lessLabel={t("when.fewerHours")}
+      moreLabel={t("when.moreHours")}
+      lessOff={Number(value) <= 1}
+      moreOff={Number(value) >= 24}
+      onLess={() => onChange(stepHours(value, -1))}
+      onMore={() => onChange(stepHours(value, 1))}
+    />
+  );
+}
+
+/** Under both boxes: when the gig ends, and common lengths in one tap. */
+export function HoursQuick({
   value,
   onChange,
   startTime,
@@ -156,28 +172,12 @@ export function HoursField({
   const { t } = useT();
   const end = endTime(startTime, Number(value));
   return (
-    <View style={styles.wrap}>
-      <View style={styles.stepper}>
-        <View style={styles.flex}>
-          <Text variant="label" color="inkMuted">
-            {t("newJob.hours")}
-          </Text>
-          {end ? (
-            <Text variant="caption" color="inkMuted">
-              {t(end.nextDay ? "when.endsNextDay" : "when.ends", { time: formatTime(end.time) })}
-            </Text>
-          ) : null}
-        </View>
-        <StepButton label={t("when.fewerHours")} off={Number(value) <= 1} onPress={() => onChange(stepHours(value, -1))}>
-          <Minus color={colors.ink} size={18} />
-        </StepButton>
-        <Text variant="money" style={styles.count} accessibilityLiveRegion="polite">
-          {value}
+    <View style={styles.quick}>
+      {end ? (
+        <Text variant="caption" color="inkMuted">
+          {t(end.nextDay ? "when.endsNextDay" : "when.ends", { time: formatTime(end.time) })}
         </Text>
-        <StepButton label={t("when.moreHours")} off={Number(value) >= 24} onPress={() => onChange(stepHours(value, 1))}>
-          <Plus color={colors.ink} size={18} />
-        </StepButton>
-      </View>
+      ) : null}
       <View style={styles.chips}>
         {QUICK_HOURS.map((h) => (
           <Chip key={h} label={t("newJob.reviewHours", { n: h })} selected={value === h} onPress={() => onChange(h)} />
@@ -188,32 +188,9 @@ export function HoursField({
   );
 }
 
-function StepButton({
-  label,
-  off,
-  onPress,
-  children,
-}: {
-  label: string;
-  off: boolean;
-  onPress: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={off}
-      onPress={onPress}
-      style={[styles.stepBtn, off && styles.stepOff]}
-    >
-      {children}
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
-  wrap: { gap: spacing.sm },
+  wrap: { gap: spacing.xs },
+  quick: { gap: spacing.sm },
   flex: { flex: 1 },
   field: {
     flexDirection: "row",
@@ -250,18 +227,5 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
   },
   optionOn: { backgroundColor: colors.amber, borderColor: colors.amber },
-  stepper: { flexDirection: "row", alignItems: "center", gap: spacing.md },
-  stepBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: radii.pill,
-    borderWidth: 1.5,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  stepOff: { opacity: 0.4 },
-  count: { minWidth: 32, textAlign: "center" },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
 });

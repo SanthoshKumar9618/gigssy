@@ -55,6 +55,11 @@ class InMemoryKycRepository:
         open_ = [r for r in self.rows.values() if r.status is KycStatus.IN_REVIEW]
         return sorted(open_, key=lambda r: r.submitted_at or datetime.min)[:limit]
 
+    def decided(self, status: KycStatus, limit: int, offset: int) -> list[KycSubmission]:
+        rows = [r for r in self.rows.values() if r.status is status]
+        rows.sort(key=lambda r: r.decided_at.timestamp() if r.decided_at else 0.0, reverse=True)
+        return rows[offset : offset + limit]
+
     def save(self, sub: KycSubmission) -> None:
         self.rows[sub.id] = sub
 
@@ -77,6 +82,11 @@ class InMemoryPoliceRepository:
 
     def review_queue(self, limit: int) -> list[PoliceCheck]:
         return [r for r in self.rows.values() if r.is_open][:limit]
+
+    def decided(self, status: PoliceCheckStatus, limit: int, offset: int) -> list[PoliceCheck]:
+        rows = [r for r in self.rows.values() if r.status is status]
+        rows.sort(key=lambda r: r.decided_at.timestamp() if r.decided_at else 0.0, reverse=True)
+        return rows[offset : offset + limit]
 
     def due_for_expiry(self, today: date, limit: int) -> list[PoliceCheck]:
         return [

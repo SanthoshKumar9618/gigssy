@@ -31,11 +31,11 @@ export function SafetyPrivacyPage() {
       </div>
 
       <div className="card">
-        <h3>3. Unlock Refunds &amp; Two-Person Approval</h3>
+        <h3>3. Refunds &amp; Two-Person Approval</h3>
         <p>
-          If a client cancels a job after a freelancer paid to unlock contact details, a full
-          unlock refund is triggered automatically. Manual refunds require separate requester and
-          approver staff accounts.
+          Opening a contact is free, so a cancelled job costs the freelancer nothing. A payment
+          taken twice or for the wrong amount is refunded automatically. Manual refunds require
+          separate requester and approver staff accounts.
         </p>
       </div>
     </div>

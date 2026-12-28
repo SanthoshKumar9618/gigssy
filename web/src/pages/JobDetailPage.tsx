@@ -1,9 +1,9 @@
 import { useState } from "react";
-import type { ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { Muted, Section } from "../components/Section";
 import { StatusBadge } from "../components/StatusBadge";
 import { applicationTone, canStaffCancel, cancelReasonProblem, jobTone, payLine } from "./jobs/logic";
 import { label, when } from "./users/logic";
@@ -17,22 +17,14 @@ function describeError(err: unknown): string {
   return "Can't reach the Gigssy API.";
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="card" style={{ display: "grid", gap: "0.75rem", overflowX: "auto" }}>
-      <h2 style={{ margin: 0, fontSize: "1.1rem" }}>{title}</h2>
-      {children}
-    </section>
-  );
-}
-
-function Muted({ children }: { children: ReactNode }) {
-  return <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>{children}</p>;
-}
-
 /** One gig for staff (F2.7): facts, applicants, status history, staff actions, audited cancel. */
 export function JobDetailPage() {
   const { jobId = "" } = useParams();
+  return <JobDetail key={jobId} jobId={jobId} />; // another gig starts with a closed, empty form
+}
+
+function JobDetail({ jobId }: { jobId: string }) {
+  const [cancelling, setCancelling] = useState(false); // the cancel form
   const auth = useAuth();
   const isAdmin = auth.state.status === "authenticated" && auth.state.me.roles.includes("admin");
   const queryClient = useQueryClient();
@@ -52,6 +44,7 @@ export function JobDetailPage() {
       void queryClient.invalidateQueries({ queryKey: ["admin", "jobs"] });
       setReason("");
       setTouched(false);
+      setCancelling(false);
     },
   });
 
@@ -66,164 +59,207 @@ export function JobDetailPage() {
   const j = job.data;
   const problem = cancelReasonProblem(reason);
 
+  const live = canStaffCancel(j.status);
+
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
-      <div>
-        <Link to="/admin/jobs">← Jobs</Link>
-        <h1 style={{ margin: "0.5rem 0 0.25rem" }}>{j.title}</h1>
-        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-          <StatusBadge label={label(j.status)} tone={jobTone(j.status)} />
-          <span style={{ color: "var(--color-ink-muted)" }}>
-            {label(j.category)} · {j.area_label} ({j.city_code}) · {label(j.urgency)}
-          </span>
+      <Link to="/admin/jobs" style={{ fontWeight: 600 }}>
+        ← Jobs
+      </Link>
+      <div className="detail-head">
+        <div>
+          <div className="detail-line">
+            <StatusBadge label={label(j.status)} tone={jobTone(j.status)} />
+            <StatusBadge label={label(j.urgency)} tone={j.urgency === "urgent" ? "coral" : "ink"} />
+            <StatusBadge label={label(j.category)} />
+          </div>
+          <h1>{j.title}</h1>
+          <div className="detail-line">
+            <span>
+              Posted by <Link to={`/admin/users/${j.client_id}`}>{j.client_name ?? "Client"}</Link> · {when(j.created_at)}
+            </span>
+            <span className="mono">{j.job_id}</span>
+          </div>
         </div>
+        {live && isAdmin && (
+          <button
+            type="button"
+            className="btn btn-danger-outline"
+            aria-expanded={cancelling}
+            onClick={() => setCancelling(!cancelling)}
+          >
+            {cancelling ? "Close" : "Cancel job…"}
+          </button>
+        )}
       </div>
 
-      <Section title="Gig">
-        <dl style={{ display: "grid", gridTemplateColumns: "max-content 1fr", gap: "0.35rem 1rem", margin: 0 }}>
-          <dt>Client</dt>
-          <dd style={{ margin: 0 }}>
-            <Link to={`/admin/users/${j.client_id}`}>{j.client_name ?? "Client"}</Link>
-          </dd>
-          <dt>Pay</dt>
-          <dd style={{ margin: 0 }}>{payLine(j.pay_paise, j.pay_unit, j.pay_note)}</dd>
-          <dt>When</dt>
-          <dd style={{ margin: 0 }}>
-            {when(j.starts_at)} – {when(j.ends_at)}
-          </dd>
-          <dt>Slots</dt>
-          <dd style={{ margin: 0 }}>
-            {j.filled_slots} of {j.slots} filled · {j.applications_count} applied
-          </dd>
-          <dt>Posted</dt>
-          <dd style={{ margin: 0 }}>{when(j.created_at)}</dd>
-          {j.cancelled_at && (
-            <>
-              <dt>Cancelled</dt>
-              <dd style={{ margin: 0 }}>{when(j.cancelled_at)}</dd>
-            </>
-          )}
-          {j.completed_at && (
-            <>
-              <dt>Completed</dt>
-              <dd style={{ margin: 0 }}>{when(j.completed_at)}</dd>
-            </>
-          )}
-        </dl>
-        <p style={{ margin: 0, whiteSpace: "pre-wrap" }}>{j.description}</p>
-      </Section>
+      {live && !isAdmin && <Muted>Only admins can cancel jobs. Reviewers moderate KYC.</Muted>}
 
-      <Section title={`Applicants (${j.applicants.length})`}>
-        {j.applicants.length === 0 ? (
-          <Muted>Nobody has applied.</Muted>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Freelancer</th>
-                <th>Status</th>
-                <th>Applied</th>
-                <th>Decided</th>
-                <th>Unlocked</th>
-                <th>Note</th>
-              </tr>
-            </thead>
-            <tbody>
-              {j.applicants.map((a) => (
-                <tr key={a.application_id}>
-                  <td>
-                    <Link to={`/admin/users/${a.freelancer_id}`}>{a.display_name ?? "Freelancer"}</Link>
-                  </td>
-                  <td>
-                    <StatusBadge label={label(a.status)} tone={applicationTone(a.status)} />
-                  </td>
-                  <td>{when(a.applied_at)}</td>
-                  <td>{when(a.decided_at)}</td>
-                  <td>{when(a.unlocked_at)}</td>
-                  <td>{a.note ?? "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Section>
-
-      <Section title="Status history">
-        {j.history.length === 0 ? (
-          <Muted>No status changes recorded.</Muted>
-        ) : (
-          <ol style={{ margin: 0, paddingLeft: "1.25rem" }}>
-            {j.history.map((h, i) => (
-              <li key={`${h.changed_at}-${i}`}>
-                {h.from_status ? `${label(h.from_status)} → ` : "created as "}
-                <strong>{label(h.to_status)}</strong> · {when(h.changed_at)}
-              </li>
-            ))}
-          </ol>
-        )}
-      </Section>
-
-      <Section title="Staff actions">
-        {j.staff_actions.length === 0 ? (
-          <Muted>No staff action on this job.</Muted>
-        ) : (
-          <ul style={{ margin: 0, paddingLeft: "1.25rem" }}>
-            {j.staff_actions.map((x, i) => (
-              <li key={`${x.at}-${i}`}>
-                <strong>{x.action}</strong> · {when(x.at)}
-                {typeof x.data.reason === "string" ? ` · “${x.data.reason}”` : ""}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
-
-      {canStaffCancel(j.status) && (
+      {live && isAdmin && cancelling && (
         <Section title="Cancel this job">
-          {!isAdmin ? (
-            <Muted>Only admins can cancel jobs. Reviewers moderate KYC.</Muted>
-          ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                setTouched(true);
-                if (!problem && window.confirm(`Cancel “${j.title}”? The client and applicants are told, and paid unlocks are refunded.`)) {
-                  cancel.mutate();
-                }
-              }}
-              style={{ display: "grid", gap: "0.5rem" }}
-            >
-              <label htmlFor="cancel-reason" style={{ fontWeight: 600 }}>
-                Reason (kept in the audit log)
-              </label>
+          <form
+            aria-label="Cancel this job"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setTouched(true);
+              if (!problem && window.confirm(`Cancel “${j.title}”? The client and applicants are told, and a contact fee paid before plans is refunded.`)) {
+                cancel.mutate();
+              }
+            }}
+            style={{ display: "grid", gap: "0.75rem" }}
+          >
+            <label className="field-label">
+              Reason (kept in the audit log)
               <textarea
-                id="cancel-reason"
                 rows={3}
                 maxLength={300}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder="e.g. Duplicate of another post"
-                style={{ padding: "0.6rem", borderRadius: "var(--radius-sm)", border: "1px solid var(--color-border)" }}
               />
-              {touched && problem && (
-                <small role="alert" style={{ color: "var(--color-coral-ink, #b42318)" }}>
-                  {problem}
-                </small>
-              )}
-              {cancel.isError && (
-                <small role="alert" style={{ color: "var(--color-coral-ink, #b42318)" }}>
-                  {describeError(cancel.error)}
-                </small>
-              )}
-              <div>
-                <button type="submit" className="btn btn-coral" disabled={cancel.isPending}>
-                  {cancel.isPending ? "Cancelling…" : "Cancel job"}
-                </button>
-              </div>
-            </form>
-          )}
+            </label>
+            {touched && problem && (
+              <small role="alert" style={{ color: "var(--color-coral-ink)" }}>
+                {problem}
+              </small>
+            )}
+            {cancel.isError && (
+              <small role="alert" style={{ color: "var(--color-coral-ink)" }}>
+                {describeError(cancel.error)}
+              </small>
+            )}
+            <div>
+              <button type="submit" className="btn btn-coral" disabled={cancel.isPending}>
+                {cancel.isPending ? "Cancelling…" : "Cancel job"}
+              </button>
+            </div>
+          </form>
         </Section>
       )}
+
+      <section className="card" aria-label="Gig facts">
+        <dl className="facts">
+          <div>
+            <dt>Starts</dt>
+            <dd>
+              {when(j.starts_at)}
+              <small>until {when(j.ends_at)}</small>
+            </dd>
+          </div>
+          <div>
+            <dt>Area</dt>
+            <dd>
+              {j.area_label}
+              <small>{j.city_code}</small>
+            </dd>
+          </div>
+          <div>
+            <dt>Pay</dt>
+            <dd>{payLine(j.pay_paise, j.pay_unit, j.pay_note)}</dd>
+          </div>
+          <div>
+            <dt>Spots</dt>
+            <dd>
+              {j.filled_slots} of {j.slots} filled
+            </dd>
+          </div>
+          {j.cancelled_at && (
+            <div>
+              <dt>Cancelled</dt>
+              <dd>{when(j.cancelled_at)}</dd>
+            </div>
+          )}
+          {j.completed_at && (
+            <div>
+              <dt>Completed</dt>
+              <dd>{when(j.completed_at)}</dd>
+            </div>
+          )}
+        </dl>
+      </section>
+
+      <div className="detail-cols">
+        <div className="detail-col">
+          <Section title="Applicants" aside={`${j.applications_count} applied`}>
+            {j.applicants.length === 0 ? (
+              <Muted>Nobody has applied.</Muted>
+            ) : (
+              <div className="table-scroll">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Freelancer</th>
+                      <th>Status</th>
+                      <th>Applied</th>
+                      <th>Decided</th>
+                      <th>Unlocked</th>
+                      <th title="The worker said so; the app sends no location">Says arrived</th>
+                      <th>Note</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {j.applicants.map((a) => (
+                      <tr key={a.application_id}>
+                        <td>
+                          <Link to={`/admin/users/${a.freelancer_id}`} style={{ fontWeight: 600 }}>
+                            {a.display_name ?? "Freelancer"}
+                          </Link>
+                        </td>
+                        <td>
+                          <StatusBadge label={label(a.status)} tone={applicationTone(a.status)} />
+                        </td>
+                        <td>{when(a.applied_at)}</td>
+                        <td>{when(a.decided_at)}</td>
+                        <td>{when(a.unlocked_at)}</td>
+                        <td>{when(a.arrived_at)}</td>
+                        <td>{a.note ?? "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Section>
+
+          <Section title="Description">
+            <p style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{j.description}</p>
+          </Section>
+        </div>
+
+        <div className="detail-col">
+          <Section title="Status history">
+            {j.history.length === 0 ? (
+              <Muted>No status changes recorded.</Muted>
+            ) : (
+              <ol className="trail">
+                {j.history.map((h, i) => (
+                  <li key={`${h.changed_at}-${i}`} data-current={h.to_status === j.status}>
+                    {h.from_status ? `${label(h.from_status)} → ` : "created as "}
+                    <strong>{label(h.to_status)}</strong>
+                    <small>{when(h.changed_at)}</small>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Section>
+
+          <Section title="Staff actions">
+            {j.staff_actions.length === 0 ? (
+              <Muted>No staff action on this job.</Muted>
+            ) : (
+              <ul className="trail">
+                {j.staff_actions.map((x, i) => (
+                  <li key={`${x.at}-${i}`}>
+                    <strong>{x.action}</strong>
+                    {typeof x.data.reason === "string" && <div>“{x.data.reason}”</div>}
+                    <small>{when(x.at)}</small>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+        </div>
+      </div>
     </div>
   );
 }

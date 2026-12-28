@@ -1,15 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { nearestCity, searchCities, type City } from "../lib/cities";
-import { locateOnce } from "../lib/location";
+import { locateOnce, positionIfAllowed } from "../lib/location";
 import { spacing } from "../theme/tokens";
 import { Button, Chip, Text, TextField } from "../ui";
 import { type StringKey, useT } from "../i18n";
 
 /**
  * Home city, anywhere in India: from the phone's location, or by searching. With `autoLocate`
- * (first sign-up) it looks once by itself when no city is set. Typing always works, so
- * saying no to location never blocks anyone.
+ * (first sign-up) it looks once by itself when no city is set, but only if location is already
+ * allowed: the phone's question opens from the button, next to the reason for it (step 6.1).
+ * Typing always works, so saying no to location never blocks anyone.
  */
 export function CityPicker({
   cities,
@@ -33,13 +34,14 @@ export function CityPicker({
   const selected = live.find((c) => c.code === value);
   const found = searchCities(live, query).filter((c) => c.code !== value);
 
-  const locate = useCallback(async () => {
+  const locate = useCallback(async (ask: boolean) => {
     const mine = ++request.current;
     setProblem(null);
     setLocating(true);
-    const at = await locateOnce();
+    const at = ask ? await locateOnce() : await positionIfAllowed();
     if (mine !== request.current) return;
     setLocating(false);
+    if (!at) return; // not allowed yet: the button asks
     if (at === "denied") return setProblem("city.denied");
     if (at === "unavailable") return setProblem("city.unavailable");
     const city = nearestCity(cities, at);
@@ -52,7 +54,7 @@ export function CityPicker({
   useEffect(() => {
     if (!autoLocate || value || started.current) return;
     started.current = true;
-    void locate();
+    void locate(false);
   }, [autoLocate, value, locate]);
 
   useEffect(
@@ -91,8 +93,11 @@ export function CityPicker({
             variant="secondary"
             block
             loading={locating}
-            onPress={() => void locate()}
+            onPress={() => void locate(true)}
           />
+          <Text variant="caption" color="inkMuted">
+            {t("city.why")}
+          </Text>
           {problem ? (
             <Text variant="caption" color="coralInk" accessibilityRole="alert">
               {t(problem)}

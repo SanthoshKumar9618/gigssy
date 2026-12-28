@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
@@ -177,7 +179,9 @@ _DEV_PII_KEY = "ZGV2LW9ubHktcGlpLWtleS0zMi1ieXRlcy0hISEhISE="  # base64 of 32 de
 _DEV_WEBHOOK_SECRETS = frozenset({"whsec_test", "whsec_local_dev"})
 _DEV_KYC_WEBHOOK_SECRET = "kyc_whsec_local_dev"
 KYC_PROVIDERS = frozenset({"none", "mock", "cashfree"})
+PAYMENT_GATEWAYS = frozenset({"fake", "razorpay", "cashfree"})
 CASHFREE_KYC_ENVS = frozenset({"sandbox", "production"})
+MAP_PROVIDERS = frozenset({"none", "graphhopper"})
 
 MIN_SECRET_CHARS = 32  # JWT_SECRET, PHONE_PEPPER: 256 bits, what HMAC-SHA256 expects
 MIN_WEBHOOK_SECRET_CHARS = 16
@@ -247,14 +251,43 @@ class Settings:
     # "mock" = a local test page (local/test only); "none" = only photo KYC works.
     kyc_provider: str = "none"
     kyc_webhook_secret: str = ""
-    kyc_return_url: str = "gigssy://kyc/done"  # where the provider sends the person back
+    # Where the provider sends the person back. Cashfree accepts https only, so this is our own
+    # page /v1/kyc/return, which opens kyc_app_link: the app's link (differs per app build).
+    kyc_return_url: str = ""
+    kyc_app_link: str = "gigssy://kyc/done"
     # K4: Cashfree Secure ID (DigiLocker). Webhooks are signed with the client secret.
     cashfree_kyc_client_id: str = ""
     cashfree_kyc_client_secret: str = ""
     cashfree_kyc_env: str = "sandbox"  # sandbox | production
     cashfree_kyc_api_version: str = "2024-12-01"
+    # Payments: Cashfree Payment Gateway (24 Dec 2026). A different key pair from Secure ID (KYC).
+    # Webhooks are signed with the client secret.
+    cashfree_pg_client_id: str = ""
+    cashfree_pg_client_secret: str = ""
+    cashfree_pg_env: str = "sandbox"  # sandbox | production
+    cashfree_pg_api_version: str = "2026-01-01"
+    # Auto-pay for the worker plan: off = one-off payments only (owner, 24 Dec 2026).
+    autopay_enabled: bool = False
     # Public website (privacy policy, terms, account deletion page): sent to the app in /v1/meta
     public_web_url: str = "https://gigssy.com"
+    # Help page (6.2): what the app may show. Empty = the app shows no contact and promises
+    # no reply time; cases inside the app work either way.
+    support_email: str = ""
+    support_phone: str = ""
+    support_reply_hours: int = 0  # 0 = no promise
+    # Maps: address search. "none" = the API answers MAPS_UNAVAILABLE and the app falls back.
+    map_geocoding_provider: str = "none"  # none | graphhopper
+    # Maps: the way to a gig. "none" = MAPS_UNAVAILABLE; the app still offers Navigate.
+    map_routing_provider: str = "none"  # none | graphhopper
+    graphhopper_api_key: str = ""
+    # What our GraphHopper plan allows, for all API copies together (counted in Redis).
+    graphhopper_max_rps: int = 1
+    graphhopper_daily_credits: int = 500
+    # Seconds to keep found addresses in Redis; 0 = never (GraphHopper must agree first).
+    map_provider_cache_ttl: int = 0
+    # Gigs posted from this moment show ID-verified workers the exact address before an unlock
+    # (maps M6a). None = only after an unlock.
+    address_visible_from: datetime | None = None
 
     @property
     def is_dev(self) -> bool:
@@ -287,22 +320,11 @@ class Settings:
         # A known webhook secret = anyone can forge "payment.captured" and unlock for free.
         if self.payment_gateway == "fake":
             problems.append("PAYMENT_GATEWAY=fake")
-        if (
-            self.razorpay_webhook_secret in _DEV_WEBHOOK_SECRETS
-            or len(self.razorpay_webhook_secret.strip()) < MIN_WEBHOOK_SECRET_CHARS
-        ):
-            problems.append(
-                f"RAZORPAY_WEBHOOK_SECRET (at least {MIN_WEBHOOK_SECRET_CHARS} characters)"
-            )
-        # Test cards are free money: a test key in production unlocks contacts for nothing.
-        live_only = self.app_env == "production"
-        key_prefixes = ("rzp_live_",) if live_only else ("rzp_live_", "rzp_test_")
-        if self.razorpay_key_id == "rzp_test_local" or not self.razorpay_key_id.startswith(
-            key_prefixes
-        ):
-            problems.append(f"RAZORPAY_KEY_ID ({' or '.join(key_prefixes)}...)")
-        if not self.razorpay_key_secret.strip():
-            problems.append("RAZORPAY_KEY_SECRET")
+        # Only the gateway in use needs its keys.
+        if self.payment_gateway == "razorpay":
+            problems += self._razorpay_problems()
+        if self.payment_gateway == "cashfree":
+            problems += self._cashfree_pg_problems()
         # main.py sends allow_credentials=True: with "*" Starlette echoes ANY site's origin,
         # so any web page could call the API with a signed-in browser's cookies/headers.
         # Plain http (localhost dev servers) has no place outside local/test either.
@@ -319,6 +341,8 @@ class Settings:
                 problems.append(
                     f"CASHFREE_KYC_CLIENT_SECRET (at least {MIN_WEBHOOK_SECRET_CHARS} characters)"
                 )
+            if not self.kyc_return_url.startswith("https://"):
+                problems.append("KYC_RETURN_URL (https://<api>/v1/kyc/return)")
             # Sandbox checks nobody's real ID: a sandbox "verified" in production is free.
             if self.app_env == "production" and self.cashfree_kyc_env != "production":
                 problems.append("CASHFREE_KYC_ENV=production")
@@ -327,6 +351,10 @@ class Settings:
             or len(self.kyc_webhook_secret.strip()) < MIN_WEBHOOK_SECRET_CHARS
         ):
             problems.append(f"KYC_WEBHOOK_SECRET (at least {MIN_WEBHOOK_SECRET_CHARS} characters)")
+        if (
+            "graphhopper" in (self.map_geocoding_provider, self.map_routing_provider)
+        ) and not self.graphhopper_api_key.strip():
+            problems.append("GRAPHHOPPER_API_KEY")
         # Without Redis every API copy has no general limit: one bot can call the feed forever.
         if self.app_env == "production" and not self.redis_url:
             problems.append("REDIS_URL (rate limits)")
@@ -334,6 +362,38 @@ class Settings:
             raise InsecureConfiguration(
                 f"APP_ENV={self.app_env} has missing, weak or dev settings: {', '.join(problems)}"
             )
+
+    # Test cards are free money: a test key in production unlocks contacts for nothing.
+    def _razorpay_problems(self) -> list[str]:
+        problems = []
+        if (
+            self.razorpay_webhook_secret in _DEV_WEBHOOK_SECRETS
+            or len(self.razorpay_webhook_secret.strip()) < MIN_WEBHOOK_SECRET_CHARS
+        ):
+            problems.append(
+                f"RAZORPAY_WEBHOOK_SECRET (at least {MIN_WEBHOOK_SECRET_CHARS} characters)"
+            )
+        live_only = self.app_env == "production"
+        key_prefixes = ("rzp_live_",) if live_only else ("rzp_live_", "rzp_test_")
+        if self.razorpay_key_id == "rzp_test_local" or not self.razorpay_key_id.startswith(
+            key_prefixes
+        ):
+            problems.append(f"RAZORPAY_KEY_ID ({' or '.join(key_prefixes)}...)")
+        if not self.razorpay_key_secret.strip():
+            problems.append("RAZORPAY_KEY_SECRET")
+        return problems
+
+    def _cashfree_pg_problems(self) -> list[str]:
+        problems = []
+        if not self.cashfree_pg_client_id.strip():
+            problems.append("CASHFREE_PG_CLIENT_ID")
+        if len(self.cashfree_pg_client_secret.strip()) < MIN_WEBHOOK_SECRET_CHARS:
+            problems.append(
+                f"CASHFREE_PG_CLIENT_SECRET (at least {MIN_WEBHOOK_SECRET_CHARS} characters)"
+            )
+        if self.app_env == "production" and self.cashfree_pg_env != "production":
+            problems.append("CASHFREE_PG_ENV=production")
+        return problems
 
 
 def _kyc_provider(raw: str | None, app_env: str) -> str:
@@ -344,11 +404,81 @@ def _kyc_provider(raw: str | None, app_env: str) -> str:
     return value
 
 
-def _cashfree_kyc_env(raw: str) -> str:
+def _map_provider(name: str) -> str:
+    raw = os.getenv(name, "")
+    value = raw.strip().lower() or "none"
+    if value not in MAP_PROVIDERS:
+        raise ValueError(f"{name} must be one of {sorted(MAP_PROVIDERS)}, not {raw!r}")
+    return value
+
+
+def _seconds_or_off(name: str) -> int:
+    raw = os.getenv(name, "").strip()
+    return 0 if raw == "0" else positive_int({name: raw}, name, 0)
+
+
+def _support_email(raw: str) -> str:
+    value = raw.strip()
+    if value and not re.fullmatch(r"[^@\s?&]+@[^@\s?&]+\.[^@\s?&]+", value):
+        raise ValueError("SUPPORT_EMAIL must be one email address")
+    return value
+
+
+def _support_phone(raw: str) -> str:
+    value = re.sub(r"[\s-]", "", raw)
+    if value and not re.fullmatch(r"\+?\d{8,15}", value):
+        raise ValueError("SUPPORT_PHONE must be one phone number, like +918012345678")
+    return value
+
+
+def _address_visible_from(raw: str) -> datetime | None:
+    """A typo or a missing time zone must stop the start-up, not show addresses too early."""
+    if not raw.strip():
+        return None
+    try:
+        value = datetime.fromisoformat(raw.strip())
+    except ValueError:
+        value = None
+    if value is None or value.tzinfo is None:
+        raise ValueError(
+            "ADDRESS_VISIBLE_FROM must be a date and time with its zone, "
+            f"like 2027-01-15T09:00:00+05:30, not {raw!r}"
+        )
+    return value
+
+
+def _kyc_app_link(raw: str, app_env: str) -> str:
+    """Default: the app build that goes with this environment (app/app.config.ts)."""
+    value = raw.strip()
+    if not value:
+        scheme = {"production": "gigssy", "staging": "gigssy-staging"}.get(app_env, "gigssy-dev")
+        return f"{scheme}://kyc/done"
+    # Only our own app (exp:// = Expo Go): the return page must never lead anywhere else.
+    if not re.fullmatch(r"(gigssy(-dev|-staging)?|exp)://[^\s\"'<>]+", value):
+        raise ValueError("KYC_APP_LINK must be an app link, like gigssy://kyc/done")
+    return value
+
+
+def _cashfree_env(name: str) -> str:
+    raw = os.getenv(name, "sandbox")
     value = raw.strip().lower()
     if value not in CASHFREE_KYC_ENVS:
-        raise ValueError(f"CASHFREE_KYC_ENV must be 'sandbox' or 'production', not {raw!r}")
+        raise ValueError(f"{name} must be 'sandbox' or 'production', not {raw!r}")
     return value
+
+
+def _payment_gateway(raw: str) -> str:
+    value = raw.strip().lower()
+    if value not in PAYMENT_GATEWAYS:
+        raise ValueError(f"PAYMENT_GATEWAY must be one of {sorted(PAYMENT_GATEWAYS)}, not {raw!r}")
+    return value
+
+
+def _on_off(name: str) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    if raw not in ("", "true", "false"):
+        raise ValueError(f"{name} must be true or false, not {raw!r}")
+    return raw == "true"
 
 
 def _otp_channel(raw: str) -> str:
@@ -378,7 +508,7 @@ def get_settings() -> Settings:
         phone_pepper=os.getenv("PHONE_PEPPER", _DEV_PHONE_PEPPER),
         pii_key_b64=os.getenv("PII_KEY", _DEV_PII_KEY),
         admin_jwt_audience=os.getenv("ADMIN_JWT_AUDIENCE", "gigssy-admin"),
-        payment_gateway=os.getenv("PAYMENT_GATEWAY", "fake"),
+        payment_gateway=_payment_gateway(os.getenv("PAYMENT_GATEWAY", "fake")),
         razorpay_key_id=os.getenv("RAZORPAY_KEY_ID", "rzp_test_local"),
         razorpay_webhook_secret=os.getenv("RAZORPAY_WEBHOOK_SECRET", "whsec_test"),
         sms_provider=os.getenv("SMS_PROVIDER", "console"),
@@ -409,13 +539,29 @@ def get_settings() -> Settings:
         redis_url=os.getenv("REDIS_URL", "").strip(),
         release=os.getenv("RAILWAY_GIT_COMMIT_SHA", os.getenv("GIT_COMMIT", ""))[:12],
         kyc_provider=_kyc_provider(os.getenv("KYC_PROVIDER"), app_env),
+        cashfree_pg_client_id=os.getenv("CASHFREE_PG_CLIENT_ID", "").strip(),
+        cashfree_pg_client_secret=os.getenv("CASHFREE_PG_CLIENT_SECRET", "").strip(),
+        cashfree_pg_env=_cashfree_env("CASHFREE_PG_ENV"),
+        cashfree_pg_api_version=os.getenv("CASHFREE_PG_API_VERSION", "2026-01-01").strip(),
+        autopay_enabled=_on_off("AUTOPAY_ENABLED"),
         kyc_webhook_secret=os.getenv(
             "KYC_WEBHOOK_SECRET", _DEV_KYC_WEBHOOK_SECRET if app_env in DEV_ENVS else ""
         ),
-        kyc_return_url=os.getenv("KYC_RETURN_URL", "gigssy://kyc/done"),
+        kyc_return_url=os.getenv("KYC_RETURN_URL", "").strip(),
+        kyc_app_link=_kyc_app_link(os.getenv("KYC_APP_LINK", ""), app_env),
         cashfree_kyc_client_id=os.getenv("CASHFREE_KYC_CLIENT_ID", "").strip(),
         cashfree_kyc_client_secret=os.getenv("CASHFREE_KYC_CLIENT_SECRET", "").strip(),
-        cashfree_kyc_env=_cashfree_kyc_env(os.getenv("CASHFREE_KYC_ENV", "sandbox")),
+        cashfree_kyc_env=_cashfree_env("CASHFREE_KYC_ENV"),
         cashfree_kyc_api_version=os.getenv("CASHFREE_KYC_API_VERSION", "2024-12-01").strip(),
         public_web_url=os.getenv("PUBLIC_WEB_URL", "https://gigssy.com").rstrip("/"),
+        support_email=_support_email(os.getenv("SUPPORT_EMAIL", "")),
+        support_phone=_support_phone(os.getenv("SUPPORT_PHONE", "")),
+        support_reply_hours=positive_int(os.environ, "SUPPORT_REPLY_HOURS", 0),
+        map_geocoding_provider=_map_provider("MAP_GEOCODING_PROVIDER"),
+        map_routing_provider=_map_provider("MAP_ROUTING_PROVIDER"),
+        graphhopper_api_key=os.getenv("GRAPHHOPPER_API_KEY", "").strip(),
+        graphhopper_max_rps=positive_int(os.environ, "GRAPHHOPPER_MAX_RPS", 1),
+        graphhopper_daily_credits=positive_int(os.environ, "GRAPHHOPPER_DAILY_CREDITS", 500),
+        map_provider_cache_ttl=_seconds_or_off("MAP_PROVIDER_CACHE_TTL"),
+        address_visible_from=_address_visible_from(os.getenv("ADDRESS_VISIBLE_FROM", "")),
     )

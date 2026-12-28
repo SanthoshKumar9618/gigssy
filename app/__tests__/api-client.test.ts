@@ -224,7 +224,7 @@ describe("ETag (S8)", () => {
         status: same ? 304 : 200,
         ok: !same,
         headers: { get: (h: string) => (h.toLowerCase() === "etag" ? etag : null) },
-        text: async () => (same ? "" : JSON.stringify({ categories: [{ code: "x", unlock_paise: price }] })),
+        text: async () => (same ? "" : JSON.stringify({ categories: [{ code: "x", price: price }] })),
       } as unknown as Response;
     }) as typeof fetch;
     return { calls, fetchImpl, setPrice: (p: number) => (price = p) };
@@ -233,7 +233,7 @@ describe("ETag (S8)", () => {
   it("sends the kept tag, uses the kept body on 304, and takes a changed answer", async () => {
     const server = metaServer();
     const api = createApiClient({ baseUrl: "http://api", store: memoryTokenStore(null), fetchImpl: server.fetchImpl });
-    const first = (await api.get("/v1/meta", { anonymous: true })) as { categories: { unlock_paise: number }[] };
+    const first = (await api.get("/v1/meta", { anonymous: true })) as { categories: { price: number }[] };
     expect(server.calls[0]["If-None-Match"]).toBeUndefined();
 
     const again = (await api.get("/v1/meta", { anonymous: true })) as typeof first;
@@ -242,7 +242,7 @@ describe("ETag (S8)", () => {
 
     server.setPrice(5900);
     const changed = (await api.get("/v1/meta", { anonymous: true })) as typeof first;
-    expect(changed.categories[0].unlock_paise).toBe(5900);
+    expect(changed.categories[0].price).toBe(5900);
   });
 
 });

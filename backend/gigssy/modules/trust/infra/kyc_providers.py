@@ -203,6 +203,12 @@ class CashfreeKycProvider:
     def create_session(
         self, submission_id: uuid.UUID, user_id: uuid.UUID, return_url: str
     ) -> HostedSession:
+        if not return_url.startswith("https://"):
+            # Cashfree answers 400 redirect_url_value_invalid; say what to fix instead.
+            log.error(
+                "KYC_RETURN_URL must be https://<api>/v1/kyc/return for KYC_PROVIDER=cashfree"
+            )
+            raise VerificationUnavailable("the return page is not set up")
         # verification_id is ours (the submission id): the webhook and the status call name it.
         ref = str(submission_id)
         data = self._call(

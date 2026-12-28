@@ -2,19 +2,19 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarCheck, RefreshCw } from "lucide-react";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
-import type { PlanSettings, UnlockModel } from "../api/types";
+import type { PlanSettings } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
-import { StatusBadge } from "../components/StatusBadge";
-import { MODEL_TEXT, type PlanForm, formFrom, formPriceLine, planChange, planFormProblem, priceLine } from "./plan/logic";
+import { PLAN_NAME, type PlanCode, type PlanForm, formFrom, percentToBps, planChange, planFormProblem, pricesLine, youKeep } from "./plan/logic";
+import { rupeesToPaise } from "./payments/logic";
 import { when } from "./users/logic";
 
 const KEY = ["admin", "plan"] as const;
 
 function describeError(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.status === 403) return "Only admins can change the plan.";
+    if (err.status === 403) return "Only admins can change the plans.";
     return err.message || err.code;
   }
   return "Can't reach the Gigssy API.";
@@ -22,17 +22,17 @@ function describeError(err: unknown): string {
 
 const STAT_LABELS: [key: string, label: string, money?: boolean][] = [
   ["with_access", "Workers with access now"],
-  ["paying", "On a paid month now"],
+  ["paying", "On a paid plan now"],
   ["autopay_active", "Auto-pay on"],
   ["autopay_halted", "Auto-pay halted (payment failing)"],
-  ["paid_30d", "Months paid, last 30 days"],
+  ["paid_30d", "Plans paid, last 30 days"],
   ["revenue_30d_paise", "Plan revenue, last 30 days (GST incl.)", true],
   ["referral_grants_30d", "Referral rewards, last 30 days"],
 ];
 
 /**
- * Worker plan (12 Dec 2026): ₹49 + GST a month instead of a fee per contact. Admins set the
- * price, GST, length and free days, or switch back to the fee per unlock. Audited.
+ * Plans and GST: the three worker plans (1 month, 6 months, 1 year). Admins set the prices, the
+ * GST inside them, the GST number on receipts and the free days. Audited.
  */
 export function PlanPage() {
   const { state } = useAuth();
@@ -45,9 +45,10 @@ export function PlanPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-        <PageTitle icon={CalendarCheck} title="Worker plan">
-          What workers pay to unlock client contacts. New accounts get free days first; a referral that counts gives both
-          people more. Changes apply to new payments; a running auto-pay keeps the amount it was set up with.
+        <PageTitle icon={CalendarCheck} title="Plans and GST">
+          What workers pay to apply to gigs; contacts are free once a client accepts them. New accounts get free days
+          first, and a referral gives both people more when the new person&apos;s ID is approved. Changes apply to new
+          payments; a running auto-pay keeps the amount it was set up with.
         </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void plan.refetch()} disabled={plan.isFetching}>
           <RefreshCw size={16} /> Refresh
@@ -62,27 +63,49 @@ export function PlanPage() {
         </p>
       ) : plan.isLoading || !s ? (
         <p className="card" style={{ margin: 0 }}>
-          Loading the plan…
+          Loading the plans…
         </p>
       ) : (
         <>
           <div className="card" style={{ display: "grid", gap: "0.5rem" }}>
-            <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-              <StatusBadge label={MODEL_TEXT[s.unlock_model as UnlockModel]?.label ?? s.unlock_model} tone={s.unlock_model === "plan" ? "teal" : "amber"} />
-              <span style={{ color: "var(--color-ink-muted)" }}>{MODEL_TEXT[s.unlock_model as UnlockModel]?.what}</span>
-            </div>
-            <p style={{ margin: 0, fontSize: "1.2rem" }} className="mono">
-              {priceLine(s.base_paise, s.gst_bps, s.period_days)}
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Plan</th>
+                  <th>Price (GST included)</th>
+                  <th>GST in it</th>
+                  <th>You keep</th>
+                </tr>
+              </thead>
+              <tbody>
+                {s.options.map((o) => (
+                  <tr key={o.code}>
+                    <td>
+                      {PLAN_NAME[o.code]} <span style={{ color: "var(--color-ink-muted)" }}>({o.period_days} days)</span>
+                    </td>
+                    <td className="mono">{formatPaise(o.price_paise)}</td>
+                    <td className="mono">{formatPaise(o.gst_paise)}</td>
+                    <td className="mono">{formatPaise(youKeep(o.price_paise, s.gst_bps))}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p style={{ margin: 0, color: "var(--color-ink-muted)", fontSize: "0.85rem" }}>
+              You keep: after GST and Cashfree&apos;s fee, about 1.95%. Your settlement report has the exact fee.
+            </p>
+            <p style={{ margin: 0 }}>
+              GST <strong>{s.gst_bps / 100}%</strong> · GST number:{" "}
+              <strong className="mono">{s.gstin ?? "not set (receipts don't show one)"}</strong>
             </p>
             <p style={{ margin: 0 }}>
               Free days for a new account: <strong>{s.welcome_days}</strong> · per referral (each person): <strong>{s.referral_days}</strong>
             </p>
             {s.updated_at && <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>Last changed {when(s.updated_at)}</p>}
-            {!isAdmin && <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>You can read the plan. Only admins can change it.</p>}
+            {!isAdmin && <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>You can read the plans. Only admins can change them.</p>}
             {isAdmin && !editing && (
               <div>
                 <button type="button" className="btn btn-teal" onClick={() => setEditing(true)}>
-                  Change the plan…
+                  Change prices or GST…
                 </button>
               </div>
             )}
@@ -94,7 +117,7 @@ export function PlanPage() {
               onCancel={() => setEditing(false)}
               onDone={(saved) => {
                 setEditing(false);
-                setNotice({ tone: "teal", text: `Saved. Workers now see ${priceLine(saved.base_paise, saved.gst_bps, saved.period_days)}.` });
+                setNotice({ tone: "teal", text: `Saved. Workers now see ${pricesLine(saved)}.` });
                 void plan.refetch();
               }}
               onError={(err) => setNotice({ tone: "coral", text: describeError(err) })}
@@ -145,8 +168,12 @@ function ChangeForm({
     onError,
   });
   const set = (patch: Partial<PlanForm>) => setForm((f) => ({ ...f, ...patch }));
-  const line = formPriceLine(form);
-  const switchingOff = current.unlock_model === "plan" && form.unlockModel === "per_unlock";
+  /** Under each price: what is left of it, as the admin types. */
+  const keeps = (code: PlanCode) => {
+    const paise = rupeesToPaise(form[code]);
+    const bps = percentToBps(form.gstPercent);
+    return paise === null || bps === null ? "₹1 to ₹10,000" : `You keep about ${formatPaise(youKeep(paise, bps))}`;
+  };
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -154,36 +181,23 @@ function ChangeForm({
     if (change) save.mutate();
   }
 
-  const field = (label: string, key: keyof PlanForm, hint?: string) => (
+  const field = (label: string, key: keyof PlanForm, hint: string, mode: "decimal" | "text" = "decimal") => (
     <label style={{ display: "grid", gap: "0.3rem" }}>
       {label}
-      <input inputMode="decimal" value={form[key]} onChange={(e) => set({ [key]: e.target.value })} style={{ padding: "0.5rem" }} />
-      {hint && <span style={{ color: "var(--color-ink-muted)", fontSize: "0.85rem" }}>{hint}</span>}
+      <input inputMode={mode} value={form[key]} onChange={(e) => set({ [key]: e.target.value })} style={{ padding: "0.5rem" }} />
+      <span style={{ color: "var(--color-ink-muted)", fontSize: "0.85rem" }}>{hint}</span>
     </label>
   );
 
   return (
-    <form onSubmit={submit} aria-label="Change the plan" className="card" style={{ display: "grid", gap: "0.75rem", borderColor: "var(--color-teal)" }}>
-      <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Change the worker plan</h2>
-      <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: "0.3rem" }}>
-        <legend style={{ marginBottom: "0.3rem" }}>How workers pay</legend>
-        {(Object.keys(MODEL_TEXT) as UnlockModel[]).map((m) => (
-          <label key={m}>
-            <input type="radio" name="model" checked={form.unlockModel === m} onChange={() => set({ unlockModel: m })} />{" "}
-            <strong>{MODEL_TEXT[m].label}</strong> — {MODEL_TEXT[m].what}
-          </label>
-        ))}
-      </fieldset>
-      {switchingOff && (
-        <p role="note" style={{ margin: 0, color: "var(--color-coral)" }}>
-          Switching off: no new plan payments are taken and every unlock costs the category price again, even for workers who
-          still have paid days. Running auto-pay is not cancelled at the gateway; tell those workers first.
-        </p>
-      )}
+    <form onSubmit={submit} aria-label="Change plans and GST" className="card" style={{ display: "grid", gap: "0.75rem", borderColor: "var(--color-teal)" }}>
+      <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Change prices, GST or free days</h2>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: "0.75rem" }}>
-        {field("Plan price in rupees, before GST", "base", "₹1 to ₹1,000")}
-        {field("GST %", "gstPercent", "Added on top; 0 to 28")}
-        {field("Days one payment buys", "periodDays", "7 to 366")}
+        {field("1 month, in rupees", "month", keeps("month"))}
+        {field("6 months, in rupees", "half_year", keeps("half_year"))}
+        {field("1 year, in rupees", "year", keeps("year"))}
+        {field("GST %", "gstPercent", "Inside the price; 0 to 28")}
+        {field("GST number", "gstin", "Shown on receipts; empty = none", "text")}
         {field("Free days for a new account", "welcomeDays", "0 to 366")}
         {field("Free days per referral (each person)", "referralDays", "0 to 366")}
       </div>
@@ -197,14 +211,10 @@ function ChangeForm({
         </p>
       ) : !problem && !change ? (
         <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>Nothing has changed yet.</p>
-      ) : line ? (
-        <p style={{ margin: 0 }} className="mono">
-          Workers will be charged {line}
-        </p>
       ) : null}
       <div style={{ display: "flex", gap: "0.75rem" }}>
         <button type="submit" className="btn btn-teal" disabled={save.isPending || (!problem && !change)}>
-          {save.isPending ? "Saving…" : "Save the plan"}
+          {save.isPending ? "Saving…" : "Save changes"}
         </button>
         <button type="button" className="btn btn-outline" onClick={onCancel}>
           Cancel

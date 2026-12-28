@@ -24,6 +24,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Audit
+         * @description Admin only. Every staff action, every view of personal data, and what the system did.
+         */
+        get: operations["list_audit_admin_v1_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/audit/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Audit Log
+         * @description Admin only. The rows for a CSV file. A POST, because the export is itself logged.
+         */
+        post: operations["export_audit_log_admin_v1_audit_export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/boosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Boosts
+         * @description Paid boosts, newest first, with the workers alerted and the applications since.
+         */
+        get: operations["boosts_admin_v1_boosts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/categories": {
         parameters: {
             query?: never;
@@ -39,8 +99,7 @@ export interface paths {
         put?: never;
         /**
          * Create Category
-         * @description Admin only. A new category is created WITH its unlock and boost prices, so the app
-         *     never shows a category nobody can pay in. Audited as ``category.create``.
+         * @description Admin only. A new category is created WITH its boost prices. Audited as ``category.create``.
          *     Errors: ``CATEGORY_EXISTS`` (code or name), ``INVALID_CATEGORY``, ``INVALID_PRICE``.
          */
         post: operations["create_category_admin_v1_categories_post"];
@@ -135,6 +194,167 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/disputes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Disputes Queue
+         * @description Cases about gigs. ``open`` = waits for us, longest wait first; ``waiting`` = waits for the
+         *     person; ``user_id`` = opened by or about them. A name is null once that person is hidden.
+         */
+        get: operations["disputes_queue_admin_v1_disputes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/disputes/{dispute_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Dispute Detail */
+        get: operations["dispute_detail_admin_v1_disputes__dispute_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/disputes/{dispute_id}/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assign Dispute
+         * @description Admin only, audited: the caller takes the case (also from another admin).
+         */
+        post: operations["assign_dispute_admin_v1_disputes__dispute_id__assign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/disputes/{dispute_id}/reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Dispute
+         * @description Admin only, audited: ask for details. The case then waits for the person.
+         */
+        post: operations["answer_dispute_admin_v1_disputes__dispute_id__reply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/disputes/{dispute_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Dispute
+         * @description Admin only, audited, final. Moves no money and voids no no-show: do that with the refund
+         *     and no-show endpoints. 409 = already decided; 403 = the admin is part of the case.
+         */
+        post: operations["resolve_dispute_admin_v1_disputes__dispute_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Feedback
+         * @description Ratings, newest first; ``user_id`` = given or received by them. Phone numbers in the words
+         *     are masked.
+         */
+        get: operations["feedback_admin_v1_feedback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/growth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Growth
+         * @description Admin only, like the weekly metrics. Counts only, no personal data.
+         */
+        get: operations["growth_admin_v1_growth_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * System Health
+         * @description Measured now: database round trip, worker heartbeat, waiting events. Outside services are
+         *     not called: only whether an account is set up, and when it was last used.
+         */
+        get: operations["system_health_admin_v1_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/jobs": {
         parameters: {
             query?: never;
@@ -203,6 +423,27 @@ export interface paths {
          *     apply bans, deletion requests pending and stuck (in progress over an hour).
          */
         get: operations["get_kpis_admin_v1_kpis_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/kyc/decided": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Decided Kyc
+         * @description Approved or rejected submissions, newest decision first. No images and no ID digits:
+         *     opening one is the separate, audited call. Declared before ``/kyc/{submission_id}``.
+         */
+        get: operations["get_decided_kyc_admin_v1_kyc_decided_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -291,6 +532,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/maps/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Map Usage
+         * @description Map provider calls and credits today (UTC day = from 05:30 IST).
+         */
+        get: operations["map_usage_admin_v1_maps_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/metrics/weekly": {
         parameters: {
             query?: never;
@@ -324,7 +585,8 @@ export interface paths {
          * No Shows
          * @description F4.7: no-show strikes for review. ``counted`` = still counts towards BR-15 (newest
          *     first); ``voided`` = withdrawn after a dispute (newest decision first). Each row carries
-         *     the worker's counted no-shows in 30 days and their running apply ban, if any.
+         *     the worker's name, the gig's title and client, the worker's counted no-shows in 30 days
+         *     and their running apply ban, if any. A name is null once that person is hidden.
          */
         get: operations["no_shows_admin_v1_no_shows_get"];
         put?: never;
@@ -397,6 +659,27 @@ export interface paths {
          *     fee per contact (unlock prices from ``/admin/v1/prices``).
          */
         patch: operations["change_plan_settings_admin_v1_plan_patch"];
+        trace?: never;
+    };
+    "/admin/v1/police-checks/decided": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Decided Police Checks
+         * @description Decided police checks, newest decision first; ``expired`` = was approved, now out of date.
+         *     No certificate here: opening one is audited.
+         */
+        get: operations["decided_police_checks_admin_v1_police_checks_decided_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/admin/v1/police-checks/queue": {
@@ -495,6 +778,28 @@ export interface paths {
          * @description Admin only. Drop a change that has not started; the current price runs on.
          */
         post: operations["cancel_scheduled_price_admin_v1_prices_cancel_scheduled_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/ratings/{rating_id}/moderation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Moderate Rating
+         * @description Admin only, audited, and can be changed later. ``comment_hidden``: the stars still count;
+         *     ``hidden``: not shown and not counted. Nobody can edit the words. 403 = the admin gave or got
+         *     this rating.
+         */
+        put: operations["moderate_rating_admin_v1_ratings__rating_id__moderation_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -618,6 +923,109 @@ export interface paths {
          *     earlier suspension); lift it with ``/users/{id}/unsuspend`` if they should be back.
          */
         post: operations["resolve_report_admin_v1_reports__report_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Platform Rules
+         * @description The numbers the platform follows, from the code that enforces them. Read-only: the app and
+         *     the terms tell people the same numbers, so they change together, with a release.
+         */
+        get: operations["platform_rules_admin_v1_rules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/signals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fraud Signals
+         * @description Patterns to look at, most serious first. Nobody is blocked by a signal.
+         */
+        get: operations["fraud_signals_admin_v1_signals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/signals/{kind}/{user_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Signal
+         * @description Admin only, audited. The signal (``GET /admin/v1/signals``) stays away until something new
+         *     happens.
+         */
+        post: operations["dismiss_signal_admin_v1_signals__kind___user_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Staff
+         * @description Admin only. Everybody with a staff role, admins first.
+         */
+        get: operations["list_staff_admin_v1_staff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/staff/{user_id}/reviewer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Reviewer
+         * @description Admin only, audited. Makes an account a reviewer, or stops it. The admin role is only
+         *     given and taken on the server (409 for an admin's account).
+         */
+        put: operations["set_reviewer_admin_v1_staff__user_id__reviewer_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -889,6 +1297,27 @@ export interface paths {
          * @description Reserves a slot. The job row is locked, so the last slot can't be given out twice.
          */
         post: operations["accept_application_v1_applications__application_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/applications/{application_id}/arrived": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark Arrived
+         * @description The worker is at the gig: the client is told, no position is sent. From 2 h before the start
+         *     until the end (409 ARRIVAL_CLOSED), on an unlocked gig (409 NOT_ON_GIG). Safe to repeat.
+         */
+        put: operations["mark_arrived_v1_applications__application_id__arrived_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1316,6 +1745,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/disputes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Disputes
+         * @description The caller's own cases: running ones first, then the newest decided ones (at most 50).
+         */
+        get: operations["my_disputes_v1_disputes_get"];
+        put?: never;
+        /**
+         * Open Dispute
+         * @description Open a case about a gig: its client, or a worker accepted on it. The same request again
+         *     returns the same case; 409 ``DISPUTE_OPEN`` = another case about this gig is running.
+         */
+        post: operations["open_dispute_v1_disputes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{dispute_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Dispute */
+        get: operations["my_dispute_v1_disputes__dispute_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/disputes/{dispute_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reply To Dispute
+         * @description 409 once the case is decided.
+         */
+        post: operations["reply_to_dispute_v1_disputes__dispute_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/geocoding/autocomplete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Autocomplete Address
+         * @description Up to 5 addresses in India for a half-typed text; ``lat`` + ``lng`` put nearer ones first.
+         *
+         *     ``503 MAPS_UNAVAILABLE`` (not set up, down) or ``503 MAPS_BUSY``: use the phone's own search
+         *     or the map pin instead.
+         */
+        get: operations["autocomplete_address_v1_geocoding_autocomplete_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/geocoding/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Address At Point
+         * @description The address a map pin stands on. Same 503 answers as the search.
+         */
+        get: operations["address_at_point_v1_geocoding_reverse_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbox": {
         parameters: {
             query?: never;
@@ -1394,7 +1928,12 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Edit Job
+         * @description Your own open gig, until you accept someone (then ``409 GIG_LOCKED``). People waiting for
+         *     an answer are told when the pay or the time changes. Sending the same again changes nothing.
+         */
+        patch: operations["edit_job_v1_jobs__job_id__patch"];
         trace?: never;
     };
     "/v1/jobs/{job_id}/applications": {
@@ -1649,6 +2188,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/maps/clusters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Map Clusters
+         * @description Counts per fixed map square, for the part of the map in ``bbox`` (west,south,east,north).
+         *
+         *     ``kind=workers``: ID-verified workers active in the last 7 days. Squares with fewer than 3 are
+         *     left out, and no position, name or id is ever returned.
+         *     ``kind=jobs``: open gigs, with the filters of the feed. From zoom 14 the gigs themselves, at an
+         *     approximate place; the exact one is only in the gig's own page, under its rules.
+         *     ``422 MAP_AREA_TOO_LARGE``: ask to zoom in.
+         */
+        get: operations["map_clusters_v1_maps_clusters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/maps/routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Route To Job
+         * @description The way by road to a gig whose exact address you may see. A POST, so that your position is
+         *     in no URL and no access log.
+         *
+         *     ``403 ADDRESS_LOCKED``: same rule as ``address_visible`` on the gig. ``422 NO_ROUTE``: no road
+         *     there, or further than 150 km. ``503 MAPS_UNAVAILABLE`` or ``MAPS_BUSY``: a directions link to
+         *     the gig still works.
+         */
+        post: operations["route_to_job_v1_maps_routes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -1683,6 +2273,28 @@ export interface paths {
          */
         get: operations["my_applications_v1_me_applications_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Availability */
+        get: operations["get_availability_v1_me_availability_get"];
+        /**
+         * Set Availability
+         * @description Only new-gig alerts follow it: I can still apply to any gig, and messages, invitations and
+         *     news about my own gigs still come.
+         */
+        put: operations["set_availability_v1_me_availability_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1846,6 +2458,130 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/earnings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Earnings
+         * @description Pay for gigs I finished as a worker. The client pays me directly, so "received" is only
+         *     what I ticked myself.
+         */
+        get: operations["my_earnings_v1_me_earnings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/earnings/{application_id}/received": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark Pay Received
+         * @description Again = no change. ``409 GIG_NOT_FINISHED`` before the client marks the gig done.
+         */
+        put: operations["mark_pay_received_v1_me_earnings__application_id__received_put"];
+        post?: never;
+        /** Unmark Pay Received */
+        delete: operations["unmark_pay_received_v1_me_earnings__application_id__received_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/favourite-workers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Favourites
+         * @description People who finished a gig for me and whose newest rating from me is 5 stars.
+         */
+        get: operations["my_favourites_v1_me_favourite_workers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/goal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Goal
+         * @description What I want to earn each month. It stays until I change or remove it.
+         */
+        put: operations["set_goal_v1_me_goal_put"];
+        post?: never;
+        /** Remove Goal */
+        delete: operations["remove_goal_v1_me_goal_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/job-drafts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Drafts
+         * @description Newest first. Nobody else can see them.
+         */
+        get: operations["my_drafts_v1_me_job_drafts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/job-drafts/{draft_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Draft
+         * @description The app makes the id, so a retry saves the same draft. At most 10 (``DRAFTS_FULL``).
+         */
+        put: operations["save_draft_v1_me_job_drafts__draft_id__put"];
+        post?: never;
+        /** Delete Draft */
+        delete: operations["delete_draft_v1_me_job_drafts__draft_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/jobs": {
         parameters: {
             query?: never;
@@ -1902,6 +2638,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Payments
+         * @description What I paid Gigssy and got back in a month. Free unlocks are not payments.
+         */
+        get: operations["my_payments_v1_me_payments_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/payments/{payment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Payment
+         * @description One payment and its refunds. 404 for anybody else's.
+         */
+        get: operations["my_payment_v1_me_payments__payment_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/plan": {
         parameters: {
             query?: never;
@@ -1932,15 +2708,15 @@ export interface paths {
         };
         /**
          * My Referral
-         * @description My code (made on first view), how many people it brought, and my free unlocks.
+         * @description My code (made on first view), how many people it brought, and the days earned.
          */
         get: operations["my_referral_v1_me_referral_get"];
         put?: never;
         /**
          * Enter Referral Code
          * @description Enter a friend's code: once, within 7 days of joining, before the first finished gig.
-         *     When this person finishes their first gig (worker or client) both people get the reward:
-         *     ``reward_days`` of plan access while the plan is on, else a free unlock. Errors:
+         *     When this person's ID is approved (or was already) both get ``reward_days`` of plan
+         *     access, at most 12 rewards a year each. Errors:
          *     ``REFERRAL_CODE_UNKNOWN``, ``REFERRAL_OWN_CODE``, ``REFERRAL_ALREADY_SET``,
          *     ``REFERRAL_TOO_LATE``.
          */
@@ -1971,6 +2747,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/saved-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Saved Jobs
+         * @description Open gigs first, newest first. A closed one stays a day, then leaves the list.
+         */
+        get: operations["my_saved_jobs_v1_me_saved_jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/saved-jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Job
+         * @description Again = no change. ``409 JOB_NOT_OPEN``; ``409 SAVED_FULL`` at 100.
+         */
+        put: operations["save_job_v1_me_saved_jobs__job_id__put"];
+        post?: never;
+        /** Unsave Job */
+        delete: operations["unsave_job_v1_me_saved_jobs__job_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/skills": {
         parameters: {
             query?: never;
@@ -1984,6 +2801,43 @@ export interface paths {
          * @description Categories you work in (max 10). Job alerts use them; an empty list means all.
          */
         put: operations["set_skills_v1_me_skills_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/stats/hiring": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Hiring Stats */
+        get: operations["my_hiring_stats_v1_me_stats_hiring_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/stats/work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Work Stats
+         * @description Only for me: nobody else can read these numbers.
+         */
+        get: operations["my_work_stats_v1_me_stats_work_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -2044,8 +2898,8 @@ export interface paths {
         /**
          * Meta
          * @description App start-up data. Categories come from the database (admins manage them in the
-         *     console): active ones with an unlock price in force, in the admin's order, with that
-         *     price, so the app always shows what the gateway will charge.
+         *     console): the active ones, in the admin's order. The plans come with their prices, so the
+         *     app always shows what the gateway will charge.
          *
          *     Cached for up to a minute and cleared when an admin changes prices, categories or
          *     the plan (S8). ``ETag`` + ``If-None-Match``: an unchanged answer is ``304`` with no body.
@@ -2073,7 +2927,8 @@ export interface paths {
          * @description Turn on auto-pay. The first charge is booked for when the current access (free or
          *     paid) ends, so nothing is charged during free days. Open ``autopay_url`` to approve the
          *     mandate; it turns ``active`` on the gateway's signed webhook. A second call while pending
-         *     returns the same link. 503 ``AUTOPAY_UNAVAILABLE`` if the gateway can't do auto-pay.
+         *     returns the same link. 503 ``AUTOPAY_UNAVAILABLE`` if it is switched off
+         *     or the gateway can't do it (``autopay_available``).
          */
         post: operations["setup_autopay_v1_plan_autopay_post"];
         /**
@@ -2097,10 +2952,11 @@ export interface paths {
         put?: never;
         /**
          * Buy Plan
-         * @description Pay once for ``period_days`` (added after the days left). Opens in the last 5 days or
-         *     after access ended: 409 ``RENEW_TOO_EARLY`` before, ``AUTOPAY_ACTIVE`` with auto-pay on,
-         *     ``PLAN_OFF`` when the admin switched the plan off. An unpaid order is handed back. Days are
-         *     granted only by the signed webhook: poll ``GET /v1/plan/orders/{order_id}``.
+         * @description Pay once for a plan, any time: its days are added after the days left. An unpaid order
+         *     for the same plan is handed back; choosing another plan closes it. A key whose order has
+         *     since expired returns that order (``status`` 'expired'): ask again with a new key. 409
+         *     ``AUTOPAY_ACTIVE`` with auto-pay on, ``PLAN_CHANGED`` when two plans were chosen at once.
+         *     Days are granted only by the signed webhook: poll ``GET /v1/plan/orders/{order_id}``.
          */
         post: operations["buy_plan_v1_plan_orders_post"];
         delete?: never;
@@ -2198,36 +3054,11 @@ export interface paths {
         put?: never;
         /**
          * Create Unlock Order
-         * @description Accepted freelancer only. Same Idempotency-Key (or a second tap) -> the same order.
-         *
-         *     Worker plan on (``/v1/meta`` ``plan.unlock_model`` = ``plan``): no checkout. With plan
-         *     access the contact is unlocked at once (``gateway`` 'plan', ``amount_paise`` 0,
-         *     ``unlocked`` true); without it 402 ``PLAN_REQUIRED`` (send the person to the plan).
-         *     Plan off (``per_unlock``): an order to pay at the gateway, as before.
+         * @description Open the client's contact: accepted freelancer only, free and at once (``gateway``
+         *     'plan', ``amount_paise`` 0, ``unlocked`` true), also when the worker's plan has ended since
+         *     they applied. Same Idempotency-Key -> the same answer.
          */
         post: operations["create_unlock_order_v1_unlocks_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/unlocks/credit": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Unlock With Credit
-         * @description F5.5: use one free unlock (earned by a referral) instead of paying. Unlocked at once:
-         *     ``status`` 'paid', ``gateway`` 'credit', ``unlocked`` true. 409 ``NO_UNLOCK_CREDIT`` when
-         *     none are left, ``PAYMENT_PENDING`` while a gateway payment for it may still land.
-         */
-        post: operations["unlock_with_credit_v1_unlocks_credit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2243,7 +3074,7 @@ export interface paths {
         };
         /**
          * Get Unlock Status
-         * @description Poll every 2 s for up to 30 s after checkout, then show "payment pending" (doc 3).
+         * @description How one contact order stands (mine only).
          */
         get: operations["get_unlock_status_v1_unlocks__order_id__get"];
         put?: never;
@@ -2318,6 +3149,22 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AddressAtPointOut */
+        AddressAtPointOut: {
+            /**
+             * Address
+             * @description null when no address is known there
+             */
+            address: string | null;
+            /** Area */
+            area: string | null;
+            /**
+             * Attribution
+             * @description Show it with the address
+             * @default © OpenStreetMap contributors
+             */
+            attribution?: string;
+        };
         /**
          * AddressBody
          * @description Optional home address, anywhere in India. Every part may be left empty.
@@ -2348,6 +3195,34 @@ export interface components {
              */
             state?: string;
         };
+        /** AddressOut */
+        AddressOut: {
+            /**
+             * Area
+             * @description Neighbourhood or city, for the public area label
+             */
+            area: string | null;
+            /**
+             * Label
+             * @description Full address text
+             */
+            label: string;
+            /** Lat */
+            lat: number;
+            /** Lng */
+            lng: number;
+        };
+        /** AddressSuggestionsOut */
+        AddressSuggestionsOut: {
+            /**
+             * Attribution
+             * @description Show it with the results
+             * @default © OpenStreetMap contributors
+             */
+            attribution?: string;
+            /** Items */
+            items: components["schemas"]["AddressOut"][];
+        };
         /** AdminApplicantOut */
         AdminApplicantOut: {
             /**
@@ -2360,6 +3235,11 @@ export interface components {
              * Format: date-time
              */
             applied_at: string;
+            /**
+             * Arrived At
+             * @description The worker said so; not a position (6.7)
+             */
+            arrived_at: string | null;
             /** Decided At */
             decided_at: string | null;
             /** Display Name */
@@ -2637,6 +3517,17 @@ export interface components {
              * Format: date-time
              */
             applied_at: string;
+            /**
+             * Arrived At
+             * @description When the worker said they were there; not a position (6.7)
+             */
+            arrived_at?: string | null;
+            /**
+             * Category Gigs
+             * @description Finished gigs in this gig's category (6.8)
+             * @default 0
+             */
+            category_gigs?: number;
             /** Display Name */
             display_name: string | null;
             /**
@@ -2644,6 +3535,12 @@ export interface components {
              * Format: uuid
              */
             freelancer_id: string;
+            /**
+             * Gigs With Me
+             * @description Finished gigs for this client (6.8)
+             * @default 0
+             */
+            gigs_with_me?: number;
             /** Id Verified */
             id_verified: boolean;
             /** Jobs Done */
@@ -2682,6 +3579,101 @@ export interface components {
             /** Note */
             note?: string | null;
         };
+        /** AuditExportOut */
+        AuditExportOut: {
+            /** Items */
+            items: components["schemas"]["AuditRowOut"][];
+            /**
+             * More
+             * @description True = over 5000 rows matched; choose fewer days
+             */
+            more: boolean;
+        };
+        /** AuditPageOut */
+        AuditPageOut: {
+            /**
+             * Items
+             * @description Newest first
+             */
+            items: components["schemas"]["AuditRowOut"][];
+            /**
+             * Next Before
+             * @description Pass as `before` for older ones; null = no more
+             */
+            next_before: number | null;
+        };
+        /** AuditRowOut */
+        AuditRowOut: {
+            /**
+             * About Id
+             * @description The person it was about, if any
+             */
+            about_id: string | null;
+            /** About Name */
+            about_name: string | null;
+            /**
+             * Action
+             * @description e.g. kyc.approve
+             */
+            action: string;
+            /** Actor Id */
+            actor_id: string | null;
+            /**
+             * Actor Kind
+             * @enum {string}
+             */
+            actor_kind: "staff" | "system" | "user";
+            /** Actor Name */
+            actor_name: string | null;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            /** Entity Id */
+            entity_id: string | null;
+            /** Entity Type */
+            entity_type: string;
+            /** Id */
+            id: number;
+            /**
+             * Ip
+             * @description Staff entries only
+             */
+            ip: string | null;
+            /**
+             * Label
+             * @description Case number or gig title
+             */
+            label: string | null;
+        };
+        /** AvailabilityBody */
+        AvailabilityBody: {
+            /**
+             * Available Today
+             * @description Shown on my profile; ends by itself at midnight
+             */
+            available_today: boolean;
+            /**
+             * Paused From
+             * @description No new-gig alerts from this day
+             */
+            paused_from?: string | null;
+            /**
+             * Paused To
+             * @description ... to this day, included
+             */
+            paused_to?: string | null;
+            /**
+             * Week
+             * @description Times I usually work: morning 6-12, afternoon 12-17, evening 17-22 (IST). Empty = any time. New-gig alerts come only for gigs that start in these
+             */
+            week: string[];
+        };
         /** AvatarBody */
         AvatarBody: {
             /**
@@ -2717,7 +3709,7 @@ export interface components {
             price_paise: number | null;
             /**
              * Reason
-             * @description Why not: active | pending | not_open | starts_too_late | too_short | no_price
+             * @description Why not: active | pending | not_open | invite_only | starts_too_late | too_short | no_price
              */
             reason: string | null;
             /**
@@ -2765,12 +3757,103 @@ export interface components {
              */
             order_id: string;
             /**
+             * Payment Session Id
+             * @description Opens the checkout (cashfree). Null: nothing to pay, or not needed
+             */
+            payment_session_id?: string | null;
+            /**
              * Status
              * @description created | paid | expired | refunded
              */
             status: string;
             /** Tier */
             tier: string;
+        };
+        /** BoostRow */
+        BoostRow: {
+            /** Alerted */
+            alerted: number;
+            /** Amount Paise */
+            amount_paise: number;
+            /** Applied */
+            applied: number;
+            /** Category */
+            category: string;
+            /**
+             * Client Id
+             * Format: uuid
+             */
+            client_id: string;
+            /** Client Name */
+            client_name: string;
+            /** Ends At */
+            ends_at: string | null;
+            /** Hired */
+            hired: boolean;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Job Title */
+            job_title: string;
+            /**
+             * Order Id
+             * Format: uuid
+             */
+            order_id: string;
+            /**
+             * Paid At
+             * Format: date-time
+             */
+            paid_at: string;
+            /** Refunded Paise */
+            refunded_paise: number;
+            /** Starts At */
+            starts_at: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "running" | "ended" | "refunded";
+            /**
+             * Tier
+             * @enum {string}
+             */
+            tier: "urgent" | "wide";
+        };
+        /** BoostSummary */
+        BoostSummary: {
+            /** Ended */
+            ended: number;
+            /** Month Count */
+            month_count: number;
+            /** Month Hired */
+            month_hired: number;
+            /** Month Paid Paise */
+            month_paid_paise: number;
+            /** Month Refunded Paise */
+            month_refunded_paise: number;
+            /** Month Started */
+            month_started: number;
+            /** Refunded */
+            refunded: number;
+            /** Running */
+            running: number;
+        };
+        /** BoostsOut */
+        BoostsOut: {
+            /** Items */
+            items: components["schemas"]["BoostRow"][];
+            summary: components["schemas"]["BoostSummary"];
+        };
+        /** BuyPlanBody */
+        BuyPlanBody: {
+            /**
+             * Plan
+             * @enum {string}
+             */
+            plan: "month" | "half_year" | "year";
         };
         /** CancelBody */
         CancelBody: {
@@ -2818,15 +3901,13 @@ export interface components {
              * @default 100
              */
             sort_order?: number;
-            /**
-             * Unlock Paise
-             * @description Empty = ₹49 with police check, else ₹29
-             */
-            unlock_paise?: number | null;
         };
         /** CategoryOut */
         CategoryOut: {
-            /** Boost Urgent Paise */
+            /**
+             * Boost Urgent Paise
+             * @description Boost price in force now
+             */
             boost_urgent_paise: number | null;
             /** Boost Wide Paise */
             boost_wide_paise: number | null;
@@ -2848,11 +3929,6 @@ export interface components {
             requires_police_check: boolean;
             /** Sort Order */
             sort_order: number;
-            /**
-             * Unlock Paise
-             * @description Unlock price in force now
-             */
-            unlock_paise: number | null;
         };
         /** CategoryUpdateBody */
         CategoryUpdateBody: {
@@ -2931,6 +4007,79 @@ export interface components {
              */
             application_id: string;
         };
+        /** DecidedKycItem */
+        DecidedKycItem: {
+            /** Decided At */
+            decided_at: string | null;
+            /**
+             * Decided By
+             * @description staff | auto
+             */
+            decided_by: string | null;
+            /**
+             * Display Name
+             * @description null once hidden or suspended
+             */
+            display_name?: string | null;
+            /** Id Type */
+            id_type: string | null;
+            /** Method */
+            method: string;
+            /** Reject Reason */
+            reject_reason: string | null;
+            /** Reviewer Id */
+            reviewer_id: string | null;
+            /** Reviewer Name */
+            reviewer_name: string | null;
+            /** Reviewer Note */
+            reviewer_note: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Submission Id
+             * Format: uuid
+             */
+            submission_id: string;
+            /** Submitted At */
+            submitted_at: string | null;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
+        /** DecidedPoliceItem */
+        DecidedPoliceItem: {
+            /**
+             * Check Id
+             * Format: uuid
+             */
+            check_id: string;
+            /** Decided At */
+            decided_at: string | null;
+            /**
+             * Display Name
+             * @description null once hidden or suspended
+             */
+            display_name?: string | null;
+            /** Requested At */
+            requested_at: string | null;
+            /** Reviewer Id */
+            reviewer_id: string | null;
+            /** Reviewer Name */
+            reviewer_name: string | null;
+            /** Reviewer Note */
+            reviewer_note: string | null;
+            /** Status */
+            status: string;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** Valid Until */
+            valid_until: string | null;
+        };
         /** DeletionOut */
         DeletionOut: {
             /**
@@ -2975,6 +4124,360 @@ export interface components {
         DeviceUnregisterBody: {
             /** Push Token */
             push_token: string;
+        };
+        /** DisputeAnswerBody */
+        DisputeAnswerBody: {
+            /** Message */
+            message: string;
+        };
+        /** DisputeBody */
+        DisputeBody: {
+            /**
+             * About User Id
+             * @description Client with several accepted workers: which one
+             */
+            about_user_id?: string | null;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            kind: components["schemas"]["DisputeKind"];
+            /** Message */
+            message: string;
+        };
+        /** DisputeDetailOut */
+        DisputeDetailOut: {
+            /** Case No */
+            case_no: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at: string | null;
+            /**
+             * Dispute Id
+             * Format: uuid
+             */
+            dispute_id: string;
+            /** In Review */
+            in_review: boolean;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Job Title */
+            job_title: string | null;
+            kind: components["schemas"]["DisputeKind"];
+            /** Messages */
+            messages: components["schemas"]["DisputeMessageOut"][];
+            /** Outcome */
+            outcome: ("upheld" | "rejected") | null;
+            /**
+             * Status
+             * @description open = waits for Gigssy; waiting = waits for this person
+             * @enum {string}
+             */
+            status: "open" | "waiting" | "resolved";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * DisputeKind
+         * @enum {string}
+         */
+        DisputeKind: "unlock_refund" | "not_paid" | "no_show" | "gig_different" | "other";
+        /** DisputeMessageOut */
+        DisputeMessageOut: {
+            /**
+             * Author
+             * @enum {string}
+             */
+            author: "user" | "staff";
+            /** Body */
+            body: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+        };
+        /** DisputeOut */
+        DisputeOut: {
+            /** Case No */
+            case_no: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at: string | null;
+            /**
+             * Dispute Id
+             * Format: uuid
+             */
+            dispute_id: string;
+            /** In Review */
+            in_review: boolean;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Job Title */
+            job_title: string | null;
+            kind: components["schemas"]["DisputeKind"];
+            /** Outcome */
+            outcome: ("upheld" | "rejected") | null;
+            /**
+             * Status
+             * @description open = waits for Gigssy; waiting = waits for this person
+             * @enum {string}
+             */
+            status: "open" | "waiting" | "resolved";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** DisputeReplyBody */
+        DisputeReplyBody: {
+            /** Message */
+            message: string;
+            /**
+             * Message Id
+             * Format: uuid
+             * @description Made by the app; a retry with it posts nothing new
+             */
+            message_id: string;
+        };
+        /** DisputeResolveBody */
+        DisputeResolveBody: {
+            /**
+             * Message
+             * @description Sent to the person who opened the case; kept in the audit log
+             */
+            message: string;
+            /**
+             * Other Message
+             * @description Also tell the other person, in these words. None = don't
+             */
+            other_message?: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "upheld" | "rejected";
+        };
+        /** DraftBody */
+        DraftBody: {
+            form: components["schemas"]["DraftForm"];
+            /**
+             * Step
+             * @description The page of the form it was saved on
+             */
+            step: number;
+        };
+        /**
+         * DraftForm
+         * @description The post form as far as it is filled in. Checked only when the gig is posted.
+         */
+        DraftForm: {
+            /**
+             * Address
+             * @description Encrypted at rest
+             * @default
+             */
+            address?: string;
+            /**
+             * Area Label
+             * @default
+             */
+            area_label?: string;
+            /** Category Code */
+            category_code?: string | null;
+            /**
+             * Day
+             * @description A calendar day, never 'tomorrow'
+             */
+            day?: string | null;
+            /**
+             * Description
+             * @default
+             */
+            description?: string;
+            /**
+             * Hours
+             * @default
+             */
+            hours?: string;
+            /** Invite */
+            invite?: string[];
+            /** Lat */
+            lat?: number | null;
+            /** Lng */
+            lng?: number | null;
+            /**
+             * Map Address
+             * @default
+             */
+            map_address?: string;
+            /**
+             * Pay
+             * @description Rupees, as typed
+             * @default
+             */
+            pay?: string;
+            /**
+             * Pay Note
+             * @default
+             */
+            pay_note?: string;
+            /** @default fixed */
+            pay_unit?: components["schemas"]["PayUnit"];
+            /**
+             * Slots
+             * @default 1
+             */
+            slots?: number;
+            /**
+             * Start Time
+             * @description HH:MM in India, or empty
+             * @default
+             */
+            start_time?: string;
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+        };
+        /** DraftOut */
+        DraftOut: {
+            /**
+             * Draft Id
+             * Format: uuid
+             */
+            draft_id: string;
+            form: components["schemas"]["DraftForm"];
+            /**
+             * Step
+             * @description The page of the form it was saved on
+             */
+            step: number;
+            /**
+             * Updated At
+             * Format: date-time
+             * @description Deleted 30 days after this
+             */
+            updated_at: string;
+        };
+        /** DraftSaved */
+        DraftSaved: {
+            /**
+             * Draft Id
+             * Format: uuid
+             */
+            draft_id: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** EarnedGigOut */
+        EarnedGigOut: {
+            /**
+             * Application Id
+             * Format: uuid
+             */
+            application_id: string;
+            /** Category */
+            category: string;
+            /** Client Name */
+            client_name: string | null;
+            /**
+             * Completed At
+             * Format: date-time
+             */
+            completed_at: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Pay Paise
+             * @description Agreed pay for the whole gig (hourly pay x its hours)
+             */
+            pay_paise: number;
+            /**
+             * Received At
+             * @description When the worker ticked it; null = to collect
+             */
+            received_at: string | null;
+            /** Title */
+            title: string;
+        };
+        /** EarningsOut */
+        EarningsOut: {
+            /** Earned Paise */
+            earned_paise: number;
+            /**
+             * First Month
+             * @description Month of the first finished gig, if any
+             */
+            first_month: string | null;
+            /**
+             * Items
+             * @description Gigs finished in this month, newest first
+             */
+            items: components["schemas"]["EarnedGigOut"][];
+            /**
+             * Month
+             * @description YYYY-MM, a month in India
+             */
+            month: string;
+            /** Received Paise */
+            received_paise: number;
+            /**
+             * To Collect Before Paise
+             * @description Still to collect from earlier months
+             */
+            to_collect_before_paise: number;
+            /** To Collect Paise */
+            to_collect_paise: number;
+        };
+        /**
+         * EditJobBody
+         * @description Leave out what stays the same.
+         */
+        EditJobBody: {
+            /** Description */
+            description?: string | null;
+            /** Ends At */
+            ends_at?: string | null;
+            /** Pay Amount Paise */
+            pay_amount_paise?: number | null;
+            /** Slots */
+            slots?: number | null;
+            /** Starts At */
+            starts_at?: string | null;
+            /** Title */
+            title?: string | null;
         };
         /** EmailCodeBody */
         EmailCodeBody: {
@@ -3033,6 +4536,34 @@ export interface components {
              * @default 50
              */
             auto_reject?: number;
+        };
+        /** FavouriteOut */
+        FavouriteOut: {
+            /**
+             * Available Today
+             * @description They said so for today (6.9)
+             * @default false
+             */
+            available_today?: boolean;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Gigs With Me
+             * @description Gigs they finished for me
+             */
+            gigs_with_me: number;
+            /**
+             * Last Gig At
+             * Format: date-time
+             */
+            last_gig_at: string;
+            /** Rating Avg */
+            rating_avg: number | null;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
         };
         /** FeedItemOut */
         FeedItemOut: {
@@ -3094,6 +4625,64 @@ export interface components {
             /** Radius Km */
             radius_km: number;
         };
+        /** FeedbackRow */
+        FeedbackRow: {
+            /** Comment */
+            comment: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Flags */
+            flags: ("contact" | "rude" | "after_report")[];
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Job Status */
+            job_status: string;
+            /** Job Title */
+            job_title: string;
+            /** Moderated At */
+            moderated_at: string | null;
+            /** Moderated By Name */
+            moderated_by_name: string | null;
+            /** Moderation */
+            moderation: ("kept" | "comment_hidden" | "hidden") | null;
+            /** Ratee Avg */
+            ratee_avg: number | null;
+            /** Ratee Count */
+            ratee_count: number;
+            /**
+             * Ratee Id
+             * Format: uuid
+             */
+            ratee_id: string;
+            /** Ratee Name */
+            ratee_name: string;
+            /** Rater Given */
+            rater_given: number;
+            /** Rater Given Avg */
+            rater_given_avg: number;
+            /**
+             * Rater Id
+             * Format: uuid
+             */
+            rater_id: string;
+            /** Rater Name */
+            rater_name: string;
+            /** Rater No Shows 30D */
+            rater_no_shows_30d: number;
+            /**
+             * Rating Id
+             * Format: uuid
+             */
+            rating_id: string;
+            /** Stars */
+            stars: number;
+        };
         /** ForgotPasswordBody */
         ForgotPasswordBody: {
             /**
@@ -3121,10 +4710,136 @@ export interface components {
              */
             status?: string;
         };
+        /** GoalBody */
+        GoalBody: {
+            /** Monthly Paise */
+            monthly_paise: number;
+        };
+        /** Growth */
+        Growth: {
+            /** Applied 30D */
+            applied_30d: number;
+            /** Demand */
+            demand: [
+                string,
+                number
+            ][];
+            /** Filled 30D */
+            filled_30d: number;
+            /** Months */
+            months: components["schemas"]["MonthGrowth"][];
+            /** People */
+            people: number;
+            /** Posted 30D */
+            posted_30d: number;
+            /** Started 30D */
+            started_30d: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** Health */
+        Health: {
+            /** Database Ms */
+            database_ms: number;
+            /** Dead Letters */
+            dead_letters: number;
+            /** Last Code At */
+            last_code_at: string | null;
+            /** Last Payment Message At */
+            last_payment_message_at: string | null;
+            /** Last Push At */
+            last_push_at: string | null;
+            /** Outbox Oldest Seconds */
+            outbox_oldest_seconds: number;
+            /** Outbox Waiting */
+            outbox_waiting: number;
+            /** Schema Revision */
+            schema_revision: string | null;
+            /** Worker Last Seen Seconds */
+            worker_last_seen_seconds: number | null;
+            /** Workers Running */
+            workers_running: number;
+        };
+        /** HealthOut */
+        HealthOut: {
+            /**
+             * Api Started At
+             * Format: date-time
+             */
+            api_started_at: string;
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            health: components["schemas"]["Health"];
+            /** Integrations */
+            integrations: components["schemas"]["Integration"][];
+            /** Release */
+            release: string | null;
+        };
+        /**
+         * HiddenBecause
+         * @enum {string}
+         */
+        HiddenBecause: "unlock" | "verify_id" | "closed" | "daily_limit";
+        /** HiringStatsOut */
+        HiringStatsOut: {
+            /**
+             * Fill Minutes
+             * @description Median, posted to filled
+             */
+            fill_minutes: number | null;
+            /**
+             * Filled
+             * @description Every place was taken at some moment
+             */
+            filled: number;
+            /**
+             * First Applicant Minutes
+             * @description Median, posted to first application
+             */
+            first_applicant_minutes: number | null;
+            /** Posted */
+            posted: number;
+            /**
+             * Rating Avg
+             * @description From workers only
+             */
+            rating_avg: number | null;
+            /** Rating Count */
+            rating_count: number;
+            /**
+             * Rehired
+             * @description Workers who finished 2 or more gigs for me, ever
+             */
+            rehired: number;
+            /** Still Open */
+            still_open: number;
+            /**
+             * Weeks
+             * @description The last 6 weeks, this one last
+             */
+            weeks: components["schemas"]["HiringWeekOut"][];
+        };
+        /** HiringWeekOut */
+        HiringWeekOut: {
+            /**
+             * Filled
+             * @description Of the gigs posted in this week
+             */
+            filled: number;
+            /** Posted */
+            posted: number;
+            /**
+             * Starts On
+             * Format: date
+             * @description A Monday
+             */
+            starts_on: string;
         };
         /** HostedStartResponse */
         HostedStartResponse: {
@@ -3185,13 +4900,43 @@ export interface components {
             /** Unread Count */
             unread_count: number;
         };
+        /**
+         * Integration
+         * @description An outside service. ``state``: 'live' = real account set up; 'test' = a local stand-in or
+         *     the provider's test mode; 'off' = nothing set up.
+         */
+        Integration: {
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "payments" | "codes" | "push" | "storage" | "id_check" | "maps" | "redis" | "error_tracking";
+            /** Provider */
+            provider: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "live" | "test" | "off";
+        };
         /** JobCreated */
         JobCreated: {
+            /**
+             * Invited
+             * @description How many people were invited; others were left out
+             * @default 0
+             */
+            invited?: number;
             /**
              * Job Id
              * Format: uuid
              */
             job_id: string;
+            /**
+             * Public From
+             * @description Only the invited see it before this; null = public now (6.8)
+             */
+            public_from?: string | null;
             /** Slots */
             slots: number;
             /** Status */
@@ -3203,13 +4948,24 @@ export interface components {
         JobDetailOut: {
             /** Address */
             address: string | null;
+            address_hidden_because: components["schemas"]["HiddenBecause"] | null;
             /**
              * Address Revealed
-             * @description Exact address and pin only after unlock (BR-06)
+             * @description The contact is unlocked, or it is your own gig (BR-06). Not whether the address is shown: that is address_visible
              */
             address_revealed: boolean;
+            /**
+             * Address Visible
+             * @description address, lat and lng are filled. Also before an unlock, for ID-verified workers while the gig is open and for the hired one until it is finished, on gigs posted since /v1/meta address_visible_from
+             */
+            address_visible: boolean;
             /** Area Label */
             area_label: string;
+            /**
+             * Can Edit
+             * @description Your own gig, nobody accepted yet and not started (6.4)
+             */
+            can_edit: boolean;
             /** Category */
             category: string;
             /**
@@ -3240,6 +4996,12 @@ export interface components {
             has_pano?: boolean;
             /** Interested */
             interested: number;
+            /**
+             * Invited
+             * @description The client invited you (6.8)
+             * @default false
+             */
+            invited?: boolean;
             /** Is Mine */
             is_mine: boolean;
             /**
@@ -3251,16 +5013,36 @@ export interface components {
             lat: number | null;
             /** Lng */
             lng: number | null;
+            /** My Accepted At */
+            my_accepted_at?: string | null;
             /** My Application Id */
             my_application_id: string | null;
             /** My Application Status */
             my_application_status: string | null;
+            /**
+             * My Arrived At
+             * @description When you said so (6.7)
+             */
+            my_arrived_at?: string | null;
+            /** My Unlocked At */
+            my_unlocked_at?: string | null;
             /** Pay Note */
             pay_note: string | null;
             /** Pay Paise */
             pay_paise: number;
             /** Pay Unit */
             pay_unit: string;
+            /**
+             * Public From
+             * @description In the future: only the invited can see it until then
+             */
+            public_from?: string | null;
+            /**
+             * Saved
+             * @description In your saved gigs (6.5)
+             * @default false
+             */
+            saved?: boolean;
             /** Slots */
             slots: number;
             /**
@@ -3393,7 +5175,7 @@ export interface components {
         LegalBody: {
             /**
              * Version
-             * @example 2026-12
+             * @example 2026-12-24
              */
             version: string;
         };
@@ -3401,6 +5183,121 @@ export interface components {
         LiftBody: {
             /** Note */
             note: string;
+        };
+        /** MapCallsOut */
+        MapCallsOut: {
+            /**
+             * Busy
+             * @description Refused because a limit was reached (ours or the provider's)
+             */
+            busy: number;
+            /**
+             * Failed
+             * @description The provider was down, too slow or refused our account
+             */
+            failed: number;
+            /**
+             * Kind
+             * @description search | reverse | route
+             */
+            kind: string;
+            /** Ok */
+            ok: number;
+        };
+        /** MapCellOut */
+        MapCellOut: {
+            /**
+             * Count
+             * @description Gigs: how many
+             */
+            count?: number | null;
+            /**
+             * Count Band
+             * @description Workers: at least this many
+             * @example 5+
+             */
+            count_band?: string | null;
+            /**
+             * Lat
+             * @description Middle of a fixed map square, not anyone's position
+             */
+            lat: number;
+            /** Lng */
+            lng: number;
+        };
+        /** MapClustersOut */
+        MapClustersOut: {
+            /** Cells */
+            cells: components["schemas"]["MapCellOut"][];
+            /**
+             * Jobs
+             * @description Single gigs, from zoom 14
+             * @default []
+             */
+            jobs?: components["schemas"]["MapJobOut"][];
+            /**
+             * More Jobs
+             * @description Only the first 200 gigs are in the answer
+             * @default false
+             */
+            more_jobs?: boolean;
+        };
+        /** MapJobOut */
+        MapJobOut: {
+            /**
+             * Approximate
+             * @default true
+             * @constant
+             */
+            approximate?: true;
+            /** Area Label */
+            area_label: string;
+            /** Category */
+            category: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Lat
+             * @description Within about 400 m of the gig, always the same point
+             */
+            lat: number;
+            /** Lng */
+            lng: number;
+            /** Pay Paise */
+            pay_paise: number;
+            /** Pay Unit */
+            pay_unit: string;
+            /** Title */
+            title: string;
+            /** Urgency */
+            urgency: string;
+        };
+        /** MapUsageOut */
+        MapUsageOut: {
+            /** Calls */
+            calls: components["schemas"]["MapCallsOut"][];
+            /**
+             * Counted
+             * @description false: no Redis, so nothing is counted or limited
+             */
+            counted: boolean;
+            /** Credits Limit */
+            credits_limit: number | null;
+            /**
+             * Credits Used
+             * @description Our own count since 00:00 UTC
+             */
+            credits_used: number | null;
+            /** Routes On */
+            routes_on: boolean;
+            /**
+             * Search On
+             * @description Address search uses the provider
+             */
+            search_on: boolean;
         };
         /** MarkReadBody */
         MarkReadBody: {
@@ -3509,6 +5406,85 @@ export interface components {
             /** Sender Id */
             sender_id: string | null;
         };
+        /** ModerateBody */
+        ModerateBody: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "kept" | "comment_hidden" | "hidden";
+            /**
+             * Note
+             * @description Kept in the audit log
+             */
+            note: string;
+        };
+        /** ModeratedOut */
+        ModeratedOut: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "kept" | "comment_hidden" | "hidden";
+            /**
+             * Rating Id
+             * Format: uuid
+             */
+            rating_id: string;
+        };
+        /** MoneyLineOut */
+        MoneyLineOut: {
+            /** Amount Paise */
+            amount_paise: number;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Gig Title */
+            gig_title: string | null;
+            /**
+             * Kind
+             * @description unlock | boost | subscription
+             */
+            kind: string;
+            /**
+             * Payment Id
+             * Format: uuid
+             */
+            payment_id: string;
+            /**
+             * Reason
+             * @description Refunds only: client_cancelled | no_show | duplicate | goodwill | other
+             */
+            reason: string | null;
+            /**
+             * Refund Id
+             * @description Set when the line is a refund
+             */
+            refund_id: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "paid" | "on_the_way" | "delayed" | "refunded";
+        };
+        /** MonthGrowth */
+        MonthGrowth: {
+            /** Back Pct */
+            back_pct: (number | null)[];
+            /** Jobs Posted */
+            jobs_posted: number;
+            /**
+             * Month
+             * Format: date
+             */
+            month: string;
+            /** New People */
+            new_people: number;
+            /** Partial */
+            partial: boolean;
+        };
         /** MyApplicationOut */
         MyApplicationOut: {
             /**
@@ -3563,6 +5539,11 @@ export interface components {
              * @default 0
              */
             pending?: number;
+            /**
+             * Public From
+             * @description Only the invited see it before (6.8)
+             */
+            public_from?: string | null;
             /** Slots */
             slots: number;
             /**
@@ -3582,6 +5563,67 @@ export interface components {
             unlocked?: number;
             /** Urgency */
             urgency: string;
+        };
+        /** MyMoneyOut */
+        MyMoneyOut: {
+            /**
+             * Fees Paise
+             * @description Paid in this month, less what of it was refunded
+             */
+            fees_paise: number;
+            /**
+             * First Month
+             * @description Month of the first payment, if any
+             */
+            first_month: string | null;
+            /**
+             * Items
+             * @description Payments and refunds, newest first
+             */
+            items: components["schemas"]["MoneyLineOut"][];
+            /**
+             * Month
+             * @description YYYY-MM, a month in India
+             */
+            month: string;
+        };
+        /** MyPaymentOut */
+        MyPaymentOut: {
+            /** Amount Paise */
+            amount_paise: number;
+            /** Gig Title */
+            gig_title: string | null;
+            /**
+             * Gstin
+             * @description Gigssy's GST number, once the admin entered it
+             */
+            gstin: string | null;
+            /** Job Id */
+            job_id: string | null;
+            /** Kind */
+            kind: string;
+            /**
+             * Paid At
+             * Format: date-time
+             */
+            paid_at: string;
+            /**
+             * Payment Id
+             * Format: uuid
+             */
+            payment_id: string;
+            /**
+             * Reference
+             * @description The gateway's order id
+             */
+            reference: string | null;
+            /** Refunds */
+            refunds: components["schemas"]["RefundLineOut"][];
+            /**
+             * Tax Paise
+             * @description GST inside the amount, where it is known (plan)
+             */
+            tax_paise: number | null;
         };
         /** NoShowBody */
         NoShowBody: {
@@ -3672,6 +5714,29 @@ export interface components {
              */
             reason: string;
         };
+        /** PlanOptionOut */
+        PlanOptionOut: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "month" | "half_year" | "year";
+            /**
+             * Gst Paise
+             * @description The GST inside price_paise
+             */
+            gst_paise: number;
+            /**
+             * Period Days
+             * @description Days one payment buys
+             */
+            period_days: number;
+            /**
+             * Price Paise
+             * @description What is charged, GST included
+             */
+            price_paise: number;
+        };
         /** PlanOrderOut */
         PlanOrderOut: {
             /**
@@ -3698,6 +5763,11 @@ export interface components {
              * Format: uuid
              */
             order_id: string;
+            /**
+             * Payment Session Id
+             * @description Opens the checkout (cashfree). Null: nothing to pay, or not needed
+             */
+            payment_session_id?: string | null;
             /** Period Days */
             period_days: number;
             /**
@@ -3720,7 +5790,7 @@ export interface components {
             access_until: string;
             /**
              * Active
-             * @description Contacts unlock free right now
+             * @description Can apply to gigs right now
              */
             active: boolean;
             /**
@@ -3728,6 +5798,11 @@ export interface components {
              * @description What auto-pay charges (active)
              */
             autopay_amount_paise: number | null;
+            /**
+             * Autopay Available
+             * @description Auto-pay can be set up now; hide it if not
+             */
+            autopay_available: boolean;
             /**
              * Autopay Next Charge At
              * @description Next auto-pay charge (active)
@@ -3744,13 +5819,8 @@ export interface components {
              */
             autopay_url: string | null;
             /**
-             * Base Paise
-             * @description Plan price before GST
-             */
-            base_paise: number;
-            /**
              * Can Pay Now
-             * @description A one-off payment can be made now
+             * @description False only with auto-pay on
              */
             can_pay_now: boolean;
             /**
@@ -3764,53 +5834,44 @@ export interface components {
              */
             gst_bps: number;
             /**
-             * Gst Paise
-             * @description GST added on top
-             */
-            gst_paise: number;
-            /**
              * In Free Period
              * @description Only free days left; false once a month is paid
              */
             in_free_period: boolean;
             /**
-             * Pay Opens At
-             * @description When paying opens, if not yet
+             * Options
+             * @description The plans on offer, shortest first
              */
-            pay_opens_at: string | null;
+            options: components["schemas"]["PlanOptionOut"][];
             /**
              * Pending Order Id
              * @description An unpaid checkout to resume
              */
             pending_order_id: string | null;
-            /**
-             * Period Days
-             * @description Days one payment buys
-             */
-            period_days: number;
             /** Referral Days */
             referral_days: number;
-            /**
-             * Total Paise
-             * @description What is charged: base + GST
-             */
-            total_paise: number;
-            /**
-             * Unlock Model
-             * @description plan | per_unlock (the admin's choice)
-             */
-            unlock_model: string;
             /** Welcome Days */
             welcome_days: number;
         };
         /** PlanSettingsBody */
         PlanSettingsBody: {
-            /** Base Paise */
-            base_paise?: number | null;
             /** Gst Bps */
             gst_bps?: number | null;
-            /** Period Days */
-            period_days?: number | null;
+            /**
+             * Gstin
+             * @description '' removes it
+             */
+            gstin?: string | null;
+            /**
+             * Half Year Paise
+             * @description GST included
+             */
+            half_year_paise?: number | null;
+            /**
+             * Month Paise
+             * @description GST included
+             */
+            month_paise?: number | null;
             /**
              * Reason
              * @description Kept in the audit log
@@ -3818,27 +5879,28 @@ export interface components {
             reason: string;
             /** Referral Days */
             referral_days?: number | null;
-            /** Unlock Model */
-            unlock_model?: string | null;
             /** Welcome Days */
             welcome_days?: number | null;
+            /**
+             * Year Paise
+             * @description GST included
+             */
+            year_paise?: number | null;
         };
         /** PlanSettingsOut */
         PlanSettingsOut: {
             /**
-             * Base Paise
-             * @description Plan price before GST
-             */
-            base_paise: number;
-            /**
              * Gst Bps
-             * @description GST rate, basis points (1800 = 18%), added on top
+             * @description GST rate, basis points (1800 = 18%), inside the prices
              */
             gst_bps: number;
-            /** Gst Paise */
-            gst_paise: number;
-            /** Period Days */
-            period_days: number;
+            /**
+             * Gstin
+             * @description Gigssy's GST number, printed on receipts
+             */
+            gstin: string | null;
+            /** Options */
+            options: components["schemas"]["PlanOptionOut"][];
             /**
              * Referral Days
              * @description Free days for each person when a referral counts
@@ -3851,16 +5913,6 @@ export interface components {
             stats: {
                 [key: string]: number;
             };
-            /**
-             * Total Paise
-             * @description What a worker pays: base + GST
-             */
-            total_paise: number;
-            /**
-             * Unlock Model
-             * @description plan (₹/month) | per_unlock (fee per contact)
-             */
-            unlock_model: string;
             /** Updated At */
             updated_at: string | null;
             /**
@@ -3926,6 +5978,11 @@ export interface components {
              * Format: uuid
              */
             check_id: string;
+            /**
+             * Display Name
+             * @description null once hidden or suspended
+             */
+            display_name?: string | null;
             /** Has Certificate */
             has_certificate: boolean;
             /** Requested At */
@@ -3963,10 +6020,20 @@ export interface components {
             /** Description */
             description: string;
             /**
+             * Draft Id
+             * @description The draft it came from; it is deleted
+             */
+            draft_id?: string | null;
+            /**
              * Ends At
              * Format: date-time
              */
             ends_at: string;
+            /**
+             * Invite
+             * @description From GET /v1/me/favourite-workers: they hear about it 30 minutes before everybody else, or at the same time when it starts within the hour
+             */
+            invite?: string[];
             /**
              * Lat
              * @example 12.9784
@@ -4161,7 +6228,7 @@ export interface components {
             current: components["schemas"]["PriceEntryOut"] | null;
             /**
              * Kind
-             * @description unlock | boost_urgent | boost_wide
+             * @description boost_urgent | boost_wide
              */
             kind: string;
             /** @description The next change, not started yet */
@@ -4189,6 +6256,12 @@ export interface components {
         };
         /** PublicProfileResponse */
         PublicProfileResponse: {
+            /**
+             * Available Today
+             * @description They said so themselves, for today only (6.9)
+             * @default false
+             */
+            available_today?: boolean;
             /** Avatar Url */
             avatar_url?: string | null;
             /** Display Name */
@@ -4215,6 +6288,11 @@ export interface components {
         QueueItem: {
             /** Age Minutes */
             age_minutes: number;
+            /**
+             * Display Name
+             * @description null once hidden or suspended
+             */
+            display_name?: string | null;
             /** Id Type */
             id_type: string | null;
             /**
@@ -4272,13 +6350,6 @@ export interface components {
              */
             code: string;
             /**
-             * Credits Available
-             * @description Free unlocks I can use now
-             */
-            credits_available: number;
-            /** Credits Used */
-            credits_used: number;
-            /**
              * Enter Code Until
              * @description Last moment to enter a code
              */
@@ -4295,7 +6366,7 @@ export interface components {
             plan_days_earned: number;
             /**
              * Qualified
-             * @description ... of whom finished a first gig (each gave a reward)
+             * @description ... whose ID was approved: each gave a reward
              */
             qualified: number;
             /**
@@ -4304,13 +6375,8 @@ export interface components {
              */
             referred_by_code: string | null;
             /**
-             * Reward
-             * @description What a referral gives each person now: plan_days | unlock_credit
-             */
-            reward: string;
-            /**
              * Reward Days
-             * @description Plan days per referral, for each person (plan_days)
+             * @description Plan days per referral, for each person
              */
             reward_days: number;
         };
@@ -4318,6 +6384,33 @@ export interface components {
         RefreshBody: {
             /** Refresh Token */
             refresh_token: string;
+        };
+        /** RefundLineOut */
+        RefundLineOut: {
+            /** Amount Paise */
+            amount_paise: number;
+            /**
+             * Decided At
+             * Format: date-time
+             */
+            decided_at: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Refund Id
+             * Format: uuid
+             */
+            refund_id: string;
+            /**
+             * Refunded At
+             * @description When the gateway sent it back
+             */
+            refunded_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "on_the_way" | "delayed" | "refunded";
         };
         /** RefundOut */
         RefundOut: {
@@ -4416,10 +6509,153 @@ export interface components {
              */
             note: string;
         };
+        /** ReviewerBody */
+        ReviewerBody: {
+            /** On */
+            on: boolean;
+            /**
+             * Reason
+             * @description Kept in the audit log
+             */
+            reason: string;
+        };
+        /** ReviewerOut */
+        ReviewerOut: {
+            /**
+             * Changed
+             * @description False = it already was so
+             */
+            changed: boolean;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
         /** RolesUpdateBody */
         RolesUpdateBody: {
             /** Roles */
             roles: components["schemas"]["UserRole"][];
+        };
+        /** RouteBody */
+        RouteBody: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Lat
+             * @description Where the worker is; not stored
+             */
+            lat: number;
+            /** Lng */
+            lng: number;
+        };
+        /** RouteOut */
+        RouteOut: {
+            /**
+             * Attribution
+             * @description Show it with the route
+             * @default Route: GraphHopper, © OpenStreetMap contributors
+             */
+            attribution?: string;
+            /**
+             * Distance M
+             * @description By road
+             */
+            distance_m: number;
+            /**
+             * Duration S
+             * @description By car, without live traffic
+             */
+            duration_s: number;
+            /**
+             * Lat
+             * @description The gig's exact place
+             */
+            lat: number;
+            /**
+             * Line
+             * @description [lng, lat] points, for a GeoJSON line
+             */
+            line: [
+                number,
+                number
+            ][];
+            /** Lng */
+            lng: number;
+        };
+        /**
+         * Rules
+         * @description The numbers the whole platform follows, read from the code that enforces them.
+         */
+        Rules: {
+            /** Apply Pause Days */
+            apply_pause_days: number;
+            /** Auto Hide Reporters */
+            auto_hide_reporters: number;
+            /** Auto Hide Window Hours */
+            auto_hide_window_hours: number;
+            /** Code Channel */
+            code_channel: string;
+            /** Default Alert Km */
+            default_alert_km: number;
+            /** Deletion Undo Days */
+            deletion_undo_days: number;
+            /** Draft Days */
+            draft_days: number;
+            /** Kyc Image Seconds */
+            kyc_image_seconds: number;
+            /** Min App Version */
+            min_app_version: string;
+            /** No Show Limit */
+            no_show_limit: number;
+            /** No Show Window Days */
+            no_show_window_days: number;
+            /** Rating Window Hours */
+            rating_window_hours: number;
+            /** Support Email */
+            support_email: string | null;
+            /** Support Phone */
+            support_phone: string | null;
+            /** Support Reply Hours */
+            support_reply_hours: number | null;
+            /** Terms Version */
+            terms_version: string;
+        };
+        /** SavedJobOut */
+        SavedJobOut: {
+            /** Area Label */
+            area_label: string;
+            /** Category */
+            category: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Pay Paise */
+            pay_paise: number;
+            /** Pay Unit */
+            pay_unit: string;
+            /**
+             * Saved At
+             * Format: date-time
+             */
+            saved_at: string;
+            /**
+             * Starts At
+             * Format: date-time
+             */
+            starts_at: string;
+            /**
+             * Status
+             * @description Not open: leaves the list a day after it closed
+             */
+            status: string;
+            /** Title */
+            title: string;
         };
         /** SendMessageBody */
         SendMessageBody: {
@@ -4462,6 +6698,50 @@ export interface components {
              */
             phone_e164: string;
         };
+        /** Signal */
+        Signal: {
+            /** Account Status */
+            account_status: string;
+            /** Count */
+            count: number;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "fee_bypass" | "unlock_no_show" | "cancels_after_unlock";
+            /**
+             * Last At
+             * Format: date-time
+             */
+            last_at: string;
+            /** Out Of */
+            out_of: number | null;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "high" | "medium" | "low";
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
+        /** SignalNumbers */
+        SignalNumbers: {
+            /** Fee Bypass Reports 7D */
+            fee_bypass_reports_7d: number;
+            /** Hidden By Rule */
+            hidden_by_rule: number;
+        };
+        /** SignalsOut */
+        SignalsOut: {
+            /** Items */
+            items: components["schemas"]["Signal"][];
+            numbers: components["schemas"]["SignalNumbers"];
+        };
         /** SkillsBody */
         SkillsBody: {
             /**
@@ -4498,6 +6778,188 @@ export interface components {
              */
             reason: string;
         };
+        /** StaffDisputeDetailOut */
+        StaffDisputeDetailOut: {
+            /** Against Id */
+            against_id: string | null;
+            /** Against Name */
+            against_name: string | null;
+            /** Against Other Cases */
+            against_other_cases: number;
+            /** Assigned To */
+            assigned_to: string | null;
+            /** Case No */
+            case_no: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at: string | null;
+            /** Decided By */
+            decided_by: string | null;
+            /**
+             * Dispute Id
+             * Format: uuid
+             */
+            dispute_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Job Title */
+            job_title: string | null;
+            kind: components["schemas"]["DisputeKind"];
+            /** Messages */
+            messages: components["schemas"]["StaffDisputeMessageOut"][];
+            /**
+             * Opened As
+             * @enum {string}
+             */
+            opened_as: "client" | "worker";
+            /**
+             * Opened By
+             * Format: uuid
+             */
+            opened_by: string;
+            /** Opened By Name */
+            opened_by_name: string | null;
+            /** Opener Other Cases */
+            opener_other_cases: number;
+            /** Outcome */
+            outcome: ("upheld" | "rejected") | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "waiting" | "resolved";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Waiting Since */
+            waiting_since: string | null;
+        };
+        /** StaffDisputeMessageOut */
+        StaffDisputeMessageOut: {
+            /**
+             * Author
+             * @enum {string}
+             */
+            author: "user" | "staff";
+            /** Author Id */
+            author_id: string | null;
+            /** Body */
+            body: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+        };
+        /** StaffDisputeOut */
+        StaffDisputeOut: {
+            /** Against Id */
+            against_id: string | null;
+            /** Against Name */
+            against_name: string | null;
+            /** Assigned To */
+            assigned_to: string | null;
+            /** Case No */
+            case_no: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Decided At */
+            decided_at: string | null;
+            /** Decided By */
+            decided_by: string | null;
+            /**
+             * Dispute Id
+             * Format: uuid
+             */
+            dispute_id: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Job Title */
+            job_title: string | null;
+            kind: components["schemas"]["DisputeKind"];
+            /**
+             * Opened As
+             * @enum {string}
+             */
+            opened_as: "client" | "worker";
+            /**
+             * Opened By
+             * Format: uuid
+             */
+            opened_by: string;
+            /** Opened By Name */
+            opened_by_name: string | null;
+            /** Outcome */
+            outcome: ("upheld" | "rejected") | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "waiting" | "resolved";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Waiting Since */
+            waiting_since: string | null;
+        };
+        /** StaffMemberOut */
+        StaffMemberOut: {
+            /** Display Name */
+            display_name: string;
+            /**
+             * Last Active
+             * @description Last sign-in or token refresh, app or console; null = none on record
+             */
+            last_active: string | null;
+            /** Phone Masked */
+            phone_masked: string;
+            /**
+             * Roles
+             * @description Staff roles only
+             */
+            roles: string[];
+            /**
+             * Since
+             * Format: date-time
+             * @description When the first of them was given
+             */
+            since: string;
+            /** Status */
+            status: string;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
+        /**
+         * StartsWhen
+         * @description The feed's "Starts" filter (6.5). Days are days in India.
+         * @enum {string}
+         */
+        StartsWhen: "soon" | "today" | "tomorrow" | "week";
         /** StatusChangeOut */
         StatusChangeOut: {
             /**
@@ -4593,7 +7055,10 @@ export interface components {
         };
         /** UnlockOut */
         UnlockOut: {
-            /** Amount Paise */
+            /**
+             * Amount Paise
+             * @description 0: opening a contact is free
+             */
             amount_paise: number;
             /**
              * Application Id
@@ -4604,10 +7069,7 @@ export interface components {
             currency: string;
             /** Gateway */
             gateway: string;
-            /**
-             * Gateway Order Id
-             * @description Pass to the gateway checkout
-             */
+            /** Gateway Order Id */
             gateway_order_id: string;
             /**
              * Order Id
@@ -4616,12 +7078,12 @@ export interface components {
             order_id: string;
             /**
              * Status
-             * @description created | paid | expired
+             * @description paid; an old fee order can be created | expired | refunded
              */
             status: string;
             /**
              * Unlocked
-             * @description True once the signed webhook granted the unlock
+             * @description True when the contact is open
              */
             unlocked: boolean;
         };
@@ -4789,6 +7251,84 @@ export interface components {
              */
             weeks: components["schemas"]["WeekMetricsOut"][];
         };
+        /** WorkStatsOut */
+        WorkStatsOut: {
+            /**
+             * Decided
+             * @description Applications a client said yes or no to
+             */
+            decided: number;
+            /**
+             * Earned Before Paise
+             * @description Last month, up to the same day and time
+             */
+            earned_before_paise: number;
+            /**
+             * Earned Paise
+             * @description Agreed pay of the gigs finished this month
+             */
+            earned_paise: number;
+            /** Five Star Count */
+            five_star_count: number;
+            /** Gigs Done */
+            gigs_done: number;
+            /** Gigs This Month */
+            gigs_this_month: number;
+            /** Goal Paise */
+            goal_paise: number | null;
+            /**
+             * Hired
+             * @description Of those: yes
+             */
+            hired: number;
+            /** Last Gig Paise */
+            last_gig_paise: number | null;
+            /** Last Gig Title */
+            last_gig_title: string | null;
+            /**
+             * Month
+             * @description This month in India, YYYY-MM
+             */
+            month: string;
+            /**
+             * No Shows
+             * @description Without the ones withdrawn after a dispute
+             */
+            no_shows: number;
+            /**
+             * Rating Avg
+             * @description From clients only
+             */
+            rating_avg: number | null;
+            /** Rating Count */
+            rating_count: number;
+            /**
+             * Repeat Clients
+             * @description Clients I finished 2 or more gigs for
+             */
+            repeat_clients: number;
+            /**
+             * Streak Weeks
+             * @description Weeks in a row with a finished gig
+             */
+            streak_weeks: number;
+            /**
+             * Weeks
+             * @description The last 8 weeks, this one last
+             */
+            weeks: components["schemas"]["WorkWeekOut"][];
+        };
+        /** WorkWeekOut */
+        WorkWeekOut: {
+            /** Earned Paise */
+            earned_paise: number;
+            /**
+             * Starts On
+             * Format: date
+             * @description A Monday
+             */
+            starts_on: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -4817,6 +7357,118 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminApplicationOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_audit_admin_v1_audit_get: {
+        parameters: {
+            query?: {
+                before?: number | null;
+                limit?: number;
+                kind?: ("staff" | "system" | "user") | null;
+                /** @description kyc = every kyc.* action */
+                group?: string | null;
+                actor_id?: string | null;
+                about_id?: string | null;
+                /** @description Day in India, included */
+                first_day?: string | null;
+                /** @description Day in India, included */
+                last_day?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_audit_log_admin_v1_audit_export_post: {
+        parameters: {
+            query?: {
+                kind?: ("staff" | "system" | "user") | null;
+                /** @description kyc = every kyc.* action */
+                group?: string | null;
+                actor_id?: string | null;
+                about_id?: string | null;
+                /** @description Day in India, included */
+                first_day?: string | null;
+                /** @description Day in India, included */
+                last_day?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditExportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    boosts_admin_v1_boosts_get: {
+        parameters: {
+            query?: {
+                state?: "running" | "ended" | "refunded";
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoostsOut"];
                 };
             };
             /** @description Validation Error */
@@ -5019,6 +7671,255 @@ export interface operations {
             };
         };
     };
+    disputes_queue_admin_v1_disputes_get: {
+        parameters: {
+            query?: {
+                status?: "open" | "waiting" | "resolved";
+                user_id?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffDisputeOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dispute_detail_admin_v1_disputes__dispute_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dispute_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffDisputeDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assign_dispute_admin_v1_disputes__dispute_id__assign_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dispute_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffDisputeDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_dispute_admin_v1_disputes__dispute_id__reply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dispute_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisputeAnswerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffDisputeDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_dispute_admin_v1_disputes__dispute_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dispute_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisputeResolveBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffDisputeDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    feedback_admin_v1_feedback_get: {
+        parameters: {
+            query?: {
+                tab?: "flagged" | "hidden" | "kept" | "all";
+                user_id?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    growth_admin_v1_growth_get: {
+        parameters: {
+            query?: {
+                months?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Growth"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    system_health_admin_v1_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HealthOut"];
+                };
+            };
+        };
+    };
     list_jobs_admin_v1_jobs_get: {
         parameters: {
             query?: {
@@ -5143,6 +8044,39 @@ export interface operations {
             };
         };
     };
+    get_decided_kyc_admin_v1_kyc_decided_get: {
+        parameters: {
+            query?: {
+                status?: "approved" | "rejected";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecidedKycItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_kyc_queue_admin_v1_kyc_queue_get: {
         parameters: {
             query?: {
@@ -5256,6 +8190,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LedgerCheckOut"];
+                };
+            };
+        };
+    };
+    map_usage_admin_v1_maps_usage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapUsageOut"];
                 };
             };
         };
@@ -5451,6 +8405,39 @@ export interface operations {
             };
         };
     };
+    decided_police_checks_admin_v1_police_checks_decided_get: {
+        parameters: {
+            query?: {
+                status?: "cleared" | "rejected" | "expired";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecidedPoliceItem"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     police_queue_admin_v1_police_checks_queue_get: {
         parameters: {
             query?: {
@@ -5620,6 +8607,41 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    moderate_rating_admin_v1_ratings__rating_id__moderation_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rating_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModerateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModeratedOut"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -5864,6 +8886,135 @@ export interface operations {
             };
         };
     };
+    platform_rules_admin_v1_rules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rules"];
+                };
+            };
+        };
+    };
+    fraud_signals_admin_v1_signals_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignalsOut"];
+                };
+            };
+        };
+    };
+    dismiss_signal_admin_v1_signals__kind___user_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "fee_bypass" | "unlock_no_show" | "cancels_after_unlock";
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiftBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_staff_admin_v1_staff_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMemberOut"][];
+                };
+            };
+        };
+    };
+    set_reviewer_admin_v1_staff__user_id__reviewer_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewerOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_unlocks_admin_v1_unlocks_get: {
         parameters: {
             query: {
@@ -5900,10 +9051,12 @@ export interface operations {
     };
     search_users_admin_v1_users_get: {
         parameters: {
-            query: {
-                /** @description Full phone or name */
-                q: string;
+            query?: {
+                /** @description Full phone or name; empty = everyone */
+                q?: string | null;
+                status?: ("active" | "suspended" | "deletion_pending" | "deleted") | null;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -6300,6 +9453,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApplicationOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_arrived_v1_applications__application_id__arrived_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -7032,6 +10214,190 @@ export interface operations {
             };
         };
     };
+    my_disputes_v1_disputes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DisputeOut"][];
+                };
+            };
+        };
+    };
+    open_dispute_v1_disputes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisputeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DisputeDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_dispute_v1_disputes__dispute_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dispute_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DisputeDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reply_to_dispute_v1_disputes__dispute_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                dispute_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisputeReplyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DisputeDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    autocomplete_address_v1_geocoding_autocomplete_get: {
+        parameters: {
+            query: {
+                q: string;
+                lat?: number | null;
+                lng?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddressSuggestionsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    address_at_point_v1_geocoding_reverse_get: {
+        parameters: {
+            query: {
+                lat: number;
+                lng: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddressAtPointOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_inbox_v1_inbox_get: {
         parameters: {
             query?: {
@@ -7101,8 +10467,13 @@ export interface operations {
                 lat?: number;
                 lng?: number;
                 radius_km?: number;
+                /** @description One or more category codes, separated by commas */
                 category?: string | null;
                 q?: string | null;
+                /** @description soon = within 2 hours; days are days in India */
+                starts?: components["schemas"]["StartsWhen"] | null;
+                /** @description For the gig: hourly pay counts all its hours */
+                min_pay_paise?: number | null;
                 cursor?: string | null;
                 limit?: number;
             };
@@ -7185,6 +10556,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_job_v1_jobs__job_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditJobBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStatusOut"];
                 };
             };
             /** @description Validation Error */
@@ -7663,6 +11069,80 @@ export interface operations {
             };
         };
     };
+    map_clusters_v1_maps_clusters_get: {
+        parameters: {
+            query: {
+                kind: "workers" | "jobs";
+                bbox: string;
+                zoom: number;
+                /** @description One or more category codes, separated by commas */
+                category?: string | null;
+                /** @description Gigs only: as in the feed */
+                q?: string | null;
+                /** @description Gigs only: as in the feed */
+                starts?: ("soon" | "today" | "tomorrow" | "week") | null;
+                /** @description Gigs only: as in the feed */
+                min_pay_paise?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapClustersOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    route_to_job_v1_maps_routes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_me_v1_me_get: {
         parameters: {
             query?: never;
@@ -7732,6 +11212,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyApplicationOut"][];
+                };
+            };
+        };
+    };
+    get_availability_v1_me_availability_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailabilityBody"];
+                };
+            };
+        };
+    };
+    set_availability_v1_me_availability_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvailabilityBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AvailabilityBody"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -7995,6 +11528,249 @@ export interface operations {
             };
         };
     };
+    my_earnings_v1_me_earnings_get: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM; leave out for this month */
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EarningsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_pay_received_v1_me_earnings__application_id__received_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unmark_pay_received_v1_me_earnings__application_id__received_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_favourites_v1_me_favourite_workers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FavouriteOut"][];
+                };
+            };
+        };
+    };
+    set_goal_v1_me_goal_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoalBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_goal_v1_me_goal_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    my_drafts_v1_me_job_drafts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"][];
+                };
+            };
+        };
+    };
+    save_draft_v1_me_job_drafts__draft_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftSaved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_draft_v1_me_job_drafts__draft_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                draft_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     my_posted_jobs_v1_me_jobs_get: {
         parameters: {
             query?: never;
@@ -8088,6 +11864,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PreferencesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_payments_v1_me_payments_get: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM; leave out for this month */
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyMoneyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_payment_v1_me_payments__payment_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyPaymentOut"];
                 };
             };
             /** @description Validation Error */
@@ -8207,6 +12046,84 @@ export interface operations {
             };
         };
     };
+    my_saved_jobs_v1_me_saved_jobs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedJobOut"][];
+                };
+            };
+        };
+    };
+    save_job_v1_me_saved_jobs__job_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unsave_job_v1_me_saved_jobs__job_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_skills_v1_me_skills_put: {
         parameters: {
             query?: never;
@@ -8236,6 +12153,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_hiring_stats_v1_me_stats_hiring_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HiringStatsOut"];
+                };
+            };
+        };
+    };
+    my_work_stats_v1_me_stats_work_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkStatsOut"];
                 };
             };
         };
@@ -8373,7 +12330,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuyPlanBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             201: {
@@ -8547,41 +12508,6 @@ export interface operations {
             };
         };
     };
-    unlock_with_credit_v1_unlocks_credit_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                "idempotency-key"?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateUnlockBody"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UnlockOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     get_unlock_status_v1_unlocks__order_id__get: {
         parameters: {
             query?: never;
@@ -8685,6 +12611,10 @@ export interface operations {
             header?: {
                 "x-razorpay-signature"?: string;
                 "x-razorpay-event-id"?: string | null;
+                /** @description Cashfree */
+                "x-webhook-signature"?: string;
+                /** @description Cashfree */
+                "x-webhook-timestamp"?: string;
             };
             path: {
                 provider: string;

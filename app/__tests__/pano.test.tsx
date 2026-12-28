@@ -117,4 +117,23 @@ describe("Pano viewer", () => {
     expect(screen.getByText("Drag sideways to look around the entrance.")).toBeTruthy();
     expect(screen.getByLabelText("360 degree entrance photo")).toBeTruthy();
   });
+
+  it("keeps the photo on screen when one background refresh fails", async () => {
+    mockPano = { isPending: false, isError: true, error: new ApiError(0, "NETWORK_ERROR"), data: { url: "https://storage/pano.jpg" } };
+    await render(<PanoViewerScreen />);
+    expect(screen.getByLabelText("360 degree entrance photo")).toBeTruthy();
+  });
+
+  it("after an expired link, one 'Try again' waits for the new link and shows the photo", async () => {
+    let arrived: () => void = () => undefined;
+    const refetch = jest.fn(() => new Promise<void>((r) => (arrived = r)));
+    mockPano = { isPending: false, isError: false, isFetching: false, data: { url: "https://storage/old.jpg" }, refetch };
+    await render(<PanoViewerScreen />);
+    await fireEvent(screen.getByLabelText("360 degree entrance photo"), "error");
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.queryByLabelText("360 degree entrance photo")).toBeNull(); // not the old link again
+    mockPano = { ...mockPano, data: { url: "https://storage/new.jpg" } };
+    arrived();
+    await waitFor(() => expect(screen.getByLabelText("360 degree entrance photo").props.source.uri).toMatch(/new\.jpg/));
+  });
 });

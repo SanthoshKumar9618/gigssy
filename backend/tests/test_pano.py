@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import random
 import uuid
-from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -46,20 +45,6 @@ def _db_ready() -> bool:
 
 
 pytestmark = pytest.mark.skipif(not _db_ready(), reason="no Postgres at migration 0007")
-
-
-@pytest.fixture(autouse=True)
-def _price_in_force() -> Iterator[None]:
-    _sql(
-        "insert into payments.price_book (kind, category_code, amount_paise, valid_from, "
-        "valid_to) values ('unlock', 'delivery', 2900, '2026-01-01', '2026-12-01') "
-        "on conflict do nothing"
-    )
-    yield
-    _sql(
-        "delete from payments.price_book where kind = 'unlock' and category_code = 'delivery' "
-        "and valid_from = '2026-01-01' and valid_to = '2026-12-01'"
-    )
 
 
 def _client() -> Any:
@@ -145,17 +130,15 @@ def test_pano_only_for_client_and_unlocked_freelancer() -> None:
         mine = client.get(f"/v1/jobs/{job_id}/pano", headers=owner["auth"]).json()
         assert media_id in mine["url"] and mine["expires_in_seconds"] == 300
 
-        # Accepted but not paid: still locked
+        # Accepted but the contact isn't open yet: still locked
         app = client.post(f"/v1/jobs/{job_id}/applications", json={}, headers=worker["auth"]).json()
         client.post(f"/v1/applications/{app['application_id']}/accept", headers=owner["auth"])
         assert client.get(f"/v1/jobs/{job_id}/pano", headers=worker["auth"]).status_code == 403
 
-        order = client.post(
+        opened = client.post(
             "/v1/unlocks", json={"application_id": app["application_id"]}, headers=worker["auth"]
-        ).json()
-        gw = client.app.state.payments.gateways.get("fake")
-        body, sig = gw.capture(order["gateway_order_id"], order["amount_paise"])
-        client.post("/v1/webhooks/fake", content=body, headers={"X-Razorpay-Signature": sig})
+        )
+        assert opened.json()["unlocked"] is True, opened.text
         client.app.state.container.relay.drain()  # ContactUnlocked -> application 'unlocked'
         opened = client.get(f"/v1/jobs/{job_id}/pano", headers=worker["auth"])
         assert opened.status_code == 200 and "ttl=300" in opened.json()["url"]

@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import uuid
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import parse_qs
 
 from anyio import to_thread
@@ -27,8 +27,10 @@ from gigssy.modules.trust.domain.models import (
     FACE_MATCH_AUTO_APPROVE,
     FACE_MATCH_AUTO_REJECT,
     IdType,
+    KycStatus,
     KycSubmission,
     PoliceCheck,
+    PoliceCheckStatus,
     RejectReason,
 )
 from gigssy.modules.trust.infra.kyc_providers import MOCK_OUTCOMES, MockKycProvider
@@ -123,6 +125,7 @@ class PoliceCheckResponse(BaseModel):
 class QueueItem(BaseModel):
     submission_id: uuid.UUID
     user_id: uuid.UUID
+    display_name: str | None = Field(default=None, description="null once hidden or suspended")
     id_type: str | None
     method: str = "manual"
     submitted_at: datetime | None
@@ -258,6 +261,26 @@ async def kyc_webhook(provider: str, request: Request, trust: Trust) -> dict[str
     return {"provider": provider, "status": outcome}
 
 
+@router.get("/kyc/return", include_in_schema=False)
+def kyc_return_page(trust: Trust) -> HTMLResponse:
+    """KYC_RETURN_URL: providers accept only https, so they send the person here and this page
+    opens the app, which closes the browser. It proves nothing about the result and reads
+    nothing from the address; the app asks GET /v1/kyc/status. The button is for phones that
+    don't open an app without a tap."""
+    link = html.escape(trust.kyc_app_link, quote=True)
+    page = _page(
+        "Back to Gigssy",
+        "<p>Your ID check continues in the Gigssy app.</p>"
+        f"<p><a href='{link}' style='display:block;padding:14px;border-radius:24px;"
+        "background:#C2521D;color:#fff;text-align:center;text-decoration:none'>"
+        "Open Gigssy</a></p><p>If nothing happens, close this page and open the app.</p>",
+        head=f"<meta http-equiv='refresh' content='0;url={link}'>",
+    )
+    page.headers["Cache-Control"] = "no-store"
+    page.headers["Referrer-Policy"] = "no-referrer"
+    return page
+
+
 # ---- the mock provider's page (KYC_PROVIDER=mock: local dev and tests only, not in the API docs)
 def _mock(trust: TrustServices) -> MockKycProvider:
     if not isinstance(trust.kyc_provider, MockKycProvider):
@@ -265,9 +288,10 @@ def _mock(trust: TrustServices) -> MockKycProvider:
     return trust.kyc_provider
 
 
-def _page(title: str, inner: str) -> HTMLResponse:
+def _page(title: str, inner: str, head: str = "") -> HTMLResponse:
     return HTMLResponse(
         "<!doctype html><html><head><meta name='viewport' content='width=device-width'>"
+        f"{head}"
         f"<title>{html.escape(title)}</title><style>body{{font-family:sans-serif;"
         "max-width:420px;margin:24px auto;padding:0 16px}button{display:block;width:100%;"
         "margin:8px 0;padding:14px;border-radius:24px;border:1px solid #999;font-size:16px}"
@@ -297,7 +321,7 @@ async def mock_provider_finish(ref: str, request: Request, trust: Trust) -> HTML
         raise NotFound("outcome")
     body, headers = mock.webhook_for(ref, outcome)
     status = trust.kyc_webhook()(mock.name, body, headers)  # same path as a real webhook
-    back = html.escape(trust.kyc_return_url, quote=True)
+    back = html.escape(trust.kyc_app_link, quote=True)
     return _page(
         "Done",
         f"<p>Reported <b>{html.escape(outcome)}</b>; Gigssy says: {html.escape(status)}.</p>"
@@ -326,10 +350,12 @@ def get_kyc_queue(
     """Oldest first (doc 3). No images here: opening one is a separate, audited call."""
     now = trust.clock.now()
     subs = trust.review_queue()(limit)
+    names = trust.names_of([s.user_id for s in subs])
     items = [
         QueueItem(
             submission_id=s.id,
             user_id=s.user_id,
+            display_name=names.get(s.user_id),
             id_type=s.id_type.value if s.id_type else None,
             method=s.method.value,
             submitted_at=s.submitted_at,
@@ -338,6 +364,54 @@ def get_kyc_queue(
         for s in subs
     ]
     return QueueResponse(items=items, oldest_age_minutes=items[0].age_minutes if items else 0)
+
+
+class DecidedKycItem(BaseModel):
+    submission_id: uuid.UUID
+    user_id: uuid.UUID
+    display_name: str | None = Field(default=None, description="null once hidden or suspended")
+    id_type: str | None
+    method: str
+    status: str
+    reject_reason: str | None
+    reviewer_note: str | None
+    decided_by: str | None = Field(description="staff | auto")
+    reviewer_id: uuid.UUID | None
+    reviewer_name: str | None
+    submitted_at: datetime | None
+    decided_at: datetime | None
+
+
+@admin_router.get("/kyc/decided", response_model=list[DecidedKycItem])
+def get_decided_kyc(
+    staff: CurrentStaff,
+    trust: Trust,
+    status: Literal["approved", "rejected"] = "approved",
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[DecidedKycItem]:
+    """Approved or rejected submissions, newest decision first. No images and no ID digits:
+    opening one is the separate, audited call. Declared before ``/kyc/{submission_id}``."""
+    subs = trust.kyc_decided()(KycStatus(status), limit, offset)
+    names = trust.names_of([u for s in subs for u in (s.user_id, s.reviewer_id) if u])
+    return [
+        DecidedKycItem(
+            submission_id=s.id,
+            user_id=s.user_id,
+            display_name=names.get(s.user_id),
+            id_type=s.id_type.value if s.id_type else None,
+            method=s.method.value,
+            status=s.status.value,
+            reject_reason=s.reject_reason.value if s.reject_reason else None,
+            reviewer_note=s.reviewer_note,
+            decided_by=s.decided_by,
+            reviewer_id=s.reviewer_id,
+            reviewer_name=names.get(s.reviewer_id) if s.reviewer_id else None,
+            submitted_at=s.submitted_at,
+            decided_at=s.decided_at,
+        )
+        for s in subs
+    ]
 
 
 @admin_router.get("/kyc/{submission_id}", response_model=SubmissionDetail)
@@ -392,6 +466,7 @@ def decide_kyc(
 class PoliceQueueItem(BaseModel):
     check_id: uuid.UUID
     user_id: uuid.UUID
+    display_name: str | None = Field(default=None, description="null once hidden or suspended")
     status: str
     has_certificate: bool
     requested_at: datetime | None
@@ -411,15 +486,60 @@ def police_queue(
     staff: CurrentStaff, trust: Trust, limit: Annotated[int, Query(ge=1, le=200)] = 50
 ) -> list[PoliceQueueItem]:
     """Waiting police checks, oldest first. No certificate here: opening one is audited."""
+    checks = trust.police_queue()(limit)
+    names = trust.names_of([c.user_id for c in checks])
     return [
         PoliceQueueItem(
             check_id=c.id,
             user_id=c.user_id,
+            display_name=names.get(c.user_id),
             status=c.status.value,
             has_certificate=c.certificate_media_id is not None,
             requested_at=c.requested_at,
         )
-        for c in trust.police_queue()(limit)
+        for c in checks
+    ]
+
+
+class DecidedPoliceItem(BaseModel):
+    check_id: uuid.UUID
+    user_id: uuid.UUID
+    display_name: str | None = Field(default=None, description="null once hidden or suspended")
+    status: str
+    valid_until: date | None
+    reviewer_note: str | None
+    reviewer_id: uuid.UUID | None
+    reviewer_name: str | None
+    requested_at: datetime | None
+    decided_at: datetime | None
+
+
+@admin_router.get("/police-checks/decided", response_model=list[DecidedPoliceItem])
+def decided_police_checks(
+    staff: CurrentStaff,
+    trust: Trust,
+    status: Literal["cleared", "rejected", "expired"] = "cleared",
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[DecidedPoliceItem]:
+    """Decided police checks, newest decision first; ``expired`` = was approved, now out of date.
+    No certificate here: opening one is audited."""
+    checks = trust.police_decided()(PoliceCheckStatus(status), limit, offset)
+    names = trust.names_of([u for c in checks for u in (c.user_id, c.reviewer_id) if u])
+    return [
+        DecidedPoliceItem(
+            check_id=c.id,
+            user_id=c.user_id,
+            display_name=names.get(c.user_id),
+            status=c.status.value,
+            valid_until=c.valid_until,
+            reviewer_note=c.reviewer_note,
+            reviewer_id=c.reviewer_id,
+            reviewer_name=names.get(c.reviewer_id) if c.reviewer_id else None,
+            requested_at=c.requested_at,
+            decided_at=c.decided_at,
+        )
+        for c in checks
     ]
 
 

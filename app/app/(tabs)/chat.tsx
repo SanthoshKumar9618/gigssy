@@ -1,20 +1,38 @@
-import React from "react";
-import { useRouter } from "expo-router";
-import { FlatList, RefreshControl, StyleSheet, View } from "react-native";
+import React, { useEffect, useState } from "react";
+import { useNavigation, useRouter } from "expo-router";
+import { FlatList, RefreshControl, StyleSheet, TextInput, View } from "react-native";
 import { friendlyMessage } from "../../src/api/client";
 import { useConversations } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { RefreshNote } from "../../src/components/RefreshNote";
 import { PosterAvatar } from "../../src/components/PosterAvatar";
+import { RoundButton } from "../../src/components/RoundButton";
+import { searchChats } from "../../src/lib/chatOutbox";
 import { shortWhen } from "../../src/lib/notifications";
-import { colors, fonts, radii, spacing } from "../../src/theme/tokens";
+import { usePullRefresh } from "../../src/lib/usePullRefresh";
+import { colors, fonts, radii, shadows, spacing, touch, type } from "../../src/theme/tokens";
 import { Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
+import { Lock, Search } from "../../src/ui/icons";
 import { useT } from "../../src/i18n";
 
 export default function ChatListScreen() {
   const router = useRouter();
   const { t } = useT();
   const chats = useConversations();
+  const pull = usePullRefresh(chats.refetch, chats.isRefetching);
+  const navigation = useNavigation();
+  const [search, setSearch] = useState<string | null>(null); // null = the box is closed
+
+  // The search button sits in the tab's header, once there is something to search.
+  const any = !!chats.data?.length;
+  const searching = search !== null;
+  useEffect(() => {
+    navigation.setOptions({
+      headerRight: any
+        ? () => <RoundButton kind={searching ? "close" : "search"} onPress={() => setSearch(searching ? null : "")} />
+        : undefined,
+    });
+  }, [navigation, any, searching]);
 
   if (chats.isPending) return <LoadingState label={t("chats.loading")} />;
   if (failedToLoad(chats)) {
@@ -24,25 +42,47 @@ export default function ChatListScreen() {
   return (
     <Screen edges={[]}>
       <RefreshNote query={chats} />
+      {any && search !== null ? (
+        <View style={styles.search}>
+          <Search color={colors.inkMuted} size={20} />
+          <TextInput
+            autoFocus
+            accessibilityLabel={t("chats.search")}
+            placeholder={t("chats.search")}
+            placeholderTextColor={colors.inkMuted}
+            maxFontSizeMultiplier={2}
+            autoCorrect={false}
+            returnKeyType="search"
+            value={search}
+            onChangeText={setSearch}
+            style={styles.searchInput}
+          />
+        </View>
+      ) : null}
       <FlatList
-        data={chats.data}
+        data={searchChats(chats.data, search ?? "")}
+        keyboardShouldPersistTaps="handled"
         keyExtractor={(c) => c.conversation_id}
         contentContainerStyle={styles.list}
         refreshControl={
-          <RefreshControl refreshing={chats.isRefetching} onRefresh={() => void chats.refetch()} colors={[colors.teal]} />
+          <RefreshControl {...pull} colors={[colors.teal]} />
         }
         ListFooterComponent={
           chats.data.length > 0 ? (
-            <Text variant="caption" color="inkMuted" style={styles.footer}>
-              {t("chats.footer")}
-            </Text>
+            <View style={styles.footer}>
+              <Lock color={colors.tealInk} size={18} />
+              <Text variant="caption" color="tealInk" style={styles.flex}>
+                {t("chats.footer")}
+              </Text>
+            </View>
           ) : undefined
         }
         ListEmptyComponent={
-          <EmptyState
-            title={t("chats.emptyTitle")}
-            message={t("chats.emptyBody")}
-          />
+          any ? (
+            <EmptyState title={t("chats.noMatch")} message={t("chats.noMatchBody")} />
+          ) : (
+            <EmptyState title={t("chats.emptyTitle")} message={t("chats.emptyBody")} />
+          )
         }
         renderItem={({ item }) => {
           // U5: one tight row: who · when, their role, the last line; unread as an amber count.
@@ -50,14 +90,15 @@ export default function ChatListScreen() {
           const unread = item.unread > 0;
           return (
             <Card
+              style={styles.card}
               onPress={() => router.push(`/chat/${item.conversation_id}`)}
               accessibilityLabel={unread ? `${name}, ${t("chats.new", { count: item.unread })}` : name}
             >
               <View style={styles.head}>
-                <PosterAvatar userId={item.other_user_id} name={name} size={48} />
+                <PosterAvatar userId={item.other_user_id} name={name} size={50} />
                 <View style={styles.flex}>
                   <View style={styles.row}>
-                    <Text variant="bodyStrong" numberOfLines={1} style={styles.flex}>
+                    <Text variant="bodyStrong" numberOfLines={1} style={[styles.flex, styles.name]}>
                       {name}
                     </Text>
                     {item.last_message_at ? (
@@ -80,7 +121,7 @@ export default function ChatListScreen() {
                     </Text>
                     {unread ? (
                       <View style={styles.count} importantForAccessibility="no-hide-descendants">
-                        <Text variant="caption" color="navy" style={styles.countText}>
+                        <Text variant="caption" color="onPrimary" style={styles.countText}>
                           {item.unread > 99 ? "99+" : String(item.unread)}
                         </Text>
                       </View>
@@ -97,8 +138,10 @@ export default function ChatListScreen() {
 }
 
 const styles = StyleSheet.create({
-  list: { gap: spacing.md, paddingBottom: spacing.xl, flexGrow: 1 },
-  head: { flexDirection: "row", gap: spacing.md, alignItems: "center" },
+  list: { gap: spacing.sm + 2, paddingBottom: spacing.xl, flexGrow: 1 },
+  card: { paddingVertical: spacing.sm + 4, paddingHorizontal: 14, borderRadius: 20 },
+  name: { fontFamily: fonts.sansBold },
+  head: { flexDirection: "row", gap: spacing.sm + 4, alignItems: "center" },
   flex: { flex: 1 },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: spacing.sm },
   count: {
@@ -111,5 +154,15 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   countText: { fontFamily: fonts.sansBold },
-  footer: { textAlign: "center", paddingHorizontal: spacing.lg, paddingTop: spacing.sm },
+  footer: { flexDirection: "row", gap: spacing.sm + 2, padding: 14, borderRadius: 16, backgroundColor: colors.tealSoft },
+  search: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.pill,
+    backgroundColor: colors.surface,
+    ...shadows.card,
+  },
+  searchInput: { ...type.body, flex: 1, color: colors.ink, minHeight: touch.minHeight, paddingVertical: 0 },
 });

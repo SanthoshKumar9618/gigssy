@@ -12,6 +12,10 @@ Creates, in whatever database DATABASE_URL points at (shown, then asks "yes"):
   says it was not a real review), accept the Terms, and post ``--gigs`` open gigs spread over
   ``--spread-km`` around ``--lat/--lng``, starting in 1 to 5 days (they expire by themselves).
 
+* The next ``--workers`` of them become ID-verified freelancers with an alert spot in the same
+  area and "seen just now", so the clients' map has workers to count (it leaves out squares with
+  fewer than 3, and people not seen for 7 days: rerun this before a later test).
+
 Rerunning adds only the users that are missing (existing ones are kept as they are), but
 posts ``--gigs`` new gigs each time: use ``--gigs 0`` to add users only. Gigs go
 through the real API in-process (same rules and events), without the rate limits, which
@@ -85,6 +89,26 @@ def gig_body(i: int, lat: float, lng: float, km: float, rnd: random.Random) -> d
     }
 
 
+def put_on_the_map(api: Any, factory: Any, auth: dict[str, str], spot: tuple[float, float]) -> None:
+    """Through the API like a real person, except "seen just now": that needs a live chat socket."""
+    for path, body in (
+        ("/v1/me/roles", {"roles": ["freelancer"]}),
+        ("/v1/me/notification-prefs", {"alert_lat": spot[0], "alert_lng": spot[1]}),
+    ):
+        r = api.put(path, json=body, headers=auth)
+        if r.status_code != 200:
+            sys.exit(f"PUT {path} failed ({r.status_code}): {r.text}")
+    me = api.get("/v1/me", headers=auth).json()
+    with factory.begin() as s:
+        s.execute(
+            text(
+                "INSERT INTO chat.presence (user_id, last_seen_at) VALUES (:u, now()) "
+                "ON CONFLICT (user_id) DO UPDATE SET last_seen_at = excluded.last_seen_at"
+            ),
+            {"u": me["user_id"]},
+        )
+
+
 def _ask_password() -> str:
     print(PASSWORD_RULES)
     print("One password for every load user; the load test asks for it again.")
@@ -105,6 +129,7 @@ def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--users", type=int, default=200)
     p.add_argument("--posters", type=int, default=10, help="Of the users, how many post gigs")
+    p.add_argument("--workers", type=int, default=0, help="Of the users, how many are on the map")
     p.add_argument("--gigs", type=int, default=300, help="New gigs this run (0 = users only)")
     p.add_argument("--lat", type=float, default=12.9716, help="Centre (default Bengaluru)")
     p.add_argument("--lng", type=float, default=77.5946)
@@ -112,6 +137,8 @@ def main(argv: list[str] | None = None) -> None:
     args = p.parse_args(argv)
     if not 1 <= args.users <= MAX_USERS or not 1 <= args.posters <= args.users or args.gigs < 0:
         sys.exit(f"--users 1-{MAX_USERS}, --posters between 1 and --users, --gigs 0 or more")
+    if not 0 <= args.workers <= args.users - args.posters:
+        sys.exit("--workers can't be more than --users minus --posters")
 
     settings = get_settings()
     refuse_production(settings.app_env)
@@ -135,6 +162,7 @@ def main(argv: list[str] | None = None) -> None:
     if host in LOCAL_HOSTS:
         print("           This is your LOCAL Docker database.")
     print(f"Users    : {args.users} load users, {len(missing)} new ({PHONE_PREFIX}0001 ...)")
+    print(f"Workers  : {args.workers} of them on the workers' map")
     print(f"Gigs     : {args.gigs} by the first {args.posters}, within {args.spread_km} km")
     password = _ask_password()
     if input(f"\nCreate these in {host}? Type yes: ").strip().lower() != "yes":
@@ -151,7 +179,7 @@ def main(argv: list[str] | None = None) -> None:
             print(f"  {count}/{len(missing)} users")
 
     with factory.begin() as s:
-        for n in range(1, args.posters + 1):
+        for n in range(1, args.posters + args.workers + 1):
             uid = s.execute(
                 text(
                     "UPDATE identity.users SET kyc_status = 'verified' "
@@ -173,15 +201,21 @@ def main(argv: list[str] | None = None) -> None:
     app.state.rate_counter = None  # a tool, not a person: no general limits in-process
     rnd = random.Random(args.gigs)
     with TestClient(app) as api:
-        posters = []
-        for n in range(1, args.posters + 1):
+
+        def sign_in(n: int) -> dict[str, str]:
             body = {"identifier": load_phone(n), "password": password}
             r = api.post("/v1/auth/password/login", json=body)
             if r.status_code != 200:
                 sys.exit(f"Load user {n} could not sign in ({r.status_code}): {r.text}")
             auth = {"Authorization": f"Bearer {r.json()['access_token']}"}
             api.post("/v1/me/legal", json={"version": LEGAL_VERSION}, headers=auth)
-            posters.append(auth)
+            return auth
+
+        posters = [sign_in(n) for n in range(1, args.posters + 1)]
+        for n in range(args.posters + 1, args.posters + args.workers + 1):
+            put_on_the_map(
+                api, factory, sign_in(n), spread_point(args.lat, args.lng, args.spread_km, rnd)
+            )
         for i in range(1, args.gigs + 1):
             body = gig_body(i, args.lat, args.lng, args.spread_km, rnd)
             r = api.post("/v1/jobs", json=body, headers=posters[i % len(posters)])

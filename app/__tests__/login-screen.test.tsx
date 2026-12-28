@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import LoginScreen from "../app/(auth)/login";
 
 const mockPush = jest.fn();
@@ -95,6 +95,21 @@ describe("Sign-in screen", () => {
     ]) {
       expect(screen.getByRole("button", { name })).toBeOnTheScreen();
     }
+  });
+
+  it("the back arrow and the phone's back button return to the code form", async () => {
+    const { BackHandler } = jest.requireActual("react-native");
+    let press: () => boolean = () => false;
+    jest.spyOn(BackHandler, "addEventListener").mockImplementation((...a: unknown[]) => {
+      press = a[1] as () => boolean;
+      return { remove: jest.fn() };
+    });
+    await showPasswordForm();
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByLabelText("Mobile number")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Use password or email instead" }));
+    await act(async () => expect(press()).toBe(true));
+    expect(screen.getByLabelText("Mobile number")).toBeOnTheScreen();
   });
 
   it("checks the number before calling the server", async () => {

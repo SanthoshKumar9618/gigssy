@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from gigssy.modules.identity.infra.account_extras import AdminUserRow
 from gigssy.modules.identity.infra.wiring import IdentityServices
-from gigssy.shared.auth import current_staff
+from gigssy.shared.auth import Caller, CurrentStaff, current_staff
+from gigssy.shared.kernel import Forbidden
 
 admin_router = APIRouter(
     prefix="/admin/v1", tags=["admin: users"], dependencies=[Depends(current_staff)]
@@ -66,11 +67,16 @@ class AdminUserDetailOut(AdminUserOut):
 @admin_router.get("/users", response_model=list[AdminUserOut])
 def search_users(
     identity: Identity,
-    q: Annotated[str, Query(min_length=2, max_length=80, description="Full phone or name")],
+    q: Annotated[
+        str | None,
+        Query(min_length=2, max_length=80, description="Full phone or name; empty = everyone"),
+    ] = None,
+    status: Literal["active", "suspended", "deletion_pending", "deleted"] | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[AdminUserOut]:
     """A phone is matched exactly through its hash (never a partial/LIKE match on numbers)."""
-    return [AdminUserOut.of(r) for r in identity.admin_read.search(q, limit)]
+    return [AdminUserOut.of(r) for r in identity.admin_read.search(q, limit, status, offset)]
 
 
 @admin_router.get("/users/{user_id}", response_model=AdminUserDetailOut)
@@ -89,6 +95,53 @@ def user_detail(user_id: uuid.UUID, identity: Identity) -> AdminUserDetailOut:
         ],
         devices=d.devices,
     )
+
+
+# ---------------------------------------------------------------- staff and roles (6.3)
+class StaffMemberOut(BaseModel):
+    user_id: uuid.UUID
+    display_name: str
+    phone_masked: str
+    status: str
+    roles: list[str] = Field(description="Staff roles only")
+    since: datetime = Field(description="When the first of them was given")
+    last_active: datetime | None = Field(
+        description="Last sign-in or token refresh, app or console; null = none on record"
+    )
+
+
+class ReviewerBody(BaseModel):
+    on: bool
+    reason: str = Field(..., min_length=3, max_length=300, description="Kept in the audit log")
+
+
+class ReviewerOut(BaseModel):
+    user_id: uuid.UUID
+    changed: bool = Field(description="False = it already was so")
+
+
+def _admin(staff: Caller) -> Caller:
+    if "admin" not in staff.roles:
+        raise Forbidden("only admins can see and change staff")
+    return staff
+
+
+@admin_router.get("/staff", response_model=list[StaffMemberOut])
+def list_staff(identity: Identity, staff: CurrentStaff) -> list[StaffMemberOut]:
+    """Admin only. Everybody with a staff role, admins first."""
+    _admin(staff)
+    return [StaffMemberOut(**m.__dict__) for m in identity.admin_read.staff()]
+
+
+@admin_router.put("/staff/{user_id}/reviewer", response_model=ReviewerOut)
+def set_reviewer(
+    user_id: uuid.UUID, body: ReviewerBody, identity: Identity, staff: CurrentStaff
+) -> ReviewerOut:
+    """Admin only, audited. Makes an account a reviewer, or stops it. The admin role is only
+    given and taken on the server (409 for an admin's account)."""
+    s = _admin(staff)
+    changed = identity.set_reviewer()(s.user_id, user_id, body.on, body.reason, s.ip)
+    return ReviewerOut(user_id=user_id, changed=changed)
 
 
 @admin_router.get("/deletion-requests")

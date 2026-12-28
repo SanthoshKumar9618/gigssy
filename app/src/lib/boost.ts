@@ -1,6 +1,6 @@
 import { isApiError } from "../api/client";
 import type { Schemas } from "../api/types";
-import { CheckoutUnavailable } from "../payments/checkout";
+import { CheckoutNotFinished, CheckoutUnavailable } from "../payments/checkout";
 import { formatRupeesFromPaise } from "./format";
 import { type StringKey, translate as tr } from "../i18n";
 
@@ -36,6 +36,7 @@ const WHY_NOT: Record<string, StringKey> = {
   starts_too_late: "boost.tooLate",
   too_short: "boost.tooShort",
   no_price: "boost.noPrice",
+  invite_only: "boost.inviteOnly",
 };
 
 /** "18:30" today, or "10 Dec, 18:30" (IST): when a running boost ends. */
@@ -86,6 +87,7 @@ export function boostErrorMessage(err: unknown): string | null {
   if (err instanceof CheckoutUnavailable) {
     return tr("pay.notOn");
   }
+  if (err instanceof CheckoutNotFinished) return tr("pay.notFinished");
   if (isApiError(err, "ALREADY_BOOSTED")) return null;
   if (isApiError(err, "BOOST_NOT_ALLOWED")) return tr("boost.notAllowed");
   if (isApiError(err, "PAYMENT_UNAVAILABLE")) return tr("pay.busy");

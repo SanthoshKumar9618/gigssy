@@ -20,6 +20,14 @@ class ReportReason(StrEnum):
     OTHER = "other"
 
 
+class DisputeKind(StrEnum):
+    UNLOCK_REFUND = "unlock_refund"
+    NOT_PAID = "not_paid"
+    NO_SHOW = "no_show"
+    GIG_DIFFERENT = "gig_different"
+    OTHER = "other"
+
+
 class ReportStatus(StrEnum):
     OPEN = "open"
     ACTIONED = "actioned"

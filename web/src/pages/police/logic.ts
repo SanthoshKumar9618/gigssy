@@ -1,16 +1,24 @@
 /** Pure helpers for the police-check review (kept apart so they are unit-tested). */
 
+import type { DecidedPoliceStatus } from "../../api/types";
+
 const MAX_YEARS = 5;
+
+export const DECIDED_POLICE_TABS: Array<{ value: DecidedPoliceStatus; label: string; empty: string }> = [
+  { value: "cleared", label: "Approved", empty: "No certificate has been approved yet." },
+  { value: "rejected", label: "Rejected", empty: "No certificate has been rejected." },
+  { value: "expired", label: "Expired", empty: "No approved certificate has run out." },
+];
 
 /** Today's date in India, as YYYY-MM-DD: certificates carry Indian dates. */
 export function istToday(now: Date = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
 }
 
-/** Why "Clear" can't be pressed yet, or null. */
+/** Why "Approve" can't be pressed yet, or null. */
 export function clearProblem(validUntil: string, hasCertificate: boolean, today: string): string | null {
   if (!hasCertificate) return "There is no certificate to check, so this can only be rejected.";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(validUntil)) return "To clear, enter the date the certificate is valid until.";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(validUntil)) return "To approve, enter the date the certificate is valid until.";
   if (validUntil <= today) return "That date isn't in the future. Reject it and they can send a newer one.";
   const limit = `${Number(today.slice(0, 4)) + MAX_YEARS}${today.slice(4)}`;
   if (validUntil > limit) return `More than ${MAX_YEARS} years ahead: check the year.`;

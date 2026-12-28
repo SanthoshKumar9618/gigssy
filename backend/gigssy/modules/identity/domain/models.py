@@ -42,14 +42,6 @@ class PoliceBadgeStatus(StrEnum):
     EXPIRED = "expired"
 
 
-class ConsentPurpose(StrEnum):
-    TERMS = "terms"
-    PRIVACY = "privacy"
-    KYC_PROCESSING = "kyc_processing"
-    LOCATION = "location"
-    MARKETING = "marketing"
-
-
 class InvalidOtp(DomainError):
     code = "INVALID_OTP"
     http_status = 401
@@ -487,11 +479,12 @@ class UserAccount:
             )
         )
 
-    def cancel_deletion(self) -> None:
-        """The user changed their mind inside the 7-day undo window."""
+    def cancel_deletion(self, suspended: bool) -> None:
+        """The user changed their mind inside the 7-day undo window. ``suspended`` is Safety's
+        answer now: a pending deletion replaced that status, so it can't be read from here."""
         if self.status is not AccountStatus.DELETION_PENDING:
             raise Conflict("no deletion is pending")
-        self.status = AccountStatus.ACTIVE
+        self.status = AccountStatus.SUSPENDED if suspended else AccountStatus.ACTIVE
 
     def anonymise(self, random_hash: bytes) -> None:
         """DPDP right to erasure after 7-day undo window (doc 4)."""

@@ -1,4 +1,4 @@
-"""Worker plan rules without a database (12 Dec 2026): GST on top of ₹49, days that stack,
+"""Worker plan rules without a database (12 Dec 2026): GST inside the price, days that stack,
 Razorpay auto-pay webhooks, and the ledger booking the exact GST."""
 
 from __future__ import annotations
@@ -19,8 +19,7 @@ from gigssy.modules.payments.application.plan import (
     InvalidPlanSettings,
     PlanSettings,
     days_left,
-    gst_for,
-    renew_opens_at,
+    gst_inside,
 )
 from gigssy.modules.payments.domain.models import (
     AutopayGateway,
@@ -34,31 +33,26 @@ from gigssy.modules.payments.infra.adapters import FakePaymentGateway
 from gigssy.shared.kernel import DomainError
 
 NOW = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
-LAUNCH = PlanSettings("plan", 4900, 1800, 30, 30, 30)
+LAUNCH = PlanSettings(gst_bps=1800, welcome_days=30, referral_days=30)
 
 
 # ---------------------------------------------------------------- price
-def test_49_plus_18_percent_gst_is_57_82() -> None:
-    assert gst_for(4900, 1800) == 882
-    assert (LAUNCH.gst_paise, LAUNCH.total_paise) == (882, 5782)
-
-
-def test_gst_rounds_half_up_to_the_paisa() -> None:
-    assert gst_for(4999, 1800) == 900  # 899.82 -> 900
-    assert gst_for(100, 1250) == 13  # 12.5 -> 13
-    assert gst_for(4900, 0) == 0
+@pytest.mark.parametrize(
+    ("price", "bps", "gst"),
+    [(5900, 1800, 900), (29900, 1800, 4561), (52900, 1800, 8069), (5900, 0, 0), (100, 1250, 11)],
+)
+def test_gst_is_worked_out_from_inside_the_price(price: int, bps: int, gst: int) -> None:
+    assert gst_inside(price, bps) == gst
 
 
 @pytest.mark.parametrize(
     "change",
     [
-        {"unlock_model": "free"},
-        {"base_paise": 99},
-        {"base_paise": 100_001},
         {"gst_bps": 2_801},
-        {"period_days": 6},
         {"welcome_days": -1},
         {"referral_days": 367},
+        {"gstin": "29ABCDE1234F1X5"},
+        {"gstin": "29abcde1234f1z5"},
     ],
 )
 def test_settings_out_of_bounds_are_refused(change: dict[str, Any]) -> None:
@@ -70,7 +64,7 @@ def test_settings_out_of_bounds_are_refused(change: dict[str, Any]) -> None:
 
 def test_launch_settings_are_valid() -> None:
     LAUNCH.validate()
-    assert LAUNCH.plan_on and not PlanSettings("per_unlock", 4900, 1800, 30, 30, 30).plan_on
+    PlanSettings(1800, 30, 30, gstin="29ABCDE1234F1Z5").validate()
 
 
 # ---------------------------------------------------------------- time
@@ -79,10 +73,6 @@ def test_days_left_rounds_up_and_stops_at_zero() -> None:
     assert days_left(NOW + timedelta(days=30), NOW) == 30
     assert days_left(NOW + timedelta(days=29, seconds=1), NOW) == 30
     assert days_left(NOW - timedelta(seconds=1), NOW) == 0
-
-
-def test_renewal_opens_five_days_before_the_end() -> None:
-    assert renew_opens_at(NOW + timedelta(days=30)) == NOW + timedelta(days=25)
 
 
 # ---------------------------------------------------------------- the access book

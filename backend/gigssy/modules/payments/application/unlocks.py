@@ -1,18 +1,15 @@
-"""Phase 3a: the money path for "pay to unlock" (doc 3 core loop, doc 8 sagas, BR-06/07/09).
+"""Opening a client's contact, and applying money that arrived (doc 8 sagas, BR-06/07).
 
-1. ``CreateUnlock``: an ACCEPTED freelancer asks to unlock; price from the price book; an order
-   at the gateway; one live order per application (a double tap returns the same order).
-2. The app opens the gateway checkout. Its "success" callback is NEVER trusted.
-3. ``HandleWebhook``: only a correctly SIGNED webhook grants the unlock (BR-07). Payment,
-   order status, balanced ledger lines, the unlock row and ``ContactUnlocked`` commit together.
-4. ``GetUnlock``: the app polls every 2 s for up to 30 s (doc 3).
-5. ``Reconcile`` (every 15 min): orders still 'created' after 15 minutes are checked with the
-   gateway; a capture goes through the very same ``_grant``. After 24 h unpaid -> expired.
+* ``CreateUnlock``: an ACCEPTED freelancer opens the contact, free and at once (a ₹0 ``plan``
+  order). The plan was needed to apply (plan.py), so nothing is charged here. The fee per
+  contact ended on 24 Dec 2026.
+* ``HandleWebhook``: only a correctly SIGNED webhook counts as money (BR-07). Payment, order
+  status, balanced ledger lines and what was bought (plan days, a boost) commit together.
+* ``Reconcile`` (every 15 min): orders still 'created' after 15 minutes are checked with the
+  gateway; a capture goes through the very same ``_grant``. After 24 h unpaid -> expired.
 
-Worker plan (12 Dec 2026, ``plan.py``): while the admin has the ``plan`` model on, step 1
-does not charge: a worker with plan access gets the contact at once (a ₹0 ``plan`` order),
-one without gets ``PLAN_REQUIRED``. The same webhook and reconciliation also grant paid plan
-months (orders of kind ``subscription``) and auto-pay events.
+``_grant`` still knows the old paid contact orders: a late payment on one opens the contact if
+it isn't open yet, and is refunded in full otherwise.
 """
 
 from __future__ import annotations
@@ -28,7 +25,7 @@ from gigssy.modules.payments.application.plan import (
     AccessBook,
     apply_subscription_event,
     grant_plan_order,
-    unlock_with_plan,
+    open_contact,
 )
 from gigssy.modules.payments.application.refunds import (
     RefundsStore,
@@ -51,7 +48,6 @@ from gigssy.shared.kernel import (
     DomainError,
     DomainEvent,
     Forbidden,
-    Money,
     NotFound,
     new_id,
 )
@@ -75,12 +71,8 @@ class NotAccepted(Conflict):
     code = "NOT_ACCEPTED"
 
 
-class PriceNotSet(Conflict):
-    code = "PRICE_NOT_SET"
-
-
 class JobClosed(Conflict):
-    """The gig is completed, cancelled or expired: its contact can't be bought any more."""
+    """The gig is completed, cancelled or expired: its contact can't be opened any more."""
 
     code = "JOB_CLOSED"
 
@@ -102,36 +94,12 @@ class ApplicationFacts:
 ApplicationFactsLookup = Callable[[uuid.UUID], "ApplicationFacts | None"]
 
 
-class PriceBook(Protocol):
-    def current(self, kind: str, category: str, at: datetime) -> Money | None: ...
-
-
-class OrderView(Protocol):
-    id: uuid.UUID
-    user_id: uuid.UUID
-    application_id: uuid.UUID | None
-    amount_paise: int
-    gateway: str
-    gateway_order_id: str | None
-    status: str
-    created_at: datetime
-
-
 class PaymentsStore(Protocol):
     def live_unlock_order(self, application_id: uuid.UUID) -> Any: ...
     def order_by_key(self, user_id: uuid.UUID, key: str) -> Any: ...
     def order(self, order_id: uuid.UUID) -> Any: ...
     def order_for_update(self, gateway: str, gateway_order_id: str) -> Any: ...
-    def insert_unlock_order(
-        self,
-        order_id: uuid.UUID,
-        user_id: uuid.UUID,
-        application_id: uuid.UUID,
-        amount_paise: int,
-        gateway: str,
-        gateway_order_id: str,
-        idempotency_key: str,
-    ) -> None: ...
+    def active_boost(self, job_id: uuid.UUID, tier: str, at: datetime) -> bool: ...
     def mark_paid(self, order_id: uuid.UUID, at: datetime) -> None: ...
     def mark_failed(self, order_id: uuid.UUID) -> None: ...
     def expire(self, order_id: uuid.UUID) -> None: ...
@@ -218,15 +186,12 @@ def _result(o: Any, unlocked: bool) -> UnlockOrderResult:
     )
 
 
-# ---------------------------------------------------------------- 1. create order
+# ---------------------------------------------------------------- open the contact
 @dataclass
 class CreateUnlock:
     uow_factory: Callable[[], PaymentsUnitOfWork]
-    prices: PriceBook
-    gateways: GatewayFactory
     facts: ApplicationFactsLookup
     clock: Clock
-    plan: AccessBook | None = None  # the worker plan (None: pay per unlock only)
 
     def __call__(
         self, user_id: uuid.UUID, application_id: uuid.UUID, idempotency_key: str
@@ -235,59 +200,32 @@ class CreateUnlock:
         if facts is None:
             raise NotFound("application")
         if facts.freelancer_id != user_id:
-            raise Forbidden("only the accepted freelancer can unlock this contact")
-        if facts.status == "unlocked":
-            raise AlreadyUnlocked("contact already unlocked")
-        if facts.status != "accepted":
-            raise NotAccepted("the client must accept you before you can unlock (BR-06)")
-        if facts.job_status not in JOB_LIVE:
-            raise JobClosed("this gig is already finished or cancelled")
-
-        with self.uow_factory() as uow:  # double tap / retry: hand back the same order
+            raise Forbidden("only the accepted freelancer can open this contact")
+        with self.uow_factory() as uow:
             same_key = uow.payments.order_by_key(user_id, idempotency_key)
             if same_key is not None:
-                return _result(same_key, uow.payments.is_unlocked(application_id))
+                if same_key.application_id != application_id:
+                    raise Conflict("this Idempotency-Key was already used for something else")
+                if same_key.status == "paid":  # a double tap / retry: the same answer
+                    return _result(same_key, uow.payments.is_unlocked(application_id))
+                idempotency_key = str(new_id())  # an old fee order that was never paid
+            if facts.status == "unlocked":
+                raise AlreadyUnlocked("contact already open")
+            if facts.status != "accepted":
+                raise NotAccepted("the client must accept you first (BR-06)")
+            if facts.job_status not in JOB_LIVE:
+                raise JobClosed("this gig is already finished or cancelled")
             live = uow.payments.live_unlock_order(application_id)
-            if live is not None and live.status == "created":
-                return _result(live, False)
+            if live is not None and live.status == "paid":
+                raise AlreadyUnlocked("contact already open")
             if live is not None:
-                raise AlreadyUnlocked("contact already unlocked")
-            if self.plan is not None and uow.plan.settings().plan_on:
-                # Covered by the plan: no checkout. PLAN_REQUIRED when access has run out.
-                now = self.clock.now()
-                order_id = unlock_with_plan(
-                    uow, self.plan, user_id, application_id, facts.job_id, idempotency_key, now
-                )
-                uow.commit()
-                return _result(uow.payments.order(order_id), True)
-
-        now = self.clock.now()
-        price = self.prices.current("unlock", facts.category, now)
-        if price is None:
-            raise PriceNotSet(f"no unlock price for {facts.category!r} yet")
-        gateway = self.gateways.get()
-        order_id = new_id()
-        # Network call OUTSIDE any DB transaction: never hold locks while a vendor is slow.
-        gw_order = gateway.create_order(price, receipt=str(order_id))
-
-        with self.uow_factory() as uow:
-            # If a second tap won the race, this inserts nothing (orders_one_live_unlock) and
-            # we return the winner below; the extra gateway order simply expires unpaid.
-            uow.payments.insert_unlock_order(
-                order_id,
-                user_id,
-                application_id,
-                price.paise,
-                gw_order.gateway,
-                gw_order.gateway_order_id,
-                idempotency_key,
+                # From before contacts were free. If it is paid after all, _grant refunds it.
+                uow.payments.expire(live.id)
+            order_id = open_contact(
+                uow, user_id, application_id, facts.job_id, idempotency_key, self.clock.now()
             )
             uow.commit()
-        with self.uow_factory() as uow:
-            order = uow.payments.live_unlock_order(application_id)
-            if order is None:
-                raise Conflict("could not create the unlock order, try again")
-            return _result(order, order.status == "paid")
+            return _result(uow.payments.order(order_id), True)
 
 
 # ---------------------------------------------------------------- 4. poll
@@ -363,7 +301,13 @@ def _grant(
         )
 
     if order.kind == "boost":
-        uow.payments.mark_paid(order.id, now)
+        paid_before = order.status in {"paid", "partially_refunded", "refunded"}
+        if not paid_before:
+            running = uow.payments.active_boost(order.job_id, order.boost_tier, now)
+            uow.payments.mark_paid(order.id, now)
+        if paid_before or running:  # one boost at a time: the extra payment goes back
+            uow.payments.add_ledger(lines)
+            return _surplus(uow, payment_id, "duplicate_paid", **ids)
         return grant_boost(
             uow,
             order,
@@ -382,7 +326,7 @@ def _grant(
             return _surplus(uow, payment_id, "duplicate_paid", **ids)
         uow.payments.expire(live.id)  # the newer order is still unpaid: this payment wins
     if uow.payments.is_unlocked(order.application_id):
-        # Same contact already unlocked (another order, or a free credit).
+        # The contact is already open: the plan opens it free, or another order did.
         return _surplus(uow, payment_id, "duplicate_paid", **ids)
     uow.payments.mark_paid(order.id, now)
     f = facts(order.application_id)
@@ -440,14 +384,19 @@ class HandleWebhook:
     plan: AccessBook | None = None
 
     def __call__(
-        self, provider: str, body: bytes, signature: str, event_id: str | None = None
+        self,
+        provider: str,
+        body: bytes,
+        signature: str,
+        event_id: str | None = None,
+        timestamp: str = "",
     ) -> str:
         try:
             gateway = self.gateways.get(provider)
         except KeyError:
             raise NotFound("payment provider") from None
         try:
-            captured = gateway.parse_webhook(body, signature, event_id)
+            captured = gateway.parse_webhook(body, signature, event_id, timestamp)
         except InvalidSignature:
             # Logged for the admin webhook viewer, then refused. The body can't be trusted,
             # so it gets a fresh id instead of the event id it claims.
@@ -554,8 +503,23 @@ class Reconcile:
     def _check(self, page: list[Any], now: datetime, counts: dict[str, int]) -> None:
         for order in page:
             try:
-                captured = self.gateways.get(order.gateway).fetch_capture(order.gateway_order_id)
-            except (GatewayUnavailable, KeyError):
+                gateway = self.gateways.get(order.gateway)
+            except KeyError:
+                # Its gateway has been switched off: nobody can say if it was paid. Close it after
+                # the usual 24 h, or it would block this application for good. A payment that
+                # still turns up is handled like any late one.
+                if now - order.created_at > EXPIRE_UNPAID_AFTER:
+                    logger.warning("order_expired_gateway_off", extra={"order_id": str(order.id)})
+                    with self.uow_factory() as uow:
+                        uow.payments.expire(order.id)
+                        uow.commit()
+                    counts["expired"] += 1
+                else:
+                    counts["still_pending"] += 1
+                continue
+            try:
+                captured = gateway.fetch_capture(order.gateway_order_id)
+            except GatewayUnavailable:
                 counts["still_pending"] += 1
                 continue  # try again in 15 minutes
             with self.uow_factory() as uow:

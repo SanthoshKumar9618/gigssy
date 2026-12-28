@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DeletionRequestItem, OpsKpiSnapshot } from "../../api/types";
 import {
+  banLabel,
   deletionMatches,
   deletionStage,
   formatAge,
@@ -11,7 +12,6 @@ import {
   needsAttention,
   parseDeletionFilter,
   parseNoShowStatus,
-  strikeLabel,
   voidedMessage,
 } from "./logic";
 
@@ -62,8 +62,8 @@ describe("no-shows", () => {
     expect([null, "voided", "nope"].map(parseNoShowStatus)).toEqual(["counted", "voided", "counted"]);
   });
   it("says when the person can't apply", () => {
-    expect(strikeLabel({ strikes_30d: 1, ban_until: null })).toBe("1 in 30 days");
-    expect(strikeLabel({ strikes_30d: 2, ban_until: "2026-12-12T00:00:00Z" })).toMatch(/can't apply/);
+    expect(banLabel("2026-12-12T00:00:00Z")).toBe("until 12 Dec");
+    expect(banLabel("2026-12-12T20:00:00Z")).toBe("until 13 Dec"); // already the 13th in India
   });
   it("says whether the ban ended", () => {
     expect(voidedMessage({ strikes_30d: 1, ban_lifted: true })).toMatch(/apply again now/);
@@ -100,7 +100,7 @@ describe("dashboard attention list", () => {
   it("splits waiting from clear and counts in plain words", () => {
     const { waiting, clear } = needsAttention(kpis({ refunds_waiting: 1, oldest_refund_minutes: 20 }));
     expect(waiting).toMatchObject([{ title: "1 refund waiting", minutes: 20, tone: "amber", to: "/admin/payments" }]);
-    expect(clear).toHaveLength(7);
+    expect(clear).toHaveLength(8);
     expect(clear).not.toContain("Refunds");
   });
 

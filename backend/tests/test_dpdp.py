@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import random
 import uuid
-from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -19,6 +18,7 @@ import pytest
 
 from gigssy.config import get_settings
 from tests.legal_helper import accept_terms
+from tests.old_fee import pay_old_fee
 
 
 def _dsn() -> str:
@@ -50,20 +50,6 @@ def _db_ready() -> bool:
 
 
 pytestmark = pytest.mark.skipif(not _db_ready(), reason="no Postgres at migration 0010")
-
-
-@pytest.fixture(autouse=True)
-def _price_in_force() -> Iterator[None]:
-    _sql(
-        "insert into payments.price_book (kind, category_code, amount_paise, valid_from, "
-        "valid_to) values ('unlock', 'delivery', 2900, '2026-01-01', '2026-12-01') "
-        "on conflict do nothing"
-    )
-    yield
-    _sql(
-        "delete from payments.price_book where kind = 'unlock' and category_code = 'delivery' "
-        "and valid_from = '2026-01-01' and valid_to = '2026-12-01'"
-    )
 
 
 def _client() -> Any:
@@ -163,12 +149,8 @@ def _busy_client_account(client: Any) -> dict[str, Any]:
         f"/v1/jobs/{job['job_id']}/applications", json={}, headers=worker["auth"]
     ).json()
     client.post(f"/v1/applications/{app['application_id']}/accept", headers=h)
-    order = client.post(
-        "/v1/unlocks", json={"application_id": app["application_id"]}, headers=worker["auth"]
-    ).json()
-    gw = client.app.state.payments.gateways.get("fake")
-    body, sig = gw.capture(order["gateway_order_id"], order["amount_paise"])
-    client.post("/v1/webhooks/fake", content=body, headers={"X-Razorpay-Signature": sig})
+    paid = pay_old_fee(client, worker, app["application_id"])
+    assert paid["webhook"] == "unlocked"
     _relay(client)  # unlock, chat opens, inbox items
     conv = client.get(f"/v1/applications/{app['application_id']}/conversation", headers=h).json()
     client.post(
@@ -190,7 +172,7 @@ def _busy_client_account(client: Any) -> dict[str, Any]:
         job_id=job["job_id"],
         worker=worker,
         conv=conv["conversation_id"],
-        order_id=order["order_id"],
+        order_id=paid["order_id"],
         media_id=up["media_id"],
     )
     return me

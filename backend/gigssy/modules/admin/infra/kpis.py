@@ -29,6 +29,9 @@ SELECT
       AS applications_today,
   (SELECT count(*) FROM jobs.applications, today WHERE unlocked_at >= today.start)
       AS unlocks_today,
+  (SELECT COALESCE(sum(amount_paise), 0) FROM payments.orders, today
+    WHERE kind = 'subscription' AND status = 'paid' AND paid_at >= today.start)
+      AS plan_paid_today_paise,
   (SELECT CASE WHEN count(*) = 0 THEN 0
                ELSE round(100.0 * count(*) FILTER (WHERE status = 'completed') / count(*), 1)
           END FROM unlocked_30d) AS unlock_to_hire_pct,
@@ -39,6 +42,9 @@ SELECT
   (SELECT count(*) FROM safety.reports WHERE status = 'open') AS open_reports,
   (SELECT COALESCE(floor(extract(epoch FROM now() - min(created_at)) / 60), 0)
      FROM safety.reports WHERE status = 'open') AS oldest_report_minutes,
+  (SELECT count(*) FROM safety.disputes WHERE status = 'open') AS open_disputes,
+  (SELECT COALESCE(floor(extract(epoch FROM now() - min(waiting_since)) / 60), 0)
+     FROM safety.disputes WHERE status = 'open') AS oldest_dispute_minutes,
   (SELECT count(*) FROM trust.police_checks WHERE status IN ('requested','in_review'))
       AS police_checks_waiting,
   (SELECT COALESCE(floor(extract(epoch FROM now() - min(requested_at)) / 60), 0)
@@ -76,12 +82,15 @@ def read_kpis(session_factory: sessionmaker[Session]) -> OpsKpiSnapshot:
         open_jobs=int(row["open_jobs"]),
         applications_today=int(row["applications_today"]),
         unlocks_today=int(row["unlocks_today"]),
+        plan_paid_today_paise=int(row["plan_paid_today_paise"]),
         unlock_to_hire_pct=float(row["unlock_to_hire_pct"]),
         kyc_queue_depth=int(row["kyc_queue_depth"]),
         oldest_kyc_minutes=int(row["oldest_kyc_minutes"]),
         dead_letters_count=int(row["dead_letters_count"]),
         open_reports=int(row["open_reports"]),
         oldest_report_minutes=int(row["oldest_report_minutes"]),
+        open_disputes=int(row["open_disputes"]),
+        oldest_dispute_minutes=int(row["oldest_dispute_minutes"]),
         police_checks_waiting=int(row["police_checks_waiting"]),
         oldest_police_minutes=int(row["oldest_police_minutes"]),
         no_shows_7d=int(row["no_shows_7d"]),

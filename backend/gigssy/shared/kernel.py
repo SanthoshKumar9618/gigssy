@@ -57,23 +57,6 @@ class GeoPoint:
             raise ValueError("longitude must be between -180 and 180")
 
 
-@dataclass(frozen=True)
-class AuthContext:
-    """Authenticated caller derived from short-lived JWT."""
-
-    user_id: uuid.UUID
-    roles: frozenset[str]
-    audience: str = "gigssy-app"
-
-
-@dataclass(frozen=True)
-class CursorPage[T]:
-    """Cursor-paginated read response."""
-
-    items: tuple[T, ...]
-    next_cursor: str | None = None
-
-
 class Clock(Protocol):
     def now(self) -> datetime: ...
 

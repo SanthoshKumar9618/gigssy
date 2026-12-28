@@ -1,15 +1,23 @@
 import React from "react";
-import { Linking, Platform, StyleSheet, View } from "react-native";
+import { Platform, StyleSheet, View } from "react-native";
+import { openLink } from "../lib/links";
 import { Lock, MapPin } from "../ui/icons";
 import { useT } from "../i18n";
-import { mapsUrl } from "../lib/maps";
+import { directionsUrl, mapsUrl } from "../lib/maps";
 import { colors, spacing } from "../theme/tokens";
 import { Button, Card, Text } from "../ui";
 
 interface LocationBlockProps {
+  /** The contact is unlocked (or it is their own gig): opens the entrance photo, not the address. */
   unlocked: boolean;
   areaLabel: string;
+  /** Sent by the server to whoever may see it, since M6a also before an unlock. */
   exactAddress?: string;
+  /** Why there is no address; older servers don't say. */
+  hiddenBecause?: string | null;
+  onVerifyId?: () => void;
+  /** For the person who has to get there: the way (M6b), and Navigate instead of Open in Maps. */
+  route?: React.ReactNode;
   lat?: number;
   lng?: number;
   /** The job has a 360° entrance photo; the button opens the in-app viewer. */
@@ -21,6 +29,9 @@ export function LocationBlock({
   unlocked,
   areaLabel,
   exactAddress,
+  hiddenBecause,
+  onVerifyId,
+  route,
   lat,
   lng,
   hasPano,
@@ -29,7 +40,14 @@ export function LocationBlock({
   const { t } = useT();
   function openMaps() {
     if (lat == null || lng == null) return;
-    void Linking.openURL(mapsUrl(lat, lng, Platform.OS));
+    openLink(route ? directionsUrl(lat, lng, Platform.OS) : mapsUrl(lat, lng, Platform.OS));
+  }
+
+  function hiddenText() {
+    if (hiddenBecause === "verify_id") return t("loc.verifyId");
+    if (hiddenBecause === "closed") return t("loc.closed");
+    if (hiddenBecause === "daily_limit") return t("loc.dailyLimit");
+    return hasPano ? t("loc.lockedPano") : t("loc.locked");
   }
 
   return (
@@ -41,27 +59,38 @@ export function LocationBlock({
         <MapPin color={colors.inkMuted} size={18} />
         <Text variant="bodyStrong">{areaLabel}</Text>
       </View>
-      {unlocked && exactAddress ? (
+      {exactAddress ? (
         <>
           <Text variant="body">{exactAddress}</Text>
+          {route}
           <View style={styles.actions}>
-            <Button title={t("loc.openMaps")} variant="secondary" grow onPress={openMaps} />
-            {hasPano && onOpenPano ? (
+            <Button title={t(route ? "route.navigate" : "loc.openMaps")} variant="secondary" grow onPress={openMaps} />
+            {unlocked && hasPano && onOpenPano ? (
               <Button title={t("loc.pano")} variant="secondary" grow onPress={onOpenPano} />
             ) : null}
           </View>
+          {hasPano && !unlocked ? <Locked text={t("loc.panoLocked")} /> : null}
         </>
       ) : (
-        <View style={styles.area}>
-          <Lock color={colors.inkFaint} size={16} />
-          <Text variant="caption" color="inkMuted" style={styles.flex}>
-            {hasPano
-              ? t("loc.lockedPano")
-              : t("loc.locked")}
-          </Text>
-        </View>
+        <>
+          <Locked text={hiddenText()} />
+          {hiddenBecause === "verify_id" && onVerifyId ? (
+            <Button title={t("loc.verifyButton")} variant="secondary" onPress={onVerifyId} />
+          ) : null}
+        </>
       )}
     </Card>
+  );
+}
+
+function Locked({ text }: { text: string }) {
+  return (
+    <View style={styles.area}>
+      <Lock color={colors.inkFaint} size={16} />
+      <Text variant="caption" color="inkMuted" style={styles.flex}>
+        {text}
+      </Text>
+    </View>
   );
 }
 

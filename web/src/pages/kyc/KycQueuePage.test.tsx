@@ -7,11 +7,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { KycDecision, KycQueueItem, KycSubmissionDetail } from "../../api/types";
+import type { DecidedKyc, KycDecision, KycQueueItem, KycSubmissionDetail } from "../../api/types";
 import { KycQueuePage } from "../KycQueuePage";
 
 const api = vi.hoisted(() => ({
   queue: [] as unknown[],
+  approved: [] as unknown[],
+  rejected: [] as unknown[],
+  pages: [] as string[],
   opened: [] as string[],
   decided: [] as Array<{ id: string; decision: unknown }>,
   open: async (_id: string): Promise<unknown> => ({}),
@@ -32,6 +35,10 @@ vi.mock("../../api/client", () => {
     storageUrl: (url: string) => url,
     gigssyWebApi: {
       getKycQueue: async () => ({ items: [...api.queue], oldest_age_minutes: 30 }),
+      getDecidedKyc: async (status: "approved" | "rejected", limit: number, offset: number) => {
+        api.pages.push(`${status} ${offset}`);
+        return api[status].slice(offset, offset + limit);
+      },
       getPublicProfile: async (id: string) => ({ user_id: id, display_name: `Name of ${id}` }),
       openKycSubmission: (id: string) => {
         api.opened.push(id);
@@ -48,6 +55,7 @@ vi.mock("../../api/client", () => {
 const item = (n: number): KycQueueItem => ({
   submission_id: `submission-${n}`,
   user_id: `user-${n}`,
+  display_name: `Name of user-${n}`,
   id_type: "pan",
   submitted_at: "2026-12-17T04:00:00Z",
   age_minutes: 30,
@@ -64,6 +72,9 @@ const detail = (id: string): KycSubmissionDetail => ({
 
 beforeEach(() => {
   api.queue = [item(1), item(2), item(3)];
+  api.approved = [];
+  api.rejected = [];
+  api.pages = [];
   api.opened = [];
   api.decided = [];
   api.open = async (id) => detail(id);
@@ -109,7 +120,22 @@ describe("KYC review", () => {
     await heading(1);
     expect(api.opened).toEqual([]);
     expect(screen.queryByAltText("ID front")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Approve/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Approve(?!d)/ })).toBeNull();
+  });
+
+  it("shows the profile name in the check, and counts down to hiding the images", async () => {
+    await showOpened();
+    expect(screen.getByLabelText("The name on the ID matches the profile: Name of user-1")).toBeTruthy();
+    expect(screen.getByText(/^Images hide in \d+ s$/)).toBeTruthy();
+  });
+
+  it("lists people by name, and by id once they are hidden", async () => {
+    api.queue = [item(1), { ...item(2), display_name: null }];
+    await show();
+    const rows = within(screen.getByRole("region", { name: "Queue" })).getAllByRole("button");
+    expect(rows[0].textContent).toContain("Name of user-1");
+    expect(rows[0].textContent).toContain("PAN");
+    expect(rows[1].textContent).toContain("…user-2");
   });
 
   it("opens once, and O does nothing while the images show", async () => {
@@ -139,7 +165,7 @@ describe("KYC review", () => {
 
     tickAll();
     fireEvent.click(screen.getByLabelText("Other (add a note)"));
-    const note = screen.getByLabelText("Note for the audit trail");
+    const note = screen.getByLabelText(/Note for the audit trail/);
     key("r"); // "Other" needs a note
     expect(document.activeElement).toBe(note);
     fireEvent.change(note, { target: { value: "wrong person" } });
@@ -166,7 +192,7 @@ describe("KYC review", () => {
     tickAll();
     fireEvent.click(screen.getByRole("button", { name: "Hide now" }));
     expect(screen.queryByAltText("ID front")).toBeNull();
-    expect((screen.getByRole("button", { name: /Approve/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /^Approve(?!d)/ }) as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: /Open again/ }));
     await screen.findByAltText("ID front");
     expect(api.opened).toEqual(["submission-1", "submission-1"]);
@@ -220,6 +246,70 @@ describe("KYC review", () => {
   });
 });
 
+const decided = (n: number, more: Partial<DecidedKyc> = {}): DecidedKyc => ({
+  submission_id: `done-${n}`,
+  user_id: `person-${n}`,
+  display_name: `Decided ${n}`,
+  id_type: "pan",
+  method: "manual",
+  status: "approved",
+  reject_reason: null,
+  reviewer_note: null,
+  decided_by: "staff",
+  reviewer_id: "staff-1",
+  reviewer_name: "Ravi Reviewer",
+  submitted_at: "2026-12-17T04:00:00Z",
+  decided_at: "2026-12-17T05:00:00Z",
+  ...more,
+});
+const panel = () => within(screen.getByRole("region", { name: "Decided" }));
+
+describe("KYC: the decided lists", () => {
+  it("shows approved people with who decided, also when the queue is empty, and opens no images", async () => {
+    api.approved = [decided(1), decided(2, { reviewer_id: null, reviewer_name: null, decided_by: "auto", method: "hosted" })];
+    api.queue = [];
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <KycQueuePage />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const link = await panel().findByRole("link", { name: "Decided 1" });
+    expect(link.getAttribute("href")).toBe("/admin/users/person-1");
+    expect(panel().getByText("Ravi Reviewer")).toBeTruthy();
+    expect(panel().getByText("Automatic check")).toBeTruthy();
+    expect(await screen.findByText("Queue clear: nothing to review.")).toBeTruthy();
+    expect(api.opened).toEqual([]);
+  });
+
+  it("the Rejected tab shows the reason and the note", async () => {
+    api.rejected = [decided(3, { status: "rejected", reject_reason: "blurry", reviewer_note: "Can't read the name" })];
+    await show();
+    expect(await panel().findByText("Nobody has been approved yet.")).toBeTruthy();
+    fireEvent.click(panel().getByRole("button", { name: "Rejected" }));
+    expect(await panel().findByText("Blurry")).toBeTruthy();
+    expect(panel().getByText("Can't read the name")).toBeTruthy();
+  });
+
+  it("a person just approved appears in the list at once", async () => {
+    await showOpened();
+    api.approved = [decided(1)];
+    tickAll();
+    fireEvent.click(screen.getByRole("button", { name: /^Approve(?!d)/ }));
+    expect(await panel().findByRole("link", { name: "Decided 1" })).toBeTruthy();
+  });
+
+  it("loads the next 50 on request, until everything is listed", async () => {
+    api.approved = Array.from({ length: 51 }, (_, i) => decided(i + 1));
+    await show();
+    fireEvent.click(await panel().findByRole("button", { name: "Load more" }));
+    expect(await panel().findByRole("link", { name: "Decided 51" })).toBeTruthy();
+    expect(api.pages).toEqual(["approved 0", "approved 50"]);
+    expect(panel().queryByRole("button", { name: "Load more" })).toBeNull();
+  });
+});
+
 describe("K3: a hosted (DigiLocker) check in the review queue", () => {
   const hostedItem = (n: number): KycQueueItem => ({ ...item(n), method: "hosted", id_type: null });
   const hostedDetail = (id: string): KycSubmissionDetail => ({
@@ -245,7 +335,8 @@ describe("K3: a hosted (DigiLocker) check in the review queue", () => {
 
   it("labels the row DigiLocker and keeps the results hidden until opened", async () => {
     await show();
-    expect(screen.getAllByText("DigiLocker").length).toBeGreaterThan(0);
+    const [row] = within(screen.getByRole("region", { name: "Queue" })).getAllByRole("button");
+    expect(row.textContent).toContain("DigiLocker");
     expect(screen.queryByRole("table", { name: "Check results" })).toBeNull();
     expect(api.opened).toEqual([]);
   });
@@ -262,7 +353,7 @@ describe("K3: a hosted (DigiLocker) check in the review queue", () => {
     ]);
     expect(screen.getByRole("note").textContent).toContain("Face match 66 is between 50 and 80");
     expect(screen.getByText("mock")).toBeTruthy();
-    expect(screen.queryByText(/images hide in/)).toBeNull();
+    expect(screen.queryByText(/Images hide in/)).toBeNull();
     expect(api.opened).toEqual(["submission-1"]);
   });
 
@@ -285,7 +376,7 @@ describe("K3: a hosted (DigiLocker) check in the review queue", () => {
     await screen.findByRole("table", { name: "Check results" });
     fireEvent.click(screen.getByLabelText("Liveness failed"));
     expect(screen.queryByLabelText("Blurry")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /Reject/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Reject(?!ed)/ }));
     await waitFor(() =>
       expect(api.decided).toEqual([
         { id: "submission-1", decision: { approve: false, reject_reason: "liveness_failed", note: undefined } },

@@ -3,16 +3,22 @@ import { fireEvent, render, screen } from "@testing-library/react-native";
 import MyGigsScreen from "../app/(tabs)/post";
 
 const mockPush = jest.fn();
+const mockSide = jest.fn();
+const mockMapReady = jest.fn(() => false);
 let mockJobs: Record<string, unknown>;
+let mockFavourites: Record<string, unknown> = { data: undefined, refetch: jest.fn() };
+let mockDrafts: Record<string, unknown> = { isPending: true, isError: false, data: undefined };
 
 jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush, replace: jest.fn() }) }));
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
 });
+jest.mock("../src/lib/mapKit", () => ({ mapReady: () => mockMapReady() }));
 jest.mock("../src/api/client", () => ({ friendlyMessage: (e: Error) => e.message }));
-jest.mock("../src/api/queries", () => ({ useMyJobs: () => mockJobs, useInbox: () => ({ data: { items: [] } }) }));
+jest.mock("../src/api/queries", () => ({ useMyJobs: () => mockJobs, useDrafts: () => mockDrafts, useFavourites: () => mockFavourites, useInbox: () => ({ data: { items: [] } }) }));
 jest.mock("../src/state/RoleContext", () => ({
+  useSide: (side: string) => mockSide(side),
   useRoleMode: () => ({ mode: "client", setMode: jest.fn() }),
 }));
 
@@ -42,8 +48,24 @@ it("has the logo header, one Post a new gig button and no filters before the fir
   await render(<MyGigsScreen />);
   expect(screen.getByText("My gigs")).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Post a new gig" })).toHaveLength(1);
+  await fireEvent.press(screen.getByRole("button", { name: "Post a new gig" }));
+  expect(mockPush).toHaveBeenCalledWith("/jobs/new");
   expect(screen.queryByText("Past")).toBeNull();
   expect(screen.getByRole("button", { name: "Alerts" })).toBeTruthy();
+});
+
+it("leads to the drafts, also when they couldn't be loaded, and stays away without any (6.4)", async () => {
+  mockJobs = loaded([]);
+  mockDrafts = loaded([]);
+  const view = await render(<MyGigsScreen />);
+  expect(screen.queryByText(/^Drafts/)).toBeNull();
+  mockDrafts = loaded([{}, {}]);
+  await view.rerender(<MyGigsScreen />);
+  await fireEvent.press(screen.getByText("Drafts · 2"));
+  expect(mockPush).toHaveBeenCalledWith("/jobs/drafts");
+  mockDrafts = { isPending: false, isError: true, data: undefined, error: new Error("x") };
+  await view.rerender(<MyGigsScreen />);
+  expect(screen.getByText("Drafts")).toBeTruthy();
 });
 
 it("shows active posts first and past ones behind the Past filter", async () => {
@@ -62,13 +84,13 @@ it("shows active posts first and past ones behind the Past filter", async () => 
   expect(screen.queryByText("Desk staff")).toBeNull();
 });
 
-it("opens a post, and posts a new one from the button at the top", async () => {
+it("opens a post, and leaves posting to the round button of the bar", async () => {
   mockJobs = loaded([job("a", "Desk staff", "open")]);
   await render(<MyGigsScreen />);
   await fireEvent.press(screen.getByText("Desk staff"));
   expect(mockPush).toHaveBeenCalledWith("/jobs/a");
-  await fireEvent.press(screen.getByRole("button", { name: "Post a new gig" }));
-  expect(mockPush).toHaveBeenCalledWith("/jobs/new");
+  expect(screen.queryByRole("button", { name: "Post a new gig" })).toBeNull();
+  expect(mockSide).toHaveBeenCalledWith("client");
 });
 
 describe("U2: needs your decision", () => {
@@ -83,7 +105,7 @@ describe("U2: needs your decision", () => {
     expect(screen.getByText("3 people want “Stage crew”")).toBeTruthy();
     expect(screen.getByText("1 more gig has people waiting")).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Review applicants" }));
-    expect(mockPush).toHaveBeenCalledWith("/jobs/b");
+    expect(mockPush).toHaveBeenCalledWith("/applicants/b"); // step 4.6: straight to the people
   });
 
   it("says '1 person' for one, and shows no card when nobody waits", async () => {
@@ -127,4 +149,35 @@ it("shows the real error with a retry", async () => {
   mockJobs = { isPending: false, isError: true, isFetching: false, error: new Error("Network down"), refetch: jest.fn() };
   await render(<MyGigsScreen />);
   expect(screen.getByText("Network down")).toBeTruthy();
+});
+
+describe("M4: the door to the worker map", () => {
+  it("opens the map, and is hidden in a build that can't draw one", async () => {
+    mockJobs = loaded([]);
+    mockMapReady.mockReturnValue(true);
+    const view = await render(<MyGigsScreen />);
+    await fireEvent.press(screen.getByText("See workers near you"));
+    expect(mockPush).toHaveBeenCalledWith("/workers-map");
+    await view.unmount();
+    mockMapReady.mockReturnValue(false);
+    await render(<MyGigsScreen />);
+    expect(screen.queryByText("See workers near you")).toBeNull();
+  });
+});
+
+it("leads to the favourites once there is one, and offers no boost while only the invited see a gig (6.8)", async () => {
+  const soon = new Date(Date.now() + 20 * 60_000).toISOString();
+  mockJobs = loaded([job("a", "Desk staff", "open", { interested: 0, filled_slots: 0, public_from: soon })]);
+  mockFavourites = loaded([{}, {}]);
+  const view = await render(<MyGigsScreen />);
+  await fireEvent.press(screen.getByText("Your favourites · 2"));
+  expect(mockPush).toHaveBeenCalledWith("/favourites");
+  expect(screen.getByText(/^Only the people you invited see it until/)).toBeTruthy();
+  expect(screen.queryByText("No applicants yet")).toBeNull();
+  mockFavourites = loaded([]);
+  mockJobs = loaded([job("a", "Desk staff", "open", { interested: 0, filled_slots: 0, public_from: new Date(0).toISOString() })]);
+  await view.rerender(<MyGigsScreen />);
+  expect(screen.queryByText(/^Your favourites/)).toBeNull();
+  expect(screen.queryByText(/^Only the people/)).toBeNull(); // the half hour is over
+  expect(screen.getByText("No applicants yet")).toBeTruthy();
 });

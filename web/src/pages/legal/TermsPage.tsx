@@ -48,9 +48,13 @@ export function TermsPage() {
 
       <h2>5. Payments to Gigssy</h2>
       <p>
-        Some features cost money, such as unlocking a hired worker&apos;s or client&apos;s contact details, or
-        boosting a gig. The price is shown before you pay and includes GST. If the gig is cancelled or closed before
-        the contact can be used, the payment is refunded automatically to the way you paid.
+        Workers need an active plan to apply to gigs. A new account starts with free days; after that you choose a plan
+        for 1 month, 6 months or 1 year. Looking at gigs is free, and opening the contact is free once a client
+        accepts you, even if your plan has ended since you applied. Clients can pay to boost a gig. The price is
+        shown before you pay and includes GST. A plan is one payment and ends on its own date, unless you turn on
+        auto-pay. If you pay before your plan ends, the new days are added after the ones you have. A payment taken
+        twice, or for a wrong amount, is refunded automatically to the way you paid. If we
+        refund a plan in full, its unused days end; free days and other plans stay.
       </p>
 
       <h2>6. Your content</h2>

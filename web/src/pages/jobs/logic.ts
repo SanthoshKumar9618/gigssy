@@ -41,6 +41,15 @@ export function payLine(paise: number, unit: string, note: string | null | undef
   return `${formatPaise(paise)}${PAY_UNIT[unit] ?? ` ${unit}`}${note ? ` · ${note}` : ""}`;
 }
 
+/**
+ * "Showing 50 of 120 jobs". The server's counts follow the status tab but not the search, so
+ * with a search the total is unknown: "50+" while there are more pages.
+ */
+export function showingLine(shown: number, total: number, searching: boolean, more: boolean): string {
+  if (searching) return `${shown}${more ? "+" : ""} ${shown === 1 && !more ? "job" : "jobs"} found`;
+  return `Showing ${shown} of ${total} ${total === 1 ? "job" : "jobs"}`;
+}
+
 /** Total for the "All" chip: the server's counts are per status. */
 export function totalCount(counts: Record<string, number>): number {
   return Object.values(counts).reduce((a, b) => a + b, 0);

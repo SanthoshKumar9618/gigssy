@@ -11,6 +11,15 @@ import { PrivacyPage } from "./pages/legal/PrivacyPage";
 import { TermsPage } from "./pages/legal/TermsPage";
 import { DeadLettersPage } from "./pages/DeadLettersPage";
 import { DeletionsPage } from "./pages/DeletionsPage";
+import { AuditLogPage } from "./pages/AuditLogPage";
+import { BoostsPage } from "./pages/BoostsPage";
+import { FeedbackPage } from "./pages/FeedbackPage";
+import { GrowthPage } from "./pages/GrowthPage";
+import { SettingsPage } from "./pages/SettingsPage";
+import { SignalsPage } from "./pages/SignalsPage";
+import { SystemHealthPage } from "./pages/SystemHealthPage";
+import { StaffPage } from "./pages/StaffPage";
+import { DisputesPage } from "./pages/DisputesPage";
 import { NoShowsPage } from "./pages/NoShowsPage";
 import { CategoriesPage } from "./pages/CategoriesPage";
 import { PlanPage } from "./pages/PlanPage";
@@ -52,6 +61,7 @@ export function App() {
             <Route path="jobs" element={<JobsPage />} />
             <Route path="jobs/:jobId" element={<JobDetailPage />} />
             <Route path="reports" element={<ReportsModerationPage />} />
+            <Route path="disputes" element={<DisputesPage />} />
             <Route path="orders" element={<OrdersPage />} />
             <Route path="payments" element={<PaymentsRefundsPage />} />
             <Route path="webhooks" element={<WebhooksPage />} />
@@ -61,6 +71,14 @@ export function App() {
             <Route path="prices" element={<PricesPage />} />
             <Route path="plan" element={<PlanPage />} />
             <Route path="metrics" element={<MetricsPage />} />
+            <Route path="staff" element={<StaffPage />} />
+            <Route path="audit" element={<AuditLogPage />} />
+            <Route path="boosts" element={<BoostsPage />} />
+            <Route path="feedback" element={<FeedbackPage />} />
+            <Route path="growth" element={<GrowthPage />} />
+            <Route path="settings" element={<SettingsPage />} />
+            <Route path="signals" element={<SignalsPage />} />
+            <Route path="health" element={<SystemHealthPage />} />
             <Route path="deletions" element={<DeletionsPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

@@ -2,19 +2,7 @@
 
 from __future__ import annotations
 
-import uuid
 from dataclasses import dataclass
-from datetime import datetime
-
-
-@dataclass(frozen=True)
-class AdminActionLog:
-    actor_id: uuid.UUID
-    action: str
-    entity_type: str
-    entity_id: uuid.UUID | None
-    data: dict[str, str]
-    created_at: datetime
 
 
 @dataclass(frozen=True)
@@ -26,9 +14,12 @@ class OpsKpiSnapshot:
     kyc_queue_depth: int
     oldest_kyc_minutes: int
     dead_letters_count: int
+    plan_paid_today_paise: int = 0
     # F4.7: the safety and privacy queues staff must keep short
     open_reports: int = 0
     oldest_report_minutes: int = 0
+    open_disputes: int = 0  # cases waiting for us (6.2), not those waiting for the person
+    oldest_dispute_minutes: int = 0
     police_checks_waiting: int = 0
     oldest_police_minutes: int = 0
     no_shows_7d: int = 0

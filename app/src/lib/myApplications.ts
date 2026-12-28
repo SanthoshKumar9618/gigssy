@@ -18,6 +18,11 @@ export interface TrackerView {
 
 const LIVE_JOB = new Set(["open", "filled", "in_progress"]);
 
+/** Accepted and waiting for the person to unlock the contact: the number on the Applied tab. */
+export function waitingForMe(apps: { status: string; job_status: string }[] | undefined): number | undefined {
+  return apps?.filter((a) => trackerView(a).canUnlock).length || undefined;
+}
+
 export function trackerView(app: { status: string; job_status: string }): TrackerView {
   const waiting = app.status === "pending" || app.status === "accepted";
   if (waiting && app.job_status === "expired") {

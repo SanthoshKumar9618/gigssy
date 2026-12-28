@@ -22,15 +22,15 @@ describe("category form rules", () => {
   });
 
   it("sends prices in paise when given", () => {
-    const body = createRequest({ ...good(), unlock: "39", urgent: "59.50", wide: "19" });
-    expect([body.unlock_paise, body.boost_urgent_paise, body.boost_wide_paise]).toEqual([3900, 5950, 1900]);
+    const body = createRequest({ ...good(), urgent: "59.50", wide: "19" });
+    expect([body.boost_urgent_paise, body.boost_wide_paise]).toEqual([5950, 1900]);
   });
 
   it("names the first problem", () => {
     expect(categoryFormProblem({ ...good(), name: "x" })).toMatch(/^Name/);
     expect(categoryFormProblem({ ...good(), code: "Life Guard" })).toMatch(/^Code/);
     expect(categoryFormProblem({ ...good(), sortOrder: "-1" })).toMatch(/^Order/);
-    expect(categoryFormProblem({ ...good(), unlock: "2000" })).toMatch(/^Unlock price/);
+    expect(categoryFormProblem({ ...good(), urgent: "2000" })).toMatch(/^URGENT boost/);
     expect(categoryFormProblem({ ...good(), wide: "0" })).toMatch(/^Wider reach/);
     expect(categoryFormProblem({ ...good(), reason: "ok" })).toMatch(/^Why/);
   });

@@ -18,6 +18,13 @@ describe("PhotoTile (U6)", () => {
     expect(screen.queryByText("From gallery")).toBeNull();
   });
 
+  it("filled: the gallery can still replace the photo", async () => {
+    const onGallery = jest.fn();
+    await render(<PhotoTile label="ID front" uri="file:///id.jpg" onCamera={jest.fn()} onGallery={onGallery} />);
+    await fireEvent.press(screen.getByText("From gallery"));
+    expect(onGallery).toHaveBeenCalled();
+  });
+
   it("filled: the preview, 'Added' and Retake", async () => {
     const onCamera = jest.fn();
     await render(<PhotoTile label="ID front" uri="file:///id.jpg" onCamera={onCamera} previewLabel="Your ID front" />);

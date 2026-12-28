@@ -16,9 +16,6 @@ class InMemorySafetyRepository:
     def save_report(self, report: Report) -> None:
         self.reports.append(report)
 
-    def recent_reports_against(self, user_id: uuid.UUID, since_hours: int = 24) -> int:
-        return sum(1 for r in self.reports if r.reported_user_id == user_id)
-
     def add_block(self, block: Block) -> None:
         self.blocks.add((block.blocker_id, block.blocked_id))
 

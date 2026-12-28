@@ -279,6 +279,9 @@ class PublicProfileResponse(BaseModel):
     rating_count: int
     jobs_done: int
     avatar_url: str | None = None
+    available_today: bool = Field(
+        default=False, description="They said so themselves, for today only (6.9)"
+    )
 
 
 def _me(user: UserAccount, identity: IdentityServices) -> MeResponse:
@@ -567,4 +570,5 @@ def get_public_profile(user_id: uuid.UUID, identity: Identity) -> PublicProfileR
         rating_count=p.rating_count,
         jobs_done=p.jobs_done,
         avatar_url=identity.avatar_url(p.avatar_media_id),
+        available_today=bool(identity.free_today and identity.free_today([user_id])),
     )

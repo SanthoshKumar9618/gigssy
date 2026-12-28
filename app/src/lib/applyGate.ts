@@ -9,8 +9,10 @@
  */
 
 import { type StringKey, translate as tr } from "../i18n";
+import { formatRupeesFromPaise } from "./format";
+import { type Plan, statusLine } from "./plan";
 
-export type ApplyFix = "kyc" | "police" | "feed" | "refresh";
+export type ApplyFix = "kyc" | "police" | "plan" | "feed" | "refresh";
 
 export interface ApplyBlock {
   code: string;
@@ -42,6 +44,7 @@ const REFUSALS: Record<string, BlockKeys> = {
     message: "gate.policeBody",
     action: { label: "gate.policeAction", fix: "police" },
   },
+  PLAN_REQUIRED: { title: "gate.planTitle", message: "gate.planBody", action: { label: "gate.planAction", fix: "plan" } },
   APPLY_BANNED: { title: "gate.bannedTitle", message: "gate.bannedBody" },
   ACCOUNT_SUSPENDED: { title: "gate.suspendedTitle", message: "gate.suspendedBody" },
   BLOCKED: { title: "gate.blockedTitle", message: "gate.blockedBody", action: FIND_OTHER },
@@ -91,6 +94,19 @@ export function applyPrecheck(me: ApplicantBadges, categoryNeedsPolice: boolean)
   }
   if (categoryNeedsPolice && me.policeStatus !== "cleared") return applyRefusal("POLICE_CHECK_REQUIRED");
   return null;
+}
+
+/** The block once the free or paid days ran out: when they ended, and what a plan costs from. */
+export function planBlock(plan: Plan | undefined): ApplyBlock | null {
+  if (!plan || plan.active) return null;
+  const from = plan.options[0];
+  return {
+    ...build("PLAN_REQUIRED", REFUSALS.PLAN_REQUIRED),
+    title: statusLine(plan),
+    message: from
+      ? `${tr("gate.planBody")} ${tr("gate.planFrom", { price: formatRupeesFromPaise(from.price_paise), days: from.period_days })}`
+      : tr("gate.planBody"),
+  };
 }
 
 /** The block for a gig that isn't taking applications, judged from the detail itself. */

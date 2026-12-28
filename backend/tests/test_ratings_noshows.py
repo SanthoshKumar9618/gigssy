@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import random
 import uuid
-from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -21,6 +20,7 @@ import pytest
 
 from gigssy.config import get_settings
 from gigssy.shared.kernel import DomainEvent
+from tests.gig_time import begin
 from tests.legal_helper import accept_terms
 
 
@@ -49,20 +49,6 @@ def _db_ready() -> bool:
 
 
 pytestmark = pytest.mark.skipif(not _db_ready(), reason="no Postgres at migration 0009")
-
-
-@pytest.fixture(autouse=True)
-def _price_in_force() -> Iterator[None]:
-    _sql(
-        "insert into payments.price_book (kind, category_code, amount_paise, valid_from, "
-        "valid_to) values ('unlock', 'delivery', 2900, '2026-01-01', '2026-12-01') "
-        "on conflict do nothing"
-    )
-    yield
-    _sql(
-        "delete from payments.price_book where kind = 'unlock' and category_code = 'delivery' "
-        "and valid_from = '2026-01-01' and valid_to = '2026-12-01'"
-    )
 
 
 def _client() -> Any:
@@ -121,12 +107,10 @@ def _hire_and_unlock(
 ) -> str:
     app = client.post(f"/v1/jobs/{job_id}/applications", json={}, headers=worker["auth"]).json()
     client.post(f"/v1/applications/{app['application_id']}/accept", headers=owner["auth"])
-    order = client.post(
+    opened = client.post(
         "/v1/unlocks", json={"application_id": app["application_id"]}, headers=worker["auth"]
-    ).json()
-    gw = client.app.state.payments.gateways.get("fake")
-    body, sig = gw.capture(order["gateway_order_id"], order["amount_paise"])
-    client.post("/v1/webhooks/fake", content=body, headers={"X-Razorpay-Signature": sig})
+    )
+    assert opened.json()["unlocked"] is True, opened.text
     _relay(client)
     app_id: str = app["application_id"]
     return app_id
@@ -153,6 +137,7 @@ def test_ratings_after_completion_update_profiles() -> None:
         early = _rate(client, owner, job_id, worker, 5)
         assert early.status_code == 403 and early.json()["code"] == "NOT_RATEABLE"  # not completed
 
+        begin(job_id)
         assert client.post(f"/v1/jobs/{job_id}/complete", headers=owner["auth"]).is_success
         _relay(client)  # GigCompleted -> jobs_done + "rate your gig" to both sides
         for who in (owner, worker):
@@ -191,6 +176,7 @@ def test_rating_window_closes_after_72_hours() -> None:
         owner, worker = _user(client, "Client Leela"), _user(client, "Worker Manoj")
         job_id = _job(client, owner)
         _hire_and_unlock(client, owner, worker, job_id)
+        begin(job_id)
         client.post(f"/v1/jobs/{job_id}/complete", headers=owner["auth"])
         _sql(
             "update jobs.jobs set completed_at = now() - interval '73 hours' where id = $1",
@@ -315,6 +301,8 @@ def test_voiding_a_disputed_no_show_ends_the_ban_and_is_audited() -> None:
         ).json()
         assert len(listed) == 2 and {r["strikes_30d"] for r in listed} == {2}
         assert all(r["ban_until"] for r in listed)
+        assert {r["user_name"] for r in listed} == {"Disputed Dev"}
+        assert all(r["job_title"] and r["client_name"] for r in listed)
         strike = listed[0]["strike_id"]
 
         # Reviewers can look but not act; a note is required.
@@ -352,3 +340,8 @@ def test_voiding_a_disputed_no_show_ends_the_ban_and_is_audited() -> None:
             uid,
         )
         assert len(audit) == 1 and "mix-up" in str(audit[0]["data"])
+
+        # A suspended worker's name is hidden, like everywhere else; the gig stays readable.
+        _sql("update identity.users set status = 'suspended' where id = $1", uid)
+        gone = client.get("/admin/v1/no-shows", params=params, headers=reviewer["auth"]).json()
+        assert gone[0]["user_name"] is None and gone[0]["job_title"] == "Move boxes to the van"
