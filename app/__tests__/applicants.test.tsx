@@ -70,7 +70,6 @@ describe("ApplicantCard", () => {
     expect(screen.getByText("Asha K")).toBeTruthy();
     expect(screen.getByText("★ 4.6 · 3 gigs done")).toBeTruthy();
     expect(screen.getByLabelText("ID verified")).toBeTruthy(); // step 4.6: a shield next to the name
-    expect(screen.queryByText("Police verified")).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "See Asha K's profile, ID verified" }));
     expect(h.onOpen).toHaveBeenCalledTimes(1);
     await fireEvent.press(screen.getByText("Accept"));

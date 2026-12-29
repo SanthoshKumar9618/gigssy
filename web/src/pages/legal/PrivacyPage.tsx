@@ -13,16 +13,18 @@ export function PrivacyPage() {
       <ul>
         <li>
           <strong>Phone number</strong>: to sign you in with a texted code and to stop fake accounts. Stored
-          encrypted; staff never see it in full.
+          encrypted. Only our admins can see it in full, to help you or handle a case, and each view is logged.
         </li>
         <li>
           <strong>Name, email (if you add a password), home city, skills, bio, profile photo</strong>: your account and
           the profile others see.
         </li>
         <li>
-          <strong>ID check (selfie + ID photo) and police certificate</strong>: to keep the marketplace safe. A person
-          reviews them. We keep only the ID type, its last 4 characters and the decision; the photos are deleted 30
-          days after the decision.
+          <strong>ID check (selfie + ID photo)</strong>: to keep the marketplace safe. A person
+          reviews them. If you use DigiLocker, our verification partner Cashfree sends us your name, date of birth and
+          Aadhaar photo, and checks that your selfie is a real person and matches that photo. We keep the ID type, its
+          last 4 characters, the name on it, whether you are 18 or older, a code that stops one ID being used on two
+          accounts, and the decision; the photos are deleted 30 days after the decision.
         </li>
         <li>
           <strong>Location</strong>: only while you use the app, to show nearby gigs, suggest your home city and pin a gig&apos;s place.
@@ -94,7 +96,9 @@ export function PrivacyPage() {
       <h2>5. Security and storage</h2>
       <p>
         Data travels over HTTPS and is stored in India on Google Cloud. Phone numbers, emails and addresses are
-        encrypted. Staff access is limited by role and every staff action is logged.
+        encrypted. Staff access is limited by role and every staff action is logged. Admins can make
+        a file of records (names, phone numbers, emails, gigs, payments) to handle a case or run the service; each one is
+        logged too.
       </p>
 
       <h2>6. Children</h2>

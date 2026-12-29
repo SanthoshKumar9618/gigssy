@@ -271,6 +271,7 @@ def test_full_erasure_across_modules() -> None:
             "safety",
             "media",
             "reviews",
+            "trust",
         }
 
         # Owner rule (11 Dec 2026): nothing about the gig is deleted. Staff still see the

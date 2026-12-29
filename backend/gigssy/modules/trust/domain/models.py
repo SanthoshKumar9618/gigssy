@@ -3,10 +3,10 @@
 Two ways to verify (K1, 18 Dec 2026):
 
 * ``manual``: the person uploads ID photos + a selfie, a reviewer decides.
-* ``hosted``: the person verifies on the KYC provider's page (DigiLocker document, selfie
-  liveness, face match against the document photo). The provider reports back with a
-  signed webhook; ``decide_hosted`` approves only when all three checks pass, refuses
-  clear failures and sends everything in between to the same reviewer queue.
+* ``hosted``: the person takes a selfie, then shares a DigiLocker document on the KYC
+  provider's page. Three checks: the document, selfie liveness, and the selfie against the
+  document's photo. ``decide_hosted`` refuses clear failures and sends the rest to the same
+  reviewer queue; ``approval_blockers`` stops anyone approving without all three.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from enum import StrEnum
 from gigssy.shared.kernel import Conflict, DomainError, DomainEvent
 
 _LAST4_RE = re.compile(r"^[0-9A-Z]{4}$")
+VERIFIED_NAME_MAX = 120
 
 
 KYC_CONSENT_PURPOSE = "kyc_processing"
@@ -46,6 +47,20 @@ class KycMediaInvalid(DomainError):
 
 class KycAlreadyVerified(DomainError):
     code = "KYC_ALREADY_VERIFIED"
+    http_status = 409
+
+
+class KycEvidenceMissing(DomainError):
+    """A reviewer tried to approve a hosted check that does not prove who the person is."""
+
+    code = "KYC_EVIDENCE_MISSING"
+    http_status = 409
+
+
+class KycDuplicateIdentity(DomainError):
+    """The same identity document already verifies another account."""
+
+    code = "KYC_DUPLICATE_IDENTITY"
     http_status = 409
 
 
@@ -98,6 +113,7 @@ class RejectReason(StrEnum):
     OTHER = "other"
     LIVENESS_FAILED = "liveness_failed"
     DOCUMENT_NOT_VERIFIED = "document_not_verified"
+    UNDER_AGE = "under_age"
 
 
 class CheckType(StrEnum):
@@ -145,6 +161,25 @@ class HostedResult:
     checks: tuple[VerificationCheck, ...] = ()
     id_type: IdType | None = None
     id_last4: str | None = None  # masked document number from the provider, last 4 only
+    # What the document says, for the reviewer. Kept out of repr, so it can't reach a log.
+    verified_name: str | None = field(default=None, repr=False)
+    adult: bool | None = None  # 18 or older; None: the provider gave no usable date of birth
+    identity_hash: str | None = field(default=None, repr=False)  # keyed hash, see the adapter
+    photo: bytes | None = field(default=None, repr=False)  # the document's photo
+    staff_only: bool = False  # True: a machine may refuse this, only a person may approve it
+
+
+def names_match(profile: str, document: str) -> bool:
+    """Is the profile name the document's name? Order, case, dots and initials don't matter
+    ("T. Santhosh Kumar" = "Santhosh Kumar T"). A hint for the reviewer, never a decision."""
+    mine, theirs = (re.sub(r"[^\w\s]", " ", n.casefold()).split() for n in (profile, document))
+    full = [w for w in mine if len(w) > 1]
+    initials = [w for w in mine if len(w) == 1]
+    return (
+        bool(full)
+        and all(w in theirs for w in full)
+        and all(any(t.startswith(i) for t in theirs) for i in initials)
+    )
 
 
 @dataclass(frozen=True)
@@ -164,6 +199,8 @@ def decide_hosted(result: HostedResult) -> HostedDecision:
     face = by_type.get(CheckType.FACE_MATCH)
     if doc is not None and doc.status is CheckStatus.FAILED:
         return HostedDecision(KycStatus.REJECTED, RejectReason.DOCUMENT_NOT_VERIFIED)
+    if result.adult is False:
+        return HostedDecision(KycStatus.REJECTED, RejectReason.UNDER_AGE)
     if live is not None and live.status is CheckStatus.FAILED:
         return HostedDecision(KycStatus.REJECTED, RejectReason.LIVENESS_FAILED)
     if face is not None and face.score is not None and face.score < FACE_MATCH_AUTO_REJECT:
@@ -175,6 +212,8 @@ def decide_hosted(result: HostedResult) -> HostedDecision:
         and face.score is not None
         and face.score >= FACE_MATCH_AUTO_APPROVE
         and result.id_type is not None
+        and result.adult is True
+        and not result.staff_only
     ):
         return HostedDecision(KycStatus.APPROVED)
     return HostedDecision(KycStatus.IN_REVIEW)
@@ -203,6 +242,10 @@ class KycSubmission:
     provider_ref: str | None = None
     decided_by: str | None = None  # 'staff' | 'auto'
     checks: list[VerificationCheck] = field(default_factory=list)
+    # Hosted only: what the document said (the name goes again when the check is refused).
+    verified_name: str | None = field(default=None, repr=False)
+    adult: bool | None = None
+    identity_hash: str | None = field(default=None, repr=False)
     _events: list[DomainEvent] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
@@ -226,14 +269,15 @@ class KycSubmission:
         provider: str,
         provider_ref: str,
         now: datetime,
+        selfie_media_id: uuid.UUID,
     ) -> KycSubmission:
         return cls(
             id=id,
             user_id=user_id,
             id_type=None,
             id_last4=None,
-            front_media_id=None,
-            selfie_media_id=None,
+            front_media_id=None,  # the document's photo, once the provider sends it
+            selfie_media_id=selfie_media_id,
             status=KycStatus.PENDING,
             submitted_at=now,
             method=KycMethod.HOSTED,
@@ -268,9 +312,32 @@ class KycSubmission:
             },
         )
 
+    def approval_blockers(self) -> list[str]:
+        """Why a hosted check can't be approved, by anyone: ``digilocker``, ``liveness``,
+        ``face_match`` (missing, failed or errored) and ``age`` (not known to be 18). Photo
+        KYC has none: there the reviewer compares the pictures."""
+        if self.method is not KycMethod.HOSTED:
+            return []
+        by_type = {c.check_type: c for c in self.checks}
+        missing = [
+            t.value
+            for t in CheckType
+            if (c := by_type.get(t)) is None or c.status is not CheckStatus.PASSED
+        ]
+        face = by_type.get(CheckType.FACE_MATCH)
+        if "face_match" not in missing and (
+            face is None or face.score is None or face.score < FACE_MATCH_AUTO_REJECT
+        ):
+            missing.append("face_match")
+        if self.adult is not True:
+            missing.append("age")
+        return missing
+
     def approve(self, reviewer_id: uuid.UUID, now: datetime) -> None:
         if self.status is not KycStatus.IN_REVIEW:
             raise Conflict("kyc submission already decided")
+        if blockers := self.approval_blockers():
+            raise KycEvidenceMissing(f"not proven: {', '.join(blockers)}; ask for ID photos")
         if self.id_type is None:
             raise DomainError("the provider did not say which document was checked")
         self.status = KycStatus.APPROVED
@@ -284,7 +351,22 @@ class KycSubmission:
     ) -> None:
         if self.status is not KycStatus.IN_REVIEW:
             raise Conflict("kyc submission already decided")
+        self._refuse(reviewer_id, reason, now, note)
+
+    def revoke(
+        self, reviewer_id: uuid.UUID, reason: RejectReason, now: datetime, note: str
+    ) -> None:
+        """Take a verification back (approved by mistake, or fraud found later). Same event as
+        a rejection, so the badge goes and the person can verify again."""
+        if self.status is not KycStatus.APPROVED:
+            raise Conflict("only an approved verification can be removed")
+        self._refuse(reviewer_id, reason, now, note)
+
+    def _refuse(
+        self, reviewer_id: uuid.UUID, reason: RejectReason, now: datetime, note: str | None
+    ) -> None:
         self.status = KycStatus.REJECTED
+        self.verified_name = None
         self.reviewer_id = reviewer_id
         self.reject_reason = reason
         self.reviewer_note = note
@@ -313,7 +395,11 @@ class KycSubmission:
         self.id_last4 = result.id_last4
         if self.id_last4 is not None and not _LAST4_RE.match(self.id_last4):
             self.id_last4 = None  # a malformed mask is dropped, never guessed
+        self.adult = result.adult
+        self.identity_hash = result.identity_hash
         decision = decide_hosted(result)
+        if decision.status is not KycStatus.REJECTED and result.verified_name:
+            self.verified_name = result.verified_name[:VERIFIED_NAME_MAX]
         if decision.status is KycStatus.IN_REVIEW:
             self.status = KycStatus.IN_REVIEW
             self._events.append(

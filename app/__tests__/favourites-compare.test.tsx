@@ -151,13 +151,12 @@ describe("Your favourites", () => {
 
 describe("Compare", () => {
   it("marks the best only where people differ, and never treats new as bad", () => {
-    const rows = compareRows([person("1", "Ravi", { jobs_done: 23 }), person("2", "Neha", { rating_avg: null, police_cleared: true })], "event_staff");
+    const rows = compareRows([person("1", "Ravi", { jobs_done: 23 }), person("2", "Neha", { rating_avg: null })], "event_staff");
     const row = (key: string) => rows.find((r) => r.key === key)!.cells;
     expect(row("rating")).toEqual([{ text: "4.5", best: true }, { text: "New", best: false }]);
     expect(row("gigs").map((c) => c.best)).toEqual([true, false]);
     expect(row("category").some((c) => c.best)).toBe(false); // 0 and 0
     expect(row("id").some((c) => c.best)).toBe(false); // both yes
-    expect(row("police").map((c) => c.text)).toEqual(["No", "Yes"]);
     const nobody = compareRows([person("1", "A", { rating_avg: null }), person("2", "B", { rating_avg: null })], "delivery");
     expect(nobody[0].cells.some((c) => c.best)).toBe(false);
   });

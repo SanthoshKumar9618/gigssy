@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from gigssy.composition import build_container
 from gigssy.config import Settings, get_settings
+from gigssy.modules.admin.api.excel_router import router as admin_excel_router
 from gigssy.modules.admin.api.pages_router import router as admin_pages_router
 from gigssy.modules.admin.api.router import router as admin_router
 from gigssy.modules.chat.api.router import router as chat_router
@@ -162,6 +163,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["Content-Disposition", "X-Export-Rows"],  # Excel downloads
     )
 
     @app.middleware("http")
@@ -318,6 +320,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(router, prefix="/v1")
 
     app.include_router(admin_router)
+    app.include_router(admin_excel_router)  # /admin/v1/excel/* (.xlsx downloads)
     app.include_router(admin_pages_router)  # /admin/v1/health|rules|boosts|growth|signals|feedback
     app.include_router(reviews_admin_router)  # /admin/v1/ratings/{id}/moderation
     app.include_router(trust_admin_router)  # /admin/v1/kyc/*, /admin/v1/police-checks/*

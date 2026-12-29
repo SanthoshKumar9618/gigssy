@@ -27,7 +27,7 @@ import { PricesPage } from "./pages/PricesPage";
 import { MetricsPage } from "./pages/MetricsPage";
 import { OrdersPage } from "./pages/OrdersPage";
 import { PaymentsRefundsPage } from "./pages/PaymentsRefundsPage";
-import { PoliceChecksPage } from "./pages/PoliceChecksPage";
+import { ExcelReportsPage } from "./pages/ExcelReportsPage";
 import { WebhooksPage } from "./pages/WebhooksPage";
 import { ReportsModerationPage } from "./pages/ReportsModerationPage";
 import { SafetyPrivacyPage } from "./pages/SafetyPrivacyPage";
@@ -55,7 +55,7 @@ export function App() {
           <Route path="/admin" element={<AdminLayout />}>
             <Route index element={<AdminDashboardPage />} />
             <Route path="kyc" element={<KycQueuePage />} />
-            <Route path="police-checks" element={<PoliceChecksPage />} />
+            <Route path="excel" element={<ExcelReportsPage />} />
             <Route path="users" element={<UsersPage />} />
             <Route path="users/:userId" element={<UserDetailPage />} />
             <Route path="jobs" element={<JobsPage />} />

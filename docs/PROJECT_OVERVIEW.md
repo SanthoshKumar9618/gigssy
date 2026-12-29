@@ -10,7 +10,7 @@ free, and opening the client's contact is free once accepted. Clients can pay to
 job (URGENT, wider alert radius). Admins set all prices in the console.
 
 **Trust and safety:** phone verified by OTP; KYC (ID + selfie) reviewed by staff before
-applying; police-check gate for sensitive categories; ratings after a gig; no-show strikes
+applying; ratings after a gig; no-show strikes
 and apply bans; reports, blocks and suspensions (3 reports from different people in 24 h
 auto-hides); DPDP-compliant data export and account deletion (7-day undo).
 

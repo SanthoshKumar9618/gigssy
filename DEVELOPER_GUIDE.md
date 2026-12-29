@@ -4878,6 +4878,9 @@ The first try with real sandbox keys showed that Cashfree refuses an app link as
   the terminal names the setting, and nothing is sent to Cashfree.
 - **Tests pin the mock provider in `conftest.py`.** With `KYC_PROVIDER=cashfree` in `backend/.env`, five tests failed because they used it.
 - **On a phone in local dev** the page needs an https address that reaches the API (a tunnel, or Railway).
+- **Check a setting's whole meaning, not only its start:** `KYC_RETURN_URL` was tested for `https://` only. A real `.env` had just the host,
+  so Cashfree would have sent people to the wrong page. Now the path must be `/v1/kyc/return` too, or the API refuses to start on a server and
+  the DigiLocker start answers 503 with the reason in the log. *Interview point:* one real call to the sandbox found two setup faults that 76 passing tests with a fake could not.
 
 **Interview points**
 - *"Isn't a redirect page an open redirect?"* No: the target comes from our settings, only our own app schemes are allowed, and the page reads nothing from the address.
@@ -5096,6 +5099,71 @@ The other five bugs of the 26 Dec audit. No migration and no change in the API c
   order can deadlock; one lock per family can't.
 - *Why refund the payment and not the order?* The order stays paid (its boost runs); only the extra
   payment goes back.
+
+## 159. DigiLocker KYC with a face check (28 Dec 2026)
+
+**The problem.** "Logged in to DigiLocker" was treated as "Aadhaar verified". Nobody compared a face, the reviewer
+saw no name, and one Aadhaar could verify any number of accounts.
+
+**The flow now.**
+
+1. The app takes a selfie (`kyc_selfie`) and calls `POST /v1/kyc/hosted/start` with its id.
+2. The person shares their Aadhaar on Cashfree's page.
+3. A webhook or the app's status check makes the server ask Cashfree: status -> document -> liveness -> face match
+   (`infra/kyc_providers.py`). Each step runs only if the one before it passed, so a refused person costs no more paid calls.
+4. `decide_hosted` refuses clear failures. Everything else goes to a reviewer with both photos, the name and the scores.
+5. `approval_blockers()` refuses an approval that lacks evidence; the console only shows what the server enforces.
+
+**Files.** Rules `trust/domain/models.py`; steps `trust/application/use_cases.py`; Cashfree `trust/infra/kyc_providers.py`;
+migration `0034_kyc_identity`; name lock `identity/domain/models.py`; app `app/(auth)/kyc.tsx`; console `KycQueuePage.tsx`, `kyc/RemoveVerification.tsx`.
+
+**Interview points.**
+
+- *Why check on the server when the button is already disabled?* A button is a hint. Anyone with a staff token can call the API, so the rule lives in the domain and the console repeats it.
+- *How do you find the same Aadhaar twice without storing it?* An HMAC of last 4, name, date of birth and gender with a server secret. A plain hash could be guessed by trying values; a keyed one can't without the key.
+- *Why a unique index as well as a check in code?* Two reviewers can approve at the same moment and both pass the check. The partial unique index (`WHERE status = 'approved'`) lets only one commit.
+- *What does the check do when Cashfree is down?* It fails closed: a busy service is asked again, an unusable answer becomes `error`, and `error` can never be approved.
+- *Why store "18 or older" and not the date of birth?* Data minimisation (DPDP): keep the answer you need, not the data behind it.
+- *Why close abandoned checks?* Deletion starts at the decision. A check nobody finishes has no decision, so its selfie would have stayed for ever.
+
+## 160. Excel reports, full contact details for admins, police checks off (29 Dec 2026)
+
+**The problem.** If something happens after a gig, the owner must be able to say who was involved and hand over the
+records. The console showed only the last digits of a phone number and had no download except two small CSV lists.
+
+**What changed.**
+
+1. *Users*: an admin sees the whole phone number, the email and "Name on ID" (from DigiLocker). A reviewer still sees `+91 ••••••3210`.
+2. *Excel reports* (`/admin/excel`): 13 reports (jobs per month, users, jobs, applications, payments, refunds, ID checks, reports,
+   disputes, no-shows, suspensions, ratings, monthly summary) and "everything", with dates, status, city and category. "Download records" on a person's page gives every sheet for that person.
+3. *Police checks* are off: `POLICE_CHECKS_ENABLED=false`. Screens are gone from the app and console; the tables and old rows stay.
+
+**Files.** `admin/infra/excel_data.py` (columns and SQL), `admin/infra/excel.py` (workbook, limit, audit), `admin/api/excel_router.py`;
+`identity/infra/account_extras.py` (contacts); console `ExcelReportsPage.tsx`, `pages/excel/logic.ts`, `components/DownloadExcel.tsx`, `ExcelLink.tsx`.
+
+**Interview points.**
+
+- *Why POST for a download?* It writes an audit row, so it isn't a safe, repeatable GET, and filters (a person's id) stay out of the address, browser history and proxy logs.
+- *Why write the audit row in the same transaction?* Either both happen or neither: no file leaves without a record of who took it.
+- *What is formula injection?* A person named `=HYPERLINK(...)` becomes a live formula when staff open the file. Every text is written with `write_string`, so Excel shows it as text.
+- *Why a row limit?* The workbook is built in memory. A limit with a clear message ("choose fewer days") beats a server that dies for everybody.
+- *Phone numbers are encrypted: how can you search by email?* A keyed hash (HMAC) is stored next to the encrypted value. The same address gives the same hash, so whole addresses match and parts don't.
+- *Why switch police checks off instead of deleting them?* Rows that say who was cleared are evidence, and a policy can come back. One setting on the server decides, so old app versions follow it too.
+
+## 161. Two events, one person: the update that got lost (29 Dec 2026)
+
+**The bug.** A client marks a gig done and rates the worker. The worker process handles `JobCompleted` and `RatingSubmitted` in two
+threads; both read the same `identity.users` row and both save it. The `version` column lets only the first save win. The second got a
+`Conflict`, the relay took that for a bug in our code, and moved the event to dead letters after one try. The rating never reached the average.
+
+**The fix.** `StaleWrite` is its own kind of `Conflict`. `is_transient_db()` in `workers/relay.py` counts it as "try again", so the handler reads the new row and saves on top of it.
+
+**Interview points.**
+
+- *Optimistic or pessimistic lock?* Optimistic: nobody waits, the loser is told. It only works if somebody retries, and here nobody did.
+- *Why not retry every `Conflict`?* "Rating already submitted" stays true for ever. Retry what can change by itself, park what can't.
+- *Why is a second run safe?* The handler recomputes the average from all ratings instead of adding one, so running it twice gives the same answer.
+- *Why did 1,112 tests miss it?* They run handlers one after another. It took the real worker with real threads, which is what an end-to-end test is for.
 
 ## 10. Troubleshooting: real errors we hit
 

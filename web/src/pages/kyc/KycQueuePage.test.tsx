@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
   pages: [] as string[],
   opened: [] as string[],
   decided: [] as Array<{ id: string; decision: unknown }>,
+  revoked: [] as unknown[],
   open: async (_id: string): Promise<unknown> => ({}),
   decide: async (_id: string, _decision: unknown): Promise<unknown> => ({}),
 }));
@@ -43,6 +44,11 @@ vi.mock("../../api/client", () => {
       openKycSubmission: (id: string) => {
         api.opened.push(id);
         return api.open(id);
+      },
+      revokeKyc: async (id: string, body: unknown) => {
+        api.revoked.push({ id, body });
+        api.approved = [];
+        return {};
       },
       decideKyc: (id: string, decision: unknown) => {
         api.decided.push({ id, decision });
@@ -77,6 +83,7 @@ beforeEach(() => {
   api.pages = [];
   api.opened = [];
   api.decided = [];
+  api.revoked = [];
   api.open = async (id) => detail(id);
   api.decide = async (id, decision) => {
     api.queue = api.queue.filter((i) => (i as KycQueueItem).submission_id !== id);
@@ -144,7 +151,7 @@ describe("KYC review", () => {
     expect(api.opened).toEqual(["submission-1"]);
   });
 
-  it("approves with A only after all four checks, then moves to the next person, closed", async () => {
+  it("approves with A only after every check, then moves to the next person, closed", async () => {
     await showOpened();
     key("a");
     expect(api.decided).toEqual([]);
@@ -300,6 +307,20 @@ describe("KYC: the decided lists", () => {
     expect(await panel().findByRole("link", { name: "Decided 1" })).toBeTruthy();
   });
 
+  it("an approval can be taken back, with a reason and a note", async () => {
+    api.approved = [decided(1)];
+    await show();
+    fireEvent.click(await panel().findByRole("button", { name: "Remove verification of Decided 1" }));
+    const send = panel().getByRole("button", { name: "Remove verification" }) as HTMLButtonElement;
+    fireEvent.change(panel().getByLabelText("Reason the user will see"), { target: { value: "tampered" } });
+    expect(send.disabled).toBe(true); // the note is needed too
+    fireEvent.change(panel().getByLabelText("Note for staff"), { target: { value: "edited photo" } });
+    fireEvent.click(send);
+    expect(await panel().findByText("Nobody has been approved yet.")).toBeTruthy();
+    expect(api.revoked).toEqual([{ id: "done-1", body: { reason: "tampered", note: "edited photo" } }]);
+    expect(screen.getByText(/Verification of Decided 1 removed/)).toBeTruthy();
+  });
+
   it("loads the next 50 on request, until everything is listed", async () => {
     api.approved = Array.from({ length: 51 }, (_, i) => decided(i + 1));
     await show();
@@ -319,7 +340,12 @@ describe("K3: a hosted (DigiLocker) check in the review queue", () => {
     method: "hosted",
     provider: "mock",
     submitted_at: "2026-12-17T04:00:00Z",
-    image_urls: {},
+    image_urls: { front: `/${id}/front`, selfie: `/${id}/selfie` },
+    verified_name: "Asha Rao",
+    name_matches: false,
+    adult: true,
+    same_id_user_id: null,
+    approve_blockers: [],
     face_match_limits: { auto_approve: 80, auto_reject: 50 },
     checks: [
       { check_type: "digilocker", status: "passed", score: null, result_code: null },
@@ -348,21 +374,29 @@ describe("K3: a hosted (DigiLocker) check in the review queue", () => {
     const rows = within(table).getAllByRole("row").slice(1).map((r) => r.textContent);
     expect(rows).toEqual([
       "DigiLocker documentpassed––",
-      "Live selfie (liveness)passed95LIVE",
-      "Face match with the document photopassed66FACE_LOW",
+      "Selfie check (liveness)passed95LIVE",
+      "Face match with the DigiLocker photopassed66FACE_LOW",
     ]);
     expect(screen.getByRole("note").textContent).toContain("Face match 66 is between 50 and 80");
     expect(screen.getByText("mock")).toBeTruthy();
-    expect(screen.queryByText(/Images hide in/)).toBeNull();
+    expect(screen.getByAltText("DigiLocker photo")).toBeTruthy();
+    expect(screen.getByAltText("Selfie")).toBeTruthy();
+    expect(screen.getByText(/Images hide in/)).toBeTruthy();
+    const who = screen.getByLabelText("Who the ID says this is").textContent;
+    expect(who).toContain("Asha Rao different from the profile");
+    expect(who).toContain("18 or olderyes");
+    fireEvent.click(screen.getByRole("button", { name: "Hide now" }));
+    expect(screen.queryByAltText("DigiLocker photo")).toBeNull();
+    expect(screen.getByRole("table", { name: "Check results" })).toBeTruthy();
     expect(api.opened).toEqual(["submission-1"]);
   });
 
-  it("approves only after both hosted checks are ticked", async () => {
+  it("approves only after every hosted check is ticked", async () => {
     await show();
     key("o");
     await screen.findByRole("table", { name: "Check results" });
-    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
-    expect(screen.getByText("Tick all 2 checks to approve.")).toBeTruthy();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+    expect(screen.getByText("Tick all 3 checks to approve.")).toBeTruthy();
     key("a");
     expect(api.decided).toEqual([]);
     tickAll();
@@ -370,10 +404,45 @@ describe("K3: a hosted (DigiLocker) check in the review queue", () => {
     await waitFor(() => expect(api.decided).toEqual([{ id: "submission-1", decision: { approve: true } }]));
   });
 
+  it("can't be approved without the evidence, or when the ID is on another account", async () => {
+    api.open = async (id) => ({
+      ...hostedDetail(id),
+      same_id_user_id: "user-9",
+      approve_blockers: ["face_match", "duplicate"],
+    });
+    await show();
+    key("o");
+    await screen.findByRole("table", { name: "Check results" });
+    tickAll();
+    key("a");
+    expect(api.decided).toEqual([]);
+    expect((screen.getByRole("button", { name: /^Approve(?!d)/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/there is no passed face match; this ID already verifies another account/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "open that user" }).getAttribute("href")).toBe("/admin/users/user-9");
+  });
+
+  it("a refused approval stays on screen with the server's reason", async () => {
+    const { ApiError } = (await import("../../api/client")) as unknown as {
+      ApiError: new (code: string, status: number, message: string) => Error;
+    };
+    api.decide = async () => {
+      throw new ApiError("KYC_DUPLICATE_IDENTITY", 409, "this ID already verifies another account");
+    };
+    await show();
+    key("o");
+    await screen.findByRole("table", { name: "Check results" });
+    tickAll();
+    key("a");
+    expect((await screen.findByRole("alert")).textContent).toContain("Not approved: this ID already verifies");
+    expect(screen.getByRole("table", { name: "Check results" })).toBeTruthy();
+  });
+
   it("offers the hosted reasons when rejecting", async () => {
     await show();
     key("o");
     await screen.findByRole("table", { name: "Check results" });
+    expect(screen.getByLabelText("Name mismatch")).toBeTruthy();
+    expect(screen.getByLabelText("Under 18")).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Liveness failed"));
     expect(screen.queryByLabelText("Blurry")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Reject(?!ed)/ }));

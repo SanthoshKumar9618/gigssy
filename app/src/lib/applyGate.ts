@@ -12,7 +12,7 @@ import { type StringKey, translate as tr } from "../i18n";
 import { formatRupeesFromPaise } from "./format";
 import { type Plan, statusLine } from "./plan";
 
-export type ApplyFix = "kyc" | "police" | "plan" | "feed" | "refresh";
+export type ApplyFix = "kyc" | "plan" | "feed" | "refresh";
 
 export interface ApplyBlock {
   code: string;
@@ -39,11 +39,6 @@ const REFRESH = { label: "gate.refresh", fix: "refresh" } as const;
 
 const REFUSALS: Record<string, BlockKeys> = {
   KYC_REQUIRED: { title: "gate.kycTitle", message: "gate.kycBody", action: { label: "gate.kycAction", fix: "kyc" } },
-  POLICE_CHECK_REQUIRED: {
-    title: "gate.policeTitle",
-    message: "gate.policeBody",
-    action: { label: "gate.policeAction", fix: "police" },
-  },
   PLAN_REQUIRED: { title: "gate.planTitle", message: "gate.planBody", action: { label: "gate.planAction", fix: "plan" } },
   APPLY_BANNED: { title: "gate.bannedTitle", message: "gate.bannedBody" },
   ACCOUNT_SUSPENDED: { title: "gate.suspendedTitle", message: "gate.suspendedBody" },
@@ -60,39 +55,16 @@ export function applyRefusal(code: string): ApplyBlock | null {
   return known ? build(code, known) : null;
 }
 
-export interface ApplicantBadges {
-  kycStatus: string;
-  policeStatus: string;
-}
-
-/**
- * The block to show instead of "I'm interested", or null when the person may try.
- * Order follows the server's chain: KYC first, then the police check.
- */
-export function applyPrecheck(me: ApplicantBadges, categoryNeedsPolice: boolean): ApplyBlock | null {
-  if (me.kycStatus === "in_review") {
+/** The block to show instead of "I'm interested", or null when the person may try. */
+export function applyPrecheck(kycStatus: string): ApplyBlock | null {
+  if (kycStatus === "in_review") {
     return build("KYC_IN_REVIEW", {
       title: "gate.kycReviewTitle",
       message: "gate.kycReviewBody",
       action: { label: "gate.checkStatus", fix: "kyc" },
     });
   }
-  if (me.kycStatus !== "verified") return applyRefusal("KYC_REQUIRED");
-  if (categoryNeedsPolice && me.policeStatus === "in_review") {
-    return build("POLICE_IN_REVIEW", {
-      title: "gate.policeReviewTitle",
-      message: "gate.policeReviewBody",
-      action: { label: "gate.checkStatus", fix: "police" },
-    });
-  }
-  if (categoryNeedsPolice && me.policeStatus === "expired") {
-    return build("POLICE_EXPIRED", {
-      title: "gate.policeExpiredTitle",
-      message: "gate.policeExpiredBody",
-      action: { label: "gate.renew", fix: "police" },
-    });
-  }
-  if (categoryNeedsPolice && me.policeStatus !== "cleared") return applyRefusal("POLICE_CHECK_REQUIRED");
+  if (kycStatus !== "verified") return applyRefusal("KYC_REQUIRED");
   return null;
 }
 

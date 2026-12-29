@@ -89,7 +89,7 @@ export interface GigBadge {
  * Counted from the same numbers as the page, so a badge can also go away again (a no-show). "Always
  * on time" from the design isn't here: arriving is the worker's own word, nobody checks the hour.
  */
-export function badges(s: WorkStats, policeCleared: boolean): GigBadge[] {
+export function badges(s: WorkStats): GigBadge[] {
   const count = (code: string, name: StringKey, have: number, need: number): GigBadge => ({
     code,
     name: translate(name),
@@ -102,12 +102,6 @@ export function badges(s: WorkStats, policeCleared: boolean): GigBadge[] {
     s.no_shows > 0
       ? { code: "there", name: translate("goal.badgeThere"), earned: false, progress: translate("goal.hasNoShow") }
       : count("there", "goal.badgeThere", s.gigs_done, 5),
-    {
-      code: "police",
-      name: translate("applicant.policeVerified"),
-      earned: policeCleared,
-      progress: translate("goal.notYet"),
-    },
     count("repeat", "goal.badgeRepeat", s.repeat_clients, 5),
     count("fifty", "goal.badgeFifty", s.gigs_done, 50),
   ];

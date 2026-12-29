@@ -116,8 +116,8 @@ function uploadMessage(err: unknown): string {
 }
 
 /**
- * KYC (F1, K2): agree to the check, then "Verify with DigiLocker" (recommended: the provider's page
- * checks a DigiLocker document, a live selfie and the face match) or "Use ID photos instead"
+ * KYC (F1, K2): agree to the check, then "Verify with DigiLocker" (recommended: a selfie here, then
+ * the Aadhaar on the provider's page; the server compares the faces) or "Use ID photos instead"
  * (ID type, photos of the ID and a selfie, a reviewer decides).
  *
  * Every result screen comes from GET /v1/kyc/status, never from the browser coming back: anyone
@@ -150,6 +150,12 @@ export default function KycScreen() {
   const s = status.data;
   const pending = s?.status === "pending";
 
+  // A refused selfie must not be sent a second time: the next try takes a new one.
+  const refusedId = s?.status === "rejected" ? s.submission_id : null;
+  useEffect(() => {
+    if (refusedId) setPhotos((p) => ({ ...p, selfie: null }));
+  }, [refusedId]);
+
   // While the provider's result is on its way: ask the server again, waiting longer each time.
   const { refetch } = status;
   useEffect(() => {
@@ -169,13 +175,21 @@ export default function KycScreen() {
   const hosted = useMutation({
     mutationFn: async () => {
       await recordConsent();
-      const started = await api.post("/v1/kyc/hosted/start");
+      const selfie = await uploadPhoto(photos.selfie!, "kyc_selfie");
+      const started = await api.post("/v1/kyc/hosted/start", { body: { selfie_media_id: selfie } });
       // The page sends the person back to gigssy://kyc/done; whatever the browser says,
       // the status below is asked from the server.
       await WebBrowser.openAuthSessionAsync(started.verify_url, Linking.createURL(KYC_RETURN_PATH));
     },
-    onSuccess: () => setPollAttempt(0),
+    onSuccess: () => {
+      setPollAttempt(0);
+      setMode(null); // show the result screen
+    },
     onError: (err) => {
+      if (err instanceof UploadFailed) {
+        setHostedError({ message: uploadMessage(err), offerPhotos: false });
+        return;
+      }
       const f = hostedStartFailure(err);
       setHostedError({ message: f.message, offerPhotos: f.offerPhotos });
     },
@@ -276,7 +290,7 @@ export default function KycScreen() {
     );
   }
 
-  if (pending) {
+  if (pending && mode == null) {
     const stillWaiting = nextPollDelay(pollAttempt) == null;
     return (
       <Screen scroll>
@@ -305,8 +319,10 @@ export default function KycScreen() {
           variant="secondary"
           block
           loading={hosted.isPending}
-          onPress={startHosted}
+          // After an app restart the selfie is gone (and so is the tick): back to that step.
+          onPress={photos.selfie ? startHosted : () => setMode("choice")}
         />
+        <Button title={t("kyc.usePhotos")} variant="ghost" block disabled={hosted.isPending} onPress={usePhotos} />
         {first ? <Button title={t("kyc.later")} variant="ghost" block onPress={openApp} /> : null}
       </Screen>
     );
@@ -343,6 +359,13 @@ export default function KycScreen() {
               <Badge label={t("kyc.recommended")} tone="teal" />
             </View>
             <Text variant="body">{t("kyc.hostedBody")}</Text>
+            <PhotoSlot
+              selfie
+              label={t("kyc.selfie")}
+              hint={t("kyc.selfieHint")}
+              uri={photos.selfie}
+              onPick={setPhoto("selfie")}
+            />
             <View style={styles.privacy}>
               <Lock color={colors.tealInk} size={16} />
               <Text variant="caption" color="tealInk" style={styles.flex}>
@@ -358,16 +381,16 @@ export default function KycScreen() {
           ) : null}
         </Screen>
         <BottomBar>
-          {!consent ? (
+          {!consent || !photos.selfie ? (
             <Text variant="caption" color="inkMuted">
-              {t("kyc.missConsent")}
+              {t(consent ? "kyc.missSelfie" : "kyc.missConsent")}
             </Text>
           ) : null}
           <Button
             title={rejected ? t("kyc.tryAgain") : t("kyc.hostedStart")}
             variant={hostedError?.offerPhotos ? "secondary" : "accent"}
             block
-            disabled={!consent}
+            disabled={!consent || !photos.selfie}
             loading={hosted.isPending}
             onPress={startHosted}
           />

@@ -213,8 +213,6 @@ describe("ids are encoded in request paths", () => {
 
     await api.openKycSubmission(evil);
     await api.decideKyc(evil, { approve: true } as never);
-    await api.openPoliceCheck(evil);
-    await api.decidePoliceCheck(evil, { clear: true });
     await api.decideRefund(evil, true);
     await api.retryRefund(evil);
     await api.resolveReport(evil, { action: "dismiss", note: "n" } as never);
@@ -224,11 +222,11 @@ describe("ids are encoded in request paths", () => {
     await api.listRefunds("a&b" as never);
 
     const encoded = encodeURIComponent(evil);
-    for (const u of urls.slice(0, 10)) {
+    for (const u of urls.slice(0, 8)) {
       expect(u).toContain(encoded);
       expect(u).not.toContain("/../");
       expect(u).not.toContain("#");
     }
-    expect(urls[10]).toBe("http://api/admin/v1/refunds?limit=100&status=a%26b");
+    expect(urls[8]).toBe("http://api/admin/v1/refunds?limit=100&status=a%26b");
   });
 });

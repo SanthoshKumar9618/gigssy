@@ -31,7 +31,6 @@ import {
   Star,
   LogOut,
   Medal,
-  Shield,
   ShieldCheck,
   UserX,
   Wallet,
@@ -43,12 +42,6 @@ const KYC_LABEL: Record<string, StringKey> = {
   in_review: "profile.kycInReview",
   verified: "profile.kycVerified",
   rejected: "profile.kycRejected",
-};
-
-/** The badge only changes when a reviewer decides, so a request being checked still says "none". */
-const POLICE_LABEL: Record<string, StringKey> = {
-  cleared: "applicant.policeVerified",
-  expired: "track.expired",
 };
 
 function MeCard() {
@@ -163,13 +156,6 @@ export default function ProfileScreen() {
           title={t("profile.kyc")}
           sub={me ? t(KYC_LABEL[me.kyc_status] ?? "profile.kycNone") : undefined}
           onPress={go("/(auth)/kyc")}
-        />
-        <MenuRow
-          Icon={Shield}
-          tint="amber"
-          title={t("profile.police")}
-          sub={me ? t(POLICE_LABEL[me.police_status] ?? "profile.policeWhy") : undefined}
-          onPress={go("/police-check")}
         />
         <MenuRow
           Icon={Wallet}

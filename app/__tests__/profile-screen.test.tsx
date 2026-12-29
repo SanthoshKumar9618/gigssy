@@ -46,7 +46,6 @@ beforeEach(() => {
     phone_last4: "4321",
     home_city_code: "BLR",
     kyc_status: "verified",
-    police_status: "none",
     rating_avg: 4.85,
     rating_count: 6,
     jobs_done: 14,
@@ -64,7 +63,7 @@ describe("Profile", () => {
     expect(screen.getByText("Delivery")).toBeTruthy();
     expect(screen.getByText("Alerts within 10 km")).toBeTruthy();
     // "none" may also be a request still being checked, so it never says "not started".
-    expect(screen.getByText("Needed for some kinds of gigs")).toBeTruthy();
+    expect(screen.queryByText(/police/i)).toBeNull();
   });
 
   it("leads to the performance page, and shows worker rows only to workers (6.9)", async () => {
@@ -78,7 +77,6 @@ describe("Profile", () => {
 
   it.each([
     [/^Identity verification/, "/(auth)/kyc"],
-    [/^Police verification/, "/police-check"],
     [/^Edit profile/, "/edit-profile"],
     [/^When can you work/, "/availability"],
     [/^Your goal/, "/goals"],

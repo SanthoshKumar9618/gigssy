@@ -69,8 +69,6 @@ const KPIS: OpsKpiSnapshot = {
   oldest_report_minutes: 45,
   open_disputes: 0,
   oldest_dispute_minutes: 0,
-  police_checks_waiting: 1,
-  oldest_police_minutes: 3000,
   no_shows_7d: 5,
   apply_bans_active: 1,
   deletions_pending: 2,
@@ -95,7 +93,7 @@ describe("KPI page", () => {
     expect(screen.getByRole("link", { name: "Dead letters (target 0): 0" }).style.borderColor).toBe(
       "transparent"
     );
-    expect(screen.getByRole("link", { name: "Oldest police check: 2 days" })).toBeTruthy();
+    expect(screen.queryByText(/police/i)).toBeNull();
   });
 
   it("F5.3: the money queues link to refunds and orders; a failed refund is red", async () => {
@@ -110,9 +108,9 @@ describe("KPI page", () => {
   });
 
   it("says 'none waiting' instead of an age for an empty queue", async () => {
-    serve(() => ({ ...KPIS, police_checks_waiting: 0, oldest_police_minutes: 0 }));
+    serve(() => ({ ...KPIS, kyc_queue_depth: 0, oldest_kyc_minutes: 0 }));
     show(<AdminDashboardPage />);
-    expect(await screen.findByRole("link", { name: "Oldest police check: none waiting" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Oldest KYC wait (target < 2 h): none waiting" })).toBeTruthy();
     expect(screen.queryByText("Can't load KPIs")).toBeNull();
     expect(calls.map((c) => new URL(c.url).pathname).sort()).toEqual(["/admin/v1/kpis", "/admin/v1/maps/usage"]);
   });
@@ -134,7 +132,6 @@ describe("KPI page", () => {
       "Review 3 IDs to review", // 150 min, over the 2 h target
       "Review 1 refund failed",
       "Review 1 account deletion stuck",
-      "Review 1 police certificate to check", // 2 days: worth a look, not late
       "Review 2 open reports",
     ]);
     expect(within(box).getByText("Dead letters")).toBeTruthy();

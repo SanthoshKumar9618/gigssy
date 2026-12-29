@@ -1991,3 +1991,24 @@ a.kpi-tile:hover {
   margin: 0;
   font-weight: 600;
 }
+
+/* Excel reports (29 Dec 2026) */
+.excel-download {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 0.8125rem;
+}
+.excel-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0 10px;
+}
+.excel-choices legend {
+  grid-column: 1 / -1;
+}
+.excel-filters {
+  justify-content: flex-start;
+  gap: 16px;
+}

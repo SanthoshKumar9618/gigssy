@@ -113,7 +113,7 @@ def _build_store(settings: Settings) -> ObjectStore:
         if not settings.gcs_bucket_prefix:
             raise RuntimeError("STORAGE_BACKEND=gcs needs GCS_BUCKET_PREFIX")
         try:
-            from google.cloud import storage  # type: ignore[import-not-found]
+            from google.cloud import storage
         except ImportError as exc:
             raise RuntimeError("STORAGE_BACKEND=gcs needs `pip install .[gcp]`") from exc
         return GcsObjectStore(

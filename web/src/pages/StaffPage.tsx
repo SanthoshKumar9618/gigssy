@@ -268,7 +268,7 @@ function AddReviewer({
                 <span>
                   <strong>{u.display_name}</strong>
                   <br />
-                  <span className="mono">{u.phone_masked}</span> · joined {day(u.created_at)}
+                  <span className="mono">{u.phone ?? u.phone_masked}</span> · joined {day(u.created_at)}
                 </span>
               </label>
             ))}

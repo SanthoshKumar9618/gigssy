@@ -12,10 +12,9 @@ describe("category form rules", () => {
 
   it("accepts a good form and leaves empty prices to the server's defaults", () => {
     expect(categoryFormProblem(good())).toBeNull();
-    expect(createRequest({ ...good(), police: true })).toEqual({
+    expect(createRequest(good())).toEqual({
       code: "lifeguard",
       name: "Lifeguard (swimming pools)",
-      requires_police_check: true,
       sort_order: 80,
       reason: "Pools hire for weekends",
     });

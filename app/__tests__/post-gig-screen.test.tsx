@@ -4,7 +4,7 @@ import PostGigScreen from "../app/jobs/new";
 
 const mockMutate = jest.fn();
 const mockPush = jest.fn();
-const mockCategory = (code: string, name: string, requires_police_check = false) => ({ code, name, requires_police_check });
+const mockCategory = (code: string, name: string) => ({ code, name });
 let mockCategories = [mockCategory("event_staff", "Event staff")];
 type MutationOpts = { mutationFn: () => Promise<unknown>; onSuccess: (created: { job_id: string }) => void; onError: (e: unknown) => void };
 const mockMutation: { opts?: MutationOpts } = {};
@@ -138,7 +138,6 @@ describe("Post a gig in three steps (U4)", () => {
     expect(screen.getByText("Stage crew for a fest")).toBeOnTheScreen();
     expect(screen.getByText("₹1200")).toBeOnTheScreen();
     expect(screen.getByText(/^Indiranagar · Tomorrow, 10:00 am · 4 h$/i)).toBeOnTheScreen(); // as workers read it
-    expect(screen.getByText("No police check needed")).toBeOnTheScreen();
 
     await fireEvent.press(screen.getByRole("button", { name: "Publish gig" }));
     expect(mockMutate).toHaveBeenCalledTimes(1);
@@ -171,15 +170,14 @@ describe("Redesign step 4.7", () => {
     expect(screen.queryByLabelText("Search or pick a category")).toBeNull();
   });
 
-  it("says when the category needs a police check, sends the pay unit, and opens boost only if asked", async () => {
-    mockCategories = [mockCategory("event_staff", "Event staff", true)];
+  it("sends the pay unit, and opens boost only if asked", async () => {
+    mockCategories = [mockCategory("event_staff", "Event staff")];
     await toStepTwo();
     await fireEvent.press(screen.getByRole("button", { name: "Per hour" }));
     await fireEvent.press(screen.getByRole("button", { name: "Tomorrow" }));
     await fireEvent.press(screen.getByRole("button", { name: "Start time: Choose a time" }));
     await fireEvent.press(screen.getByRole("button", { name: "Done" }));
     await fireEvent.press(screen.getByRole("button", { name: "Next: check and post" }));
-    expect(screen.getByText("Police check needed")).toBeOnTheScreen();
 
     const { api } = jest.requireMock("../src/api/instance") as { api: { post: jest.Mock } };
     await mockMutation.opts!.mutationFn();

@@ -40,6 +40,21 @@ os.environ["CASHFREE_KYC_ENV"] = "sandbox"
 os.environ["PAYMENT_GATEWAY"] = "fake"
 os.environ["CASHFREE_PG_CLIENT_ID"] = os.environ["CASHFREE_PG_CLIENT_SECRET"] = ""
 os.environ["CASHFREE_PG_ENV"] = "sandbox"
+# No real pushes, texts, uploads, map calls or error reports either: with PUSH_PROVIDER=fcm in
+# backend/.env the suite used the real Firebase project (28 Dec 2026). Tests of those adapters
+# build their own with a fake client.
+os.environ["PUSH_PROVIDER"] = "console"
+os.environ["SMS_PROVIDER"] = "console"
+os.environ["STORAGE_BACKEND"] = "local"
+os.environ["MAP_GEOCODING_PROVIDER"] = os.environ["MAP_ROUTING_PROVIDER"] = "none"
+for _name in (
+    "FCM_PROJECT_ID",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GRAPHHOPPER_API_KEY",
+    "SENTRY_DSN",
+):
+    os.environ[_name] = ""
+os.environ["POLICE_CHECKS_ENABLED"] = "true"  # the same: off for people, the code stays tested
 os.environ["AUTOPAY_ENABLED"] = "true"  # off for people; the code behind it stays tested
 
 

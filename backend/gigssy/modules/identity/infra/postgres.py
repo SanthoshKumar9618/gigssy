@@ -28,7 +28,7 @@ from gigssy.modules.identity.domain.models import (
 from gigssy.modules.identity.infra.adapters import REFRESH_TOKEN_TTL
 from gigssy.modules.identity.infra.deletion import SqlDeletions
 from gigssy.shared.audit import SqlAuditLog
-from gigssy.shared.kernel import Clock, Conflict, NotFound, SystemClock, new_id
+from gigssy.shared.kernel import Clock, NotFound, StaleWrite, SystemClock, new_id
 from gigssy.shared.sql_outbox import SqlOutbox
 
 if TYPE_CHECKING:
@@ -144,7 +144,7 @@ class SqlUsers:
                 params,
             ).scalar_one_or_none()
             if updated is None:
-                raise Conflict("user was changed by another request; reload and retry")
+                raise StaleWrite("user was changed by another request; reload and retry")
             user.version = self._loaded[user.id] = int(updated)
         else:
             self._s.execute(

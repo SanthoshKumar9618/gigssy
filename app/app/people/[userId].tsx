@@ -51,7 +51,6 @@ export default function PersonScreen() {
           <View style={styles.badges}>
             {p.available_today ? <Badge label={t("avail.freeToday")} tone="teal" /> : null}
             {p.id_verified ? <Badge label={t("job.idVerified")} tone="teal" /> : null}
-            {p.police_cleared ? <Badge label={t("applicant.policeVerified")} tone="teal" /> : null}
           </View>
         </View>
       </View>

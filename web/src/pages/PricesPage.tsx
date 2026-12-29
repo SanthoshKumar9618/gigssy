@@ -151,7 +151,6 @@ export function PricesPage() {
               <thead>
                 <tr>
                   <th>Category</th>
-                  <th>Police check</th>
                   <th className="num">Price now</th>
                   <th>Since</th>
                   <th>Scheduled change</th>
@@ -162,17 +161,9 @@ export function PricesPage() {
                 {rows.map((r) => {
                   const cur = r.item?.current ?? null;
                   const next = r.item?.scheduled ?? null;
-                  const police = categories.find((c) => c.code === r.category)?.requires_police_check;
                   return (
                     <tr key={r.category}>
                       <td style={{ fontWeight: 600 }}>{r.name}</td>
-                      <td>
-                        {police ? (
-                          <StatusBadge label="needed" tone="amber" />
-                        ) : (
-                          <span className="split-row-sub">{police === undefined ? "—" : "not needed"}</span>
-                        )}
-                      </td>
                       <td className="num mono" style={{ fontWeight: 600 }}>
                         {cur ? formatPaise(cur.amount_paise) : <StatusBadge label="Not priced" tone="coral" />}
                       </td>

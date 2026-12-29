@@ -122,7 +122,6 @@ function AppStack() {
       <Stack.Screen name="compare/[jobId]" options={{ title: t("cmp.title") }} />
       <Stack.Screen name="saved" options={{ title: t("saved.title") }} />
       <Stack.Screen name="blocked" options={{ title: t("hdr.blocked") }} />
-      <Stack.Screen name="police-check" options={{ title: t("hdr.police") }} />
       <Stack.Screen name="privacy" options={{ title: t("hdr.privacy") }} />
       <Stack.Screen name="delete-account" options={{ title: t("hdr.deleteAccount") }} />
       <Stack.Screen name="suspended" options={{ title: t("hdr.account") }} />

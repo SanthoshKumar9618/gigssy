@@ -108,12 +108,16 @@ class IdentityServices:
     is_suspended: Callable[[uuid.UUID], bool] | None = None
     # Notifications' answer: who of these said "available today" (6.9).
     free_today: Callable[[list[uuid.UUID]], set[uuid.UUID]] | None = None
+    # Trust's answer: the name on the ID that verified this person (console only).
+    verified_name: Callable[[uuid.UUID], str | None] | None = None
 
     def __post_init__(self) -> None:
         self._dummy_hash = make_dummy_hash(self.hasher)
         self.sessions = SqlSessionStore(self.session_factory, self.clock)
         self.devices = SqlDevices(self.session_factory)
-        self.admin_read = SqlIdentityAdminRead(self.session_factory, self.cipher, self.pepper)
+        self.admin_read = SqlIdentityAdminRead(
+            self.session_factory, self.cipher, self.email_cipher, self.pepper
+        )
 
     def _uow(self) -> SqlIdentityUoW:
         return SqlIdentityUoW(self.session_factory)

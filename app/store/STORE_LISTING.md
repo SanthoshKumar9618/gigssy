@@ -34,8 +34,7 @@ setup): `RELEASE_RUNBOOK.md` (F5.6).
 
   Looking for work? See verified gigs near you, apply in one tap, and get paid by the client.
 
-  Safety first: every person is ID-verified (KYC), gigs that need it ask for a police check,
-  you can report or block anyone, and ratings come only from people who worked together.
+  Safety first: every person is ID-verified (KYC), you can report or block anyone, and ratings come only from people who worked together.
   You decide what you share: change consents, download your data or delete your account
   from Privacy in your profile.
 
@@ -46,7 +45,7 @@ setup): `RELEASE_RUNBOOK.md` (F5.6).
 | Permission | Android | iOS | Used for | Asked when |
 |---|---|---|---|---|
 | Location (while using) | `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | When In Use | Gigs near you; your home city; the place of a gig you post; where job alerts are measured from | The profile step of sign-up (home city), or the first time you open the feed or post a gig |
-| Camera | via the system picker | Camera | ID + selfie (KYC), profile photo, police certificate, 360° photo of a gig site | When you tap "Take photo" |
+| Camera | via the system picker | Camera | ID + selfie (KYC), profile photo, 360° photo of a gig site | When you tap "Take photo" |
 | Photos | system photo picker (no storage permission) | Photo Library | The same photos, chosen from the gallery | When you tap "Choose photo" |
 
 Not used, and removed on purpose: microphone (`RECORD_AUDIO` blocked), background location,
@@ -63,12 +62,12 @@ providers.
 |---|---|---|---|---|
 | Personal info > Name | Yes | App functionality, Account management | Required | `identity.users.display_name` |
 | Personal info > Email address | Yes | Account management | Required at sign-up with password | Stored encrypted; HMAC hash for login |
-| Personal info > Phone number | Yes | Account management, Fraud prevention | Required | Hashed + encrypted, never shown in full to staff. Sent to Cashfree when the person pays (required there) |
+| Personal info > Phone number | Yes | Account management, Fraud prevention | Required | Hashed + encrypted, shown in full only to admins (each view is logged), to other staff only partly. Sent to Cashfree when the person pays (required there) |
 | Personal info > Other info (ID document details) | Yes | Fraud prevention, security and compliance | Required to apply / post | KYC: ID type + last 4 characters kept; images deleted 30 days after the decision |
 | Location > Precise location | Yes | App functionality | Optional (feed works with an area) | Alert point (clients see only a rounded count of workers per area of 2 km or more) and gig addresses; other workers see a gig only at an approximate point, up to about 400 m off; an address is shown to the hired worker after unlock and, for gigs posted once `ADDRESS_VISIBLE_FROM` has started, to ID-verified workers while the gig is open |
 | Financial info > Purchase history | Yes | App functionality | Only if you pay | Plan and boost orders, and refunds. Card / UPI details go to Cashfree, never to Gigssy |
 | Messages > Other in-app messages | Yes | App functionality | Yes | Chat between client and hired worker; kept while a report about it is open |
-| Photos and videos > Photos | Yes | App functionality, Fraud prevention | Partly (KYC required) | Selfie, ID, profile photo, police certificate, 360° gig photo. EXIF location stripped on upload |
+| Photos and videos > Photos | Yes | App functionality, Fraud prevention | Partly (KYC required) | Selfie, ID, profile photo, 360° gig photo. EXIF location stripped on upload |
 | App activity > Other user-generated content | Yes | App functionality | Yes | Gigs posted, applications, ratings, reports |
 | App info and performance | No | | | No crash or analytics SDK in the app today |
 | Device or other IDs | Yes | App functionality (push) | Yes | Push token + platform + app version (`identity.devices`) |
@@ -81,7 +80,9 @@ also for "Other Purposes: fraud prevention"):
 Contact Info (name, email, phone) · Location (precise) · Financial Info (purchase history) ·
 User Content (photos, messages, other content) · Identifiers (user id; device push token) ·
 Sensitive Info: **No** (ID documents are "Other User Content"/identity; Gigssy stores no
-biometrics: the selfie is reviewed by a person).
+face template. With DigiLocker the selfie is compared with the Aadhaar photo by Cashfree, our
+processor, and a person decides; photos are deleted 30 days after the decision. Ask the lawyer
+whether this comparison must be declared as biometric data before the store form is sent).
 
 **Data not linked to you:** none. **Diagnostics:** none today.
 

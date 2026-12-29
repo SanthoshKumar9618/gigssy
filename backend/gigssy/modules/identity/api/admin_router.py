@@ -1,5 +1,6 @@
 """Staff console endpoints for Identity under ``/admin/v1/users`` (doc 10, Phase 1 admin):
-user search by phone or name, and user detail. Phones are only ever shown masked.
+user search by phone, email or name, and user detail. Admins get the phone and email in full
+(owner, 29 Dec 2026; every view is audited), reviewers a masked phone.
 
 A user's posted jobs and applications come from Jobs' admin API
 (``/admin/v1/jobs?client_id=`` and ``/admin/v1/applications?freelancer_id=``): the console
@@ -37,6 +38,8 @@ class AdminUserOut(BaseModel):
     user_id: uuid.UUID
     display_name: str
     phone_masked: str
+    phone: str | None = Field(None, description="In full, admins only; null for a reviewer")
+    email: str | None = Field(None, description="Admins only; null if there is none")
     status: str
     kyc_status: str
     police_status: str
@@ -55,6 +58,9 @@ class AdminConsentOut(BaseModel):
 
 
 class AdminUserDetailOut(AdminUserOut):
+    verified_name: str | None = Field(
+        None, description="The name on the ID (DigiLocker); null for photo checks"
+    )
     home_city_code: str | None
     skills: list[str]
     rating_avg: float | None
@@ -67,23 +73,28 @@ class AdminUserDetailOut(AdminUserOut):
 @admin_router.get("/users", response_model=list[AdminUserOut])
 def search_users(
     identity: Identity,
+    staff: CurrentStaff,
     q: Annotated[
         str | None,
-        Query(min_length=2, max_length=80, description="Full phone or name; empty = everyone"),
+        Query(min_length=2, max_length=80, description="Full phone, email or name"),
     ] = None,
     status: Literal["active", "suspended", "deletion_pending", "deleted"] | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[AdminUserOut]:
-    """A phone is matched exactly through its hash (never a partial/LIKE match on numbers)."""
-    return [AdminUserOut.of(r) for r in identity.admin_read.search(q, limit, status, offset)]
+    """A phone or email is matched exactly through its hash (never a partial/LIKE match).
+    No ``q`` = everyone. For an admin the page is audited as ``pii.contact``."""
+    found = identity.admin_read.search(q, staff, limit, status, offset)
+    return [AdminUserOut.of(r) for r in found]
 
 
 @admin_router.get("/users/{user_id}", response_model=AdminUserDetailOut)
-def user_detail(user_id: uuid.UUID, identity: Identity) -> AdminUserDetailOut:
-    d = identity.admin_read.detail(user_id)
+def user_detail(user_id: uuid.UUID, identity: Identity, staff: CurrentStaff) -> AdminUserDetailOut:
+    """For an admin with phone and email in full, audited as ``pii.contact``."""
+    d = identity.admin_read.detail(user_id, staff)
     return AdminUserDetailOut(
         **d.row.__dict__,
+        verified_name=identity.verified_name(user_id) if identity.verified_name else None,
         home_city_code=d.home_city_code,
         skills=d.skills,
         rating_avg=d.rating_avg,

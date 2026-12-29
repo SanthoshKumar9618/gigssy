@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { DownloadExcel } from "../components/DownloadExcel";
 import { initials } from "../components/initials";
 import { Muted, Section } from "../components/Section";
 import { StatusBadge } from "../components/StatusBadge";
@@ -126,13 +127,13 @@ function UserDetail({ userId }: { userId: string }) {
           <div className="detail-line">
             <StatusBadge label={label(u.status)} tone={accountTone(u.status)} />
             <StatusBadge label={`KYC ${label(u.kyc_status)}`} tone={badgeTone(u.kyc_status)} />
-            <StatusBadge label={`Police: ${label(u.police_status)}`} tone={badgeTone(u.police_status)} />
             <span>
               {u.roles.join(", ")} · joined {day(u.created_at)}
             </span>
             {isAdmin && <Link to={`/admin/audit?user=${about}`}>What staff did here</Link>}
           </div>
         </div>
+        {isAdmin && <DownloadExcel kind="all" filter={{ user_id: userId }} label="Download records" />}
         {isAdmin && suspensions.data && u.status !== "deleted" && (
           <button
             type="button"
@@ -372,7 +373,15 @@ function UserDetail({ userId }: { userId: string }) {
           <Section title="Profile">
             <dl className="fact-list">
               <dt>Mobile</dt>
-              <dd className="mono">{u.phone_masked}</dd>
+              <dd className="mono">{u.phone ? <a href={`tel:${u.phone}`}>{u.phone}</a> : u.phone_masked}</dd>
+              {isAdmin && (
+                <>
+                  <dt>Email</dt>
+                  <dd>{u.email ? <a href={`mailto:${u.email}`}>{u.email}</a> : "None"}</dd>
+                </>
+              )}
+              <dt>Name on ID</dt>
+              <dd>{u.verified_name ?? "Not known (only a DigiLocker check gives it)"}</dd>
               <dt>Home city</dt>
               <dd>{u.home_city_code ?? "Not set yet"}</dd>
               <dt>Skills</dt>

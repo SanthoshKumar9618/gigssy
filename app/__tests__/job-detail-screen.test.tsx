@@ -17,7 +17,6 @@ let mockQuery: Record<string, unknown> | null = null;
 let mockMe: Record<string, unknown> | undefined;
 let mockAvatars: Record<string, string | null>;
 let mockPlan: Record<string, unknown> | undefined;
-let mockPolice: Record<string, unknown> | undefined;
 
 // U3: the sticky action bar reads the bottom safe-area inset.
 jest.mock("react-native-safe-area-context", () => {
@@ -45,13 +44,11 @@ jest.mock("../src/api/queries", () => ({
     myJobs: ["me", "jobs"],
     saved: ["me", "saved-jobs"],
     applicants: (id: string) => ["job", id, "applicants"],
-    policeCheck: ["me", "police-check"],
     plan: ["me", "plan"],
   },
   useInbox: () => ({ data: undefined }),
   useJob: () => mockQuery ?? { isPending: false, isError: false, isRefetching: false, data: mockJob, refetch: mockRefetch },
   usePendingRatings: () => ({ data: undefined }),
-  usePoliceCheck: () => ({ data: mockPolice }),
   usePlan: () => ({ data: mockPlan }),
   useMe: () => ({ data: mockMe, refetch: jest.fn() }),
   useBoostOptions: () => ({ data: undefined }),
@@ -124,8 +121,7 @@ const applyNow = async () => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockJob = job();
-  mockMe = { kyc_status: "verified", police_status: "none" };
-  mockPolice = undefined;
+  mockMe = { kyc_status: "verified" };
   mockPlan = undefined;
   mockAvatars = { "user-rohan": "/v1/dev-storage/avatars/rohan.jpg" };
 });
@@ -148,11 +144,10 @@ describe("Job detail: what a freelancer sees", () => {
     expect(screen.getByTestId("avatar-photo").props.source.uri).toMatch(/rohan\.jpg$/);
   });
 
-  it("marks categories that need a police check", async () => {
+  it("has no police check, even for a category the server still marks", async () => {
     mockJob = job({ category: "tuition" });
-    mockMe = { kyc_status: "verified", police_status: "cleared" };
     await show();
-    expect(screen.getByText("Police check needed")).toBeOnTheScreen();
+    expect(screen.queryByText(/police/i)).toBeNull();
     expect(screen.getByRole("button", { name: "I'm interested" })).toBeOnTheScreen();
   });
 });
@@ -243,7 +238,7 @@ describe("Job detail: the apply sheet (redesign step 4.4)", () => {
 
 describe("Job detail: every refusal says why and offers the fix", () => {
   it("unverified: no button, 'Verify my ID' opens KYC", async () => {
-    mockMe = { kyc_status: "none", police_status: "none" };
+    mockMe = { kyc_status: "none" };
     await show();
     expect(screen.queryByRole("button", { name: "I'm interested" })).toBeNull();
     expect(screen.getByText("Verify your ID to apply")).toBeOnTheScreen();
@@ -252,33 +247,10 @@ describe("Job detail: every refusal says why and offers the fix", () => {
   });
 
   it("ID in review: says so and links to the status", async () => {
-    mockMe = { kyc_status: "in_review", police_status: "none" };
+    mockMe = { kyc_status: "in_review" };
     await show();
     expect(screen.getByText("Your ID is being checked")).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: "Check status" })).toBeOnTheScreen();
-  });
-
-  it("police check needed: explains and opens the police verification screen", async () => {
-    mockJob = job({ category: "tuition" });
-    await show();
-    expect(screen.getByText("This gig needs a police verification")).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole("button", { name: "Get police verified" }));
-    expect(mockPush).toHaveBeenCalledWith("/police-check");
-  });
-
-  it("police request already sent: says it is being checked, no second upload", async () => {
-    mockJob = job({ category: "tuition" });
-    mockPolice = { check_id: "p1", status: "requested" }; // badge still "none" until a reviewer decides
-    await show();
-    expect(screen.getByText("Your police verification is being checked")).toBeOnTheScreen();
-  });
-
-  it("expired police verification: asks to renew", async () => {
-    mockJob = job({ category: "tuition" });
-    mockMe = { kyc_status: "verified", police_status: "expired" };
-    await show();
-    expect(screen.getByText("Your police verification has expired")).toBeOnTheScreen();
-    expect(screen.getByRole("button", { name: "Renew verification" })).toBeOnTheScreen();
   });
 
   it("plan ended: says when, the lowest price, and goes to the plans for this gig", async () => {
@@ -297,7 +269,7 @@ describe("Job detail: every refusal says why and offers the fix", () => {
   });
 
   it("an ID check comes before the plan: nobody pays first and is refused after", async () => {
-    mockMe = { kyc_status: "none", police_status: "none" };
+    mockMe = { kyc_status: "none" };
     mockPlan = { active: false, access_until: "2026-12-20T10:00:00Z", options: [] };
     await show();
     expect(screen.getByText("Verify your ID to apply")).toBeOnTheScreen();
@@ -396,11 +368,11 @@ describe("Job detail: my application and the gig's own state (audit, 22 Dec 2026
     expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
   });
 
-  it("pull to refresh also reloads the applicants (under the job key) and my police check", async () => {
+  it("pull to refresh also reloads the applicants (under the job key)", async () => {
     await show();
     const [scroll] = screen.container.queryAll((n) => n.props.refreshControl != null);
     await act(async () => scroll.props.refreshControl.props.onRefresh());
-    expect(invalidated).toEqual(expect.arrayContaining([["job", "job-1"], ["me", "police-check"]]));
+    expect(invalidated).toEqual(expect.arrayContaining([["job", "job-1"]]));
   });
 });
 

@@ -57,8 +57,8 @@ jest.mock("../src/api/queries", () => ({
   useMeta: () => ({
     data: {
       categories: [
-        { code: "delivery", name: "Delivery", requires_police_check: false },
-        { code: "event_staff", name: "Event staff", requires_police_check: false },
+        { code: "delivery", name: "Delivery" },
+        { code: "event_staff", name: "Event staff" },
       ],
       cities: [],
     },

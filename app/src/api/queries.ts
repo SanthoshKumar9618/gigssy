@@ -39,7 +39,6 @@ export const queryKeys = {
   notificationPrefs: ["me", "notification-prefs"] as const,
   conversations: ["conversations"] as const,
   blocks: ["blocks"] as const,
-  policeCheck: ["me", "police-check"] as const,
   consents: ["me", "consents"] as const,
   messages: (conversationId: string) => ["conversations", conversationId, "messages"] as const,
   kyc: ["kyc"] as const,
@@ -71,7 +70,6 @@ export function useMe() {
 export interface Category {
   code: string;
   name: string;
-  requires_police_check: boolean;
 }
 
 /** Terms + Privacy the person accepts (Play user-content rule), and the public pages. */
@@ -290,16 +288,6 @@ export function useConsents() {
   return useQuery({
     queryKey: queryKeys.consents,
     queryFn: ({ signal }) => api.get("/v1/me/consents", { signal }),
-    enabled,
-  });
-}
-
-/** My latest police verification (F4.3): status none | requested | in_review | cleared | rejected | expired. */
-export function usePoliceCheck(enabledFlag = true) {
-  const enabled = useSignedIn() && enabledFlag;
-  return useQuery({
-    queryKey: queryKeys.policeCheck,
-    queryFn: ({ signal }) => api.get("/v1/police-checks/me", { signal }),
     enabled,
   });
 }

@@ -3,7 +3,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { type Href, useRouter } from "expo-router";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../src/api/client";
-import { useHiringStats, useMe, useWorkStats } from "../src/api/queries";
+import { useHiringStats, useWorkStats } from "../src/api/queries";
 import { failedToLoad } from "../src/api/queryState";
 import { MenuCard, MenuRow } from "../src/components/MenuRow";
 import { RefreshNote } from "../src/components/RefreshNote";
@@ -16,7 +16,7 @@ import { usePullRefresh } from "../src/lib/usePullRefresh";
 import { useRoleMode } from "../src/state/RoleContext";
 import { chartColors, colors, radii, spacing } from "../src/theme/tokens";
 import { Badge, Button, Card, ErrorState, LoadingState, Segmented, Text, TextLink } from "../src/ui";
-import { Shield, Star } from "../src/ui/icons";
+import { Star } from "../src/ui/icons";
 
 type Side = "work" | "hiring";
 
@@ -59,7 +59,6 @@ export default function PerformanceScreen() {
 function Work({ s }: { s: WorkStats }) {
   const { t } = useT();
   const router = useRouter();
-  const police = useMe().data?.police_status;
   const change = againstBefore(s);
   const goal = goalView(s);
   return (
@@ -118,12 +117,6 @@ function Work({ s }: { s: WorkStats }) {
       <Text variant="caption" color="inkMuted">
         {t("perf.onlyYou")}
       </Text>
-
-      {police === "none" ? (
-        <MenuCard>
-          <MenuRow Icon={Shield} tint="amber" title={t("perf.unlock")} sub={t("perf.unlockBody")} onPress={() => router.push("/police-check")} />
-        </MenuCard>
-      ) : null}
     </>
   );
 }

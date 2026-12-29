@@ -18,7 +18,6 @@ vi.mock("../../auth/AuthContext", () => ({
 const cat = (over: Partial<AdminCategory>): AdminCategory => ({
   code: "tuition",
   name: "Tuition",
-  requires_police_check: true,
   is_active: true,
   sort_order: 20,
   boost_urgent_paise: 4900,
@@ -36,8 +35,8 @@ beforeEach(() => {
   auth.roles = ["admin"];
   LIST = [
     cat({}),
-    cat({ code: "catering", name: "Catering and serving", requires_police_check: false, sort_order: 62, open_jobs: 0 }),
-    cat({ code: "other", name: "Other", requires_police_check: false, sort_order: 99, boost_wide_paise: null, open_jobs: 0 }),
+    cat({ code: "catering", name: "Catering and serving", sort_order: 62, open_jobs: 0 }),
+    cat({ code: "other", name: "Other", sort_order: 99, boost_wide_paise: null, open_jobs: 0 }),
   ];
   vi.stubGlobal(
     "fetch",
@@ -68,10 +67,9 @@ function show() {
 }
 
 describe("Categories page", () => {
-  it("lists every category with its rule, status, prices and running gigs", async () => {
+  it("lists every category with its status, prices and running gigs", async () => {
     show();
     const row = (await screen.findByText("Tuition")).closest("tr")!;
-    expect(within(row).getByText("Required")).toBeTruthy();
     expect(within(row).getByText("On")).toBeTruthy();
     expect(within(row).getAllByText("₹49")).toHaveLength(1);
     expect(within(screen.getByText("Other").closest("tr")!).getByText("Not priced")).toBeTruthy();
@@ -85,7 +83,6 @@ describe("Categories page", () => {
     const form = screen.getByRole("form", { name: "Add category" });
     fireEvent.change(within(form).getByLabelText("Name (what people see)"), { target: { value: "Security guard" } });
     expect((within(form).getByLabelText("Code (can't be changed later)") as HTMLInputElement).value).toBe("security_guard");
-    fireEvent.click(within(form).getByRole("checkbox"));
     fireEvent.change(within(form).getByLabelText("URGENT boost"), { target: { value: "59" } });
     fireEvent.change(within(form).getByLabelText("Why? (audit log)"), { target: { value: "Apartments hire night guards" } });
     fireEvent.click(within(form).getByRole("button", { name: "Add category" }));
@@ -96,7 +93,6 @@ describe("Categories page", () => {
     expect(sent.body).toEqual({
       code: "security_guard",
       name: "Security guard",
-      requires_police_check: true,
       sort_order: 80,
       boost_urgent_paise: 5900,
       reason: "Apartments hire night guards",

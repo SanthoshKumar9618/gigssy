@@ -73,7 +73,8 @@ describe("permissions", () => {
     expect(location.motionUsagePermission).toBe(false);
 
     const picker = plugin("expo-image-picker");
-    for (const use of [/ID/, /profile photo/, /police certificate/, /360/]) expect(picker.cameraPermission).toMatch(use);
+    for (const use of [/ID/, /profile photo/, /360/]) expect(picker.cameraPermission).toMatch(use);
+    expect(`${picker.cameraPermission} ${picker.photosPermission}`).not.toMatch(/police/);
     expect(picker.microphonePermission).toBe(false); // photos only, never video
 
     expect(plugin("expo-secure-store").faceIDPermission).toBe(false);

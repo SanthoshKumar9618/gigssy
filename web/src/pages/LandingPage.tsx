@@ -6,7 +6,7 @@ const STEPS = [
   {
     icon: ShieldCheck,
     title: "1. Everyone is verified",
-    text: "Clients and freelancers pass ID + live selfie KYC before they can post or apply.",
+    text: "Clients and freelancers verify with a government ID and a selfie before they can post or apply.",
   },
   {
     icon: MapPin,
@@ -70,8 +70,7 @@ export function LandingPage() {
         <h2>Core Loop Invariants</h2>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem", marginTop: "0.75rem" }}>
           {[
-            "Both sides pass ID + live selfie KYC before posting or applying.",
-            "In-home, driving, and tuition categories require police clearance.",
+            "Both sides verify with an ID and a selfie before posting or applying.",
             "Slot reservation uses database row locks so multi-slot gigs never overbook.",
             "Plan days are added only after a signature-verified payment webhook.",
           ].map((rule) => (

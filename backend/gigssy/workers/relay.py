@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from gigssy.modules.notifications.application.dispatch import EventBus, HandlerFailure, is_transient
-from gigssy.shared.kernel import DomainEvent
+from gigssy.shared.kernel import DomainEvent, StaleWrite
 from gigssy.shared.observability import get_logger
 
 if TYPE_CHECKING:
@@ -82,11 +82,12 @@ def wait_before_retry(attempt: int, rand: float | None = None) -> float:
 
 def is_transient_db(exc: Exception) -> bool:
     """A database problem that passes: lost connection, statement or lock timeout, deadlock,
-    serialization failure, a full pool. A broken constraint is not one: it fails every time."""
+    serialization failure, a full pool, or two events saving the same row at once. A broken
+    constraint is not one: it fails every time."""
     from sqlalchemy.exc import DBAPIError, OperationalError
     from sqlalchemy.exc import TimeoutError as PoolTimeout
 
-    if is_transient(exc) or isinstance(exc, OperationalError | PoolTimeout):
+    if is_transient(exc) or isinstance(exc, OperationalError | PoolTimeout | StaleWrite):
         return True
     return isinstance(exc, DBAPIError) and bool(exc.connection_invalidated)
 

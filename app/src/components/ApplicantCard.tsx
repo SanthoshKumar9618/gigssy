@@ -81,11 +81,6 @@ export function ApplicantCard({
           {t("applicant.arrived", { when: formatStart(a.arrived_at) })}
         </Text>
       ) : null}
-      {a.police_cleared ? (
-        <View style={styles.badges}>
-          <Badge label={t("applicant.policeVerified")} tone="teal" />
-        </View>
-      ) : null}
       {a.note ? (
         <View style={styles.note}>
           <Text variant="body">“{a.note}”</Text>

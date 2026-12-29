@@ -6,6 +6,7 @@ import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
 import type { ReportAction, SafetyReportItem } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { ExcelLink } from "../components/ExcelLink";
 import { initials } from "../components/initials";
 import { ListTabs } from "../components/ListTabs";
 import { Notice, type NoticeValue } from "../components/Notice";
@@ -22,8 +23,7 @@ import {
   resolvedMessage,
   suspensionLabel,
 } from "./safety/logic";
-import { formatAge } from "./ops/logic";
-import { minutesSince } from "./police/logic";
+import { formatAge, minutesSince } from "./ops/logic";
 import { when } from "./users/logic";
 
 const KEY = ["admin", "reports"] as const;
@@ -123,6 +123,7 @@ export function ReportsModerationPage() {
           Open reports are oldest first, decided ones newest first. An account reported by {AUTO_HIDE_AT} different people in 24 hours
           is hidden automatically until an admin decides (BR-20). Reviewers read; admins decide.
         </PageTitle>
+        {isAdmin && <ExcelLink report="reports" />}
         <button type="button" className="btn btn-outline" onClick={() => void reports.refetch()}>
           <RefreshCw size={16} /> Refresh
         </button>

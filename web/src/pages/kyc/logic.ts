@@ -32,14 +32,17 @@ export const REJECT_REASONS: Array<{ value: KycRejectReason; label: string }> = 
   { value: "mismatch_name", label: "Name mismatch" },
   { value: "expired_id", label: "Expired" },
   { value: "tampered", label: "Tampered" },
+  { value: "under_age", label: "Under 18" },
   { value: "other", label: "Other (add a note)" },
 ];
 
-/** K3: a hosted check has no images, so the face, liveness and document reasons fit it. */
+/** A DigiLocker document can't be blurry, expired or edited; the rest can still be wrong. */
 export const HOSTED_REJECT_REASONS: Array<{ value: KycRejectReason; label: string }> = [
   { value: "mismatch_face", label: "Face mismatch" },
+  { value: "mismatch_name", label: "Name mismatch" },
   { value: "liveness_failed", label: "Liveness failed" },
   { value: "document_not_verified", label: "Document not verified" },
+  { value: "under_age", label: "Under 18" },
   { value: "other", label: "Other (add a note)" },
 ];
 
@@ -50,21 +53,36 @@ export const NAME_CHECK = "The name on the ID matches the profile";
 export const APPROVE_CHECKS = [
   NAME_CHECK,
   "The selfie is the same person as the ID photo",
+  "The date of birth shows 18 or older",
   "All text is readable and the ID is in date",
   "No signs of editing or tampering",
 ] as const;
 
-/** K3: before approving a hosted check, the reviewer has only the results to go on. */
+/** The machine compared the faces; the reviewer looks too, and only they can judge the name. */
 export const HOSTED_APPROVE_CHECKS = [
+  NAME_CHECK,
+  "The selfie is the same person as the DigiLocker photo",
   "I read every check result and score above",
-  "No check failed, and I accept the face match score",
 ] as const;
 
+const BLOCKER_TEXT: Record<string, string> = {
+  digilocker: "the DigiLocker document did not pass",
+  liveness: "the selfie check did not pass",
+  face_match: "there is no passed face match",
+  age: "the ID does not show 18 or older",
+  duplicate: "this ID already verifies another account",
+};
+
+/** Why Approve is off, in one line (null when it isn't). The server refuses these as well. */
+export function blockedBecause(blockers: string[] | undefined): string | null {
+  if (!blockers?.length) return null;
+  return `Can't be approved: ${blockers.map((b) => BLOCKER_TEXT[b] ?? b).join("; ")}.`;
+}
 
 export const CHECK_LABEL: Record<string, string> = {
   digilocker: "DigiLocker document",
-  liveness: "Live selfie (liveness)",
-  face_match: "Face match with the document photo",
+  liveness: "Selfie check (liveness)",
+  face_match: "Face match with the DigiLocker photo",
 };
 
 export function checkLabel(type: string): string {
@@ -129,9 +147,14 @@ export const SLOT_ORDER = ["front", "back", "selfie", "business_proof"] as const
 export const SLOT_LABEL: Record<string, string> = {
   front: "ID front",
   back: "ID back",
-  selfie: "Live selfie",
+  selfie: "Selfie",
   business_proof: "Business proof",
 };
+
+/** The front slot of a hosted check holds the photo from the DigiLocker document. */
+export function slotLabel(slot: string, hosted: boolean): string {
+  return hosted && slot === "front" ? "DigiLocker photo" : (SLOT_LABEL[slot] ?? slot);
+}
 
 export function orderedSlots(urls: Record<string, string>): Array<[string, string]> {
   return SLOT_ORDER.filter((slot) => slot in urls).map((slot) => [slot, urls[slot]]);

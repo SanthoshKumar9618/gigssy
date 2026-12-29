@@ -45,8 +45,8 @@ jest.mock("../src/api/queries", () => ({
     data: {
       cities: [{ code: "BLR", name: "Bengaluru", is_live: true }],
       categories: [
-        { code: "delivery", name: "Delivery", requires_police_check: false },
-        { code: "tuition", name: "Tuition", requires_police_check: true },
+        { code: "delivery", name: "Delivery" },
+        { code: "tuition", name: "Tuition" },
       ],
     },
   }),

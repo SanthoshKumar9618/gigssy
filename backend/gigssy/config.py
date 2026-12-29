@@ -11,6 +11,8 @@ from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 
+from gigssy.shared.links import is_kyc_return_page
+
 
 def _load_dotenv_if_present() -> None:
     """Populate missing env vars from backend/.env in local dev without overriding real env."""
@@ -268,6 +270,9 @@ class Settings:
     cashfree_pg_api_version: str = "2026-01-01"
     # Auto-pay for the worker plan: off = one-off payments only (owner, 24 Dec 2026).
     autopay_enabled: bool = False
+    # Police verification: off until there is a policy for it (owner, 29 Dec 2026). Off = no gig
+    # asks for it and no certificate is taken; the rule per category and old checks are kept.
+    police_checks_enabled: bool = False
     # Public website (privacy policy, terms, account deletion page): sent to the app in /v1/meta
     public_web_url: str = "https://gigssy.com"
     # Help page (6.2): what the app may show. Empty = the app shows no contact and promises
@@ -341,7 +346,7 @@ class Settings:
                 problems.append(
                     f"CASHFREE_KYC_CLIENT_SECRET (at least {MIN_WEBHOOK_SECRET_CHARS} characters)"
                 )
-            if not self.kyc_return_url.startswith("https://"):
+            if not is_kyc_return_page(self.kyc_return_url):
                 problems.append("KYC_RETURN_URL (https://<api>/v1/kyc/return)")
             # Sandbox checks nobody's real ID: a sandbox "verified" in production is free.
             if self.app_env == "production" and self.cashfree_kyc_env != "production":
@@ -544,6 +549,7 @@ def get_settings() -> Settings:
         cashfree_pg_env=_cashfree_env("CASHFREE_PG_ENV"),
         cashfree_pg_api_version=os.getenv("CASHFREE_PG_API_VERSION", "2026-01-01").strip(),
         autopay_enabled=_on_off("AUTOPAY_ENABLED"),
+        police_checks_enabled=_on_off("POLICE_CHECKS_ENABLED"),
         kyc_webhook_secret=os.getenv(
             "KYC_WEBHOOK_SECRET", _DEV_KYC_WEBHOOK_SECRET if app_env in DEV_ENVS else ""
         ),

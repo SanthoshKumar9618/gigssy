@@ -34,6 +34,7 @@ from gigssy.modules.media.infra.adapters import (
     PillowImageSanitizer,
 )
 from gigssy.modules.notifications.infra.adapters import FcmPushChannel
+from gigssy.shared.errors import DomainError
 from gigssy.shared.resilience import TransientError
 
 GPS_IFD = 0x8825
@@ -98,7 +99,9 @@ def test_sanitizer_rejects_garbage_and_type_mismatch() -> None:
 # ---------------------------------------------------------------- CompleteUpload
 def _pending(repo: InMemoryMediaRepository, store: Any, content_type: str, size: int) -> Any:
     owner = uuid.uuid4()
-    dto = CreateSignedUploadUrl(repo, store)(owner, MediaPurpose.KYC_SELFIE, content_type, size)
+    pdf = content_type == "application/pdf"  # an ID may be a PDF, a selfie may not
+    purpose = MediaPurpose.KYC_ID_FRONT if pdf else MediaPurpose.KYC_SELFIE
+    dto = CreateSignedUploadUrl(repo, store)(owner, purpose, content_type, size)
     return owner, repo.get(dto.media_id)
 
 
@@ -145,6 +148,12 @@ def test_complete_upload_on_real_storage_needs_the_object() -> None:
     with pytest.raises(UploadMissing):
         CompleteUpload(repo, store, PillowImageSanitizer())(rec.id, owner)
     assert repo.get(rec.id).status is MediaStatus.PENDING  # can still finish the upload
+
+
+def test_a_selfie_must_be_a_photo() -> None:
+    start = CreateSignedUploadUrl(InMemoryMediaRepository(), LocalObjectStore())
+    with pytest.raises(DomainError):
+        start(uuid.uuid4(), MediaPurpose.KYC_SELFIE, "application/pdf", 1000)
 
 
 def test_pdf_is_type_checked_but_not_reencoded() -> None:

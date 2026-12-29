@@ -169,7 +169,7 @@ class GcsObjectStore:
             **extra,
         }
         if self._signer_email:  # Cloud Run: no private key on disk, sign via IAM
-            from google.auth.transport.requests import Request  # type: ignore[import-not-found]
+            from google.auth.transport.requests import Request
 
             creds = self._client._credentials
             creds.refresh(Request())
@@ -185,7 +185,7 @@ class GcsObjectStore:
         return self._sign(bucket, key, "GET", ttl_seconds)
 
     def delete(self, bucket: str, key: str) -> None:
-        from google.api_core.exceptions import NotFound as GcsNotFound  # type: ignore[import-not-found]
+        from google.api_core.exceptions import NotFound as GcsNotFound
 
         # Already gone is fine: deletes are retried, so this must be idempotent.
         with contextlib.suppress(GcsNotFound):

@@ -44,7 +44,6 @@ describe("inboxTarget", () => {
       "/unlock/a1?jobId=j1",
     );
     expect(inboxTarget({ type: "kyc_decided", data: {} })).toBe("/(auth)/kyc");
-    expect(inboxTarget({ type: "police_decided", data: {} })).toBe("/police-check");
     expect(inboxTarget({ type: "account_warning", data: {} })).toBe("/(tabs)/profile");
     expect(inboxTarget({ type: "account_suspended", data: {} })).toBe("/suspended");
     expect(inboxTarget({ type: "apply_banned", data: {} })).toBe("/applications");

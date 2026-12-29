@@ -763,6 +763,7 @@ class SqlCategoryRules:
 
     session_factory: sessionmaker[Session]
     ttl_seconds: float = 300.0
+    police_checks: bool = True  # POLICE_CHECKS_ENABLED; off = no category asks for one
     _cache: dict[str, bool] = field(default_factory=dict, repr=False)  # active code -> police
     _loaded_at: float = 0.0
 
@@ -789,6 +790,8 @@ class SqlCategoryRules:
         return bool(active)
 
     def requires_police_check(self, category: str) -> bool:
+        if not self.police_checks:
+            return False
         # A gig in a category that was turned off keeps its rule: the check reads the flag
         # whether or not the category is active (fail closed, audit C4).
         cache = self._active()

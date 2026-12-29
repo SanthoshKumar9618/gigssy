@@ -1,12 +1,49 @@
 # Gigssy: development status
 
-**Last updated:** 24 Dec 2026, 18:52 IST · branch `feature/marketplace`, last commit `048b6c0` (S10 tools). Mobile screens audit, redesign steps 1, 2, 3 and 4.1 to 4.12, 5.1 to 5.5, 6.1 to 6.10, and the suspension fix, NOT committed. Newest migration: `0033_plan_refunds`: **local is at `0032` (24 Dec) and needs `alembic upgrade head` once more (until then plan pages fail). Supabase was at `0027` when last checked and needs the same**
+**Last updated:** 29 Dec 2026, 09:39 IST · branch `feature/marketplace`, last commit `719852e`. The DigiLocker and face fix and the 29 Dec work are NOT committed. Newest migration: `0034_kyc_identity`: local `gigssy` and Supabase have it (checked 29 Dec), `gigssy_demo` is at `0033`
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
 of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
+
+- **Lost updates in the worker fixed (backend, 29 Dec, guide 161, no migration, not committed).** Found by an end-to-end run (real API + worker + Postgres + Redis):
+  two events about the same person at the same moment (gig done + rating) clashed, and the loser went to "Dead letters" after one try, so the rating average never changed.
+  An ID approval or a suspension could be lost the same way. Now `StaleWrite` (`shared/kernel.py`) is retried after about 10 s. End to end: 47 checks pass (sign-up, ID, gig, hire, chat, done, ratings, plan, refund, cancel, report, dispute, Excel, deletion request); payments, SMS, push and storage were the local stand-ins.
+  Done 29 Dec: the two lost ratings on local replayed, worker started on local (85 waiting events delivered, no new dead letters). Supabase: no dead letters, no wrong averages.
+
+- **Excel reports, full contacts for admins, police checks off (backend, app, console, 29 Dec, guide 160, no migration, not committed).**
+  Admins see the whole phone number, email and "Name on ID"; reviewers still see the last digits. New console page "Excel reports" (`/admin/excel`): 13 reports and "everything",
+  with dates, status, city and category; "Excel" buttons on Users, Jobs, Orders, Reports, Disputes; "Download records" on a person's page. Each view and download is in the audit log.
+  Not in any file: chats, ID photos or digits, exact addresses. Police screens deleted from app and console; `POLICE_CHECKS_ENABLED=false` switches the server rule off, tables and rows stay.
+  New package: `xlsxwriter` (`pip install -e .` where it is missing). API: `GET /admin/v1/excel`, `POST /admin/v1/excel/{kind}`.
+  Checks (29 Dec, Docker on): backend 1113 passed, 0 skipped (four parts on scratch databases, Redis on 6380); app 934, Android bundle built; web 275; ruff, mypy, import rules, tsc, lint 0.
+  Seen in a browser on a copy of the demo data (Users, Jobs, Excel page, one full download). Not seen on a phone.
+  Failures met: a relay test waited a fixed 0.2 s and lost the race on a busy PC (now waits for the connection to come back); the app test for `google-services.json` failed on any PC that has the file (now asks git);
+  6 old mypy messages about Google's optional packages (one override in `pyproject.toml`).
+  **Next:** owner: restart API and worker; a lawyer reads the changed privacy text (admins can now see phone and email); a new app build.
+
+- **Launch audit written (28 Dec, no code changed): `docs/LAUNCH_AUDIT_2026-12-28.md`.** 7 launch blockers: deletion destroys evidence (no legal hold),
+  banned people can return after deletion, no second login step for staff, no police-request tool, phone unverified while codes go by email, KYC never run for real, legal sign-off.
+  **Order approved 28 Dec. Task 1 (prove the ID check for real) has started.** Found by calling the real Cashfree sandbox: (1) all four calls answer
+  `403 ip_validation_failed`: this PC's address is not allowed at Cashfree yet, so whether DigiLocker, liveness and face match are switched on is still unknown;
+  (2) `KYC_RETURN_URL` in `backend/.env` is only the address, without `/v1/kyc/return`, so nobody would get back to the app. The code now refuses that
+  (`shared/links.py` `is_kyc_return_page`, used by `config.py` and `kyc_providers.py`).
+  **Waiting for the owner:** allow the PC's IP at Cashfree, fix `KYC_RETURN_URL`. **Then:** sandbox call again, phone check. Lawyer questions (Aadhaar/Cashfree roles, Karnataka gig Act, keeping times) go out at the same time.
+
+- **DigiLocker and face check fixed (backend, app, console, 28 Dec, guide 159, migration `0034_kyc_identity`, not committed, run on local on 29 Dec or before).**
+  All ten audit findings fixed. DigiLocker KYC is now: selfie in the app -> Aadhaar on Cashfree's page -> server checks liveness and selfie against the Aadhaar photo -> a person decides.
+  Staff see both photos, the name on the ID next to the profile name, 18+, the three results and "same ID on another account". The server refuses an approval without all of it
+  (`KYC_EVIDENCE_MISSING`, `KYC_DUPLICATE_IDENTITY`). New: "Remove" on an approved person, the name is locked while verified (`NAME_LOCKED`), unfinished uploads are refused,
+  a verified person can't submit again, unfinished checks are closed after a day and their selfie deleted. Consent text is `2026-12c`: everyone verifying from now on agrees to the new text.
+  Checks: backend without a database: all pass; 379 database tests skipped then (Docker off), **all run and passed on 29 Dec**; app 946 passed, 1 fails only because `app/google-services.json` is on this PC; console 280;
+  ruff, tsc, lint, Android bundle clean; mypy shows 6 old messages in files not touched here. **Never tried against the real Cashfree, on a phone, or in a browser.**
+  **Next:** (1) owner: restart API and worker;
+  (2) ask Cashfree to switch on Face Liveness and Face Match for the account (price per check); without them staff can't approve DigiLocker checks and must ask for ID photos;
+  (3) one real sandbox check on a phone; (4) a lawyer for keeping the Aadhaar photo up to 30 days after the decision; a native reader for the new Hindi, Kannada, Telugu texts.
+  Known limits: photo KYC still has no liveness and no sure duplicate check (only ID type and last 4); liveness looks at one still photo; the profile photo is not locked;
+  DigiLocker checks already waiting for review lack the new evidence, so they can only be rejected.
 
 - **Code audit + new demo data (26 Dec, guide 67.1).** `gigssy` (local) and `gigssy_demo` were erased and rebuilt at `0033`;
   `gigssy_demo` has 41 people and 60 gigs. Reload: `python -m gigssy.seed_demo --reset`; start: `python -m gigssy.run_demo`, and `python -m gigssy.run_demo worker` in a second window.
@@ -35,7 +72,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   Fixed with it: an order paid twice no longer says "refunded" after the extra payment goes back; a payment arriving after a refund goes back too.
   Checks: backend 1050 passed, 8 skipped, 0 failed (one address test took 286 s inside the full run, 5 s alone); web 277 passed, tsc and lint 0; the app was not changed.
   To decide or check: a CA about GST invoices (receipts say "Not a tax invoice"); a native reader for the Hindi, Kannada and Telugu texts;
-  only the last 4 ID digits are kept, so one ID on two accounts can't be detected.
+  one ID on two accounts is refused for DigiLocker since 28 Dec, not for ID photos (only the last 4 digits are kept).
 
 - **Payments: Cashfree adapter rewritten (backend, app, 24 Dec, guide 151, no migration, not committed).** All 9 problems of the audit fixed; `PAYMENT_GATEWAY=cashfree` turns it on.
   Auto-pay hidden (`AUTOPAY_ENABLED=false`). API: orders send `payment_session_id`, the plan sends `autopay_available`. New worker job: pending refunds, every 15 minutes.

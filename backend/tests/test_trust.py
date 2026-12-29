@@ -17,8 +17,8 @@ from typing import Any
 import pytest
 
 from gigssy.config import get_settings
-from gigssy.modules.identity.domain.models import UserAccount, UserRole
-from gigssy.modules.media.application.use_cases import InProcessMediaGateway
+from gigssy.modules.identity.domain.models import NameLocked, UserAccount, UserRole
+from gigssy.modules.media.application.use_cases import CompleteUpload, InProcessMediaGateway
 from gigssy.modules.media.infra.adapters import InMemoryMediaRepository, LocalObjectStore
 from gigssy.modules.trust.application.use_cases import (
     DecideKyc,
@@ -27,14 +27,18 @@ from gigssy.modules.trust.application.use_cases import (
     DecidePoliceCheckCmd,
     InProcessTrustGateway,
     RequestPoliceCheck,
+    RevokeKyc,
+    RevokeKycCmd,
     SubmitKyc,
     SubmitKycCmd,
     ViewKycSubmission,
 )
 from gigssy.modules.trust.domain.models import (
     IdType,
+    KycAlreadyVerified,
     KycConsentRequired,
     KycMediaInvalid,
+    KycStatus,
     RejectReason,
 )
 from gigssy.modules.trust.infra.adapters import InMemoryTrustUoW
@@ -54,7 +58,9 @@ def _media() -> InProcessMediaGateway:
 
 
 def _upload(media: InProcessMediaGateway, owner: uuid.UUID, purpose: str) -> uuid.UUID:
-    return media.signed_upload_url(owner, purpose, "image/jpeg", 50_000).media_id
+    media_id = media.signed_upload_url(owner, purpose, "image/jpeg", 50_000).media_id
+    CompleteUpload(media.repo)(media_id, owner)
+    return media_id
 
 
 def _kyc_cmd(media: InProcessMediaGateway, user: uuid.UUID) -> SubmitKycCmd:
@@ -102,6 +108,45 @@ def test_kyc_rejects_photo_in_wrong_slot_and_unknown_ids() -> None:
     unknown = replace(_kyc_cmd(media, me), back_media_id=uuid.uuid4())
     with pytest.raises(KycMediaInvalid, match="back: file not found"):
         SubmitKyc(InMemoryTrustUoW(), Clock(), media, _consented)(unknown)
+
+
+def test_kyc_refuses_an_upload_that_never_finished() -> None:
+    media, me = _media(), uuid.uuid4()
+    half = media.signed_upload_url(me, "kyc_selfie", "image/jpeg", 50_000).media_id
+    cmd = replace(_kyc_cmd(media, me), selfie_media_id=half)
+    with pytest.raises(KycMediaInvalid, match="did not finish"):
+        SubmitKyc(InMemoryTrustUoW(), Clock(), media, _consented)(cmd)
+
+
+def test_a_verified_person_cannot_submit_again_and_staff_can_take_it_back() -> None:
+    media, uow, me, reviewer = _media(), InMemoryTrustUoW(), uuid.uuid4(), uuid.uuid4()
+    submit = SubmitKyc(uow, Clock(), media, _consented)
+    first = submit(_kyc_cmd(media, me))
+    take_back = RevokeKycCmd(first.id, reviewer, RejectReason.TAMPERED, "edited photo")
+    with pytest.raises(Conflict, match="only an approved"):
+        RevokeKyc(uow, Clock())(take_back)
+    DecideKyc(uow, Clock())(DecideKycCmd(first.id, reviewer, approve=True))
+    with pytest.raises(KycAlreadyVerified):
+        submit(_kyc_cmd(media, me))
+    with pytest.raises(Conflict, match="own KYC"):
+        RevokeKyc(uow, Clock())(replace(take_back, reviewer_id=me))
+
+    gone = RevokeKyc(uow, Clock())(take_back)
+    assert (gone.status, gone.reject_reason) == (KycStatus.REJECTED, RejectReason.TAMPERED)
+    assert uow.outbox.events[-1].payload["outcome"] == "rejected"  # the badge follows this
+    assert uow.audit.entries[-1].action == "kyc.revoke"
+    submit(_kyc_cmd(media, me))  # and they can verify again
+
+
+def test_the_name_is_locked_while_verified() -> None:
+    user = UserAccount(uuid.uuid4(), b"h", b"e", "Rita Rao")
+    user.update_profile(set(), display_name="Rita R Rao")
+    user.apply_kyc_decision("approved")
+    user.update_profile(set(), display_name="rita  r RAO", bio="hi")  # case and spaces only
+    with pytest.raises(NameLocked):
+        user.update_profile(set(), display_name="Someone Else")
+    user.apply_kyc_decision("rejected")
+    user.update_profile(set(), display_name="Someone Else")
 
 
 def test_one_open_kyc_per_user_and_decision_is_final() -> None:
@@ -243,6 +288,8 @@ def _upload_http(client: Any, auth: dict[str, str], purpose: str) -> str:
     assert resp.status_code == 201, resp.text
     assert "supabase.co" not in resp.json()["upload_url"]  # doc 1: never a vendor domain
     media_id: str = resp.json()["media_id"]
+    done = client.post(f"/v1/media/{media_id}/complete", headers=auth)
+    assert done.status_code < 300, done.text
     return media_id
 
 

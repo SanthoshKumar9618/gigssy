@@ -22,8 +22,8 @@ const META = {
   min_app_version: "1.0.0",
   cities: [],
   categories: [
-    { code: "tuition", name: "Tuition", requires_police_check: true },
-    { code: "delivery", name: "Delivery", requires_police_check: false },
+    { code: "tuition", name: "Tuition" },
+    { code: "delivery", name: "Delivery" },
   ],
 };
 let PRICES: PriceItem[] = [];
@@ -82,7 +82,6 @@ describe("Prices page", () => {
     show();
     const tuition = (await screen.findByText("Tuition")).closest("tr")!;
     expect(within(tuition).getByText("₹49")).toBeTruthy();
-    expect(within(tuition).getByText("needed")).toBeTruthy(); // the police check
     const delivery = screen.getByText("Delivery").closest("tr")!;
     expect(within(delivery).getByText(/₹35 from/)).toBeTruthy();
     // a category with a scheduled change can't get a second one until it's cancelled

@@ -22,8 +22,7 @@ import {
   personName,
   whatHappened,
 } from "./disputes/logic";
-import { formatAge } from "./ops/logic";
-import { minutesSince } from "./police/logic";
+import { formatAge, minutesSince } from "./ops/logic";
 import { when } from "./users/logic";
 
 const KEY = ["admin", "disputes"] as const;

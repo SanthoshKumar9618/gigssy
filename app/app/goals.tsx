@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { friendlyMessage } from "../src/api/client";
-import { useMe, useWorkStats } from "../src/api/queries";
+import { useWorkStats } from "../src/api/queries";
 import { failedToLoad } from "../src/api/queryState";
 import { GoalSheet } from "../src/components/GoalSheet";
 import { RefreshNote } from "../src/components/RefreshNote";
@@ -12,13 +12,12 @@ import { badges, type GigBadge, goalView, monthName } from "../src/lib/stats";
 import { usePullRefresh } from "../src/lib/usePullRefresh";
 import { colors, fonts, radii, shadows, spacing } from "../src/theme/tokens";
 import { Button, Card, ErrorState, LoadingState, Text } from "../src/ui";
-import { BadgeCheck, Flame, Medal, RotateCcw, ShieldCheck, Star, UserRoundCheck } from "../src/ui/icons";
+import { BadgeCheck, Flame, Medal, RotateCcw, Star, UserRoundCheck } from "../src/ui/icons";
 
 /** A monthly goal, weeks in a row, and badges (redesign 6.9). Nobody else sees them. */
 export default function GoalsScreen() {
   const { t } = useT();
   const stats = useWorkStats();
-  const police = useMe().data?.police_status === "cleared";
   const [editing, setEditing] = useState(false);
   const pull = usePullRefresh(stats.refetch, stats.isRefetching);
 
@@ -75,7 +74,7 @@ export default function GoalsScreen() {
         {t("goal.badges")}
       </Text>
       <View style={styles.badges}>
-        {badges(s, police).map((b) => (
+        {badges(s).map((b) => (
           <BadgeTile key={b.code} badge={b} />
         ))}
       </View>
@@ -113,7 +112,6 @@ const ICONS: Record<string, typeof Star> = {
   first: BadgeCheck,
   stars: Star,
   there: UserRoundCheck,
-  police: ShieldCheck,
   repeat: RotateCcw,
   fifty: Medal,
 };

@@ -23,7 +23,6 @@ export function suggestCode(name: string): string {
 export interface CategoryForm {
   name: string;
   code: string;
-  police: boolean;
   sortOrder: string;
   /** rupees; "" = ₹49 */
   urgent: string;
@@ -35,7 +34,6 @@ export interface CategoryForm {
 export const emptyForm = (): CategoryForm => ({
   name: "",
   code: "",
-  police: false,
   sortOrder: "80",
   urgent: "",
   wide: "",
@@ -68,7 +66,6 @@ export function createRequest(f: CategoryForm): CategoryCreate {
   const body: CategoryCreate = {
     code: f.code,
     name: f.name.trim().replace(/\s+/g, " "),
-    requires_police_check: f.police,
     sort_order: Number(f.sortOrder),
     reason: f.reason.trim(),
   };

@@ -5,6 +5,7 @@ import * as WebBrowser from "expo-web-browser";
 import KycScreen from "../app/(auth)/kyc";
 import { ApiError } from "../src/api/errors";
 import { api } from "../src/api/instance";
+import { pickPhoto, uploadPhoto } from "../src/media/upload";
 
 /** K2: "Verify with DigiLocker" and the result screens, all driven by GET /v1/kyc/status. */
 
@@ -58,23 +59,36 @@ function startFailsWith(err: ApiError) {
   );
 }
 
+async function takeSelfie() {
+  await fireEvent.press(screen.getByRole("button", { name: "Take photo: Selfie" }));
+  await screen.findByText("Retake");
+}
+
 async function agreeAndStart(name = "Verify with DigiLocker") {
   await fireEvent.press(screen.getByRole("checkbox"));
+  await takeSelfie();
   await fireEvent.press(screen.getByRole("button", { name }));
 }
 
 beforeEach(() => {
   jest.clearAllMocks();
+  (pickPhoto as jest.Mock).mockResolvedValue("file://selfie.jpg");
+  (uploadPhoto as jest.Mock).mockResolvedValue("selfie-1");
   mockStatus = { status: "none" };
 });
 
 describe("the choice (status none)", () => {
-  it("recommends DigiLocker and keeps it off until the consent is ticked", async () => {
+  it("recommends DigiLocker and keeps it off until the consent is ticked and a selfie is taken", async () => {
     await renderScreen();
     expect(screen.getByText("Recommended")).toBeOnTheScreen();
     expect(screen.getByRole("button", { name: "Verify with DigiLocker" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Use ID photos instead" })).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("checkbox"));
+    expect(screen.getByRole("button", { name: "Verify with DigiLocker" })).toBeDisabled();
+    expect(screen.getByText("Add a selfie.")).toBeOnTheScreen();
+    await takeSelfie();
+    expect(pickPhoto).toHaveBeenCalledWith("camera", true); // front camera, never the gallery
+    expect(screen.queryByText("From gallery")).toBeNull();
     expect(screen.getByRole("button", { name: "Verify with DigiLocker" })).toBeEnabled();
   });
 
@@ -90,7 +104,9 @@ describe("the choice (status none)", () => {
     await renderScreen();
     await agreeAndStart();
     expect(post.mock.calls.map((c) => c[0])).toEqual(["/v1/me/consents", "/v1/kyc/hosted/start"]);
-    expect(post.mock.calls[0][1]).toEqual({ body: { purpose: "kyc_processing", version: "2026-12b" } });
+    expect(post.mock.calls[0][1]).toEqual({ body: { purpose: "kyc_processing", version: "2026-12c" } });
+    expect(uploadPhoto).toHaveBeenCalledWith("file://selfie.jpg", "kyc_selfie");
+    expect(post.mock.calls[1][1]).toEqual({ body: { selfie_media_id: "selfie-1" } });
     expect(openAuth).toHaveBeenCalledWith("http://api/kyc/mock-provider/r1", "gigssy://kyc/done");
   });
 
@@ -164,11 +180,21 @@ describe("result screens", () => {
     }
   });
 
+  it("pending after an app restart: opening again asks for a new selfie; photos stay possible", async () => {
+    mockStatus = { status: "pending", method: "hosted" };
+    await renderScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Open the verification page again" }));
+    expect(post).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Take photo: Selfie" })).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole("button", { name: "Use ID photos instead" }));
+    expect(screen.getByRole("button", { name: "Submit for verification" })).toBeOnTheScreen();
+  });
+
   it("approved by the hosted check: verified with DigiLocker", async () => {
     mockStatus = { status: "approved", method: "hosted", decided_by: "auto", decided_at: null };
     await renderScreen();
     expect(screen.getByText("Verified")).toBeOnTheScreen();
-    expect(screen.getByText(/Verified with DigiLocker/)).toBeOnTheScreen();
+    expect(screen.getByText("Verified with DigiLocker.")).toBeOnTheScreen(); // no selfie claim
   });
 
   it("in_review after the hosted check: needs a look from the team", async () => {
@@ -179,9 +205,10 @@ describe("result screens", () => {
   });
 
   it.each([
-    ["liveness_failed", /live selfie check didn't pass/],
+    ["liveness_failed", /selfie check didn't pass/],
     ["document_not_verified", /document from DigiLocker couldn't be verified/],
     ["mismatch_face", /selfie didn't clearly match/],
+    ["under_age", /under 18/],
   ])("rejected (%s): Retry required, the reason, and Try again starts again", async (code, text) => {
     mockStatus = { status: "rejected", method: "hosted", reject_reason: code, decided_at: null };
     startFailsWith(new ApiError(503, "VERIFICATION_UNAVAILABLE"));
@@ -189,7 +216,7 @@ describe("result screens", () => {
     expect(screen.getByText("Retry required")).toBeOnTheScreen();
     expect(screen.getByText(text)).toBeOnTheScreen();
     await agreeAndStart("Try again");
-    expect(post).toHaveBeenCalledWith("/v1/kyc/hosted/start");
+    expect(post).toHaveBeenCalledWith("/v1/kyc/hosted/start", { body: { selfie_media_id: "selfie-1" } });
   });
 
   it("a photo rejection still opens the photo form", async () => {

@@ -151,11 +151,12 @@ class PaymentsServices:
     id_approved: IdApprovedLookup | None = None
     gig_labels: GigLabels | None = None  # gig titles on the Money page (composition root)
     autopay_enabled: bool = False  # AUTOPAY_ENABLED
+    police_checks: bool = True  # POLICE_CHECKS_ENABLED
 
     def __post_init__(self) -> None:
         self.prices = SqlPriceBook(self.session_factory)
         self.admin_read = SqlPaymentsAdminRead(self.session_factory)
-        self.catalog = SqlCatalog(self.session_factory)
+        self.catalog = SqlCatalog(self.session_factory, self.police_checks)
 
     def _uow(self) -> SqlPaymentsUoW:
         return SqlPaymentsUoW(self.session_factory)
@@ -377,4 +378,5 @@ def build_payments(
         facts,
         jobs=jobs,
         autopay_enabled=settings.autopay_enabled,
+        police_checks=settings.police_checks_enabled,
     )

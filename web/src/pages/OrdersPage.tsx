@@ -4,6 +4,7 @@ import { RefreshCw, ShoppingBag } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
 import { ListTabs } from "../components/ListTabs";
+import { ExcelLink } from "../components/ExcelLink";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../auth/AuthContext";
@@ -65,6 +66,7 @@ export function OrdersPage() {
           Every checkout, newest first. An order turns paid only from a signed gateway webhook, never from the app. One that is paid but
           not unlocked within 10 minutes shows on Overview.
         </PageTitle>
+        {isAdmin && <ExcelLink report="payments" />}
         <button type="button" className="btn btn-outline" onClick={() => void orders.refetch()} disabled={orders.isFetching}>
           <RefreshCw size={16} /> Refresh
         </button>

@@ -112,6 +112,13 @@ class EmailTaken(Conflict):
     code = "EMAIL_TAKEN"
 
 
+class NameLocked(Conflict):
+    """The badge says "this name was checked against an ID", so the name can't move away
+    from it. To change it, staff remove the verification and the person verifies again."""
+
+    code = "NAME_LOCKED"
+
+
 class PhoneTaken(Conflict):
     """Email sign-up with a mobile number another account already has. While phones are
     not checked by SMS, the first account keeps the number; checking it later decides."""
@@ -421,6 +428,11 @@ class UserAccount:
                 raise DomainError("name must be 2 to 80 characters")
             if name.casefold() == PLACEHOLDER_NAME.casefold():
                 raise DomainError("please enter your own name")
+            if (
+                self.kyc_status is KycBadgeStatus.VERIFIED
+                and name.casefold() != " ".join(self.display_name.split()).casefold()
+            ):
+                raise NameLocked("your ID is verified under this name")
             self.display_name = name
         if home_city_code is not None:
             if home_city_code not in live_cities:

@@ -19,9 +19,9 @@ export function parseKind(raw: string | null): AuditKind {
 
 /** The part of the action before the dot. */
 export const AUDIT_GROUPS: Array<{ value: string; label: string }> = [
-  { value: "pii", label: "Opened ID documents" },
+  { value: "pii", label: "Personal data opened" },
+  { value: "export", label: "Excel downloads" },
   { value: "kyc", label: "KYC decisions" },
-  { value: "police", label: "Police checks" },
   { value: "report", label: "Reports" },
   { value: "dispute", label: "Disputes" },
   { value: "user", label: "Suspensions" },
@@ -149,7 +149,8 @@ export const isAdminMember = (m: StaffMember) => m.roles.includes("admin");
 /** Checked against the server's own rules, not the design: only these two roles exist. */
 export const PERMISSIONS: Array<{ what: string; reviewer: boolean; admin: boolean }> = [
   { what: "Read users, jobs, orders, reports and disputes", reviewer: true, admin: true },
-  { what: "Open ID documents, decide KYC and police checks", reviewer: true, admin: true },
+  { what: "Open ID documents, decide KYC", reviewer: true, admin: true },
+  { what: "See phone numbers and emails, download Excel reports", reviewer: false, admin: true },
   { what: "Decide reports and disputes", reviewer: false, admin: true },
   { what: "Hide ratings and dismiss fraud signals", reviewer: false, admin: true },
   { what: "Suspend accounts, void no-shows, cancel gigs", reviewer: false, admin: true },

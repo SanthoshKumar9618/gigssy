@@ -216,7 +216,7 @@ class PublicStatsUpdater:
                 self.identity.set_jobs_done(fid, self.jobs.completed_gigs(fid))
 
 
-ERASURE_STEPS = ["identity", "jobs", "chat", "notifications", "safety", "media", "reviews"]
+ERASURE_STEPS = ["identity", "jobs", "chat", "notifications", "safety", "media", "reviews", "trust"]
 
 
 @dataclass
@@ -233,6 +233,7 @@ class ErasureSaga:
     safety: SafetyServices
     media: MediaServices
     reviews: ReviewsServices
+    trust: TrustServices
 
     def steps(self) -> dict[str, Callable[[uuid.UUID], None]]:
         return {
@@ -245,6 +246,7 @@ class ErasureSaga:
             "safety": self.safety.erase_user,
             "media": self.media.erase_user,
             "reviews": self.reviews.erase_user,
+            "trust": self.trust.erase_user,
         }
 
     def handler(self, step: str) -> Callable[[DomainEvent], None]:
@@ -486,13 +488,16 @@ def build_container(
                 client_secret=settings.cashfree_kyc_client_secret,
                 env=settings.cashfree_kyc_env,
                 api_version=settings.cashfree_kyc_api_version,
+                identity_pepper=settings.phone_pepper,
             )
             if settings.kyc_provider == "cashfree"
             else None,
         ),
         kyc_return_url=settings.kyc_return_url,
         kyc_app_link=settings.kyc_app_link,
+        police_checks=settings.police_checks_enabled,
     )
+    identity.verified_name = trust.verified_name  # "name on ID" on the console's user page
     safety = build_safety(session_factory)
     identity.is_suspended = safety.is_suspended
     jobs = build_jobs(
@@ -532,7 +537,7 @@ def build_container(
     jobs.free_today = notifications.free_today  # the green dot (6.9)
     identity.free_today = notifications.free_today
     stats = PublicStatsUpdater(identity, reviews, jobs)
-    erasure = ErasureSaga(identity, jobs, chat, notifications, safety, media, reviews)
+    erasure = ErasureSaga(identity, jobs, chat, notifications, safety, media, reviews, trust)
     bus = build_event_bus(
         identity, media, jobs, payments, chat, notifications, safety, stats, erasure
     )

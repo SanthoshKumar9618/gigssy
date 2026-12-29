@@ -60,6 +60,25 @@ class InMemoryKycRepository:
         rows.sort(key=lambda r: r.decided_at.timestamp() if r.decided_at else 0.0, reverse=True)
         return rows[offset : offset + limit]
 
+    def approved_with_identity(
+        self, identity_hash: str, not_user: uuid.UUID
+    ) -> KycSubmission | None:
+        for row in self.rows.values():
+            if (
+                row.identity_hash == identity_hash
+                and row.user_id != not_user
+                and row.status is KycStatus.APPROVED
+            ):
+                return row
+        return None
+
+    def stale_pending(self, before: datetime, limit: int) -> list[KycSubmission]:
+        return [
+            r
+            for r in self.rows.values()
+            if r.status is KycStatus.PENDING and r.submitted_at and r.submitted_at < before
+        ][:limit]
+
     def save(self, sub: KycSubmission) -> None:
         self.rows[sub.id] = sub
 

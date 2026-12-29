@@ -6,6 +6,10 @@ import type {
   CategoryUpdate,
   AdminJobDetail,
   AuditExport,
+  ExcelFile,
+  ExcelFilter,
+  ExcelKind,
+  ExcelReport,
   AuditPage,
   DisputeDecision,
   ReviewerChange,
@@ -26,10 +30,9 @@ import type {
   AccountStatus,
   DecidedKyc,
   DecidedKycStatus,
-  DecidedPolice,
-  DecidedPoliceStatus,
   KycDecision,
   KycQueueResponse,
+  KycRevoke,
   KycStatus,
   KycSubmissionDetail,
   Me,
@@ -43,9 +46,6 @@ import type {
   DeletionRequestItem,
   MapUsage,
   OpsKpiSnapshot,
-  PoliceCheckDetail,
-  PoliceCheckResult,
-  PoliceQueueItem,
   ProblemDetail,
   PublicProfile,
   RefundQueueItem,
@@ -159,7 +159,8 @@ export function createApiClient(
     return refreshing;
   }
 
-  async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
+  /** Sends it; a 401 refreshes the session once and tries again. */
+  async function sendSignedIn(path: string, init: RequestOptions): Promise<Response> {
     let res = await send(path, init);
     if (res.status === 401 && init.auth !== false) {
       if (await refreshOnce()) {
@@ -169,7 +170,19 @@ export function createApiClient(
         onSessionExpired();
       }
     }
-    return parse<T>(res);
+    return res;
+  }
+
+  async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
+    return parse<T>(await sendSignedIn(path, init));
+  }
+
+  /** A file: its content, and the name the server gave it. */
+  async function requestFile(path: string, init: RequestOptions): Promise<ExcelFile> {
+    const res = await sendSignedIn(path, init);
+    if (!res.ok) return parse<ExcelFile>(res); // throws the server's reason
+    const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1];
+    return { name: name ?? "gigssy.xlsx", rows: Number(res.headers.get("X-Export-Rows") ?? 0), content: await res.blob() };
   }
 
   return {
@@ -258,7 +271,6 @@ export function createApiClient(
         categories: Array<{
           code: string;
           name: string;
-          requires_police_check: boolean;
         }>;
       }>("/v1/meta", { auth: false }),
 
@@ -285,18 +297,9 @@ export function createApiClient(
         body: JSON.stringify(decision),
       }),
 
-    // ---------------------------------------------------------------- police checks (Trust)
-    getPoliceQueue: (limit = 100) =>
-      request<PoliceQueueItem[]>(`/admin/v1/police-checks/queue?limit=${limit}`),
-
-    getDecidedPolice: (status: DecidedPoliceStatus, limit = 50, offset = 0) =>
-      request<DecidedPolice[]>(`/admin/v1/police-checks/decided?status=${status}&limit=${limit}&offset=${offset}`),
-
-    /** Opens the certificate. The server writes a `pii.view` audit row on EVERY call. */
-    openPoliceCheck: (checkId: string) => request<PoliceCheckDetail>(`/admin/v1/police-checks/${encodeURIComponent(checkId)}`),
-
-    decidePoliceCheck: (checkId: string, body: { clear: boolean; valid_until?: string; note?: string }) =>
-      request<PoliceCheckResult>(`/admin/v1/police-checks/${encodeURIComponent(checkId)}/decision`, {
+    /** Takes an approved verification back: the badge goes and the person is told. */
+    revokeKyc: (submissionId: string, body: KycRevoke) =>
+      request<KycStatus>(`/admin/v1/kyc/${encodeURIComponent(submissionId)}/revoke`, {
         method: "POST",
         body: JSON.stringify(body),
       }),
@@ -459,6 +462,15 @@ export function createApiClient(
     /** Admins only. The export is itself written to the log. */
     exportAudit: (filter: object) =>
       request<AuditExport>(`/admin/v1/audit/export?${new URLSearchParams({ ...filter })}`, { method: "POST" }),
+
+    // ---------------------------------------------------------------- Excel reports (29 Dec 2026)
+    listExcelReports: () => request<ExcelReport[]>("/admin/v1/excel"),
+
+    /** Admins only. Every download is written to the audit log. 422 EXPORT_TOO_BIG = fewer days. */
+    downloadExcel: (kind: ExcelKind, filter: ExcelFilter = {}) => {
+      const used = Object.entries(filter).filter((e): e is [string, string] => !!e[1]);
+      return requestFile(`/admin/v1/excel/${kind}?${new URLSearchParams(used)}`, { method: "POST" });
+    },
 
     listStaff: () => request<StaffMember[]>("/admin/v1/staff"),
 

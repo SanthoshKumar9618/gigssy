@@ -13,7 +13,6 @@ const LILAC = categoryStyle("event_staff");
 /** The picture for a reason: what it is about, and red only for a stop the person can't fix now. */
 function reasonLook(code: string): { Icon: typeof Clock; bg: string; fg: string } {
   if (code.startsWith("KYC")) return { Icon: IdCard, bg: LILAC.bg, fg: LILAC.fg };
-  if (code.startsWith("POLICE")) return { Icon: ShieldCheck, bg: colors.amberSoft, fg: colors.amberInk };
   if (code === "PLAN_REQUIRED") return { Icon: Wallet, bg: colors.amberSoft, fg: colors.amberInk };
   if (code === "APPLY_BANNED") return { Icon: Clock, bg: colors.coralSoft, fg: colors.coralInk };
   if (code === "ACCOUNT_SUSPENDED" || code === "BLOCKED") return { Icon: CircleAlert, bg: colors.coralSoft, fg: colors.coralInk };

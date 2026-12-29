@@ -37,8 +37,8 @@ _DEAD_TOKEN_CODES = frozenset({"UNREGISTERED", "INVALID_ARGUMENT", "NOT_FOUND"})
 def google_access_token() -> str:
     """OAuth token for FCM from the runtime service account (Cloud Run) or
     GOOGLE_APPLICATION_CREDENTIALS locally. google-auth caches and refreshes it."""
-    import google.auth  # type: ignore[import-not-found]
-    from google.auth.transport.requests import Request  # type: ignore[import-not-found]
+    import google.auth
+    from google.auth.transport.requests import Request
 
     global _creds
     if _creds is None:

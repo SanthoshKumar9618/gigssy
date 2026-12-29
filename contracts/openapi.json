@@ -679,6 +679,18 @@
             "title": "Display Name",
             "type": "string"
           },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Admins only; null if there is none",
+            "title": "Email"
+          },
           "home_city_code": {
             "anyOf": [
               {
@@ -697,6 +709,18 @@
           "kyc_status": {
             "title": "Kyc Status",
             "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In full, admins only; null for a reviewer",
+            "title": "Phone"
           },
           "phone_masked": {
             "title": "Phone Masked",
@@ -743,6 +767,18 @@
             "format": "uuid",
             "title": "User Id",
             "type": "string"
+          },
+          "verified_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name on the ID (DigiLocker); null for photo checks",
+            "title": "Verified Name"
           }
         },
         "required": [
@@ -776,9 +812,33 @@
             "title": "Display Name",
             "type": "string"
           },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Admins only; null if there is none",
+            "title": "Email"
+          },
           "kyc_status": {
             "title": "Kyc Status",
             "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In full, admins only; null for a reviewer",
+            "title": "Phone"
           },
           "phone_masked": {
             "title": "Phone Masked",
@@ -3188,6 +3248,64 @@
         "title": "EnterReferralBody",
         "type": "object"
       },
+      "ExcelReportOut": {
+        "properties": {
+          "date_label": {
+            "description": "What the days mean: Posted, Joined, ...",
+            "title": "Date Label",
+            "type": "string"
+          },
+          "filters": {
+            "description": "Besides the days, which every report has",
+            "items": {
+              "enum": [
+                "status",
+                "city",
+                "category",
+                "user_id"
+              ],
+              "type": "string"
+            },
+            "title": "Filters",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "monthly",
+              "monthly_jobs",
+              "users",
+              "jobs",
+              "applications",
+              "payments",
+              "refunds",
+              "id_checks",
+              "reports",
+              "disputes",
+              "no_shows",
+              "suspensions",
+              "ratings",
+              "all"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "statuses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Statuses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "filters",
+          "statuses",
+          "date_label"
+        ],
+        "title": "ExcelReportOut",
+        "type": "object"
+      },
       "FaceMatchLimits": {
         "description": "The rule's face-score limits (``decide_hosted``), sent so the console never keeps\nits own copy: at or above ``auto_approve`` a match, under ``auto_reject`` refused.",
         "properties": {
@@ -3964,6 +4082,21 @@
         "title": "HiringWeekOut",
         "type": "object"
       },
+      "HostedStartBody": {
+        "properties": {
+          "selfie_media_id": {
+            "description": "A finished ``kyc_selfie`` upload; compared with the document's photo",
+            "format": "uuid",
+            "title": "Selfie Media Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "selfie_media_id"
+        ],
+        "title": "HostedStartBody",
+        "type": "object"
+      },
       "HostedStartResponse": {
         "properties": {
           "provider": {
@@ -4565,6 +4698,26 @@
           "approve"
         ],
         "title": "KycDecisionBody",
+        "type": "object"
+      },
+      "KycRevokeBody": {
+        "properties": {
+          "note": {
+            "description": "Why; staff see it later",
+            "maxLength": 500,
+            "minLength": 5,
+            "title": "Note",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/RejectReason"
+          }
+        },
+        "required": [
+          "reason",
+          "note"
+        ],
+        "title": "KycRevokeBody",
         "type": "object"
       },
       "KycStatusResponse": {
@@ -7526,7 +7679,8 @@
           "tampered",
           "other",
           "liveness_failed",
-          "document_not_verified"
+          "document_not_verified",
+          "under_age"
         ],
         "title": "RejectReason",
         "type": "string"
@@ -8801,6 +8955,26 @@
       },
       "SubmissionDetail": {
         "properties": {
+          "adult": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hosted: 18 or older by the document",
+            "title": "Adult"
+          },
+          "approve_blockers": {
+            "description": "Why approving will be refused: digilocker | liveness | face_match | age | duplicate. Empty: the reviewer may approve",
+            "items": {
+              "type": "string"
+            },
+            "title": "Approve Blockers",
+            "type": "array"
+          },
           "checks": {
             "items": {
               "$ref": "#/components/schemas/AdminKycCheckOut"
@@ -8845,6 +9019,18 @@
             "title": "Method",
             "type": "string"
           },
+          "name_matches": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hosted: is it the profile name? A hint; the reviewer decides",
+            "title": "Name Matches"
+          },
           "provider": {
             "anyOf": [
               {
@@ -8855,6 +9041,19 @@
               }
             ],
             "title": "Provider"
+          },
+          "same_id_user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Another account already verified with this same document",
+            "title": "Same Id User Id"
           },
           "status": {
             "title": "Status",
@@ -8886,6 +9085,18 @@
             "format": "uuid",
             "title": "User Id",
             "type": "string"
+          },
+          "verified_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hosted: the name on the ID",
+            "title": "Verified Name"
           }
         },
         "required": [
@@ -10640,6 +10851,203 @@
         ]
       }
     },
+    "/admin/v1/excel": {
+      "get": {
+        "description": "Admin only. The reports there are, and the filters each one takes.",
+        "operationId": "list_reports_admin_v1_excel_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExcelReportOut"
+                  },
+                  "title": "Response List Reports Admin V1 Excel Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Reports",
+        "tags": [
+          "admin: excel"
+        ]
+      }
+    },
+    "/admin/v1/excel/{kind}": {
+      "post": {
+        "description": "Admin only. An .xlsx with full names, mobile numbers and emails. A POST, because the\ndownload itself is written to the audit log. 422 ``EXPORT_TOO_BIG``: choose fewer days;\n422 ``EXPORT_FILTER``: this report has no such filter or status.",
+        "operationId": "download_admin_v1_excel__kind__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "monthly",
+                "monthly_jobs",
+                "users",
+                "jobs",
+                "applications",
+                "payments",
+                "refunds",
+                "id_checks",
+                "reports",
+                "disputes",
+                "no_shows",
+                "suspensions",
+                "ratings",
+                "all"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Day in India, included",
+            "in": "query",
+            "name": "first_day",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Day in India, included",
+              "title": "First Day"
+            }
+          },
+          {
+            "description": "Day in India, included",
+            "in": "query",
+            "name": "last_day",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Day in India, included",
+              "title": "Last Day"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 30,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "city",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "City"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z_]{2,32}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download",
+        "tags": [
+          "admin: excel"
+        ]
+      }
+    },
     "/admin/v1/feedback": {
       "get": {
         "description": "Ratings, newest first; ``user_id`` = given or received by them. Phone numbers in the words\nare masked.",
@@ -11294,6 +11702,65 @@
           }
         ],
         "summary": "Decide Kyc",
+        "tags": [
+          "admin: trust"
+        ]
+      }
+    },
+    "/admin/v1/kyc/{submission_id}/revoke": {
+      "post": {
+        "description": "Take an approved verification back: the badge goes, the person is told and can verify\nagain. 409 when it isn't approved. Audited as ``kyc.revoke``.",
+        "operationId": "revoke_kyc_admin_v1_kyc__submission_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Submission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KycRevokeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KycStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke Kyc",
         "tags": [
           "admin: trust"
         ]
@@ -12822,11 +13289,11 @@
     },
     "/admin/v1/users": {
       "get": {
-        "description": "A phone is matched exactly through its hash (never a partial/LIKE match on numbers).",
+        "description": "A phone or email is matched exactly through its hash (never a partial/LIKE match).\nNo ``q`` = everyone. For an admin the page is audited as ``pii.contact``.",
         "operationId": "search_users_admin_v1_users_get",
         "parameters": [
           {
-            "description": "Full phone or name; empty = everyone",
+            "description": "Full phone, email or name",
             "in": "query",
             "name": "q",
             "required": false,
@@ -12841,7 +13308,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Full phone or name; empty = everyone",
+              "description": "Full phone, email or name",
               "title": "Q"
             }
           },
@@ -12930,6 +13397,7 @@
     },
     "/admin/v1/users/{user_id}": {
       "get": {
+        "description": "For an admin with phone and email in full, audited as ``pii.contact``.",
         "operationId": "user_detail_admin_v1_users__user_id__get",
         "parameters": [
           {
@@ -15965,8 +16433,18 @@
     },
     "/v1/kyc/hosted/start": {
       "post": {
-        "description": "\"Verify with DigiLocker\": DigiLocker document + selfie liveness + face match on the\nprovider's page. Needs the ``kyc_processing`` consent first. Starting again replaces an\nunfinished link. 409 ``KYC_ALREADY_VERIFIED`` / while a review is open; 503\n``VERIFICATION_UNAVAILABLE`` when no provider is set up (photo KYC still works).",
+        "description": "\"Verify with DigiLocker\": the selfie just taken, then the DigiLocker document on the\nprovider's page; liveness and face match run on the server when the document arrives.\nNeeds the ``kyc_processing`` consent first. Starting again replaces an\nunfinished link. 409 ``KYC_ALREADY_VERIFIED`` / while a review is open; 503\n``VERIFICATION_UNAVAILABLE`` when no provider is set up (photo KYC still works).",
         "operationId": "start_hosted_kyc_v1_kyc_hosted_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostedStartBody"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
             "content": {
@@ -15977,6 +16455,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -18086,7 +18574,7 @@
     },
     "/v1/police-checks": {
       "post": {
-        "description": "Manual in v1: upload a police clearance certificate, a reviewer checks it.",
+        "description": "Manual in v1: upload a police clearance certificate, a reviewer checks it.\n409 ``POLICE_CHECKS_OFF`` while police verification is not used (POLICE_CHECKS_ENABLED).",
         "operationId": "request_police_check_v1_police_checks_post",
         "requestBody": {
           "content": {

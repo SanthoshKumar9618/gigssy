@@ -3,7 +3,9 @@
  * F5.6 release settings: store submit profiles, staged rollout, OTA channels and the
  * ota-update script that pins the API URLs into an OTA bundle.
  */
+import { execFileSync } from "child_process";
 import fs from "fs";
+import os from "os";
 import path from "path";
 
 const ROOT = path.join(__dirname, "..");
@@ -35,7 +37,7 @@ const DEV_SHELL = {
   ...MAP,
 };
 
-function configFor(env: string, projectId?: string): Record<string, unknown> {
+function configFor(env: string, projectId?: string, projectRoot = ROOT): Record<string, unknown> {
   const before = { APP_ENV: process.env.APP_ENV, EAS_PROJECT_ID: process.env.EAS_PROJECT_ID };
   process.env.APP_ENV = env;
   if (projectId) process.env.EAS_PROJECT_ID = projectId;
@@ -45,7 +47,7 @@ function configFor(env: string, projectId?: string): Record<string, unknown> {
     jest.isolateModules(() => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const make = require("../app.config").default;
-      cfg = make({ config: appJson, projectRoot: ROOT });
+      cfg = make({ config: appJson, projectRoot });
     });
     return cfg;
   } finally {
@@ -169,11 +171,19 @@ describe("push (F2.6) build config", () => {
   });
 
   it("google-services.json is optional and never committed", () => {
-    expect(fs.existsSync(path.join(ROOT, "google-services.json"))).toBe(false);
+    // A PC that builds for push has the file, so ask git and use a folder of its own.
+    expect(execFileSync("git", ["ls-files", "--", "google-services.json"], { cwd: ROOT, encoding: "utf8" })).toBe("");
     const ignore = fs.readFileSync(path.join(ROOT, "..", ".gitignore"), "utf8");
     expect(ignore).toMatch(/^google-services\.json$/m);
-    const cfg = configFor("production") as { android: Record<string, unknown> };
-    expect(cfg.android.googleServicesFile).toBeUndefined();
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "gigssy-config-"));
+    const file = () => (configFor("production", undefined, folder) as { android: Record<string, unknown> }).android.googleServicesFile;
+    try {
+      expect(file()).toBeUndefined();
+      fs.writeFileSync(path.join(folder, "google-services.json"), "{}");
+      expect(file()).toBe("./google-services.json");
+    } finally {
+      fs.rmSync(folder, { recursive: true });
+    }
   });
 
   it("an EAS file variable supplies it on the build machine", () => {

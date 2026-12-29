@@ -51,7 +51,8 @@ const person = {
   phone_masked: "+91 ••••••3210",
   status: "active",
   kyc_status: "verified",
-  police_status: "none",
+  phone: "+919876543210" as string | null,
+  email: "asha@example.com" as string | null,
   roles: ["freelancer"],
   created_at: "2026-11-02T04:00:00Z",
 };
@@ -95,13 +96,26 @@ describe("Users", () => {
 
   it("searches, counts what it found and links to the person", async () => {
     open("/admin/users");
-    fireEvent.change(screen.getByLabelText("Mobile number or name"), { target: { value: " asha " } });
+    fireEvent.change(screen.getByLabelText("Mobile number, email or name"), { target: { value: " asha " } });
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(api.searched).toEqual(["|all|0", "asha|all|0"]));
     const link = await screen.findByRole("link", { name: "Asha Rao" });
     expect(link.getAttribute("href")).toBe(`/admin/users/${ID}`);
     expect(screen.getByText("1 user")).toBeTruthy();
     expect(screen.getByText("2 Nov 2026")).toBeTruthy();
+  });
+
+  it("shows an admin the full number and email, a reviewer only the masked number", async () => {
+    open("/admin/users");
+    expect(await screen.findByText("+919876543210")).toBeTruthy();
+    expect(screen.getByText("asha@example.com")).toBeTruthy();
+    cleanup();
+    api.roles = ["reviewer"];
+    api.found = [{ ...person, phone: null, email: null }];
+    open("/admin/users");
+    expect(await screen.findByText("+91 ••••••3210")).toBeTruthy();
+    expect(screen.queryByRole("columnheader", { name: "Email" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Excel" })).toBeNull();
   });
 
   it("says so when nobody matches", async () => {

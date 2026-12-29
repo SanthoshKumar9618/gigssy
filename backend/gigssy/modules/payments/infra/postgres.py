@@ -107,6 +107,7 @@ class SqlCatalog:
     """Public category list for ``GET /v1/meta``: active categories in the admin's order."""
 
     session_factory: sessionmaker[Session]
+    police_checks: bool = True  # POLICE_CHECKS_ENABLED; off = the app hears of no such rule
 
     def public_categories(self) -> list[dict[str, Any]]:
         with self.session_factory() as s:
@@ -116,7 +117,10 @@ class SqlCatalog:
                     "WHERE is_active ORDER BY sort_order, name"
                 )
             ).mappings()
-            return [dict(r) for r in rows]
+            return [
+                {**r, "requires_police_check": self.police_checks and r["requires_police_check"]}
+                for r in rows
+            ]
 
 
 class SqlCategoryAdmin:

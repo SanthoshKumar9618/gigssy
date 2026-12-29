@@ -29,6 +29,7 @@ dependencies = [
     "pillow>=11.0.0",  # EXIF/GPS strip on uploaded photos (B5)
     "argon2-cffi>=23.1.0",  # password hashing (Argon2id) for email/phone + password login
     "sentry-sdk>=2.40.0",  # error tracking (S3); does nothing until SENTRY_DSN is set
+    "xlsxwriter>=3.2.9",  # Excel downloads in the admin console
     "redis>=5.2.0",  # shared rate-limit counters (S7); off until REDIS_URL is set
 ]
 
@@ -71,6 +72,11 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 python_version = "3.12"
 strict = true
 warn_unused_configs = true
+
+# Google's packages are an optional install (`.[gcp]`): same result with and without them.
+[[tool.mypy.overrides]]
+module = "google.*"
+ignore_missing_imports = true
 
 [tool.importlinter]
 root_package = "gigssy"

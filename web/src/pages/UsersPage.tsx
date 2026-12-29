@@ -4,6 +4,8 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Search, Users } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
+import { ExcelLink } from "../components/ExcelLink";
 import { ListTabs } from "../components/ListTabs";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
@@ -22,6 +24,8 @@ function describeError(err: unknown): string {
 
 /** Every account, newest first (F1 search on top). Search and tab live in the URL, so Back keeps them. */
 export function UsersPage() {
+  const { state } = useAuth();
+  const isAdmin = state.status === "authenticated" && state.me.roles.includes("admin");
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const [draft, setDraft] = useState(q);
@@ -57,8 +61,10 @@ export function UsersPage() {
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <PageTitle icon={Users} title="Users">
-        Every account, newest first. Find one by its full mobile number or part of the name. Numbers are
-        only ever shown masked.
+        Every account, newest first. Find one by the full mobile number, the full email or part of the name.{" "}
+        {isAdmin
+          ? "You see numbers and emails in full; each view is written to the audit log."
+          : "Only admins see full numbers and emails."}
       </PageTitle>
 
       <div className="panel">
@@ -73,13 +79,13 @@ export function UsersPage() {
           <form className="panel-search" onSubmit={submit} role="search" aria-label="Users">
             <input
               type="search"
-              aria-label="Mobile number or name"
+              aria-label="Mobile number, email or name"
               aria-describedby="user-search-hint"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               maxLength={80}
               autoComplete="off"
-              placeholder="98765 43210 or Asha"
+              placeholder="98765 43210, asha@example.com or Asha"
             />
             <button type="submit" className="btn btn-primary" disabled={!check.ok}>
               <Search size={16} /> Search
@@ -90,6 +96,7 @@ export function UsersPage() {
               </button>
             )}
           </form>
+          {isAdmin && <ExcelLink report="users" status={tab.value === "all" ? undefined : tab.value} />}
           {results.data && (
             <span>
               {results.hasNextPage ? `First ${rows.length} users` : `${rows.length} ${rows.length === 1 ? "user" : "users"}`}
@@ -115,9 +122,9 @@ export function UsersPage() {
                 <tr>
                   <th>Name</th>
                   <th>Mobile</th>
+                  {isAdmin && <th>Email</th>}
                   <th>Account</th>
                   <th>KYC</th>
-                  <th>Police</th>
                   <th>Roles</th>
                   <th>Joined</th>
                 </tr>
@@ -133,15 +140,13 @@ export function UsersPage() {
                         {u.display_name}
                       </Link>
                     </td>
-                    <td className="mono">{u.phone_masked}</td>
+                    <td className="mono">{u.phone ?? u.phone_masked}</td>
+                    {isAdmin && <td>{u.email ?? "—"}</td>}
                     <td>
                       <StatusBadge label={label(u.status)} tone={accountTone(u.status)} />
                     </td>
                     <td>
                       <StatusBadge label={label(u.kyc_status)} tone={badgeTone(u.kyc_status)} />
-                    </td>
-                    <td>
-                      <StatusBadge label={label(u.police_status)} tone={badgeTone(u.police_status)} />
                     </td>
                     <td>{u.roles.join(", ")}</td>
                     <td className="mono">{day(u.created_at)}</td>

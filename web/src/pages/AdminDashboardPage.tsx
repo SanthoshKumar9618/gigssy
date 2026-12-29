@@ -14,7 +14,6 @@ import {
   LockKeyhole,
   RotateCcw,
   Scale,
-  Shield,
   ShoppingBag,
   TriangleAlert,
   UserX,
@@ -64,14 +63,6 @@ const GROUPS: Array<{ title: string; metrics: Metric[] }> = [
     metrics: [
       { key: "kyc_queue_depth", label: "KYC waiting", icon: IdCard, to: "/admin/kyc" },
       { key: "oldest_kyc_minutes", label: "Oldest KYC wait", hint: "target < 2 h", icon: IdCard, format: formatAge, to: "/admin/kyc", emptyWhen: "kyc_queue_depth" },
-      { key: "police_checks_waiting", label: "Police checks waiting", icon: Shield, to: "/admin/police-checks" },
-      {
-        key: "oldest_police_minutes",
-        label: "Oldest police check", icon: Shield,
-        format: formatAge,
-        to: "/admin/police-checks",
-        emptyWhen: "police_checks_waiting",
-      },
     ],
   },
   {

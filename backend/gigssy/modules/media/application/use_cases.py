@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Protocol
 
 from gigssy.modules.media import MediaFactsDTO, SignedUrlDTO
@@ -21,7 +22,9 @@ from gigssy.shared.kernel import Clock, DomainError, NotFound, SystemClock, new_
 
 # A profile photo is shown to other people, so it must be a photo the sanitizer can clean
 # (EXIF/GPS stripped on complete). A PDF "avatar" would skip that and can't be displayed.
-PHOTO_ONLY_PURPOSES = frozenset({MediaPurpose.AVATAR})
+# A selfie goes to the face check, which takes photos only.
+PHOTO_ONLY_PURPOSES = frozenset({MediaPurpose.AVATAR, MediaPurpose.KYC_SELFIE})
+SERVER_PHOTO_DAYS = 60
 
 
 class ObjectStore(Protocol):
@@ -170,6 +173,40 @@ class InProcessMediaGateway:
         return self.store.signed_get(
             record.bucket.value, record.object_key, ttl_seconds=ttl_seconds
         )
+
+    def read_bytes(self, media_id: uuid.UUID) -> bytes | None:
+        """The file itself, for a check another module runs on it. None: gone or not ready."""
+        try:
+            record = self.repo.get(media_id)
+        except NotFound:
+            return None
+        if record.status is not MediaStatus.READY:
+            return None
+        return self.store.read(record.bucket.value, record.object_key)
+
+    def store_photo(self, owner_id: uuid.UUID, purpose: str, data: bytes) -> uuid.UUID:
+        """A photo the server itself received (the DigiLocker document's). Checked like an
+        upload. It never outlives ``SERVER_PHOTO_DAYS``, even if nobody ever decides on it;
+        the KYC decision sets the usual 30 days."""
+        content_type = sniff_content_type(data[:16])
+        if content_type is None or not content_type.startswith("image/"):
+            raise UploadRejected("not a photo")
+        kind = MediaPurpose(purpose)
+        media_id = new_id()
+        record = MediaFile(
+            id=media_id,
+            owner_id=owner_id,
+            bucket=bucket_for_purpose(kind),
+            object_key=f"{owner_id}/{kind.value}/{media_id}",
+            purpose=kind,
+            content_type=content_type,
+            size_bytes=len(data),
+            status=MediaStatus.READY,
+            delete_after=self.clock.now() + timedelta(days=SERVER_PHOTO_DAYS),
+        )
+        self.store.write(record.bucket.value, record.object_key, data, content_type)
+        self.repo.save(record)
+        return media_id
 
     def discard(self, media_id: uuid.UUID) -> None:
         """The owner no longer uses this file (e.g. a replaced profile photo): due for

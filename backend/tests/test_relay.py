@@ -15,8 +15,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from gigssy.config import get_settings
+from gigssy.modules.identity.infra.postgres import SqlUsers
 from gigssy.modules.notifications.application.dispatch import EventBus
 from gigssy.shared.db import create_sync_db_engine, create_sync_session_factory, worker_pool
+from gigssy.shared.kernel import Conflict, StaleWrite
 from gigssy.shared.resilience import CircuitOpen, TransientError
 from gigssy.workers.relay import (
     MAX_ATTEMPTS,
@@ -26,6 +28,7 @@ from gigssy.workers.relay import (
     is_transient_db,
     wait_before_retry,
 )
+from tests.test_jobs import _client, _user
 from tests.test_unlocks import _db_ready
 
 
@@ -45,7 +48,9 @@ def test_which_failures_are_worth_a_retry() -> None:
         is_transient_db(lost)
         and is_transient_db(TransientError())
         and is_transient_db(CircuitOpen())
+        and is_transient_db(StaleWrite("saved by another event first"))
     )
+    assert not is_transient_db(Conflict("rating already submitted"))
     assert not is_transient_db(broken) and not is_transient_db(ValueError("bug"))
 
 
@@ -143,7 +148,11 @@ def test_a_slow_alert_does_not_hold_up_an_unlock_and_holds_no_transaction(
     relay.pump()
     assert unlocked.wait(5)
     assert time.monotonic() - start < 2, "the unlock waited for the alert"
-    time.sleep(0.2)
+    # The unlock's own row is still being marked done: give that a moment on a busy PC. A connection
+    # held by the alert would stay out the whole time, because the alert is still waiting.
+    until = time.monotonic() + 3
+    while db.pool.checkedout() and time.monotonic() < until:
+        time.sleep(0.02)
     seen_during_alert.append(db.pool.checkedout())
     release.set()
     relay.drain()
@@ -164,6 +173,42 @@ def test_events_of_one_aggregate_run_in_order(db: Any, kind: str) -> None:
     assert relay.drain() == 5
     relay.close()
     assert order == [1, 2, 3, 4, 5]
+
+
+@needs_db
+def test_two_events_about_one_person_at_the_same_moment_both_count(db: Any, kind: str) -> None:
+    """A gig marked done and its rating reach the same person's row together (29 Dec 2026: the
+    rating was given up after one try, so the average never changed)."""
+    who = uuid.UUID(_user(_client(), "Two events")["user_id"])
+    sf = create_sync_session_factory(db)
+    calls = {"n": 0}
+
+    def rating(_: Any) -> None:
+        calls["n"] += 1
+        with sf.begin() as mine, sf() as other:
+            users, theirs = SqlUsers(mine), SqlUsers(other)
+            user = users.get(who)
+            if calls["n"] == 1:  # the other event saves between our read and our write
+                same = theirs.get(who)
+                same.set_public_stats(same.rating_avg, same.rating_count, 7)
+                theirs.save(same)
+                other.commit()
+            user.set_public_stats(4.5, 2)
+            users.save(user)
+
+    bus = EventBus()
+    bus.subscribe(kind, "identity.rating_summary", rating)
+    relay = _relay(db, bus, kind)
+    eid = _add(db, kind)
+    relay.drain()
+    assert _row(db, eid)["published_at"] is None  # waits for its next try, not given up
+    _make_due(db, eid)
+    relay.drain()
+    relay.close()
+    assert _row(db, eid)["published_at"] is not None and calls["n"] == 2
+    with sf() as s:
+        after = SqlUsers(s).get(who)
+        assert (float(after.rating_avg or 0), after.rating_count, after.jobs_done) == (4.5, 2, 7)
 
 
 @needs_db

@@ -108,7 +108,6 @@ export function CategoriesPage() {
               <thead>
                 <tr>
                   <th>Category</th>
-                  <th>Police check</th>
                   <th>Status</th>
                   <th>URGENT</th>
                   <th>Wider reach</th>
@@ -125,7 +124,6 @@ export function CategoriesPage() {
                         {c.code} · order {c.sort_order}
                       </div>
                     </td>
-                    <td>{c.requires_police_check ? <StatusBadge label="Required" tone="amber" /> : "—"}</td>
                     <td>{c.is_active ? <StatusBadge label="On" tone="teal" /> : <StatusBadge label="Off" tone="ink" />}</td>
                     <td className="mono">{price(c.boost_urgent_paise)}</td>
                     <td className="mono">{price(c.boost_wide_paise)}</td>
@@ -211,10 +209,6 @@ function AddForm({
           style={input}
         />
       </label>
-      <label>
-        <input type="checkbox" checked={form.police} onChange={(e) => set({ police: e.target.checked })} /> Workers need a police
-        check (they enter homes or guard people or property)
-      </label>
       <label style={field}>
         Order in the app (lower first; Other is 99)
         <input inputMode="numeric" value={form.sortOrder} onChange={(e) => set({ sortOrder: e.target.value })} style={input} />
@@ -263,7 +257,6 @@ function EditForm({
   onError: (err: unknown) => void;
 }) {
   const [name, setName] = useState(category.name);
-  const [police, setPolice] = useState(category.requires_police_check);
   const [active, setActive] = useState(category.is_active);
   const [order, setOrder] = useState(String(category.sort_order));
   const [reason, setReason] = useState("");
@@ -271,7 +264,6 @@ function EditForm({
 
   const changes = {
     ...(name.trim() !== category.name ? { name: name.trim() } : {}),
-    ...(police !== category.requires_police_check ? { requires_police_check: police } : {}),
     ...(active !== category.is_active ? { is_active: active } : {}),
     ...(order.trim() !== String(category.sort_order) ? { sort_order: Number(order) } : {}),
   };
@@ -308,9 +300,6 @@ function EditForm({
       <label style={field}>
         Name
         <input value={name} maxLength={60} onChange={(e) => setName(e.target.value)} style={input} />
-      </label>
-      <label>
-        <input type="checkbox" checked={police} onChange={(e) => setPolice(e.target.checked)} /> Workers need a police check
       </label>
       <label>
         <input type="checkbox" checked={active} disabled={isFallback} onChange={(e) => setActive(e.target.checked)} /> On in the app

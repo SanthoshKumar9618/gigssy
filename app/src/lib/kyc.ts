@@ -3,23 +3,24 @@ import { ApiError, friendlyMessage } from "../api/errors";
 import { type StringKey, translate as tr } from "../i18n";
 
 /** Version of the KYC consent text the person agrees to (DPDP: consent is tied to the notice
- * they saw). "2026-12b" (18 Dec 2026) covers both DigiLocker and ID photos; "2026-12" spoke only
- * of photos. The server accepts any version: an older consent stays valid history, and the
+ * they saw). "2026-12c" (28 Dec 2026) says what the DigiLocker check really does: our own
+ * selfie, the face match, and what is kept. "2026-12b" promised a selfie on the partner's page. The server accepts any version: an older consent stays valid history, and the
  * app records the new one each time the box is ticked. Change the version when the text changes.
  *
  * The English text is kept here as the reference the version points to; screens show
  * `kyc.consent` in the app's language (the same words, translated). */
-export const KYC_CONSENT_VERSION = "2026-12b";
+export const KYC_CONSENT_VERSION = "2026-12c";
 export const KYC_CONSENT_TEXT =
-  "I agree that Gigssy may verify who I am, either through DigiLocker and a live selfie on our verification partner's page, or with photos of my ID and a selfie. Gigssy keeps only the result and at most the last 4 characters of my ID number. ID photos are deleted 30 days after the decision.";
+  "I agree that Gigssy may verify who I am. With DigiLocker: I take a selfie and share my Aadhaar details, and our verification partner Cashfree checks that the selfie is a real person and matches my Aadhaar photo. Or with photos of my ID and a selfie. Our team sees these to decide. Gigssy keeps the result, my name on the ID, whether I am 18 or older, at most the last 4 characters of my ID number, and a code made from my ID details that stops one ID being used on two accounts. The photos are deleted 30 days after the decision.";
 
 /** Reviewer reason codes (trust RejectReason) -> what the person should do next. */
 const REJECT_TEXT: Record<string, StringKey> = {
   blurry: "kyc.rejBlurry",
   mismatch_face: "kyc.rejFace",
-  // K2: refusals from the hosted check (DigiLocker + live selfie + face match).
+  // K2: refusals from the hosted check (DigiLocker, selfie, face match).
   liveness_failed: "kyc.rejLiveness",
   document_not_verified: "kyc.rejDocument",
+  under_age: "kyc.rejUnderAge",
   mismatch_name: "kyc.rejName",
   expired_id: "kyc.rejExpired",
   tampered: "kyc.rejTampered",

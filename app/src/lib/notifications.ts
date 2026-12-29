@@ -16,8 +16,6 @@ export function inboxTarget(item: { type: string; data?: Record<string, unknown>
   switch (item.type) {
     case "kyc_decided":
       return "/(auth)/kyc";
-    case "police_decided":
-      return "/police-check";
     case "plan_ending":
       return "/plan";
     case "application_accepted":
@@ -126,7 +124,6 @@ export function inboxKind(type: string): InboxKind {
       return "good";
     // Also sent for a refusal, so a shield and never a tick.
     case "kyc_decided":
-    case "police_decided":
       return "id";
     case "rate_gig":
       return "rate";

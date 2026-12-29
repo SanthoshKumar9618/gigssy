@@ -15,8 +15,6 @@ export function kpiTone(key: keyof OpsKpiSnapshot, value: number | null | undefi
       return value > 300 ? "coral" : value > 60 ? "amber" : "teal";
     case "oldest_kyc_minutes": // target: KYC decided within 2 h
       return value > 120 ? "coral" : value > 60 ? "amber" : "teal";
-    case "oldest_police_minutes": // a day is fine, three is not
-      return value > 3 * 1440 ? "coral" : value > 1440 ? "amber" : "teal";
     case "oldest_dispute_minutes":
     case "oldest_report_minutes": // safety first: look within a day
       return value > 1440 ? "coral" : value > 240 ? "amber" : "teal";
@@ -29,7 +27,6 @@ export function kpiTone(key: keyof OpsKpiSnapshot, value: number | null | undefi
       return value > 0 ? "coral" : "teal";
     case "open_disputes":
     case "open_reports":
-    case "police_checks_waiting":
     case "kyc_queue_depth":
     case "apply_bans_active":
     case "refunds_waiting":
@@ -87,7 +84,6 @@ const QUEUES: Queue[] = [
   { key: "open_reports", name: "Reports", one: "open report", many: "open reports", detail: "Reports · an admin decides", to: "/admin/reports", age: "oldest_report_minutes" },
   { key: "open_disputes", name: "Disputes", one: "case waiting for an answer", many: "cases waiting for an answer", detail: "Disputes · an admin answers", to: "/admin/disputes", age: "oldest_dispute_minutes" },
   { key: "kyc_queue_depth", name: "KYC", one: "ID to review", many: "IDs to review", detail: "KYC review · target under 2 h", to: "/admin/kyc", age: "oldest_kyc_minutes" },
-  { key: "police_checks_waiting", name: "Police checks", one: "police certificate to check", many: "police certificates to check", detail: "Police checks", to: "/admin/police-checks", age: "oldest_police_minutes" },
   { key: "refunds_waiting", name: "Refunds", one: "refund waiting", many: "refunds waiting", detail: "Refunds · a second admin approves", to: "/admin/payments", age: "oldest_refund_minutes" },
   { key: "refunds_failed", name: "Failed refunds", one: "refund failed", many: "refunds failed", detail: "Refunds · the payment gateway refused", to: "/admin/payments" },
   { key: "stuck_unlocks", name: "Paid, not unlocked", one: "payment without its unlock", many: "payments without their unlock", detail: "Orders · paid over 10 minutes ago", to: "/admin/orders" },
@@ -215,4 +211,8 @@ export function deletionStage(item: DeletionRequestItem, now = new Date()): { la
     default:
       return { label: "undone by the user", tone: "ink" };
   }
+}
+
+export function minutesSince(iso: string | null, now: Date = new Date()): number {
+  return iso ? Math.max(0, Math.floor((now.getTime() - new Date(iso).getTime()) / 60_000)) : 0;
 }

@@ -26,6 +26,11 @@ export function describeQuery(raw: string): { ok: boolean; hint: string } {
       ? { ok: true, hint: "Searching by the full mobile number." }
       : { ok: false, hint: "Enter the full 10-digit mobile number (part of a number is not searched)." };
   }
+  if (q.includes("@")) {
+    return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(q)
+      ? { ok: true, hint: "Searching by the full email address." }
+      : { ok: false, hint: "Enter the full email address (part of one is not searched)." };
+  }
   return { ok: true, hint: "Searching names that contain this text." };
 }
 

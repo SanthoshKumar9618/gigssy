@@ -100,17 +100,17 @@ describe("dashboard attention list", () => {
   it("splits waiting from clear and counts in plain words", () => {
     const { waiting, clear } = needsAttention(kpis({ refunds_waiting: 1, oldest_refund_minutes: 20 }));
     expect(waiting).toMatchObject([{ title: "1 refund waiting", minutes: 20, tone: "amber", to: "/admin/payments" }]);
-    expect(clear).toHaveLength(8);
+    expect(clear).toHaveLength(7);
     expect(clear).not.toContain("Refunds");
   });
 
   it("puts late queues before longer but still on-time waits", () => {
     const { waiting } = needsAttention(
-      kpis({ kyc_queue_depth: 2, oldest_kyc_minutes: 130, police_checks_waiting: 1, oldest_police_minutes: 2000 })
+      kpis({ kyc_queue_depth: 2, oldest_kyc_minutes: 130, open_reports: 1, oldest_report_minutes: 1400 })
     );
     expect(waiting.map((w) => [w.key, w.tone])).toEqual([
       ["kyc_queue_depth", "coral"],
-      ["police_checks_waiting", "amber"],
+      ["open_reports", "amber"],
     ]);
   });
 

@@ -11,10 +11,8 @@ import {
   useBoostOptions,
   useJob,
   useMe,
-  useMeta,
   usePendingRatings,
   usePlan,
-  usePoliceCheck,
 } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { RefreshNote } from "../../src/components/RefreshNote";
@@ -37,7 +35,6 @@ import { canCancelGig, canMarkDone } from "../../src/lib/finishGig";
 import { hasGigDay } from "../../src/lib/gigDay";
 import { heldUntil, isHeld } from "../../src/lib/invites";
 import { trackerView } from "../../src/lib/myApplications";
-import { effectivePoliceStatus } from "../../src/lib/policeCheck";
 import { openChat } from "../../src/lib/openChat";
 import { mayHaveCase } from "../../src/lib/disputes";
 import { personHref, reportHref } from "../../src/lib/safety";
@@ -98,7 +95,6 @@ export default function JobDetailScreen() {
   const queryClient = useQueryClient();
   const job = useJob(id);
   const me = useMe();
-  const meta = useMeta();
   const insets = useSafeAreaInsets();
   // Same key for retries of one tap, so a flaky network can't apply twice.
   const applyKey = useRef(makeIdempotencyKey());
@@ -170,17 +166,11 @@ export default function JobDetailScreen() {
     setRefusal(null); // ask again: a KYC or slot can change meanwhile
     return Promise.all([
       queryClient.invalidateQueries({ queryKey: queryKeys.job(id!) }),
-      queryClient.invalidateQueries({ queryKey: queryKeys.policeCheck }),
       me.refetch(),
     ]);
   }, job.isRefetching);
 
   const cancel = useCancelGig(id);
-
-  // Flagged category and not my gig: my police request decides what the apply card says.
-  const categoryNeedsPolice =
-    meta.data?.categories.find((c) => c.code === job.data?.category)?.requires_police_check ?? false;
-  const police = usePoliceCheck(categoryNeedsPolice && job.data?.is_mine === false);
 
   const plan = usePlan(job.data?.is_mine === false);
 
@@ -214,17 +204,11 @@ export default function JobDetailScreen() {
   const mine = myStatus ? trackerView({ status: myStatus, job_status: j.status }) : null;
   const isLive = j.status === "open" || j.status === "filled";
   const held = j.status === "open" && isHeld(j.public_from) ? heldUntil(j.public_from) : null;
-  const needsPolice = meta.data?.categories.find((c) => c.code === j.category)?.requires_police_check ?? false;
   // The server's answer wins; then the gig's own state; then my badges and my plan (a courtesy check).
   const applyBlock =
     refusal ??
     closedJobBlock(j.status, left) ??
-    (me.data
-      ? applyPrecheck(
-          { kycStatus: me.data.kyc_status, policeStatus: effectivePoliceStatus(me.data.police_status, police.data) },
-          needsPolice,
-        )
-      : null) ??
+    (me.data ? applyPrecheck(me.data.kyc_status) : null) ??
     planBlock(plan.data);
 
   // Shown under the button only where the unlock is really what opens the address.
@@ -250,7 +234,6 @@ export default function JobDetailScreen() {
   function fix(action: ApplyBlock["action"]) {
     setApplying(false);
     if (action?.fix === "kyc") router.push("/(auth)/kyc");
-    else if (action?.fix === "police") router.push("/police-check" as never);
     else if (action?.fix === "plan") {
       setRefusal(null); // back here after paying: the plan itself says whether applying is open
       router.push(`/plan?jobId=${j.job_id}` as never);
@@ -297,7 +280,6 @@ export default function JobDetailScreen() {
               {j.urgency === "urgent" ? <Badge label={t("job.urgent")} tone="coral" /> : null}
               {j.urgency === "today" ? <Badge label={t("job.today")} tone="amber" /> : null}
               <CategoryPill code={j.category} />
-              {needsPolice ? <Badge label={t("job.policeNeeded")} tone="amber" /> : null}
               {j.status !== "open" ? <Badge label={jobStatusInfo(j.status, j.starts_at).label} tone="amber" /> : null}
             </View>
           </View>

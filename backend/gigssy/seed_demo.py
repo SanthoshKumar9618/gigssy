@@ -46,7 +46,7 @@ from gigssy.shared.kernel import DomainError
 DEMO_DB = "gigssy_demo"
 LOCAL = {"localhost", "127.0.0.1"}
 CREDENTIALS_FILE = Path(__file__).resolve().parents[1] / ".env.demo"
-KYC_CONSENT = {"purpose": "kyc_processing", "version": "2026-12b"}
+KYC_CONSENT = {"purpose": "kyc_processing", "version": "2026-12c"}
 IST = timezone(timedelta(hours=5, minutes=30))
 KEEP = ("payments.price_book", "payments.plan_options", "payments.plan_settings")
 

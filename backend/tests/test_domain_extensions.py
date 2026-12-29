@@ -24,7 +24,7 @@ from gigssy.modules.identity.infra.adapters import (
     JwtAccessTokens,
 )
 from gigssy.modules.jobs.domain.models import ApplicationStatus, Job, JobStatus
-from gigssy.modules.media.application.use_cases import InProcessMediaGateway
+from gigssy.modules.media.application.use_cases import CompleteUpload, InProcessMediaGateway
 from gigssy.modules.media.infra.adapters import InMemoryMediaRepository, LocalObjectStore
 from gigssy.modules.notifications.application.dispatch import EventBus
 from gigssy.modules.reviews.domain.models import Rating, assert_rating_window_open
@@ -127,6 +127,9 @@ def test_otp_kyc_decision_propagates_badge_to_identity() -> None:
     media = InProcessMediaGateway(InMemoryMediaRepository(), LocalObjectStore())
     front = media.signed_upload_url(tokens.user_id, "kyc_id_front", "image/jpeg", 1000).media_id
     selfie = media.signed_upload_url(tokens.user_id, "kyc_selfie", "image/jpeg", 1000).media_id
+
+    for uploaded in (front, selfie):
+        CompleteUpload(media.repo)(uploaded, tokens.user_id)
 
     trust_uow = InMemoryTrustUoW()
     sub = SubmitKyc(trust_uow, clock, media, lambda _u, _p: True)(

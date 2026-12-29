@@ -102,8 +102,8 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Gigssy uses the camera for your ID and selfie check, your profile photo, a police certificate and 360° photos of a gig site.",
-          "photosPermission": "Gigssy lets you choose a photo from your gallery for your ID, profile photo or police certificate.",
+          "cameraPermission": "Gigssy uses the camera for your ID and selfie check, your profile photo and 360° photos of a gig site.",
+          "photosPermission": "Gigssy lets you choose a photo from your gallery for your ID or profile photo.",
           "microphonePermission": false
         }
       ],

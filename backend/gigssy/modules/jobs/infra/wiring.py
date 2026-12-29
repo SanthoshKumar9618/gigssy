@@ -83,6 +83,7 @@ class JobsServices:
     hidden_from: Callable[[uuid.UUID], frozenset[uuid.UUID]] | None = None
     # M6a: gigs posted from this moment show ID-verified workers the address before an unlock.
     address_visible_from: datetime | None = None
+    police_checks: bool = True  # POLICE_CHECKS_ENABLED
     # Reviews' answer (composition root): whom this client rated 5 stars (6.8). None = nobody.
     five_stars: FiveStars | None = None
     # Payments' answer (composition root): does this person have an active plan? None = free.
@@ -116,7 +117,7 @@ class JobsServices:
         return GigFilter(categories, search, since, before, min_pay_paise)
 
     def __post_init__(self) -> None:
-        self.rules = SqlCategoryRules(self.session_factory)
+        self.rules = SqlCategoryRules(self.session_factory, police_checks=self.police_checks)
         self.read = SqlJobsReadModel(self.session_factory, self.cipher)
         self.admin_read = SqlJobsAdminReadModel(self.session_factory)
         self.drafts = SqlDrafts(self.session_factory, self.cipher)
@@ -379,4 +380,5 @@ def build_jobs(
         cipher=AesGcmCipher(settings.pii_key_b64, purpose="job_address"),
         media=media,
         address_visible_from=settings.address_visible_from,
+        police_checks=settings.police_checks_enabled,
     )

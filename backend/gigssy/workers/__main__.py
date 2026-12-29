@@ -92,7 +92,18 @@ def periodic_jobs(c: Container) -> list[PeriodicJob]:
         ),
         PeriodicJob("UNBALANCED ledger transactions", DAY, c.payments.check_ledger),
         PeriodicJob("suspensions ended", 5 * MINUTE, lambda: c.safety.expire_suspensions()()),
-        PeriodicJob("police clearances expired", DAY, lambda: c.trust.expire_police_clearances()()),
+        *(
+            [
+                PeriodicJob(
+                    "police clearances expired", DAY, lambda: c.trust.expire_police_clearances()()
+                )
+            ]
+            if c.trust.police_checks  # off: nobody is told that something we don't use ran out
+            else []
+        ),
+        PeriodicJob(
+            "unfinished ID checks closed", 60 * MINUTE, lambda: c.trust.drop_abandoned_kyc()()
+        ),
         PeriodicJob(
             "account erasures started", 60 * MINUTE, lambda: c.identity.deletion().start_due()
         ),

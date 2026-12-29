@@ -6,7 +6,7 @@ import { Camera, CircleCheck } from "../ui/icons";
 import { useT } from "../i18n";
 
 /**
- * U6 (11 Dec 2026): one photo slot for ID and police checks. Empty: a dashed box you tap to
+ * U6 (11 Dec 2026): one photo slot for ID checks. Empty: a dashed box you tap to
  * open the camera, with "choose from gallery" under it. Filled: the preview, "Added" and
  * "Retake", still with the gallery link. The caller does the picking, so permissions and errors stay where they were.
  */

@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from gigssy.modules.trust.application.use_cases import (
     DecideKycCmd,
     DecidePoliceCheckCmd,
+    RevokeKycCmd,
     SubmitKycCmd,
     queue_age_minutes,
 )
@@ -32,6 +33,7 @@ from gigssy.modules.trust.domain.models import (
     PoliceCheck,
     PoliceCheckStatus,
     RejectReason,
+    names_match,
 )
 from gigssy.modules.trust.infra.kyc_providers import MOCK_OUTCOMES, MockKycProvider
 from gigssy.modules.trust.infra.wiring import TrustServices
@@ -102,6 +104,12 @@ class KycStatusResponse(BaseModel):
     decided_at: datetime | None = None
 
 
+class HostedStartBody(BaseModel):
+    selfie_media_id: uuid.UUID = Field(
+        description="A finished ``kyc_selfie`` upload; compared with the document's photo"
+    )
+
+
 class HostedStartResponse(BaseModel):
     submission_id: uuid.UUID
     status: str = Field(description="Always 'pending' here")
@@ -148,6 +156,19 @@ class SubmissionDetail(BaseModel):
     submitted_at: datetime | None = None
     checks: list[AdminKycCheckOut] = Field(default_factory=list)
     face_match_limits: FaceMatchLimits = Field(default_factory=FaceMatchLimits)
+    verified_name: str | None = Field(default=None, description="Hosted: the name on the ID")
+    name_matches: bool | None = Field(
+        default=None, description="Hosted: is it the profile name? A hint; the reviewer decides"
+    )
+    adult: bool | None = Field(default=None, description="Hosted: 18 or older by the document")
+    same_id_user_id: uuid.UUID | None = Field(
+        default=None, description="Another account already verified with this same document"
+    )
+    approve_blockers: list[str] = Field(
+        default_factory=list,
+        description="Why approving will be refused: digilocker | liveness | face_match | age | "
+        "duplicate. Empty: the reviewer may approve",
+    )
     image_urls: dict[str, str]
     urls_expire_in_seconds: int = REVIEW_URL_TTL_SECONDS
 
@@ -156,6 +177,11 @@ class KycDecisionBody(BaseModel):
     approve: bool
     reject_reason: RejectReason | None = None
     note: str | None = Field(default=None, max_length=500)
+
+
+class KycRevokeBody(BaseModel):
+    reason: RejectReason
+    note: str = Field(min_length=5, max_length=500, description="Why; staff see it later")
 
 
 class PoliceDecisionBody(BaseModel):
@@ -232,12 +258,15 @@ def get_kyc_status(user_id: CurrentUser, trust: Trust) -> KycStatusResponse:
 
 
 @router.post("/kyc/hosted/start", status_code=201, response_model=HostedStartResponse)
-def start_hosted_kyc(user_id: CurrentUser, trust: Trust, request: Request) -> HostedStartResponse:
-    """ "Verify with DigiLocker": DigiLocker document + selfie liveness + face match on the
-    provider's page. Needs the ``kyc_processing`` consent first. Starting again replaces an
+def start_hosted_kyc(
+    body: HostedStartBody, user_id: CurrentUser, trust: Trust, request: Request
+) -> HostedStartResponse:
+    """ "Verify with DigiLocker": the selfie just taken, then the DigiLocker document on the
+    provider's page; liveness and face match run on the server when the document arrives.
+    Needs the ``kyc_processing`` consent first. Starting again replaces an
     unfinished link. 409 ``KYC_ALREADY_VERIFIED`` / while a review is open; 503
     ``VERIFICATION_UNAVAILABLE`` when no provider is set up (photo KYC still works)."""
-    started = trust.start_hosted_kyc()(user_id)
+    started = trust.start_hosted_kyc()(user_id, body.selfie_media_id)
     url = started.url
     if url.startswith("/"):  # the mock page lives on this API: use the address the app used
         url = str(request.base_url).rstrip("/") + url
@@ -333,7 +362,8 @@ async def mock_provider_finish(ref: str, request: Request, trust: Trust) -> HTML
 def request_police_check(
     body: PoliceCheckRequestBody, user_id: CurrentUser, trust: Trust
 ) -> PoliceCheckResponse:
-    """Manual in v1: upload a police clearance certificate, a reviewer checks it."""
+    """Manual in v1: upload a police clearance certificate, a reviewer checks it.
+    409 ``POLICE_CHECKS_OFF`` while police verification is not used (POLICE_CHECKS_ENABLED)."""
     return _police(trust.request_police_check()(user_id, body.certificate_media_id))
 
 
@@ -431,6 +461,8 @@ def view_kyc_submission(
         for name, media_id in slots.items()
         if media_id is not None
     }
+    profile = trust.names_of([sub.user_id]).get(sub.user_id)
+    same_id = trust.same_identity()(sub)
     return SubmissionDetail(
         submission_id=sub.id,
         user_id=sub.user_id,
@@ -441,6 +473,13 @@ def view_kyc_submission(
         provider=sub.provider,
         submitted_at=sub.submitted_at,
         checks=_admin_checks(sub),
+        verified_name=sub.verified_name,
+        name_matches=(
+            names_match(profile, sub.verified_name) if profile and sub.verified_name else None
+        ),
+        adult=sub.adult,
+        same_id_user_id=same_id,
+        approve_blockers=[*sub.approval_blockers(), *(["duplicate"] if same_id else [])],
         image_urls=urls,
     )
 
@@ -459,6 +498,18 @@ def decide_kyc(
             note=body.note,
             reviewer_ip=staff.ip,
         )
+    )
+    return _kyc_status(sub)
+
+
+@admin_router.post("/kyc/{submission_id}/revoke", response_model=KycStatusResponse)
+def revoke_kyc(
+    submission_id: uuid.UUID, body: KycRevokeBody, staff: CurrentStaff, trust: Trust
+) -> KycStatusResponse:
+    """Take an approved verification back: the badge goes, the person is told and can verify
+    again. 409 when it isn't approved. Audited as ``kyc.revoke``."""
+    sub = trust.revoke_kyc()(
+        RevokeKycCmd(submission_id, staff.user_id, body.reason, body.note.strip(), staff.ip)
     )
     return _kyc_status(sub)
 

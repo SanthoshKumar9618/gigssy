@@ -11,14 +11,18 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
 
+from gigssy.modules.identity.application.passwords import hash_email
 from gigssy.modules.identity.application.use_cases import ConsentDTO, hash_phone
+from gigssy.modules.identity.domain.models import InvalidEmail, normalise_email
+from gigssy.shared.audit import AuditEntry, SqlAuditLog
 from gigssy.shared.db import like_contains
 from gigssy.shared.kernel import NotFound, new_id
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
 
-    from gigssy.modules.identity.infra.adapters import AesGcmPhoneCipher
+    from gigssy.modules.identity.infra.adapters import AesGcmEmailCipher, AesGcmPhoneCipher
+    from gigssy.shared.auth import Caller
 
 
 def _consent(r: Any) -> ConsentDTO:
@@ -193,6 +197,8 @@ class AdminUserRow:
     police_status: str
     roles: list[str]
     created_at: datetime
+    phone: str | None = None  # in full, and the email: admins only, each view audited
+    email: str | None = None
 
 
 @dataclass(frozen=True)
@@ -231,23 +237,28 @@ _STAFF_SQL = """
 
 _ADMIN_USER_SQL = """
     SELECT u.id, u.display_name, u.phone_enc, u.status, u.kyc_status, u.police_status,
-           u.created_at, u.home_city_code, u.rating_avg, u.rating_count, u.jobs_done,
+           u.created_at, u.home_city_code, u.rating_avg, u.rating_count, u.jobs_done, c.email_enc,
            COALESCE((SELECT array_agg(role ORDER BY role) FROM identity.user_roles r
                      WHERE r.user_id = u.id), '{}') AS roles
-    FROM identity.users u
+    FROM identity.users u LEFT JOIN identity.credentials c ON c.user_id = u.id
 """
 
 
 @dataclass
 class SqlIdentityAdminRead:
-    """Staff search (doc 10, Phase 1 admin): by full phone number (exact, via the phone hash:
-    the number itself is never searched or stored in clear) or by name."""
+    """Staff search (doc 10, Phase 1 admin): by full phone number or email (exact, via their
+    hashes: neither is searched or stored in clear) or by name.
+
+    An admin (``viewer``) gets the phone and email in full, and that view is written to the
+    audit log in the same transaction; a reviewer gets the masked phone only."""
 
     session_factory: sessionmaker[Session]
     cipher: AesGcmPhoneCipher
+    email_cipher: AesGcmEmailCipher
     pepper: bytes
 
-    def _row(self, r: Any) -> AdminUserRow:
+    def _row(self, r: Any, in_full: bool) -> AdminUserRow:
+        phone, email = r["phone_enc"], r["email_enc"]
         return AdminUserRow(
             user_id=r["id"],
             display_name=r["display_name"],
@@ -257,10 +268,26 @@ class SqlIdentityAdminRead:
             police_status=r["police_status"],
             roles=list(r["roles"]),
             created_at=r["created_at"],
+            phone=self.cipher.decrypt(bytes(phone)) if in_full and phone else None,
+            email=self.email_cipher.decrypt(bytes(email)) if in_full and email else None,
+        )
+
+    @staticmethod
+    def _log_view(
+        s: Session, viewer: Caller, user_id: uuid.UUID | None, data: dict[str, Any]
+    ) -> None:
+        kind = "user" if user_id else "user_list"
+        SqlAuditLog(s).append(
+            AuditEntry(viewer.user_id, "staff", "pii.contact", kind, user_id, data, viewer.ip)
         )
 
     def search(
-        self, q: str | None, limit: int = 50, status: str | None = None, offset: int = 0
+        self,
+        q: str | None,
+        viewer: Caller,
+        limit: int = 50,
+        status: str | None = None,
+        offset: int = 0,
     ) -> list[AdminUserRow]:
         """Newest account first. ``q`` None = everyone; ``status`` narrows to one account status."""
         q = (q or "").strip()
@@ -271,6 +298,13 @@ class SqlIdentityAdminRead:
             phone = digits if digits.startswith("+") else f"+91{digits[-10:]}"
             where.append("u.phone_hash = :h")
             params["h"] = hash_phone(phone, self.pepper)
+        elif "@" in q:
+            try:
+                email = normalise_email(q)
+            except InvalidEmail:
+                return []
+            where.append("c.email_hash = :h")
+            params["h"] = hash_email(email, self.pepper)
         elif q:
             # Literal match: "%" or "_" in a name must not act as a wildcard.
             where.append("u.display_name ILIKE :pattern ESCAPE '\\'")
@@ -279,15 +313,19 @@ class SqlIdentityAdminRead:
             where.append("u.status = :status")
             params["status"] = status
         condition = f"WHERE {' AND '.join(where)}" if where else ""
-        with self.session_factory() as s:
-            rows = s.execute(
+        in_full = "admin" in viewer.roles
+        with self.session_factory.begin() as s:
+            found = s.execute(
                 text(
                     f"{_ADMIN_USER_SQL} {condition} "
                     "ORDER BY u.created_at DESC, u.id LIMIT :limit OFFSET :offset"
                 ),
                 params,
             ).mappings()
-            return [self._row(r) for r in rows]
+            rows = [self._row(r, in_full) for r in found]
+            if in_full and rows:
+                self._log_view(s, viewer, None, {"people": len(rows)})  # never the search text
+            return rows
 
     def _masked(self, phone_enc: Any) -> str:
         return mask_phone(self.cipher.decrypt(bytes(phone_enc))) if phone_enc else "(erased)"
@@ -309,8 +347,9 @@ class SqlIdentityAdminRead:
                 for r in s.execute(text(_STAFF_SQL)).mappings()
             ]
 
-    def detail(self, user_id: uuid.UUID) -> AdminUserDetail:
-        with self.session_factory() as s:
+    def detail(self, user_id: uuid.UUID, viewer: Caller) -> AdminUserDetail:
+        in_full = "admin" in viewer.roles
+        with self.session_factory.begin() as s:
             r = (
                 s.execute(text(f"{_ADMIN_USER_SQL} WHERE u.id = :id"), {"id": user_id})
                 .mappings()
@@ -327,6 +366,8 @@ class SqlIdentityAdminRead:
                     {"id": user_id},
                 ).scalars()
             )
+            if in_full:
+                self._log_view(s, viewer, user_id, {})
             devices = int(
                 s.execute(
                     text("SELECT count(*) FROM identity.devices WHERE user_id = :id"),
@@ -334,7 +375,7 @@ class SqlIdentityAdminRead:
                 ).scalar_one()
             )
         return AdminUserDetail(
-            row=self._row(r),
+            row=self._row(r, in_full),
             home_city_code=r["home_city_code"],
             skills=skills,
             rating_avg=None if r["rating_avg"] is None else float(r["rating_avg"]),

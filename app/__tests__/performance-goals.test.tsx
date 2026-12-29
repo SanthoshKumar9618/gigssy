@@ -36,13 +36,12 @@ jest.mock("../src/state/RoleContext", () => ({ useRoleMode: () => ({ mode: mockM
 let mockWork: unknown;
 let mockHiring: unknown;
 let mockSaved: unknown;
-let mockPolice = "none";
 jest.mock("../src/api/queries", () => ({
   queryKeys: { workStats: ["me", "stats", "work"], availability: ["me", "availability"], publicProfile: (id: string) => ["users", id, "public"] },
   useWorkStats: () => mockWork,
   useHiringStats: () => mockHiring,
   useAvailability: () => mockSaved,
-  useMe: () => ({ data: { user_id: "me-1", police_status: mockPolice } }),
+  useMe: () => ({ data: { user_id: "me-1" } }),
   useNotificationPrefs: () => ({ data: undefined }),
 }));
 
@@ -94,7 +93,6 @@ const tap = async (role: "button" | "checkbox" | "switch" | "link", name: string
 beforeEach(() => {
   jest.clearAllMocks();
   mockMode = "freelancer";
-  mockPolice = "none";
   mockWork = ok(WORK);
   mockHiring = ok(HIRING);
   mockSaved = ok(NOTHING);
@@ -132,9 +130,9 @@ describe("the sums", () => {
   });
 
   it("gives a badge only for what really happened", () => {
-    const earned = (s: Partial<WorkStats>, police = false) => badges({ ...WORK, ...s }, police).filter((b) => b.earned).map((b) => b.code);
+    const earned = (s: Partial<WorkStats>) => badges({ ...WORK, ...s }).filter((b) => b.earned).map((b) => b.code);
     expect(earned({})).toEqual(["first", "stars", "there"]);
-    expect(earned({ no_shows: 1 }, true)).toEqual(["first", "stars", "police"]);
+    expect(earned({ no_shows: 1 })).toEqual(["first", "stars"]);
     expect(earned({ gigs_done: 0, five_star_count: 0 })).toEqual([]);
     expect(earned({ gigs_done: 50, repeat_clients: 5 })).toEqual(["first", "stars", "there", "repeat", "fifty"]);
   });
@@ -185,16 +183,6 @@ describe("Your performance", () => {
     expect(screen.getByText("₹500")).toBeOnTheScreen();
   });
 
-  it("offers the police check only to someone who hasn't got or asked for one", async () => {
-    await show(<PerformanceScreen />);
-    await tap("link", /^Get more kinds of gigs/);
-    expect(mockRouter.push).toHaveBeenCalledWith("/police-check");
-    await screen.unmount();
-    mockPolice = "cleared";
-    await show(<PerformanceScreen />);
-    expect(screen.queryByText("Get more kinds of gigs")).toBeNull();
-  });
-
   it("has dashes and words for a new person, no empty chart", async () => {
     mockWork = ok({
       ...WORK, earned_paise: 0, earned_before_paise: 0, goal_paise: null, last_gig_title: null, last_gig_paise: null,
@@ -239,12 +227,11 @@ describe("Your performance", () => {
 
 describe("Your goal", () => {
   it("shows how far, the weeks in a row and the badges", async () => {
-    mockPolice = "cleared";
     await show(<GoalsScreen />);
     expect(screen.getByText("₹4500 / ₹8000")).toBeOnTheScreen();
     expect(screen.getByText("3 more gigs like Stage crew get you there.")).toBeOnTheScreen();
     expect(screen.getByText("3 weeks in a row")).toBeOnTheScreen();
-    for (const b of ["First gig, Earned", "Police verified, Earned", "5 repeat clients, 2 of 5", "50 gigs, 14 of 50"]) {
+    for (const b of ["First gig, Earned", "5 repeat clients, 2 of 5", "50 gigs, 14 of 50"]) {
       expect(screen.getByLabelText(b)).toBeOnTheScreen();
     }
   });

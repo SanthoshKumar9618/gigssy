@@ -98,6 +98,11 @@ class Conflict(DomainError):
     http_status = 409
 
 
+class StaleWrite(Conflict):
+    """Somebody else saved the same row first (optimistic lock). Reading it again and doing the
+    work again succeeds, so the worker retries it; over HTTP it is a normal 409."""
+
+
 class Forbidden(DomainError):
     code = "FORBIDDEN"
     http_status = 403

@@ -44,7 +44,6 @@ export function compareRows(people: Applicant[], category: string): CompareRow[]
     numbers("category", tr("cmp.category", { category: categoryLabel(category) }), people.map((p) => p.category_gigs ?? 0), whole),
     numbers("withYou", tr("cmp.withYou"), people.map((p) => p.gigs_with_me ?? 0), whole),
     checks("id", tr("job.idVerified"), people.map((p) => p.id_verified)),
-    checks("police", tr("applicant.policeVerified"), people.map((p) => p.police_cleared)),
   ];
 }
 

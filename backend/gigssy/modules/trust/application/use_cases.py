@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Protocol
 
 from gigssy.modules.trust.domain.models import (
@@ -14,6 +14,7 @@ from gigssy.modules.trust.domain.models import (
     IdType,
     KycAlreadyVerified,
     KycConsentRequired,
+    KycDuplicateIdentity,
     KycMediaInvalid,
     KycStatus,
     KycSubmission,
@@ -46,7 +47,22 @@ class KycRepository(Protocol):
         """Approved or rejected ones, newest decision first."""
         ...
 
+    def approved_with_identity(
+        self, identity_hash: str, not_user: uuid.UUID
+    ) -> KycSubmission | None:
+        """Another person's approved check of the same identity document, if any."""
+        ...
+
+    def stale_pending(self, before: datetime, limit: int) -> list[KycSubmission]:
+        """Provider sessions nobody finished (locked; rows locked elsewhere are skipped)."""
+        ...
+
     def save(self, sub: KycSubmission) -> None: ...
+
+
+# The selfie's bytes for one provider session. Raises ``ProviderReportNotFinal`` when that
+# session is unknown or already decided, so nobody is sent to a paid check twice.
+SelfieLookup = Callable[[str], bytes | None]
 
 
 @dataclass(frozen=True)
@@ -56,10 +72,7 @@ class HostedSession:
 
 
 class KycProvider(Protocol):
-    """One adapter per hosted KYC provider (mock now, Cashfree in K4).
-
-    The provider holds the document and the selfie; Gigssy only ever gets the outcome.
-    """
+    """One adapter per hosted KYC provider (the mock, Cashfree)."""
 
     @property
     def name(self) -> str: ...
@@ -70,11 +83,13 @@ class KycProvider(Protocol):
         """Raises ``VerificationUnavailable`` if the provider can't be reached."""
         ...
 
-    def parse_webhook(self, body: bytes, headers: Mapping[str, str]) -> HostedResult:
+    def parse_webhook(
+        self, body: bytes, headers: Mapping[str, str], selfie_of: SelfieLookup
+    ) -> HostedResult:
         """Checks the signature FIRST (``InvalidProviderSignature``), then parses."""
         ...
 
-    def fetch_result(self, provider_ref: str) -> HostedResult:
+    def fetch_result(self, provider_ref: str, selfie_of: SelfieLookup) -> HostedResult:
         """K4: ask the provider for the result directly (no webhook needed). Raises
         ``ProviderReportNotFinal`` while it isn't decided, ``VerificationUnavailable`` on errors."""
         ...
@@ -120,6 +135,16 @@ class MediaLookup(Protocol):
     """Customer-supplier (doc 6): Trust says what it needs; Media's gateway provides it."""
 
     def describe(self, media_id: uuid.UUID) -> MediaFacts | None: ...
+    def discard(self, media_id: uuid.UUID) -> None:
+        """Nobody needs this file any more: delete it with the next daily purge."""
+        ...
+
+
+class KycFiles(MediaLookup, Protocol):
+    """What a hosted check needs besides: send the selfie, keep the document's photo."""
+
+    def read_bytes(self, media_id: uuid.UUID) -> bytes | None: ...
+    def store_photo(self, owner_id: uuid.UUID, purpose: str, data: bytes) -> uuid.UUID: ...
 
 
 # Customer-supplier again: Trust asks "has this person an active consent for this purpose?";
@@ -138,6 +163,14 @@ def _require_media(
         raise KycMediaInvalid(f"{slot}: expected a {purpose} upload, got {facts.purpose}")
     if facts.status in {"rejected", "deleted"}:
         raise KycMediaInvalid(f"{slot}: file is {facts.status}; upload it again")
+    if facts.status != "ready":  # a reviewer would open an empty picture
+        raise KycMediaInvalid(f"{slot}: the upload did not finish; upload it again")
+
+
+def _refuse_if_verified(uow: TrustUnitOfWork, user_id: uuid.UUID) -> None:
+    latest = uow.kyc.latest_for_user(user_id)
+    if latest is not None and latest.status is KycStatus.APPROVED:
+        raise KycAlreadyVerified("you are already verified")
 
 
 # ---------------------------------------------------------------- commands
@@ -159,6 +192,15 @@ class DecideKycCmd:
     approve: bool
     reject_reason: RejectReason | None = None
     note: str | None = None
+    reviewer_ip: str | None = None
+
+
+@dataclass(frozen=True)
+class RevokeKycCmd:
+    submission_id: uuid.UUID
+    reviewer_id: uuid.UUID
+    reason: RejectReason
+    note: str
     reviewer_ip: str | None = None
 
 
@@ -192,6 +234,8 @@ class SubmitKyc:
                 self.media, cmd.business_proof_media_id, cmd.user_id, "business_proof", "business"
             )
         with self.uow:
+            # A second submission could only take the badge away (a rejection removes it).
+            _refuse_if_verified(self.uow, cmd.user_id)
             if self.uow.kyc.open_for_user(cmd.user_id) is not None:
                 raise Conflict("kyc already in review")
             pending = self.uow.kyc.pending_for_user(cmd.user_id)
@@ -224,7 +268,16 @@ class SubmitKyc:
                 ]
             )
             self.uow.commit()
-            return sub
+        if pending is not None:
+            _discard_selfie(self.media, pending)
+        return sub
+
+
+def _discard_selfie(media: MediaLookup, sub: KycSubmission) -> None:
+    """A replaced or abandoned provider session: its selfie was never decided on, so the
+    30-day clock of ``KycDecided`` never starts for it."""
+    if sub.selfie_media_id is not None:
+        media.discard(sub.selfie_media_id)
 
 
 @dataclass(frozen=True)
@@ -235,7 +288,8 @@ class HostedStart:
 
 @dataclass
 class StartHostedKyc:
-    """ "Verify with DigiLocker": a provider session tied to the signed-in person.
+    """ "Verify with DigiLocker": a provider session tied to the signed-in person and the
+    selfie they just took (compared with the document's photo when the result comes).
 
     An earlier unfinished session is replaced (its link stops counting). The provider is
     called OUTSIDE the database transaction, so a slow provider never holds a connection.
@@ -246,21 +300,21 @@ class StartHostedKyc:
     provider: KycProvider | None
     has_consent: ConsentLookup
     return_url: str
+    media: MediaLookup
 
     def _refuse_if_done(self, user_id: uuid.UUID) -> None:
-        latest = self.uow.kyc.latest_for_user(user_id)
-        if latest is not None and latest.status is KycStatus.APPROVED:
-            raise KycAlreadyVerified("you are already verified")
+        _refuse_if_verified(self.uow, user_id)
         if self.uow.kyc.open_for_user(user_id) is not None:
             raise Conflict("kyc already in review")
 
-    def __call__(self, user_id: uuid.UUID) -> HostedStart:
+    def __call__(self, user_id: uuid.UUID, selfie_media_id: uuid.UUID) -> HostedStart:
         if self.provider is None:
             raise VerificationUnavailable(
                 "DigiLocker verification is not set up yet; verify with ID photos instead"
             )
         if not self.has_consent(user_id, KYC_CONSENT_PURPOSE):
             raise KycConsentRequired("agree to the KYC consent before verifying your ID")
+        _require_media(self.media, selfie_media_id, user_id, "kyc_selfie", "selfie")
         with self.uow:
             self._refuse_if_done(user_id)
         submission_id = new_id()
@@ -272,10 +326,17 @@ class StartHostedKyc:
                 old.supersede()
                 self.uow.kyc.save(old)
             sub = KycSubmission.start_hosted(
-                submission_id, user_id, self.provider.name, session.provider_ref, self.clock.now()
+                submission_id,
+                user_id,
+                self.provider.name,
+                session.provider_ref,
+                self.clock.now(),
+                selfie_media_id,
             )
             self.uow.kyc.save(sub)
             self.uow.commit()
+        if old is not None and old.selfie_media_id != selfie_media_id:
+            _discard_selfie(self.media, old)
         return HostedStart(sub, session.url)
 
 
@@ -287,18 +348,37 @@ class HandleKycWebhook:
     uow: TrustUnitOfWork
     clock: Clock
     provider: KycProvider | None
+    files: KycFiles
 
     def __call__(self, provider_name: str, body: bytes, headers: Mapping[str, str]) -> str:
         if self.provider is None or provider_name != self.provider.name:
             raise NotFound("kyc provider")
         try:
-            result = self.provider.parse_webhook(body, headers)
+            result = self.provider.parse_webhook(
+                body, headers, _selfie_lookup(self.uow, self.files, self.provider.name)
+            )
         except ProviderReportNotFinal:
             return "ignored"
-        return _record_hosted(self.uow, self.clock, self.provider.name, result)
+        return _record_hosted(self.uow, self.clock, self.files, self.provider.name, result)
 
 
-def _record_hosted(uow: TrustUnitOfWork, clock: Clock, provider: str, result: HostedResult) -> str:
+def _selfie_lookup(uow: TrustUnitOfWork, files: KycFiles, provider: str) -> SelfieLookup:
+    def read(provider_ref: str) -> bytes | None:
+        with uow:
+            try:
+                sub = uow.kyc.by_provider_ref(provider, provider_ref)
+            except NotFound:
+                raise ProviderReportNotFinal("no such verification") from None
+        if sub.status is not KycStatus.PENDING:
+            raise ProviderReportNotFinal("this verification is already recorded")
+        return files.read_bytes(sub.selfie_media_id) if sub.selfie_media_id else None
+
+    return read
+
+
+def _record_hosted(
+    uow: TrustUnitOfWork, clock: Clock, files: KycFiles, provider: str, result: HostedResult
+) -> str:
     """Apply one provider result (webhook or status check) under a row lock, once."""
     with uow:
         try:
@@ -307,6 +387,9 @@ def _record_hosted(uow: TrustUnitOfWork, clock: Clock, provider: str, result: Ho
             return "unknown"
         if not sub.record_hosted_result(result, clock.now()):
             return "duplicate"
+        if sub.status is KycStatus.IN_REVIEW and result.photo is not None:
+            # The reviewer compares it with the selfie; both go 30 days after the decision.
+            sub.front_media_id = files.store_photo(sub.user_id, "kyc_id_front", result.photo)
         uow.kyc.save(sub)
         uow.outbox.add(sub.pull_events())
         if sub.decided_by == "auto":
@@ -325,7 +408,9 @@ def _record_hosted(uow: TrustUnitOfWork, clock: Clock, provider: str, result: Ho
                 )
             )
         uow.commit()
-        return sub.status.value
+    if sub.status is KycStatus.SUPERSEDED:
+        _discard_selfie(files, sub)
+    return sub.status.value
 
 
 @dataclass
@@ -338,6 +423,7 @@ class RefreshHostedKyc:
     uow: TrustUnitOfWork
     clock: Clock
     provider: KycProvider | None
+    files: KycFiles
 
     def __call__(self, user_id: uuid.UUID) -> None:
         if self.provider is None:
@@ -347,10 +433,36 @@ class RefreshHostedKyc:
         if pending is None or pending.provider != self.provider.name or not pending.provider_ref:
             return
         try:
-            result = self.provider.fetch_result(pending.provider_ref)
+            result = self.provider.fetch_result(
+                pending.provider_ref, _selfie_lookup(self.uow, self.files, self.provider.name)
+            )
         except (ProviderReportNotFinal, VerificationUnavailable):
             return
-        _record_hosted(self.uow, self.clock, self.provider.name, result)
+        _record_hosted(self.uow, self.clock, self.files, self.provider.name, result)
+
+
+HOSTED_SESSION_MAX_AGE = timedelta(days=1)  # Cashfree's link itself lives 10 minutes
+
+
+@dataclass
+class DropAbandonedHostedKyc:
+    """Worker, hourly: a DigiLocker check nobody finished is closed and its selfie deleted.
+    Without this the selfie of someone who closed the app would stay for ever."""
+
+    uow: TrustUnitOfWork
+    clock: Clock
+    media: MediaLookup
+
+    def __call__(self) -> int:
+        with self.uow:
+            stale = self.uow.kyc.stale_pending(self.clock.now() - HOSTED_SESSION_MAX_AGE, 200)
+            for sub in stale:
+                sub.supersede()
+                self.uow.kyc.save(sub)
+            self.uow.commit()
+        for sub in stale:
+            _discard_selfie(self.media, sub)
+        return len(stale)
 
 
 @dataclass
@@ -366,6 +478,10 @@ class DecideKyc:
             if sub.user_id == cmd.reviewer_id:
                 raise Conflict("reviewers cannot decide their own KYC")
             if cmd.approve:
+                if sub.identity_hash and self.uow.kyc.approved_with_identity(
+                    sub.identity_hash, sub.user_id
+                ):
+                    raise KycDuplicateIdentity("this ID already verifies another account")
                 sub.approve(cmd.reviewer_id, self.clock.now())
             else:
                 assert cmd.reject_reason is not None
@@ -385,6 +501,51 @@ class DecideKyc:
             )
             self.uow.commit()
             return sub
+
+
+@dataclass
+class RevokeKyc:
+    """Staff take a verification back. The badge follows through ``KycDecided``, exactly like
+    a rejection; the person is told and can verify again."""
+
+    uow: TrustUnitOfWork
+    clock: Clock
+
+    def __call__(self, cmd: RevokeKycCmd) -> KycSubmission:
+        with self.uow:
+            sub = self.uow.kyc.get_for_update(cmd.submission_id)
+            if sub.user_id == cmd.reviewer_id:
+                raise Conflict("reviewers cannot decide their own KYC")
+            sub.revoke(cmd.reviewer_id, cmd.reason, self.clock.now(), cmd.note)
+            self.uow.kyc.save(sub)
+            self.uow.outbox.add(sub.pull_events())
+            self.uow.audit.append(
+                AuditEntry(
+                    actor_id=cmd.reviewer_id,
+                    actor_kind="staff",
+                    action="kyc.revoke",
+                    entity_type="kyc_submission",
+                    entity_id=sub.id,
+                    data={"reason": cmd.reason.value},
+                    ip=cmd.reviewer_ip,
+                )
+            )
+            self.uow.commit()
+            return sub
+
+
+@dataclass
+class FindSameIdentity:
+    """For the reviewer: another account already verified with this same document."""
+
+    uow: TrustUnitOfWork
+
+    def __call__(self, sub: KycSubmission) -> uuid.UUID | None:
+        if not sub.identity_hash:
+            return None
+        with self.uow:
+            other = self.uow.kyc.approved_with_identity(sub.identity_hash, sub.user_id)
+            return other.user_id if other else None
 
 
 @dataclass
@@ -440,6 +601,12 @@ class GetMyKyc:
     def __call__(self, user_id: uuid.UUID) -> KycSubmission | None:
         with self.uow:
             return self.uow.kyc.latest_for_user(user_id)
+
+
+class PoliceChecksOff(Conflict):
+    """Police verification is switched off (POLICE_CHECKS_ENABLED)."""
+
+    code = "POLICE_CHECKS_OFF"
 
 
 @dataclass

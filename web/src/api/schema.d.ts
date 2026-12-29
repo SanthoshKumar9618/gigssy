@@ -293,6 +293,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/excel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Reports
+         * @description Admin only. The reports there are, and the filters each one takes.
+         */
+        get: operations["list_reports_admin_v1_excel_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/excel/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download
+         * @description Admin only. An .xlsx with full names, mobile numbers and emails. A POST, because the
+         *     download itself is written to the audit log. 422 ``EXPORT_TOO_BIG``: choose fewer days;
+         *     422 ``EXPORT_FILTER``: this report has no such filter or status.
+         */
+        post: operations["download_admin_v1_excel__kind__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/feedback": {
         parameters: {
             query?: never;
@@ -506,6 +548,27 @@ export interface paths {
          * @description Approve, or reject with a reason code. Audited; the badge updates via the outbox.
          */
         post: operations["decide_kyc_admin_v1_kyc__submission_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/kyc/{submission_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Kyc
+         * @description Take an approved verification back: the badge goes, the person is told and can verify
+         *     again. 409 when it isn't approved. Audited as ``kyc.revoke``.
+         */
+        post: operations["revoke_kyc_admin_v1_kyc__submission_id__revoke_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1061,7 +1124,8 @@ export interface paths {
         };
         /**
          * Search Users
-         * @description A phone is matched exactly through its hash (never a partial/LIKE match on numbers).
+         * @description A phone or email is matched exactly through its hash (never a partial/LIKE match).
+         *     No ``q`` = everyone. For an admin the page is audited as ``pii.contact``.
          */
         get: operations["search_users_admin_v1_users_get"];
         put?: never;
@@ -1079,7 +1143,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** User Detail */
+        /**
+         * User Detail
+         * @description For an admin with phone and email in full, audited as ``pii.contact``.
+         */
         get: operations["user_detail_admin_v1_users__user_id__get"];
         put?: never;
         post?: never;
@@ -2114,8 +2181,9 @@ export interface paths {
         put?: never;
         /**
          * Start Hosted Kyc
-         * @description "Verify with DigiLocker": DigiLocker document + selfie liveness + face match on the
-         *     provider's page. Needs the ``kyc_processing`` consent first. Starting again replaces an
+         * @description "Verify with DigiLocker": the selfie just taken, then the DigiLocker document on the
+         *     provider's page; liveness and face match run on the server when the document arrives.
+         *     Needs the ``kyc_processing`` consent first. Starting again replaces an
          *     unfinished link. 409 ``KYC_ALREADY_VERIFIED`` / while a review is open; 503
          *     ``VERIFICATION_UNAVAILABLE`` when no provider is set up (photo KYC still works).
          */
@@ -2997,6 +3065,7 @@ export interface paths {
         /**
          * Request Police Check
          * @description Manual in v1: upload a police clearance certificate, a reviewer checks it.
+         *     409 ``POLICE_CHECKS_OFF`` while police verification is not used (POLICE_CHECKS_ENABLED).
          */
         post: operations["request_police_check_v1_police_checks_post"];
         delete?: never;
@@ -3454,12 +3523,22 @@ export interface components {
             devices: number;
             /** Display Name */
             display_name: string;
+            /**
+             * Email
+             * @description Admins only; null if there is none
+             */
+            email?: string | null;
             /** Home City Code */
             home_city_code: string | null;
             /** Jobs Done */
             jobs_done: number;
             /** Kyc Status */
             kyc_status: string;
+            /**
+             * Phone
+             * @description In full, admins only; null for a reviewer
+             */
+            phone?: string | null;
             /** Phone Masked */
             phone_masked: string;
             /** Police Status */
@@ -3479,6 +3558,11 @@ export interface components {
              * Format: uuid
              */
             user_id: string;
+            /**
+             * Verified Name
+             * @description The name on the ID (DigiLocker); null for photo checks
+             */
+            verified_name?: string | null;
         };
         /** AdminUserOut */
         AdminUserOut: {
@@ -3489,8 +3573,18 @@ export interface components {
             created_at: string;
             /** Display Name */
             display_name: string;
+            /**
+             * Email
+             * @description Admins only; null if there is none
+             */
+            email?: string | null;
             /** Kyc Status */
             kyc_status: string;
+            /**
+             * Phone
+             * @description In full, admins only; null for a reviewer
+             */
+            phone?: string | null;
             /** Phone Masked */
             phone_masked: string;
             /** Police Status */
@@ -4520,6 +4614,26 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** ExcelReportOut */
+        ExcelReportOut: {
+            /**
+             * Date Label
+             * @description What the days mean: Posted, Joined, ...
+             */
+            date_label: string;
+            /**
+             * Filters
+             * @description Besides the days, which every report has
+             */
+            filters: ("status" | "city" | "category" | "user_id")[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "monthly" | "monthly_jobs" | "users" | "jobs" | "applications" | "payments" | "refunds" | "id_checks" | "reports" | "disputes" | "no_shows" | "suspensions" | "ratings" | "all";
+            /** Statuses */
+            statuses: string[];
+        };
         /**
          * FaceMatchLimits
          * @description The rule's face-score limits (``decide_hosted``), sent so the console never keeps
@@ -4841,6 +4955,15 @@ export interface components {
              */
             starts_on: string;
         };
+        /** HostedStartBody */
+        HostedStartBody: {
+            /**
+             * Selfie Media Id
+             * Format: uuid
+             * @description A finished ``kyc_selfie`` upload; compared with the document's photo
+             */
+            selfie_media_id: string;
+        };
         /** HostedStartResponse */
         HostedStartResponse: {
             /** Provider */
@@ -5096,6 +5219,15 @@ export interface components {
             /** Note */
             note?: string | null;
             reject_reason?: components["schemas"]["RejectReason"] | null;
+        };
+        /** KycRevokeBody */
+        KycRevokeBody: {
+            /**
+             * Note
+             * @description Why; staff see it later
+             */
+            note: string;
+            reason: components["schemas"]["RejectReason"];
         };
         /** KycStatusResponse */
         KycStatusResponse: {
@@ -6446,7 +6578,7 @@ export interface components {
          * RejectReason
          * @enum {string}
          */
-        RejectReason: "blurry" | "mismatch_face" | "mismatch_name" | "expired_id" | "tampered" | "other" | "liveness_failed" | "document_not_verified";
+        RejectReason: "blurry" | "mismatch_face" | "mismatch_name" | "expired_id" | "tampered" | "other" | "liveness_failed" | "document_not_verified" | "under_age";
         /** ReportBody */
         ReportBody: {
             /** Details */
@@ -6974,6 +7106,16 @@ export interface components {
         };
         /** SubmissionDetail */
         SubmissionDetail: {
+            /**
+             * Adult
+             * @description Hosted: 18 or older by the document
+             */
+            adult?: boolean | null;
+            /**
+             * Approve Blockers
+             * @description Why approving will be refused: digilocker | liveness | face_match | age | duplicate. Empty: the reviewer may approve
+             */
+            approve_blockers?: string[];
             /** Checks */
             checks?: components["schemas"]["AdminKycCheckOut"][];
             face_match_limits?: components["schemas"]["FaceMatchLimits"];
@@ -6990,8 +7132,18 @@ export interface components {
              * @default manual
              */
             method?: string;
+            /**
+             * Name Matches
+             * @description Hosted: is it the profile name? A hint; the reviewer decides
+             */
+            name_matches?: boolean | null;
             /** Provider */
             provider?: string | null;
+            /**
+             * Same Id User Id
+             * @description Another account already verified with this same document
+             */
+            same_id_user_id?: string | null;
             /** Status */
             status: string;
             /**
@@ -7011,6 +7163,11 @@ export interface components {
              * Format: uuid
              */
             user_id: string;
+            /**
+             * Verified Name
+             * @description Hosted: the name on the ID
+             */
+            verified_name?: string | null;
         };
         /** SubmitRatingBody */
         SubmitRatingBody: {
@@ -7836,6 +7993,66 @@ export interface operations {
             };
         };
     };
+    list_reports_admin_v1_excel_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExcelReportOut"][];
+                };
+            };
+        };
+    };
+    download_admin_v1_excel__kind__post: {
+        parameters: {
+            query?: {
+                /** @description Day in India, included */
+                first_day?: string | null;
+                /** @description Day in India, included */
+                last_day?: string | null;
+                status?: string | null;
+                city?: string | null;
+                category?: string | null;
+                user_id?: string | null;
+            };
+            header?: never;
+            path: {
+                kind: "monthly" | "monthly_jobs" | "users" | "jobs" | "applications" | "payments" | "refunds" | "id_checks" | "reports" | "disputes" | "no_shows" | "suspensions" | "ratings" | "all";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     feedback_admin_v1_feedback_get: {
         parameters: {
             query?: {
@@ -8151,6 +8368,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["KycDecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KycStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_kyc_admin_v1_kyc__submission_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                submission_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KycRevokeBody"];
             };
         };
         responses: {
@@ -9052,7 +9304,7 @@ export interface operations {
     search_users_admin_v1_users_get: {
         parameters: {
             query?: {
-                /** @description Full phone or name; empty = everyone */
+                /** @description Full phone, email or name */
                 q?: string | null;
                 status?: ("active" | "suspended" | "deletion_pending" | "deleted") | null;
                 limit?: number;
@@ -10970,7 +11222,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostedStartBody"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             201: {
@@ -10979,6 +11235,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HostedStartResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

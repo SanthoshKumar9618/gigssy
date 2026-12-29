@@ -18,7 +18,8 @@ export type KycRejectReason =
   | "tampered"
   | "other"
   | "liveness_failed"
-  | "document_not_verified";
+  | "document_not_verified"
+  | "under_age";
 
 /** RFC 9457 problem+json, as returned by the Gigssy API for every error. */
 export interface ProblemDetail {
@@ -45,8 +46,6 @@ export interface OpsKpiSnapshot {
   /** 6.2: cases waiting for us, and the longest wait */
   open_disputes: number;
   oldest_dispute_minutes: number;
-  police_checks_waiting: number;
-  oldest_police_minutes: number;
   no_shows_7d: number;
   apply_bans_active: number;
   deletions_pending: number;
@@ -110,7 +109,6 @@ export interface WeeklyMetrics {
 export interface AdminCategory {
   code: string;
   name: string;
-  requires_police_check: boolean;
   /** off = hidden in the app, no new gigs (running gigs continue) */
   is_active: boolean;
   sort_order: number;
@@ -122,7 +120,6 @@ export interface AdminCategory {
 export interface CategoryCreate {
   code: string;
   name: string;
-  requires_police_check: boolean;
   sort_order: number;
   boost_urgent_paise?: number;
   boost_wide_paise?: number;
@@ -130,7 +127,6 @@ export interface CategoryCreate {
 }
 export interface CategoryUpdate {
   name?: string;
-  requires_police_check?: boolean;
   is_active?: boolean;
   sort_order?: number;
   reason: string;
@@ -205,7 +201,6 @@ export interface Me {
   status: string;
   roles: string[];
   kyc_status: string;
-  police_status: string;
   rating_avg: number | null;
   rating_count: number;
   jobs_done: number;
@@ -216,15 +211,14 @@ export interface PublicProfile {
   display_name: string;
   home_city_code: string | null;
   id_verified: boolean;
-  police_cleared: boolean;
   rating_avg: number | null;
   rating_count: number;
   jobs_done: number;
 }
 
 // ---------------------------------------------------------------- trust (backend: trust/api)
-/** K1: "manual" = ID photos a reviewer compares; "hosted" = DigiLocker + live selfie + face match
- * on the provider's page (no images here, only the check results). */
+/** K1: "manual" = ID photos a reviewer compares; "hosted" = a selfie and a DigiLocker Aadhaar,
+ * with the results of the automatic liveness and face-match checks. */
 export type KycMethod = "manual" | "hosted";
 
 export interface KycQueueItem {
@@ -273,6 +267,14 @@ export interface KycSubmissionDetail {
   checks?: KycCheckResult[];
   /** The backend rule's face-score limits (trust decide_hosted). */
   face_match_limits?: FaceMatchLimits;
+  /** Hosted: the name on the ID, whether it looks like the profile name, and 18 or older. */
+  verified_name?: string | null;
+  name_matches?: boolean | null;
+  adult?: boolean | null;
+  /** Another account already verified with this same ID. */
+  same_id_user_id?: string | null;
+  /** Why the server will refuse an approval; empty = allowed. */
+  approve_blockers?: string[];
   /** slot name ("front" | "back" | "selfie" | "business_proof") -> 60-second signed URL */
   image_urls: Record<string, string>;
   urls_expire_in_seconds: number;
@@ -293,15 +295,14 @@ export interface KycDecision {
   note?: string;
 }
 
-/** Police-check review (F4.6). */
-export type PoliceQueueItem = Schemas["PoliceQueueItem"];
-export type DecidedPolice = Schemas["DecidedPoliceItem"];
-export type DecidedPoliceStatus = "cleared" | "rejected" | "expired";
+export interface KycRevoke {
+  reason: KycRejectReason;
+  note: string;
+}
+
 export type DecidedKyc = Schemas["DecidedKycItem"];
 export type DecidedKycStatus = "approved" | "rejected";
 export type AccountStatus = "active" | "suspended" | "deletion_pending" | "deleted";
-export type PoliceCheckDetail = Schemas["PoliceCheckDetail"];
-export type PoliceCheckResult = Schemas["PoliceCheckResponse"];
 
 /** Row of GET /admin/v1/reports (open: oldest first; decided: newest first). */
 export interface SafetyReportItem {
@@ -404,7 +405,7 @@ export interface DeadLetter {
 // Taken from the generated contract so they can never drift from the API.
 type Schemas = import("./schema").components["schemas"];
 
-/** Row of GET /admin/v1/users. The phone is masked: "+91 ••••••3210". */
+/** Row of GET /admin/v1/users. `phone` and `email` are null for a reviewer, who gets `phone_masked`. */
 export type AdminUser = Schemas["AdminUserOut"];
 /** GET /admin/v1/users/{id}. */
 export type AdminUserDetail = Schemas["AdminUserDetailOut"];
@@ -416,6 +417,15 @@ export type AdminApplication = Schemas["AdminApplicationOut"];
 export type AuditRow = Schemas["AuditRowOut"];
 export type AuditPage = Schemas["AuditPageOut"];
 export type AuditExport = Schemas["AuditExportOut"];
+/** Excel reports (29 Dec 2026). */
+export type ExcelReport = Schemas["ExcelReportOut"];
+export type ExcelKind = ExcelReport["kind"];
+export type ExcelFilter = Partial<Record<ExcelReport["filters"][number] | "first_day" | "last_day", string>>;
+export interface ExcelFile {
+  name: string;
+  rows: number;
+  content: Blob;
+}
 /** Redesign 6.10: System health, Settings, Boosts, Growth, Fraud signals and Feedback. */
 export type SystemHealth = Schemas["HealthOut"];
 export type Integration = Schemas["Integration"];

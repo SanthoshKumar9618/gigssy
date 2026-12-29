@@ -4,6 +4,8 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Briefcase, Search } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
+import { ExcelLink } from "../components/ExcelLink";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { JOB_STATUSES, isJobStatus, jobTone, showingLine, totalCount } from "./jobs/logic";
@@ -19,6 +21,8 @@ function describeError(err: unknown): string {
 
 /** Staff Jobs list (F2.7): status filter + title/area search, both kept in the URL. */
 export function JobsPage() {
+  const { state } = useAuth();
+  const isAdmin = state.status === "authenticated" && state.me.roles.includes("admin");
   const [params, setParams] = useSearchParams();
   const status = isJobStatus(params.get("status")) ? params.get("status")! : "";
   const q = params.get("q") ?? "";
@@ -93,6 +97,7 @@ export function JobsPage() {
               </button>
             )}
           </form>
+          {isAdmin && <ExcelLink report="jobs" status={status || undefined} />}
           <span>newest first</span>
         </div>
 

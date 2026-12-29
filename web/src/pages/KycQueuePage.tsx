@@ -11,6 +11,7 @@ import type {
   KycRejectReason,
   KycSubmissionDetail,
 } from "../api/types";
+import { RemoveVerification } from "./kyc/RemoveVerification";
 import { DecidedPanel, PersonLink } from "../components/DecidedPanel";
 import { HideTimer } from "../components/HideTimer";
 import { Notice, type NoticeValue } from "../components/Notice";
@@ -25,8 +26,8 @@ import {
   KYC_SLO_MINUTES,
   NAME_CHECK,
   REJECT_REASONS,
-  SLOT_LABEL,
   ageTone,
+  blockedBecause,
   checkLabel,
   checkTone,
   decidedBy,
@@ -38,6 +39,7 @@ import {
   queueTitle,
   secondsLeft,
   shortId,
+  slotLabel,
   whyInReview,
 } from "./kyc/logic";
 import { when } from "./users/logic";
@@ -55,12 +57,16 @@ const submissionId = (item: KycQueueItem) => item.submission_id;
 
 function describeError(err: unknown): string {
   if (err instanceof ApiError) {
+    if (isRefusal(err)) return `Not approved: ${err.message}.`;
     if (err.status === 409) return `${err.message}. Another reviewer may have decided it already; the queue has been refreshed.`;
     if (err.status === 403) return "Your account lacks the reviewer role for this action.";
     return `${err.code}: ${err.message}`;
   }
   return "Can't reach the Gigssy API.";
 }
+
+/** The server refused the approval itself; the submission still waits for a decision. */
+const isRefusal = (err: ApiError) => err.code === "KYC_EVIDENCE_MISSING" || err.code === "KYC_DUPLICATE_IDENTITY";
 
 /** An opened submission and the moment its images must disappear (0 = hidden by hand). */
 interface Opened {
@@ -137,7 +143,7 @@ export function KycQueuePage() {
     },
     onError: (err, v) => {
       setNotice({ tone: "coral", text: describeError(err) });
-      if (err instanceof ApiError && err.status === 409) leave(v.id);
+      if (err instanceof ApiError && err.status === 409 && !isRefusal(err)) leave(v.id);
     },
   });
 
@@ -177,8 +183,8 @@ export function KycQueuePage() {
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
         <PageTitle icon={IdCard} title="KYC review">
-          Oldest first. Opening a submission shows the ID images for 60 seconds (or, for DigiLocker, the check
-          results) and records a <span className="mono">pii.view</span> in the audit log.
+          Oldest first. Opening a submission shows the photos for 60 seconds (for DigiLocker also the
+          check results) and records a <span className="mono">pii.view</span> in the audit log.
         </PageTitle>
         <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
           <StatusBadge label={`${items.length} waiting`} tone="ink" />
@@ -261,7 +267,7 @@ export function KycQueuePage() {
         queryKey={DECIDED_KEY}
         load={gigssyWebApi.getDecidedKyc}
         rowId={(d) => d.submission_id}
-        headers={(status) => ["Person", "ID", status === "rejected" ? "Reason" : "Note", "Decided", "Decided by", "Sent"]}
+        headers={(status) => ["Person", "ID", status === "rejected" ? "Reason" : "Note", "Decided", "Decided by", "Sent", ...(status === "approved" ? ["Undo"] : [])]}
         cells={(d, status) => (
           <>
             <td>
@@ -275,6 +281,19 @@ export function KycQueuePage() {
             <td className="mono">{when(d.decided_at)}</td>
             <td>{decidedBy(d)}</td>
             <td className="mono">{when(d.submitted_at)}</td>
+            {status === "approved" && (
+              <td>
+                <RemoveVerification
+                  id={d.submission_id}
+                  name={d.display_name ?? `…${shortId(d.user_id)}`}
+                  describeError={describeError}
+                  onRemoved={(text) => {
+                    setNotice({ tone: "teal", text });
+                    void queryClient.invalidateQueries({ queryKey: DECIDED_KEY });
+                  }}
+                />
+              </td>
+            )}
           </>
         )}
         describeError={describeError}
@@ -337,7 +356,7 @@ function ReviewPanel({
   onHide: () => void;
   onDecide: (decision: KycDecision) => void;
 }) {
-  // K3: a hosted check has no images: the reviewer decides on the provider's results.
+  // A hosted check has two photos (selfie, DigiLocker photo) and the automatic results.
   const hosted = isHosted(item) || isHosted(opened?.detail ?? {});
   const approveList: readonly string[] = hosted ? HOSTED_APPROVE_CHECKS : APPROVE_CHECKS;
   const reasons = hosted ? HOSTED_REJECT_REASONS : REJECT_REASONS;
@@ -369,7 +388,9 @@ function ReviewPanel({
   // No decision before the images were opened once; afterwards it stays, even when they hide.
   const ready = opened !== null && !deciding;
   const allChecked = checks.length === approveList.length && checks.every(Boolean);
-  const canApprove = ready && allChecked;
+  const blocked = blockedBecause(opened?.detail.approve_blockers);
+  const canApprove = ready && allChecked && !blocked;
+  const slots = opened ? orderedSlots(opened.detail.image_urls) : [];
   const canReject = ready && rejectionIsValid(reason, note);
 
   function approve() {
@@ -416,29 +437,22 @@ function ReviewPanel({
             <Link to={`/admin/users/${item.user_id}`}>Open user</Link>
           </div>
         </div>
-        {opened && !hosted && (
+        {slots.length > 0 && (
           <HideTimer remaining={remaining} what="Images hide" onHide={onHide} />
         )}
       </div>
 
-      {hosted && opened ? (
-        <HostedChecks detail={opened.detail} />
-      ) : hosted ? (
-        <div className="split-gate">
-          <p style={{ margin: 0 }}>
-            Verified on the provider's page: no images, only the result of each check. Opening logs a{" "}
-            <span className="mono">pii.view</span>.
-          </p>
-          <button type="button" className="btn btn-primary" onClick={onOpen} disabled={opening || deciding}>
-            <Eye size={16} aria-hidden /> {opening ? "Opening…" : "Show the check results"} <kbd>O</kbd>
-          </button>
-        </div>
+      {hosted && opened && (
+        <HostedChecks detail={opened.detail} profileName={profile.data?.display_name ?? item.display_name} />
+      )}
+      {opened && slots.length === 0 ? (
+        <p style={{ margin: 0 }}>There are no photos with this submission.</p>
       ) : opened && remaining > 0 ? (
         <div className="id-images">
-          {orderedSlots(opened.detail.image_urls).map(([slot, url]) => (
+          {slots.map(([slot, url]) => (
             <figure key={slot}>
-              <SignedImage url={url} label={SLOT_LABEL[slot] ?? slot} />
-              <figcaption>{SLOT_LABEL[slot] ?? slot}</figcaption>
+              <SignedImage url={url} label={slotLabel(slot, hosted)} />
+              <figcaption>{slotLabel(slot, hosted)}</figcaption>
             </figure>
           ))}
         </div>
@@ -447,7 +461,9 @@ function ReviewPanel({
           <p style={{ margin: 0 }}>
             {opened
               ? "The images are hidden again. Opening them logs another "
-              : "The ID images stay hidden until you open them. Opening logs a "}
+              : hosted
+                ? "The selfie, the DigiLocker photo and the check results stay hidden until you open them. Opening logs a "
+                : "The ID images stay hidden until you open them. Opening logs a "}
             <span className="mono">pii.view</span>.
           </p>
           <button
@@ -456,7 +472,7 @@ function ReviewPanel({
             onClick={onOpen}
             disabled={opening || deciding}
           >
-            <Eye size={16} aria-hidden /> {opening ? "Opening…" : opened ? "Open again" : "Show the images"} <kbd>O</kbd>
+            <Eye size={16} aria-hidden /> {opening ? "Opening…" : opened ? "Open again" : hosted ? "Show photos and results" : "Show the images"} <kbd>O</kbd>
           </button>
         </div>
       )}
@@ -488,7 +504,12 @@ function ReviewPanel({
             <button type="button" className="btn btn-teal" style={{ minHeight: 48 }} disabled={!canApprove} onClick={approve}>
               Approve <kbd>A</kbd>
             </button>
-            {!allChecked && (
+            {blocked && (
+              <p role="note" style={{ margin: 0, fontWeight: 600, color: "var(--color-coral-ink)" }}>
+                {blocked}
+              </p>
+            )}
+            {!blocked && !allChecked && (
               <small style={{ color: "var(--color-ink-muted)" }}>Tick all {approveList.length} checks to approve.</small>
             )}
             <fieldset ref={reasonsRef} className="reason-chips" disabled={deciding}>
@@ -527,8 +548,8 @@ function ReviewPanel({
   );
 }
 
-/** K3: the provider's result for each check, with scores. Staff only: the app shows no scores. */
-function HostedChecks({ detail }: { detail: KycSubmissionDetail }) {
+/** Who the ID says this is, and each check with its score. Staff only: the app shows neither. */
+function HostedChecks({ detail, profileName }: { detail: KycSubmissionDetail; profileName?: string | null }) {
   const checks: KycCheckResult[] = detail.checks ?? [];
   const limits = detail.face_match_limits;
   const why = whyInReview(checks, limits);
@@ -538,6 +559,28 @@ function HostedChecks({ detail }: { detail: KycSubmissionDetail }) {
         Provider <span className="mono">{detail.provider ?? "unknown"}</span>
         {detail.submitted_at ? <> · started {when(detail.submitted_at)}</> : null}
       </div>
+      <dl aria-label="Who the ID says this is" style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "0.35rem 1rem", margin: 0 }}>
+        <dt>Name on the ID</dt>
+        <dd style={{ margin: 0 }}>
+          <strong>{detail.verified_name ?? "not sent"}</strong>{" "}
+          {detail.name_matches != null && (
+            <StatusBadge
+              label={detail.name_matches ? "like the profile" : "different from the profile"}
+              tone={detail.name_matches ? "teal" : "amber"}
+            />
+          )}
+        </dd>
+        <dt>Name on the profile</dt>
+        <dd style={{ margin: 0 }}>{profileName ?? "hidden"}</dd>
+        <dt>18 or older</dt>
+        <dd style={{ margin: 0 }}>{detail.adult == null ? "not known" : detail.adult ? "yes" : "no"}</dd>
+      </dl>
+      {detail.same_id_user_id && (
+        <p role="alert" style={{ margin: 0, fontWeight: 600 }}>
+          This same ID already verifies another account:{" "}
+          <Link to={`/admin/users/${detail.same_id_user_id}`}>open that user</Link>.
+        </p>
+      )}
       {checks.length === 0 ? (
         <p style={{ margin: 0 }}>The provider sent no check results. Reject with "Other" and ask for ID photos.</p>
       ) : (

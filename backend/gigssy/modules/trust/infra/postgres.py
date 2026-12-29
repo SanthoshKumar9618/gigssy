@@ -7,7 +7,7 @@ The schema's partial unique indexes back the domain rules at the database level:
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
@@ -17,6 +17,7 @@ from gigssy.modules.trust.domain.models import (
     CheckStatus,
     CheckType,
     IdType,
+    KycDuplicateIdentity,
     KycMethod,
     KycStatus,
     KycSubmission,
@@ -35,7 +36,8 @@ if TYPE_CHECKING:
 _KYC_COLUMNS = """
     id, user_id, id_type, id_last4, front_media_id, back_media_id, selfie_media_id,
     business_proof_media_id, status, reviewer_id, reject_reason, reviewer_note,
-    submitted_at, decided_at, method, provider, provider_ref, decided_by
+    submitted_at, decided_at, method, provider, provider_ref, decided_by,
+    verified_name, adult, identity_hash
 """
 _POLICE_COLUMNS = """
     id, user_id, status, certificate_media_id, valid_until, reviewer_id, reviewer_note,
@@ -63,6 +65,9 @@ def _kyc(row: Any) -> KycSubmission:
         provider=row["provider"],
         provider_ref=row["provider_ref"],
         decided_by=row["decided_by"],
+        verified_name=row["verified_name"],
+        adult=row["adult"],
+        identity_hash=row["identity_hash"],
     )
 
 
@@ -190,6 +195,25 @@ class SqlKycRepository:
         ).mappings()
         return [_kyc(r) for r in rows]
 
+    def approved_with_identity(
+        self, identity_hash: str, not_user: uuid.UUID
+    ) -> KycSubmission | None:
+        return self._one(  # kyc_one_identity index
+            "identity_hash = :h AND status = 'approved' AND user_id <> :u LIMIT 1",
+            {"h": identity_hash, "u": not_user},
+        )
+
+    def stale_pending(self, before: datetime, limit: int) -> list[KycSubmission]:
+        rows = self._s.execute(
+            text(
+                f"SELECT {_KYC_COLUMNS} FROM trust.kyc_submissions "
+                "WHERE status = 'pending' AND submitted_at < :b "
+                "ORDER BY submitted_at LIMIT :n FOR UPDATE SKIP LOCKED"
+            ),
+            {"b": before, "n": limit},
+        ).mappings()
+        return [_kyc(r) for r in rows]
+
     def save(self, sub: KycSubmission) -> None:
         params = {
             "id": sub.id,
@@ -210,6 +234,9 @@ class SqlKycRepository:
             "provider": sub.provider,
             "provider_ref": sub.provider_ref,
             "decided_by": sub.decided_by,
+            "verified_name": sub.verified_name,
+            "adult": sub.adult,
+            "identity_hash": sub.identity_hash,
         }
         try:
             with self._s.begin_nested():  # savepoint: a unique violation can't poison the txn
@@ -220,19 +247,24 @@ class SqlKycRepository:
                             (id, user_id, id_type, id_last4, front_media_id, back_media_id,
                              selfie_media_id, business_proof_media_id, status, reviewer_id,
                              reject_reason, reviewer_note, submitted_at, decided_at,
-                             method, provider, provider_ref, decided_by)
+                             method, provider, provider_ref, decided_by,
+                             verified_name, adult, identity_hash)
                         VALUES
                             (:id, :user_id, :id_type, :id_last4, :front, :back, :selfie,
                              :business, :status, :reviewer_id, :reject_reason, :reviewer_note,
                              COALESCE(:submitted_at, now()), :decided_at,
-                             :method, :provider, :provider_ref, :decided_by)
+                             :method, :provider, :provider_ref, :decided_by,
+                             :verified_name, :adult, :identity_hash)
                         ON CONFLICT (id) DO UPDATE SET
                             status = EXCLUDED.status, reviewer_id = EXCLUDED.reviewer_id,
                             reject_reason = EXCLUDED.reject_reason,
                             reviewer_note = EXCLUDED.reviewer_note,
                             decided_at = EXCLUDED.decided_at,
                             decided_by = EXCLUDED.decided_by,
-                            id_type = EXCLUDED.id_type, id_last4 = EXCLUDED.id_last4
+                            id_type = EXCLUDED.id_type, id_last4 = EXCLUDED.id_last4,
+                            front_media_id = EXCLUDED.front_media_id,
+                            verified_name = EXCLUDED.verified_name,
+                            adult = EXCLUDED.adult, identity_hash = EXCLUDED.identity_hash
                         """
                     ),
                     params,
@@ -260,6 +292,8 @@ class SqlKycRepository:
         except IntegrityError as exc:
             if "kyc_one_open" in str(exc.orig):  # a parallel submit won the race
                 raise Conflict("kyc already in review") from exc
+            if "kyc_one_identity" in str(exc.orig):  # two accounts approved at once
+                raise KycDuplicateIdentity("this ID already verifies another account") from exc
             if "kyc_one_pending" in str(exc.orig):  # two "Verify" taps at once
                 raise Conflict("a verification is already being started") from exc
             raise

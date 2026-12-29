@@ -63,7 +63,6 @@ it("shows badges, numbers, how the stars spread and each review with its Indian 
   expect(screen.getByText("Ravi Kumar")).toBeOnTheScreen();
   expect(screen.getByText("Bengaluru")).toBeOnTheScreen();
   expect(screen.getByText("ID verified")).toBeOnTheScreen();
-  expect(screen.queryByText("Police verified")).toBeNull();
   expect(screen.getByLabelText("14 gigs done")).toBeOnTheScreen();
   expect(screen.getByLabelText("5 stars: 1")).toBeOnTheScreen();
   expect(screen.getByLabelText("1 star: 0")).toBeOnTheScreen();

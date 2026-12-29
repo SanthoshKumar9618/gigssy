@@ -108,7 +108,7 @@ describe("Job ticket wording (redesign step 4.2)", () => {
   });
 
   it("puts the person's own work first in the category row and never hides the picked one", () => {
-    const all = Array.from({ length: 20 }, (_, i) => ({ code: `c${i}`, name: `C${i}`, requires_police_check: false }));
+    const all = Array.from({ length: 20 }, (_, i) => ({ code: `c${i}`, name: `C${i}` }));
     const codes = (skills: string[], picked: string | null) => stripCategories(all, skills, picked ? [picked] : [], 4).map((c) => c.code);
     expect(codes([], null)).toEqual(["c0", "c1", "c2", "c3"]);
     expect(codes(["c9", "c5"], "c1")).toEqual(["c5", "c9", "c0", "c1"]);

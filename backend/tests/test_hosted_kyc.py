@@ -9,16 +9,20 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 import pytest
 
 from gigssy.config import InsecureConfiguration, _kyc_app_link, get_settings
+from gigssy.modules.media.application.use_cases import InProcessMediaGateway
 from gigssy.modules.trust.application.use_cases import (
+    DropAbandonedHostedKyc,
     HandleKycWebhook,
+    HostedStart,
     StartHostedKyc,
     SubmitKyc,
 )
@@ -35,6 +39,7 @@ from gigssy.modules.trust.domain.models import (
     VerificationCheck,
     VerificationUnavailable,
     decide_hosted,
+    names_match,
 )
 from gigssy.modules.trust.infra.adapters import InMemoryTrustUoW
 from gigssy.modules.trust.infra.kyc_providers import (
@@ -51,6 +56,7 @@ from tests.test_trust import (
     _media,
     _relay,
     _sql,
+    _upload,
     _upload_http,
     needs_db,
 )
@@ -96,24 +102,34 @@ def _result(
         ),
         id_type=id_type,
         id_last4="4821",
+        adult=True,
     )
 
 
+FILES = _media()
+
+
 def _start(
-    uow: InMemoryTrustUoW, provider: MockKycProvider | None = None, consent: Any = _yes
-) -> StartHostedKyc:
-    return StartHostedKyc(
+    uow: InMemoryTrustUoW,
+    provider: Any = None,
+    consent: Any = _yes,
+    files: InProcessMediaGateway = FILES,
+) -> Callable[[uuid.UUID], HostedStart]:
+    """Takes a fresh selfie and starts, like the app."""
+    start = StartHostedKyc(
         uow,
         Clock(),
         provider or MockKycProvider(SECRET),
         consent,
         "https://api.example/v1/kyc/return",
+        files,
     )
+    return lambda user: start(user, _upload(files, user, "kyc_selfie"))
 
 
 def _deliver(uow: InMemoryTrustUoW, provider: MockKycProvider, ref: str, outcome: str) -> str:
     body, headers = provider.webhook_for(ref, outcome)
-    return HandleKycWebhook(uow, Clock(), provider)("mock", body, headers)
+    return HandleKycWebhook(uow, Clock(), provider, FILES)("mock", body, headers)
 
 
 # ================================================================ the decision rule
@@ -149,11 +165,51 @@ def test_check_scores_must_be_0_to_100() -> None:
         VerificationCheck(CheckType.FACE_MATCH, CheckStatus.PASSED, Decimal(101))
 
 
+def test_under_18_is_refused_and_an_unknown_age_is_never_approved() -> None:
+    young = decide_hosted(replace(_result(), adult=False))
+    assert (young.status, young.reason) == (KycStatus.REJECTED, RejectReason.UNDER_AGE)
+    assert decide_hosted(replace(_result(), adult=None)).status is KycStatus.IN_REVIEW
+    assert decide_hosted(replace(_result(), staff_only=True)).status is KycStatus.IN_REVIEW
+
+
+@pytest.mark.parametrize(
+    ("profile", "document", "same"),
+    [
+        ("Santhosh Kumar", "SANTHOSH KUMAR T", True),
+        ("T. Santhosh Kumar", "Santhosh Kumar T", True),
+        ("Santhosh Kumar", "Ravi Kumar", False),
+        ("S K", "Santhosh Kumar", False),  # initials alone say nothing
+        ("X Santhosh", "Santhosh Kumar", False),
+    ],
+)
+def test_names_match(profile: str, document: str, same: bool) -> None:
+    assert names_match(profile, document) is same
+
+
 # ================================================================ use cases (in memory)
+def test_an_abandoned_check_is_closed_after_a_day_and_its_selfie_deleted() -> None:
+    uow, files = InMemoryTrustUoW(), _media()
+    sub = _start(uow, files=files)(uuid.uuid4()).submission
+
+    class Later:
+        def __init__(self, hours: int) -> None:
+            self.hours = hours
+
+        def now(self) -> datetime:
+            return T0 + timedelta(hours=self.hours)
+
+    assert DropAbandonedHostedKyc(uow, Later(23), files)() == 0
+    assert DropAbandonedHostedKyc(uow, Later(25), files)() == 1
+    assert sub.status is KycStatus.SUPERSEDED and sub.selfie_media_id is not None
+    assert files.repo.get(sub.selfie_media_id).delete_after is not None
+
+
 def test_start_needs_a_provider_and_the_kyc_consent() -> None:
     uow = InMemoryTrustUoW()
     with pytest.raises(VerificationUnavailable):
-        StartHostedKyc(uow, Clock(), None, _yes, "gigssy://kyc/done")(uuid.uuid4())
+        StartHostedKyc(uow, Clock(), None, _yes, "gigssy://kyc/done", FILES)(
+            uuid.uuid4(), uuid.uuid4()
+        )
     with pytest.raises(KycConsentRequired):
         _start(uow, consent=_no)(uuid.uuid4())
     assert uow.kyc.rows == {}
@@ -182,7 +238,9 @@ def test_all_three_passing_approves_automatically_and_is_audited() -> None:
     assert {c.check_type for c in sub.checks} == set(CheckType)
     [event] = uow.outbox.events
     assert event.type == "KycDecided" and event.payload["outcome"] == "approved"
-    assert event.payload["decided_by"] == "auto" and event.payload["media_ids"] == ""
+    assert event.payload["decided_by"] == "auto" and event.payload["media_ids"] == str(
+        sub.selfie_media_id
+    )
     [audit] = uow.audit.entries
     assert (audit.action, audit.actor_kind, audit.actor_id) == ("kyc.auto_approve", "system", None)
 
@@ -222,7 +280,7 @@ def test_cancelled_on_the_provider_page_lets_the_person_start_again() -> None:
 def test_bad_signature_wrong_provider_and_unknown_ref() -> None:
     uow, mock = InMemoryTrustUoW(), MockKycProvider(SECRET)
     body, headers = mock.webhook_for("nobody", "verified")
-    handle = HandleKycWebhook(uow, Clock(), mock)
+    handle = HandleKycWebhook(uow, Clock(), mock, FILES)
     with pytest.raises(InvalidProviderSignature):
         handle("mock", body, {MOCK_SIGNATURE_HEADER: "0" * 64})
     with pytest.raises(InvalidProviderSignature):
@@ -256,6 +314,10 @@ def test_photo_kyc_replaces_an_unfinished_provider_link() -> None:
     assert uow.kyc.latest_for_user(me) is photo
 
 
+def _no_selfie(_ref: str) -> bytes | None:
+    return None
+
+
 def test_mock_payload_keeps_only_the_outcome_and_last_four() -> None:
     mock = MockKycProvider(SECRET)
     body, headers = mock.webhook_for("r1", "verified")
@@ -264,10 +326,10 @@ def test_mock_payload_keeps_only_the_outcome_and_last_four() -> None:
     raw = json.dumps(data).encode()
     from gigssy.modules.trust.infra.kyc_providers import sign
 
-    result = mock.parse_webhook(raw, {MOCK_SIGNATURE_HEADER: sign(SECRET, raw)})
+    result = mock.parse_webhook(raw, {MOCK_SIGNATURE_HEADER: sign(SECRET, raw)}, _no_selfie)
     assert result.id_last4 == "4821" and not hasattr(result, "photo_base64")
     with pytest.raises(DomainError):
-        mock.parse_webhook(b"[]", {MOCK_SIGNATURE_HEADER: sign(SECRET, b"[]")})
+        mock.parse_webhook(b"[]", {MOCK_SIGNATURE_HEADER: sign(SECRET, b"[]")}, _no_selfie)
 
 
 def test_provider_settings() -> None:
@@ -330,8 +392,12 @@ def test_the_app_link_must_be_our_app(raw: str) -> None:
 
 
 # ================================================================ end-to-end (real Postgres)
+def _selfie(client: Any, auth: dict[str, str]) -> dict[str, str]:
+    return {"selfie_media_id": _upload_http(client, auth, "kyc_selfie")}
+
+
 def _start_http(client: Any, auth: dict[str, str]) -> dict[str, Any]:
-    r = client.post("/v1/kyc/hosted/start", headers=auth)
+    r = client.post("/v1/kyc/hosted/start", json=_selfie(client, auth), headers=auth)
     assert r.status_code == 201, r.text
     body: dict[str, Any] = r.json()
     return body
@@ -373,7 +439,9 @@ def test_hosted_journey_verified_by_all_three_checks() -> None:
 
         _relay(client)  # KycDecided -> Identity badge + inbox
         assert client.get("/v1/me", headers=user["auth"]).json()["kyc_status"] == "verified"
-        again = client.post("/v1/kyc/hosted/start", headers=user["auth"])
+        again = client.post(
+            "/v1/kyc/hosted/start", json=_selfie(client, user["auth"]), headers=user["auth"]
+        )
         assert again.status_code == 409 and again.json()["code"] == "KYC_ALREADY_VERIFIED"
 
     sid = uuid.UUID(started["submission_id"])
@@ -384,7 +452,7 @@ def test_hosted_journey_verified_by_all_three_checks() -> None:
     )
     assert dict(rows[0]) == {
         "method": "hosted", "id_last4": "4821", "decided_by": "auto",
-        "reviewer_id": None, "front_media_id": None,  # no photos stored by us
+        "reviewer_id": None, "front_media_id": None,  # the mock sends no document photo
     }  # fmt: skip
     checks = _sql(
         "select check_type, status, score from trust.verification_checks "
@@ -415,7 +483,9 @@ def test_hosted_needs_review_reaches_the_reviewer_who_decides() -> None:
         detail = client.get(
             f"/admin/v1/kyc/{started['submission_id']}", headers=reviewer["auth"]
         ).json()
-        assert detail["image_urls"] == {} and len(detail["checks"]) == 3
+        assert set(detail["image_urls"]) == {"selfie"} and len(detail["checks"]) == 3
+        assert (detail["verified_name"], detail["adult"]) == ("Test Person", True)
+        assert detail["name_matches"] is False and detail["approve_blockers"] == []
         # K3: the reviewer sees each result with its score, in the provider's order
         assert detail["provider"] == "mock" and detail["submitted_at"]
         assert [(c["check_type"], c["status"], c["score"]) for c in detail["checks"]] == [
@@ -435,6 +505,18 @@ def test_hosted_needs_review_reaches_the_reviewer_who_decides() -> None:
             headers=reviewer["auth"],
         )
         assert decided.status_code == 200 and decided.json()["decided_by"] == "staff"
+        _relay(client)
+        assert client.get("/v1/me", headers=user["auth"]).json()["kyc_status"] == "verified"
+        renamed = client.patch("/v1/me", json={"display_name": "New Name"}, headers=user["auth"])
+        assert renamed.status_code == 409 and renamed.json()["code"] == "NAME_LOCKED"
+
+        url = f"/admin/v1/kyc/{started['submission_id']}/revoke"
+        body = {"reason": "mismatch_face", "note": "someone else in the selfie"}
+        assert client.post(url, json=body, headers=user["auth"]).status_code == 403
+        assert client.post(url, json=body, headers=reviewer["auth"]).status_code == 200
+        assert client.post(url, json=body, headers=reviewer["auth"]).status_code == 409
+        _relay(client)
+        assert client.get("/v1/me", headers=user["auth"]).json()["kyc_status"] == "rejected"
 
 
 @needs_db
@@ -500,5 +582,7 @@ def test_hosted_start_needs_login_and_consent() -> None:
         from tests.test_trust import _login, _phone
 
         user = _login(client, _phone(), "No Consent")
-        r = client.post("/v1/kyc/hosted/start", headers=user["auth"])
+        r = client.post(
+            "/v1/kyc/hosted/start", json=_selfie(client, user["auth"]), headers=user["auth"]
+        )
         assert r.status_code == 422 and r.json()["code"] == "KYC_CONSENT_REQUIRED"

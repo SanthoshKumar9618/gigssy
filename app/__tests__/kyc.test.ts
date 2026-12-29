@@ -48,7 +48,7 @@ describe("KYC rules", () => {
 
 describe("K2 hosted KYC rules", () => {
   it("explains the new hosted refusal codes", () => {
-    expect(rejectText("liveness_failed")).toMatch(/live selfie/);
+    expect(rejectText("liveness_failed")).toMatch(/new selfie/);
     expect(rejectText("document_not_verified")).toMatch(/DigiLocker/);
     expect(rejectText("mismatch_face")).toMatch(/selfie/);
   });
@@ -81,11 +81,12 @@ describe("K2 hosted KYC rules", () => {
   });
 });
 
-describe("KYC consent text 2026-12b", () => {
+describe("KYC consent text 2026-12c", () => {
   it("is the English text the screen shows, and names both ways of checking", () => {
-    expect(KYC_CONSENT_VERSION).toBe("2026-12b");
+    expect(KYC_CONSENT_VERSION).toBe("2026-12c");
     expect(en["kyc.consent"]).toBe(KYC_CONSENT_TEXT);
     expect(KYC_CONSENT_TEXT).toMatch(/DigiLocker/);
+    expect(KYC_CONSENT_TEXT).toMatch(/matches my Aadhaar photo/);
     expect(KYC_CONSENT_TEXT).toMatch(/photos of my ID/);
     expect(KYC_CONSENT_TEXT).toMatch(/30 days/);
   });

@@ -43,7 +43,7 @@ jest.mock("../src/api/queries", () => ({
   useDrafts: () => mockDrafts,
   useFavourites: () => ({ data: undefined }),
   useJob: () => mockJob,
-  useMeta: () => mockOk({ addressVisibleFrom: null, categories: [{ code: "event_staff", name: "Event staff", requires_police_check: false }] }),
+  useMeta: () => mockOk({ addressVisibleFrom: null, categories: [{ code: "event_staff", name: "Event staff" }] }),
 }));
 let mockLoc: unknown = { status: "ask" };
 jest.mock("../src/lib/location", () => ({ useCurrentLocation: () => ({ state: mockLoc, retry: jest.fn() }), preciseFix: jest.fn() }));

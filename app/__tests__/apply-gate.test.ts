@@ -3,7 +3,6 @@ import { applyPrecheck, applyRefusal, closedJobBlock } from "../src/lib/applyGat
 describe("applyRefusal", () => {
   it.each([
     ["KYC_REQUIRED", "kyc"],
-    ["POLICE_CHECK_REQUIRED", "police"],
     ["BLOCKED", "feed"],
     ["SLOTS_FULL", "feed"],
     ["JOB_NOT_OPEN", "feed"],
@@ -25,29 +24,18 @@ describe("applyRefusal", () => {
 });
 
 describe("applyPrecheck", () => {
-  const verified = { kycStatus: "verified", policeStatus: "none" };
-
   it("lets a verified person try an ordinary gig", () => {
-    expect(applyPrecheck(verified, false)).toBeNull();
+    expect(applyPrecheck("verified")).toBeNull();
   });
 
   it("sends an unverified person to KYC", () => {
-    expect(applyPrecheck({ kycStatus: "none", policeStatus: "none" }, false)?.action?.fix).toBe("kyc");
-    expect(applyPrecheck({ kycStatus: "rejected", policeStatus: "none" }, false)?.code).toBe("KYC_REQUIRED");
+    expect(applyPrecheck("none")?.action?.fix).toBe("kyc");
+    expect(applyPrecheck("rejected")?.code).toBe("KYC_REQUIRED");
   });
 
   it("says the ID is in review instead of asking again", () => {
-    const block = applyPrecheck({ kycStatus: "in_review", policeStatus: "none" }, false);
+    const block = applyPrecheck("in_review");
     expect(block?.title).toBe("Your ID is being checked");
-  });
-
-  it("asks for police verification only on flagged categories, and KYC comes first", () => {
-    expect(applyPrecheck(verified, true)?.code).toBe("POLICE_CHECK_REQUIRED");
-    expect(applyPrecheck({ kycStatus: "verified", policeStatus: "cleared" }, true)).toBeNull();
-    expect(applyPrecheck({ kycStatus: "verified", policeStatus: "expired" }, true)?.code).toBe("POLICE_EXPIRED");
-    expect(applyPrecheck({ kycStatus: "verified", policeStatus: "in_review" }, true)?.code).toBe("POLICE_IN_REVIEW");
-    expect(applyPrecheck({ kycStatus: "verified", policeStatus: "rejected" }, true)?.action?.fix).toBe("police");
-    expect(applyPrecheck({ kycStatus: "none", policeStatus: "none" }, true)?.code).toBe("KYC_REQUIRED");
   });
 });
 

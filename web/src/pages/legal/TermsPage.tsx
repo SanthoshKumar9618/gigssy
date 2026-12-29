@@ -41,9 +41,8 @@ export function TermsPage() {
       <h2>4. Gigs, pay and safety</h2>
       <p>
         Clients describe the work, time and pay honestly. Workers turn up for the gigs they accept. The client pays
-        the worker directly as agreed; Gigssy is not the employer of either side. Some categories (for example home
-        work and security) need a verified police check. Not turning up after being hired counts against your
-        account.
+        the worker directly as agreed; Gigssy is not the employer of either side. Not turning up after
+        being hired counts against your account.
       </p>
 
       <h2>5. Payments to Gigssy</h2>

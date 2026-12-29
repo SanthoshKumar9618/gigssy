@@ -37,7 +37,7 @@ import { PlaceCard } from "../../src/components/PlacePicker";
 import { HoursQuick, HoursStepper, TimeField } from "../../src/components/WhenFields";
 import { suggestedStart } from "../../src/lib/time";
 import { colors, fonts, radii, spacing } from "../../src/theme/tokens";
-import { ArrowRight, Bell, Check, Eye, Lock, MapPin, ShieldCheck } from "../../src/ui/icons";
+import { ArrowRight, Bell, Check, Eye, Lock, MapPin } from "../../src/ui/icons";
 import {
   BottomBar,
   Button,
@@ -459,10 +459,6 @@ function PostForm({ draft, invite }: { draft: Draft | null; invite?: string }) {
                 icon={addressOpen ? <Eye color={colors.tealInk} size={16} /> : <Lock color={colors.tealInk} size={16} />}
                 title={t(addressOpen ? "newJob.addressOpen" : "newJob.address")}
                 body={`${fullAddress(form)}\n${t(addressOpen ? "newJob.addressHintOpen" : "newJob.addressHint")}`}
-              />
-              <Fact
-                icon={<ShieldCheck color={colors.ink} size={16} />}
-                title={t(category?.requires_police_check ? "job.policeNeeded" : "newJob.noPolice")}
               />
               <TextLinkButton title={t("newJob.edit")} onPress={() => setStep(2)} />
             </Card>
