@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import ipaddress
 import uuid
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from typing import Annotated, Protocol
 
 from fastapi import Depends, Request
@@ -77,11 +78,18 @@ def current_user_id(caller: Annotated[Caller, Depends(current_caller)]) -> uuid.
     return caller.user_id
 
 
-def current_staff(caller: Annotated[Caller, Depends(current_caller)]) -> Caller:
-    """Reviewer/admin only (doc 3: staff-only role on /admin/v1)."""
+def current_staff(request: Request, caller: Annotated[Caller, Depends(current_caller)]) -> Caller:
+    """Reviewer/admin only (doc 3: staff-only role on /admin/v1).
+
+    The token says who was staff when it was made. Here the database is asked too, so a
+    suspension or a removed role counts at once and not when the token runs out."""
     if not caller.roles & STAFF_ROLES:
         raise Forbidden("staff only")
-    return caller
+    staff_roles: Callable[[uuid.UUID], frozenset[str]] = request.app.state.staff_roles
+    roles = caller.roles & staff_roles(caller.user_id)
+    if not roles:
+        raise Forbidden("this account has no staff access now")
+    return replace(caller, roles=roles)
 
 
 CurrentCaller = Annotated[Caller, Depends(current_caller)]

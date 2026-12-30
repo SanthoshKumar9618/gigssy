@@ -1,0 +1,23 @@
+name: admin
+
+on:
+  pull_request:
+    paths: ["admin/**", "contracts/**"]
+  push:
+    branches: [master]
+    paths: ["admin/**", "contracts/**"]
+
+jobs:
+  check-and-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install
+      - name: Generated API types match contracts/openapi.json
+        run: npm run check:api
+      - run: npm run typecheck && npm run lint && npm test && npm run build

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Redirect, useRouter } from "expo-router";
 import { StyleSheet, View } from "react-native";
 import { friendlyMessage, isApiError } from "../../src/api/client";
-import { useCodeChannel } from "../../src/api/queries";
+import { useCodeChannel, useSignUpCodesToBoth } from "../../src/api/queries";
 import { useSession } from "../../src/auth/SessionContext";
 import { CODE_LENGTH, CodeBoxes, RESEND_AFTER_S, ResendLink } from "../../src/components/CodeBoxes";
 import { PageIntro } from "../../src/components/PageIntro";
@@ -28,7 +28,8 @@ export default function SignUpScreen() {
   const { t } = useT();
   const { status, requestOtp, requestEmailCode, signUp } = useSession();
   const channel = useCodeChannel();
-  const byEmail = channel === "email";
+  const toBoth = useSignUpCodesToBoth();
+  const byEmail = !toBoth && channel === "email";
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
@@ -36,7 +37,8 @@ export default function SignUpScreen() {
   const [confirm, setConfirm] = useState("");
   const [code, setCode] = useState("");
   const [step, setStep] = useState<"details" | "code">("details");
-  const [sentTo, setSentTo] = useState("");
+  /** Where the codes went; only what was really sent. */
+  const [sent, setSent] = useState<{ last4?: string; email?: string }>({});
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [exists, setExists] = useState(false);
@@ -73,12 +75,18 @@ export default function SignUpScreen() {
     if (!check() || !e164 || !cleanEmail) return;
     setBusy(true);
     try {
-      if (byEmail) {
-        const res = await requestEmailCode(cleanEmail);
-        setSentTo(res.email_masked);
+      if (toBoth) {
+        // Two codes, either is enough: go on if at least one is on its way.
+        const [sms, mail] = await Promise.allSettled([requestOtp(e164), requestEmailCode(cleanEmail)]);
+        if (sms.status === "rejected" && mail.status === "rejected") throw sms.reason;
+        setSent({
+          last4: sms.status === "fulfilled" ? sms.value.phone_last4 : undefined,
+          email: mail.status === "fulfilled" ? mail.value.email_masked : undefined,
+        });
+      } else if (byEmail) {
+        setSent({ email: (await requestEmailCode(cleanEmail)).email_masked });
       } else {
-        const res = await requestOtp(e164);
-        setSentTo(res.phone_last4);
+        setSent({ last4: (await requestOtp(e164)).phone_last4 });
       }
       setCode("");
       setErrors({});
@@ -140,12 +148,14 @@ export default function SignUpScreen() {
       <View style={styles.page}>
         <Screen scroll edges={[]}>
           <PageIntro
-            Icon={byEmail ? Mail : Smartphone}
-            title={t(byEmail ? "auth.confirmEmail" : "auth.confirmNumber")}
+            Icon={sent.last4 ? Smartphone : Mail}
+            title={t(sent.last4 && sent.email ? "auth.enterCode" : sent.last4 ? "auth.confirmNumber" : "auth.confirmEmail")}
             body={
-              byEmail
-                ? `${t("auth.sentToEmail", { email: sentTo })} ${t("auth.emailFill")}`
-                : t("auth.sentTo", { last4: sentTo })
+              sent.last4 && sent.email
+                ? `${t("auth.sentToBoth", { last4: sent.last4, email: sent.email })} ${t("auth.eitherCode")}`
+                : sent.last4
+                  ? t("auth.sentTo", { last4: sent.last4 })
+                  : `${t("auth.sentToEmail", { email: sent.email ?? "" })} ${t("auth.emailFill")}`
             }
           />
           <CodeBoxes value={code} onChange={setCode} label="OTP" error={!!errors.code} editable={!busy} />
@@ -189,7 +199,7 @@ export default function SignUpScreen() {
     <View style={styles.page}>
       <Screen scroll edges={[]}>
         <Badge label={t("auth.step", { n: 1, total: 3 })} tone="amber" />
-        <PageIntro title={t("auth.signupTitle")} body={t(byEmail ? "auth.signupIntroEmail" : "auth.signupIntro")} />
+        <PageIntro title={t("auth.signupTitle")} body={t(toBoth ? "auth.signupIntroBoth" : byEmail ? "auth.signupIntroEmail" : "auth.signupIntro")} />
         <TextField
           label={t("auth.yourName")}
           value={name}
@@ -225,7 +235,7 @@ export default function SignUpScreen() {
           placeholder="you@example.com"
           editable={!busy}
           error={errors.email}
-          hint={t(byEmail ? "auth.emailHintCode" : "auth.emailHint")}
+          hint={t(byEmail || toBoth ? "auth.emailHintCode" : "auth.emailHint")}
         />
         <PasswordField
           label={t("auth.password")}

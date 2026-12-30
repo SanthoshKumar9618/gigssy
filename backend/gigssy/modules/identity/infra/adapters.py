@@ -19,6 +19,7 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 
 from gigssy.modules.identity.domain.models import (
     Credentials,
+    InvalidOtp,
     OtpChallenge,
     RefreshTokenReused,
     SessionInvalid,
@@ -127,6 +128,69 @@ class Msg91OtpSender:
         except TransientError as exc:
             logger.warning("sms_unavailable", extra={"last4": phone_e164[-4:]})
             raise SmsUnavailable("could not send the code; try again shortly") from exc
+
+
+MSG91_WIDGET_VERIFY_URL = "https://control.msg91.com/api/v5/widget/verifyAccessToken"
+
+
+@dataclass
+class Msg91WidgetVerifier:
+    """MSG91 OTP widget (MSG91_WIDGET=true), API checked 29 Dec 2026 on docs.msg91.com: POST
+    ``{"access-token": ...}`` with the ``authkey`` header. Success is
+    ``{"type": "success", "message": "919999999999"}``: the number that was verified.
+
+    MSG91 accepts each token once, so there is no retry here: after a lost answer a second call
+    could only say "already verified". The token and the number are never logged.
+    """
+
+    auth_key: str
+    http: object | None = None
+    url: str = MSG91_WIDGET_VERIFY_URL
+
+    def __post_init__(self) -> None:
+        if not self.auth_key:
+            raise ValueError("MSG91_WIDGET=true needs MSG91_AUTH_KEY")
+        if self.http is None:
+            import httpx
+
+            # IPv4 only, for MSG91's IP whitelist (see Msg91EmailCodeSender).
+            self.http = httpx.Client(
+                timeout=httpx.Timeout(5.0, connect=3.0),
+                transport=httpx.HTTPTransport(local_address="0.0.0.0"),
+            )
+
+    def verified_number(self, access_token: str) -> str:
+        import httpx
+
+        client = self.http
+        assert isinstance(client, httpx.Client)
+        try:
+            resp = client.post(
+                self.url,
+                json={"access-token": access_token},
+                headers={"authkey": self.auth_key, "accept": "application/json"},
+            )
+        except httpx.TransportError as exc:
+            logger.warning("widget_check_unavailable")
+            raise SmsUnavailable("could not check the code; try again shortly") from exc
+        try:
+            body = resp.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            body = {}
+        number = str(body.get("message") or "")
+        if resp.status_code < 400 and body.get("type") == "success":
+            if re.fullmatch(r"[0-9]{8,15}", number):
+                return number
+            # The widget also verifies emails; those prove no phone.
+            raise InvalidOtp("wrong or expired code")
+        why = _msg91_reason({"apiError": body.get("apiError") or body.get("code")})
+        logger.warning("widget_check_refused", extra={"status": resp.status_code, **why})
+        # Our key, our IP or MSG91 itself: not the person's fault, so not "wrong code".
+        if resp.status_code >= 400 or "reason" in why or not body:
+            raise SmsUnavailable("could not check the code; try again shortly")
+        raise InvalidOtp("wrong or expired code")
 
 
 # ---------------------------------------------------------------- email codes

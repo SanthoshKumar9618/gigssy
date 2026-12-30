@@ -89,7 +89,11 @@ def main(argv: list[str] | None = None) -> None:
             uow.commit()
     finally:
         engine.dispose()
-    print("Done. It takes effect in the console within 15 minutes, or at the next sign-in.")
+    print(
+        "Done. It takes effect in the console within 15 minutes, or at the next sign-in."
+        if on
+        else "Done. The staff pages stop working for them at once."
+    )
 
 
 def _names(roles: set[UserRole]) -> str:

@@ -449,9 +449,7 @@ class Job:
             )
         return changed
 
-    def add_application(
-        self, app_id: uuid.UUID, freelancer_id: uuid.UUID, note: str | None = None
-    ) -> Application:
+    def ensure_can_apply(self, freelancer_id: uuid.UUID) -> None:
         if freelancer_id == self.client_id:
             raise OwnJob("cannot apply to your own job")
         if any(a.freelancer_id == freelancer_id for a in self.applications.values()):
@@ -460,6 +458,11 @@ class Job:
             raise SlotsFull("every slot is taken")
         if self.status is not JobStatus.OPEN:
             raise JobNotOpen("job is not open")
+
+    def add_application(
+        self, app_id: uuid.UUID, freelancer_id: uuid.UUID, note: str | None = None
+    ) -> Application:
+        self.ensure_can_apply(freelancer_id)
         app = Application(app_id, self.id, freelancer_id, note=note)
         self.applications[app_id] = app
         self._record(

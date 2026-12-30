@@ -10,14 +10,14 @@ import { toIndianE164 } from "../../src/lib/phone";
 import { colors, radii, spacing } from "../../src/theme/tokens";
 import { PageIntro } from "../../src/components/PageIntro";
 import { RoundButton } from "../../src/components/RoundButton";
-import { BottomBar, Button, HeroGradient, Logo, OfflineBanner, PasswordField, Text, TextField, TextLink } from "../../src/ui";
+import { Button, HeroGradient, Logo, OfflineBanner, PasswordField, Text, TextField, TextLink } from "../../src/ui";
 import { ArrowRight, KeyRound, Mail, ShieldCheck, Smartphone } from "../../src/ui/icons";
 import { useT } from "../../src/i18n";
 
 /**
- * Sign in. U4 (11 Dec 2026): the mobile number + "Send OTP" comes first (most people have no
- * password yet); mobile-or-email + password is one tap away, unchanged. While codes go by
- * email (12 Dec 2026), the code card asks for the account's email instead of the mobile.
+ * Sign in. The first page asks for mobile-or-email + password, with "Forgot password?" under it
+ * (owner's decision, 29 Dec 2026; before that the code form came first). Signing in with a code
+ * is one tap away: by SMS, or by email while codes go by email (12 Dec 2026).
  */
 export default function LoginScreen() {
   const router = useRouter();
@@ -26,7 +26,7 @@ export default function LoginScreen() {
   const { status, signInWithPassword, requestOtp, requestEmailCode } = useSession();
   const byEmail = useCodeChannel() === "email";
   const [email, setEmail] = useState("");
-  const [mode, setMode] = useState<"otp" | "password">("otp");
+  const [mode, setMode] = useState<"otp" | "password">("password");
   const [phone, setPhone] = useState("");
   const [phoneError, setPhoneError] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState("");
@@ -35,11 +35,11 @@ export default function LoginScreen() {
   const [idError, setIdError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // The password form looks like a page of its own, so the phone's back button leaves it too.
+  // The code form looks like a page of its own, so the phone's back button leaves it too.
   useEffect(() => {
-    if (mode !== "password") return;
+    if (mode !== "otp") return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      setMode("otp");
+      setMode("password");
       return true;
     });
     return () => sub.remove();
@@ -175,16 +175,56 @@ export default function LoginScreen() {
     </View>
   );
 
-  if (mode === "password") {
+  if (mode === "otp") {
     return (
       <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <View style={[styles.back, { paddingTop: insets.top + spacing.sm }]}>
-          <RoundButton onPress={() => setMode("otp")} />
+          <RoundButton onPress={() => setMode("password")} />
         </View>
         <OfflineBanner />
-        <ScrollView style={styles.fill} contentContainerStyle={styles.passwordPage} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          style={styles.fill}
+          contentContainerStyle={[styles.codePage, { paddingBottom: insets.bottom + spacing.xl }]}
+          keyboardShouldPersistTaps="handled"
+        >
           <Logo size={40} tagline={false} />
-          <PageIntro title={t("auth.welcomeBack")} body={t("auth.withPasswordSub")} />
+          <PageIntro title={t(byEmail ? "auth.withEmailCode" : "auth.withOtp")} body={t("auth.withCodeSub")} />
+          {otpCard}
+          {or}
+          <Button
+            title={t("auth.withPassword")}
+            variant="secondary"
+            block
+            disabled={busy}
+            icon={<KeyRound size={18} color={colors.ink} />}
+            onPress={() => setMode("password")}
+          />
+          {signUpLine}
+        </ScrollView>
+      </KeyboardAvoidingView>
+    );
+  }
+
+  return (
+    <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <ScrollView
+        style={styles.fill}
+        contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + spacing.xl }]}
+        keyboardShouldPersistTaps="handled"
+      >
+        {/* Brand header (Visual system v3): the logo on the soft peach panel. */}
+        <HeroGradient style={[styles.hero, { paddingTop: insets.top + spacing.xl }]}>
+          <Logo size={48} />
+          <Text variant="display" style={styles.heroTitle} role="heading">
+            {t("auth.welcomeBack")}
+          </Text>
+          <Text variant="body" color="inkMuted">
+            {t("auth.heroSub")}
+          </Text>
+        </HeroGradient>
+
+        <View style={styles.card}>
+          <OfflineBanner />
           <TextField
             label={t("auth.idLabel")}
             value={identifier}
@@ -219,6 +259,7 @@ export default function LoginScreen() {
               onPress={() => router.push({ pathname: "/(auth)/forgot-password", params: { identifier: typed } })}
             />
           </View>
+          <Button title={t("profile.signIn")} iconAfter={arrow} variant="accent" block loading={busy} onPress={() => void signIn()} />
           {or}
           <Button
             title={t(byEmail ? "auth.withEmailCode" : "auth.withOtp")}
@@ -227,51 +268,6 @@ export default function LoginScreen() {
             disabled={busy}
             icon={byEmail ? <Mail size={18} color={colors.ink} /> : <Smartphone size={18} color={colors.ink} />}
             onPress={() => setMode("otp")}
-          />
-          {signUpLine}
-        </ScrollView>
-        <BottomBar>
-          <View style={styles.trustSmall}>
-            <ShieldCheck size={14} color={colors.tealInk} />
-            <Text variant="caption" color="inkMuted" style={styles.flex}>
-              {t("auth.trust")}
-            </Text>
-          </View>
-          <Button title={t("profile.signIn")} iconAfter={arrow} variant="accent" block loading={busy} onPress={() => void signIn()} />
-        </BottomBar>
-      </KeyboardAvoidingView>
-    );
-  }
-
-  return (
-    <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <ScrollView
-        style={styles.fill}
-        contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + spacing.xl }]}
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* Brand header (Visual system v3): the logo on the soft peach panel. */}
-        <HeroGradient style={[styles.hero, { paddingTop: insets.top + spacing.xl }]}>
-          <Logo size={48} />
-          <Text variant="display" style={styles.heroTitle} role="heading">
-            {t("auth.welcomeBack")}
-          </Text>
-          <Text variant="body" color="inkMuted">
-            {t("auth.heroSub")}
-          </Text>
-        </HeroGradient>
-
-        <View style={styles.card}>
-          <OfflineBanner />
-          {otpCard}
-          {or}
-          <Button
-            title={t("auth.withPassword")}
-            variant="secondary"
-            block
-            disabled={busy}
-            icon={<KeyRound size={18} color={colors.ink} />}
-            onPress={() => setMode("password")}
           />
         </View>
 
@@ -332,8 +328,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.button,
     backgroundColor: colors.tealSoft,
   },
-  trustSmall: { flexDirection: "row", alignItems: "center", gap: spacing.xs + 2 },
   flex: { flex: 1 },
   back: { paddingHorizontal: spacing.md, paddingBottom: spacing.sm },
-  passwordPage: { gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
+  codePage: { gap: spacing.md, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm },
 });

@@ -21,7 +21,7 @@ let mockAvatars: Record<string, string | null>;
 
 let mockMode: "freelancer" | "client" = "freelancer";
 let mockInboxItems: { read: boolean }[] = [];
-jest.mock("expo-router", () => ({
+jest.mock("expo-router", () => ({ useFocusEffect: jest.fn(),
   useRouter: () => ({ push: mockPush, replace: jest.fn(), setParams: mockSetParams, navigate: mockNavigate }),
   useLocalSearchParams: () => mockParams,
   Redirect: ({ href }: { href: string }) => {

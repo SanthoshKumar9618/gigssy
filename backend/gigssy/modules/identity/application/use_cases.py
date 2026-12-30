@@ -54,6 +54,13 @@ class OtpSender(Protocol):
     def send(self, phone_e164: str, code: str) -> None: ...
 
 
+class PhoneTokenVerifier(Protocol):
+    def verified_number(self, access_token: str) -> str:
+        """The number the vendor verified, digits with country code ("919876543210").
+        Raises InvalidOtp for a bad or used token."""
+        ...
+
+
 class PhoneCipher(Protocol):
     """Reversible encryption for phone numbers at rest (doc 4: phone_enc, AES-GCM)."""
 
@@ -224,6 +231,38 @@ class RequestOtp:
         # Sent after commit: never call a vendor inside a DB transaction (doc 4).
         self.sender.send(cmd.phone_e164, code)
         return challenge.id
+
+
+@dataclass
+class SwapWidgetToken:
+    """MSG91 widget: the app sent and checked the code with MSG91 and holds a token. Ask MSG91
+    which number that token proves, then give the app one of our own one-time codes for it.
+
+    Sign-in and sign-up then take that code exactly like a texted one (5 minutes, one use, same
+    limits), so nothing after this step trusts the app or knows about the widget."""
+
+    uow: IdentityUnitOfWork
+    verifier: PhoneTokenVerifier | None  # None = MSG91_WIDGET is off
+    clock: Clock
+    pepper: bytes
+
+    def __call__(self, phone_e164: str, access_token: str, request_ip: str | None) -> str:
+        if self.verifier is None:
+            raise SmsCodesOff("codes by text message are switched off for now; use your email")
+        # Before any DB work: never call a vendor inside a transaction (doc 4).
+        proved = self.verifier.verified_number(access_token)
+        # Without this check, a token for your own phone would open anyone's account.
+        if proved != phone_e164.removeprefix("+"):
+            raise InvalidOtp("wrong or expired code")
+        _, code = issue_code(
+            self.uow,
+            self.clock,
+            self.pepper,
+            hash_phone(phone_e164, self.pepper),
+            request_ip,
+            OtpChannel.SMS,
+        )
+        return code
 
 
 @dataclass

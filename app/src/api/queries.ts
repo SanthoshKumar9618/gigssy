@@ -6,6 +6,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useSession } from "../auth/SessionContext";
 import { useChatSocket } from "../realtime/ChatSocketProvider";
 import { api } from "./instance";
+import { PHONE_WIDGET } from "../config/env";
 
 /**
  * Every server read the app makes, in one place. Screens never call `api.get` for data they
@@ -89,6 +90,22 @@ export function useCodeChannel(): CodeChannel {
   return useMeta().data?.codeChannel ?? "email";
 }
 
+/** Sign-up sends a code to the phone (MSG91 widget) AND to the email; either one is enough. */
+export function useSignUpCodesToBoth(): boolean {
+  return useMeta().data?.phoneWidget ?? false;
+}
+
+/** The server accepts the MSG91 widget and this build has its ids. */
+function usesPhoneWidget(meta: unknown): boolean {
+  const serverOn = (meta as { auth?: { phone_widget?: boolean } }).auth?.phone_widget === true;
+  if (serverOn && !PHONE_WIDGET && __DEV__) {
+    console.warn(
+      "MSG91 widget is on at the server, but this app has no EXPO_PUBLIC_MSG91_WIDGET_ID / _TOKEN (app/.env): codes go by email.",
+    );
+  }
+  return serverOn && PHONE_WIDGET !== null;
+}
+
 /** How to reach Gigssy, from the server's settings. */
 export interface SupportInfo {
   email: string | null;
@@ -113,10 +130,12 @@ export function useMeta() {
           | string
           | null,
         // Where one-time codes go. Older servers send nothing: they only text codes.
-        codeChannel: (((raw as { auth?: { code_channel?: string } }).auth?.code_channel ??
-          "sms") === "email"
-          ? "email"
-          : "sms") as CodeChannel,
+        // With the MSG91 widget (server switch + ids in this build) sign-up and sign-in text them.
+        codeChannel: (usesPhoneWidget(raw) ||
+        ((raw as { auth?: { code_channel?: string } }).auth?.code_channel ?? "sms") !== "email"
+          ? "sms"
+          : "email") as CodeChannel,
+        phoneWidget: usesPhoneWidget(raw),
       };
     },
     staleTime: 60 * 60 * 1000,

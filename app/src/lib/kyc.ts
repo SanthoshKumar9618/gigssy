@@ -31,6 +31,18 @@ export function rejectText(code: string | null | undefined): string {
   return tr((code && REJECT_TEXT[code]) || REJECT_TEXT.other);
 }
 
+const ENDED_TEXT: Record<string, StringKey> = {
+  cancelled: "kyc.endedCancelled",
+  expired: "kyc.endedExpired",
+  abandoned: "kyc.endedAbandoned",
+};
+
+/** Why the last DigiLocker check ended with nothing checked; null when there is nothing to say. */
+export function endedText(code: string | null | undefined): string | null {
+  const key = code ? ENDED_TEXT[code] : undefined;
+  return key ? tr(key) : null;
+}
+
 export type Slot = "front" | "back" | "selfie" | "business";
 export type MediaPurpose = "kyc_id_front" | "kyc_id_back" | "kyc_selfie" | "business_proof";
 

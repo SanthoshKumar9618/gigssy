@@ -1,0 +1,734 @@
+/* The public website. Every rule starts with .public-site. Colours, fonts and corners come from
+   tokens.css; base.css has the plain page and the .card and .btn of the legal pages. */
+
+/* ------------------------------------------------------------------ base */
+.public-site {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+
+.public-site main {
+  flex: 1;
+  outline: none;
+}
+
+.public-site .ps-wrap {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+
+.public-site h1,
+.public-site h2 {
+  line-height: 1.08;
+  text-wrap: balance;
+}
+
+.public-site h1 {
+  font-size: clamp(2.25rem, 1.5rem + 3.4vw, 3.25rem);
+}
+
+.public-site h2 {
+  font-size: clamp(1.65rem, 1.3rem + 1.5vw, 2.25rem);
+  margin-bottom: 1rem;
+}
+
+.public-site p {
+  margin: 0 0 1rem;
+}
+
+.public-site main p a,
+.public-site main li a,
+.public-site .ps-more {
+  color: var(--color-amber-ink);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.public-site :is(a, button, summary, input, [tabindex="0"]):focus-visible {
+  outline: 3px solid var(--color-teal);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+
+.public-site .ps-skip {
+  position: absolute;
+  left: 1rem;
+  top: -5rem;
+  z-index: 30;
+  background: var(--color-ink);
+  color: var(--color-surface);
+  padding: 0.7rem 1rem;
+}
+
+.public-site .ps-skip:focus {
+  top: 0.5rem;
+}
+
+/* ------------------------------------------------------------------ actions */
+.public-site .ps-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 48px;
+  padding: 0.6rem 1.25rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--color-amber);
+  color: var(--color-on-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.public-site .ps-btn:hover {
+  background: var(--color-amber-ink);
+}
+
+.public-site .ps-btn-quiet,
+.public-site .ps-btn-quiet:hover {
+  background: var(--color-surface);
+  border-color: var(--color-ink-muted);
+  color: var(--color-ink);
+}
+
+.public-site .ps-soon {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.35rem 0.9rem;
+  border: 1px dashed currentColor;
+  border-radius: var(--radius-md);
+  font-weight: 600;
+}
+
+.public-site .ps-more {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------------ header */
+.public-site .ps-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.public-site .ps-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  min-height: 64px;
+}
+
+.public-site .ps-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 44px;
+}
+
+.public-site .ps-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  padding: 0 0.9rem;
+  border: 1px solid var(--color-ink-muted);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.public-site .ps-nav {
+  display: none;
+}
+
+.public-site .ps-nav[data-open="true"] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  padding: 0.25rem 0 1.25rem;
+}
+
+.public-site .ps-nav > a:not(.ps-btn) {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  font-weight: 600;
+}
+
+.public-site .ps-nav > a.active {
+  color: var(--color-amber-ink);
+}
+
+.public-site .ps-nav > .ps-btn,
+.public-site .ps-nav > .ps-soon {
+  margin-top: 0.5rem;
+  justify-content: center;
+}
+
+@media (min-width: 900px) {
+  .public-site .ps-menu-btn {
+    display: none;
+  }
+
+  .public-site .ps-nav,
+  .public-site .ps-nav[data-open="true"] {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 1.75rem;
+    width: auto;
+    padding: 0;
+    font-size: 1rem;
+  }
+
+  .public-site .ps-nav > .ps-btn,
+  .public-site .ps-nav > .ps-soon {
+    margin-top: 0;
+    min-height: 44px;
+  }
+}
+
+/* ------------------------------------------------------------------ hero and the example gig */
+.public-site .ps-hero {
+  padding: 2.75rem 0 3.25rem;
+}
+
+.public-site .ps-hero-row {
+  display: grid;
+  gap: 2.75rem;
+}
+
+.public-site .ps-hero h1 {
+  font-size: clamp(2.6rem, 1.4rem + 5.4vw, 4.75rem);
+  line-height: 0.98;
+  letter-spacing: -0.035em;
+  margin-bottom: 1.25rem;
+}
+
+.public-site .ps-hero h1 span {
+  display: block;
+}
+
+.public-site .ps-hero h1 span + span {
+  color: var(--color-amber);
+}
+
+.public-site .ps-lead {
+  font-size: 1.1875rem;
+  max-width: 34em;
+}
+
+.public-site .ps-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  margin-top: 1.5rem;
+}
+
+.public-site .ps-gig {
+  margin: 0;
+  width: 100%;
+  max-width: 440px;
+  justify-self: center;
+}
+
+.public-site .ps-gig figcaption {
+  margin-bottom: 0.6rem;
+  color: var(--color-ink-muted);
+  font-weight: 600;
+}
+
+/* The ticket from the logo: two round bites where the stub tears off. */
+.public-site .ps-ticket {
+  --bite: radial-gradient(circle 12px at 0 50%, transparent 11.5px, #000 12px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32%;
+  filter: drop-shadow(0 10px 18px rgba(22, 33, 61, 0.16));
+}
+
+.public-site .ps-ticket p {
+  margin: 0;
+}
+
+.public-site .ps-ticket-main {
+  display: grid;
+  gap: 0.35rem;
+  padding: 1.5rem 1.1rem 1.5rem 1.6rem;
+  background: var(--color-surface);
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+  -webkit-mask: var(--bite);
+  mask: var(--bite);
+}
+
+.public-site .ps-ticket .ps-ticket-title {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.15;
+  margin-bottom: 0.3rem;
+}
+
+.public-site .ps-ticket .ps-ticket-check {
+  justify-self: start;
+  margin-top: 0.5rem;
+  padding: 0.15rem 0.7rem;
+  border-radius: 999px;
+  background: var(--color-teal-soft);
+  color: var(--color-teal-ink);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.public-site .ps-ticket-stub {
+  display: grid;
+  place-items: center;
+  background: var(--color-ink);
+  border-left: 3px dashed var(--color-paper);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  color: var(--color-surface);
+  font-family: var(--font-display);
+  font-size: clamp(1.5rem, 1.2rem + 1.4vw, 1.9rem);
+  font-weight: 700;
+  padding-right: 12px; /* as wide as the bite, so the price sits in the middle of the rest */
+  -webkit-mask: radial-gradient(circle 12px at 100% 50%, transparent 11.5px, #000 12px);
+  mask: radial-gradient(circle 12px at 100% 50%, transparent 11.5px, #000 12px);
+}
+
+@media (min-width: 900px) {
+  .public-site .ps-hero {
+    padding: 5rem 0 5.5rem;
+  }
+
+  .public-site .ps-hero-row {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .public-site .ps-ticket {
+    transform: rotate(-3deg);
+  }
+}
+
+/* ------------------------------------------------------------------ home sections */
+.public-site .ps-section {
+  padding: 3rem 0;
+  scroll-margin-top: 64px;
+}
+
+.public-site .ps-white {
+  background: var(--color-surface);
+}
+
+.public-site .ps-trust {
+  background: var(--color-teal-soft);
+}
+
+.public-site .ps-trust .ps-more {
+  color: var(--color-teal-ink);
+}
+
+.public-site .ps-split {
+  display: grid;
+  gap: 1.5rem;
+}
+
+@media (min-width: 900px) {
+  .public-site .ps-section {
+    padding: 4.5rem 0;
+  }
+
+  .public-site .ps-split {
+    grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+    gap: 4rem;
+  }
+}
+
+.public-site .ps-tabs {
+  display: inline-flex;
+  max-width: 100%;
+  margin-bottom: 1.75rem;
+  border: 1px solid var(--color-ink);
+  border-radius: var(--radius-md);
+}
+
+.public-site .ps-tabs button {
+  min-height: 48px;
+  padding: 0.4rem 1.2rem;
+  border: 0;
+  border-radius: calc(var(--radius-md) - 1px);
+  background: transparent;
+  color: var(--color-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.public-site .ps-tabs button[aria-selected="true"] {
+  background: var(--color-ink);
+  color: var(--color-surface);
+}
+
+.public-site .ps-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: step;
+  display: grid;
+}
+
+.public-site .ps-steps li {
+  position: relative;
+  counter-increment: step;
+  padding: 0 0 1.5rem 3.25rem;
+}
+
+.public-site .ps-steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--color-amber-soft);
+  color: var(--color-amber-ink);
+  font-weight: 700;
+}
+
+/* The line that joins one step to the next. */
+.public-site .ps-steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 17px;
+  top: 36px;
+  bottom: 0;
+  border-left: 2px solid var(--color-amber-soft);
+}
+
+.public-site .ps-steps h3 {
+  margin: 0;
+  padding-top: 0.25rem;
+  font-size: 1.25rem;
+}
+
+.public-site .ps-steps p {
+  margin: 0;
+}
+
+@media (min-width: 1000px) {
+  .public-site .ps-steps {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .public-site .ps-steps li {
+    padding: 3rem 1.25rem 0 0;
+  }
+
+  .public-site .ps-steps li:not(:last-child)::after {
+    left: 36px;
+    right: 0;
+    top: 17px;
+    bottom: auto;
+    border-left: 0;
+    border-top: 2px solid var(--color-amber-soft);
+  }
+}
+
+.public-site .ps-categories {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.public-site .ps-categories li {
+  padding: 0.45rem 1rem;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+}
+
+.public-site .ps-facts {
+  margin: 0;
+}
+
+.public-site .ps-facts > div {
+  padding: 1rem 0;
+  border-top: 1px solid var(--color-teal);
+}
+
+.public-site .ps-facts dt {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.public-site .ps-facts dd {
+  margin: 0;
+}
+
+.public-site .ps-final {
+  background: var(--color-ink);
+  color: var(--color-surface);
+}
+
+.public-site .ps-final :focus-visible {
+  outline-color: var(--color-surface);
+}
+
+/* ------------------------------------------------------------------ live data */
+.public-site .ps-note {
+  color: var(--color-ink-muted);
+}
+
+.public-site .ps-small {
+  margin: 0.75rem 0 0;
+  color: var(--color-ink-muted);
+  font-size: 1rem;
+}
+
+.public-site .ps-free {
+  display: inline-block;
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius-md);
+  background: var(--color-teal-soft);
+  color: var(--color-teal-ink);
+  font-weight: 600;
+}
+
+.public-site .ps-plans {
+  margin-bottom: 1.5rem;
+}
+
+.public-site .ps-plans ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 2px solid var(--color-ink);
+}
+
+.public-site .ps-plans li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.public-site .ps-plan-length {
+  font-size: 1.1875rem;
+  font-weight: 600;
+}
+
+.public-site .ps-plan-length small {
+  display: block;
+  color: var(--color-ink-muted);
+  font-size: 1rem;
+  font-weight: 400;
+}
+
+.public-site .ps-plans strong {
+  font-family: var(--font-display);
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.public-site .ps-contact ul {
+  list-style: none;
+  padding: 0;
+}
+
+.public-site .ps-contact li a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+/* ------------------------------------------------------------------ questions */
+.public-site .ps-faq {
+  border-top: 1px solid var(--color-border);
+}
+
+.public-site .ps-faq details {
+  border-bottom: 1px solid var(--color-border);
+}
+
+.public-site .ps-faq summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 56px;
+  padding: 0.6rem 0;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.public-site .ps-faq summary::-webkit-details-marker {
+  display: none;
+}
+
+.public-site .ps-faq summary::after {
+  content: "+";
+  flex: none;
+  color: var(--color-amber);
+  font-size: 1.6rem;
+  line-height: 1;
+}
+
+.public-site .ps-faq details[open] summary::after {
+  content: "\2212";
+}
+
+.public-site .ps-faq p {
+  max-width: 40em;
+}
+
+/* ------------------------------------------------------------------ text pages */
+.public-site .ps-page {
+  max-width: 800px;
+  padding-top: 2.5rem;
+  padding-bottom: 3.5rem;
+}
+
+.public-site .ps-page section {
+  margin-top: 2.5rem;
+}
+
+.public-site .ps-page h2 {
+  font-size: 1.6rem;
+  margin-bottom: 0.75rem;
+}
+
+.public-site .ps-page ul:not([class]) {
+  margin: 0 0 1rem;
+  padding-left: 1.25rem;
+}
+
+.public-site .ps-page ul:not([class]) li {
+  margin-bottom: 0.4rem;
+}
+
+.public-site .ps-ticks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.public-site .ps-ticks li {
+  position: relative;
+  padding: 0.35rem 0 0.35rem 2rem;
+}
+
+.public-site .ps-ticks li::before {
+  content: "\2713";
+  position: absolute;
+  left: 0;
+  color: var(--color-teal);
+  font-weight: 700;
+}
+
+/* Terms, Privacy and Delete account: their own cards, only placed and sized here. */
+.public-site main > article.card {
+  width: calc(100% - 2.5rem);
+  margin: 2rem auto 3rem;
+}
+
+.public-site main > article.card h2 {
+  font-size: 1.35rem;
+  margin: 0.75rem 0 0;
+}
+
+.public-site main > article.card .btn {
+  min-height: 44px;
+  justify-content: center;
+  font-size: 1rem;
+}
+
+.public-site main > article.card input:not([type="checkbox"]) {
+  width: 100%;
+  min-height: 48px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--color-ink-muted);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}
+
+.public-site main > article.card input[type="checkbox"] {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+
+/* ------------------------------------------------------------------ footer */
+.public-site .ps-footer {
+  border-top: 1px solid var(--color-ink-muted);
+  background: var(--color-ink);
+  color: var(--color-surface);
+}
+
+.public-site .ps-footer-row {
+  padding-top: 1.75rem;
+  padding-bottom: 2rem;
+}
+
+.public-site .ps-footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1.5rem;
+}
+
+.public-site .ps-footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.public-site .ps-footer a:hover {
+  text-decoration: underline;
+}
+
+.public-site .ps-footer :focus-visible {
+  outline-color: var(--color-surface);
+}
+
+/* ------------------------------------------------------------------ motion: only for those who want it */
+@media (prefers-reduced-motion: no-preference) {
+  .public-site .ps-btn {
+    transition: background-color 0.15s;
+  }
+
+  .public-site .ps-ticket {
+    transition: transform 0.25s;
+  }
+
+  .public-site .ps-gig:hover .ps-ticket {
+    transform: rotate(0deg);
+  }
+}

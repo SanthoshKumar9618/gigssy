@@ -137,7 +137,7 @@ def _suspend(
         [
             _event(
                 "UserSuspended",
-                sid,
+                user_id,  # like UserReinstated: the relay keeps one person's events in order
                 user_id=user_id,
                 suspension_id=sid,
                 reason=reason,
@@ -169,6 +169,8 @@ def _staff_suspend(
 ) -> uuid.UUID:
     """A staff decision replaces the BR-20 auto hide, which only lasts "until an admin reviews".
     The hide has no end date: left active, it would keep a "7 days" suspension going forever."""
+    if user_id == staff_id:  # it takes their staff access: nobody might be left to undo it
+        raise Conflict("you can't suspend your own account")
     ends = now + timedelta(days=duration_days) if duration_days else None
     sid = _suspend(uow, user_id, reason, "staff", staff_id, ends)
     assert sid is not None  # staff suspensions have no uniqueness limit

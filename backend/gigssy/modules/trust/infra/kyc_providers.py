@@ -29,6 +29,7 @@ from gigssy.modules.trust.domain.models import (
     FACE_MATCH_AUTO_REJECT,
     CheckStatus,
     CheckType,
+    EndReason,
     HostedResult,
     IdType,
     InvalidProviderSignature,
@@ -51,6 +52,7 @@ MOCK_OUTCOMES: dict[str, tuple[bool, tuple[_Check, _Check, _Check] | None]] = {
     "liveness_failed": (True, (("passed", None), ("failed", 12), ("error", None))),
     "document_failed": (True, (("failed", None), ("passed", 96), ("error", None))),
     "cancelled": (False, None),
+    "expired": (False, None),
 }
 _MOCK_CHECK_TYPES = ("digilocker", "liveness", "face_match")
 
@@ -79,6 +81,7 @@ class MockKycProvider:
         payload: dict[str, Any] = {
             "provider_ref": provider_ref,
             "finished": finished,
+            "ended": None if finished else outcome,
             "document": {
                 "type": "aadhaar",
                 "number_masked": "XXXXXXXX4821",
@@ -130,6 +133,7 @@ def parse_mock_payload(body: bytes) -> HostedResult:
     return HostedResult(
         provider_ref=ref,
         finished=bool(data.get("finished")),
+        ended=EndReason.EXPIRED if data.get("ended") == "expired" else EndReason.CANCELLED,
         checks=checks,
         id_type=id_type,
         id_last4=masked[-4:].upper() if len(masked) >= 4 else None,
@@ -162,7 +166,7 @@ CASHFREE_SIGNATURE_HEADER = "x-webhook-signature"
 CASHFREE_TIMESTAMP_HEADER = "x-webhook-timestamp"
 _CF_SHARED = "AUTHENTICATED"
 # Nothing was checked: the person can start again.
-_CF_GAVE_UP = frozenset({"EXPIRED", "CONSENT_DENIED"})
+_CF_GAVE_UP = {"EXPIRED": EndReason.EXPIRED, "CONSENT_DENIED": EndReason.CANCELLED}
 _CF_LINK_OVER = frozenset({"url_expired", "session_expired"})
 _AADHAAR = "AADHAAR"
 ADULT_YEARS = 18
@@ -310,7 +314,9 @@ class CashfreeKycProvider:
             )
         except _Refused as exc:
             if exc.cf_code in _CF_LINK_OVER:
-                return HostedResult(provider_ref=provider_ref, finished=False)
+                return HostedResult(
+                    provider_ref=provider_ref, finished=False, ended=EndReason.EXPIRED
+                )
             if exc.cf_code == "consent_not_granted":
                 return _document_failed(provider_ref, "CONSENT_NOT_GRANTED")
             raise
@@ -470,7 +476,7 @@ def result_from_digilocker_status(ref: str, data: Mapping[str, Any]) -> HostedRe
     AND shared an Aadhaar that exists in their DigiLocker."""
     status = str(data.get("status", "")).upper()
     if status in _CF_GAVE_UP:
-        return HostedResult(provider_ref=ref, finished=False)
+        return HostedResult(provider_ref=ref, finished=False, ended=_CF_GAVE_UP[status])
     if status != _CF_SHARED:  # PENDING, or something new
         raise ProviderReportNotFinal(f"digilocker status {status or 'missing'}")
     consent = data.get("document_consent")

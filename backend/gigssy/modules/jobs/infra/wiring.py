@@ -161,7 +161,7 @@ class JobsServices:
         return ApplyToJob(self._uow(), self.directory, rules, self.clock, self.may_apply)
 
     def accept(self) -> AcceptByApplication:
-        return AcceptByApplication(self._uow(), self.clock)
+        return AcceptByApplication(self._uow(), self.clock, self.directory)
 
     def decline(self) -> DeclineApplicant:
         return DeclineApplicant(self._uow(), self.clock)
@@ -229,6 +229,7 @@ class JobsServices:
             lambda job, viewer: pano_access(self.session_factory, job, viewer),
             lambda job, media_id: set_pano(self.session_factory, job, media_id),
             self.media,
+            lambda viewer: self.directory.profile_for(viewer, viewer).suspended,
         )
 
     def staff_cancel(self) -> StaffCancelJob:

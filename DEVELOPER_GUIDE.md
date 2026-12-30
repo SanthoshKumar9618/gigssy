@@ -5165,6 +5165,218 @@ threads; both read the same `identity.users` row and both save it. The `version`
 - *Why is a second run safe?* The handler recomputes the average from all ratings instead of adding one, so running it twice gives the same answer.
 - *Why did 1,112 tests miss it?* They run handlers one after another. It took the real worker with real threads, which is what an end-to-end test is for.
 
+## 162. Telling people about the ID check early (29 Dec 2026)
+
+**The problem.** The server always refused posting and applying without a verified ID, but the app said so late: a client
+filled in three steps, tapped Publish, and only then heard about the ID. After "Do this later" no home page mentioned it again.
+
+**What changed (app only).**
+
+| File | What it does |
+|---|---|
+| `src/lib/idCheck.ts` | One rule: verified or unknown = say nothing; else `none`, `in_review` or `rejected`. Asks the server again each time the page is shown |
+| `src/components/IdCheckCard.tsx` | The reminder on Jobs and My gigs |
+| `src/components/PostIdGate.tsx`, `app/jobs/new.tsx` | The page before the gig form; the form can still be written and kept as a draft |
+| `app/(auth)/kyc.tsx` | A new answer refreshes `/v1/me`, so the rest of the app follows |
+| `src/state/RoleContext.tsx` | No side saved on this phone: an account with one role opens on it. Signing out forgets the side |
+
+**Interview points.**
+
+- *Why check in the app if the server checks?* The app's check is help, the server's check is the rule. Anyone can change an app, so the server still answers `KYC_REQUIRED`.
+- *What if the app can't reach the server?* Unknown is not "no": it shows no reminder and blocks nothing; the server decides at the end.
+- *Why decide once whether to show the form?* If the ID answer changed while someone was typing, the form would disappear with their words. An open form stays open.
+- *Two copies of one fact.* The ID page and `/v1/me` are two cached answers. When one changes, the other must be asked again, or the screens disagree.
+- *Why forget the side on sign-out?* It was saved per phone, not per person: the next account would open on the last person's side.
+
+## 163. Why we check your ID, and the way back to the gig (29 Dec 2026)
+
+**What changed (app only).**
+
+| File | What it does |
+|---|---|
+| `app/why-id.tsx` | Says why, what is collected, who sees it, how long photos stay, and that a badge is not a promise. Then the ID page |
+| `src/lib/idReturn.ts` | Remembers the gig (or draft) the person left for the ID check: 7 days, on the phone |
+| `app/(auth)/kyc.tsx` | Once approved: "Back to the gig" or "Continue with your gig", offered once |
+| `src/auth/SessionContext.tsx` | Signing out forgets it |
+
+**Interview points.**
+
+- *Why not just press Back?* The gig is under the ID page only while the app runs. Android may close it while DigiLocker is open, and staff may decide hours later. So the address is saved, and Back is used only when the page is still there.
+- *Why `dismissTo` and not `push`?* `push` opens a second copy: an empty form over the one with the person's words. `dismissTo` goes back to the open page, or opens it if it isn't there.
+- *Why check the saved address against a pattern?* Whatever decides where the app goes next must be a short list of our own pages, never any text that happens to be stored.
+- *Why explain before asking?* Consent only counts if the person knows what it is for. It is also where most people leave a sign-up, so skipping must be easy.
+
+**Checked:** app tests 955 passed; tsc, lint and the Android bundle clean. Not on a phone.
+
+## 164. Temporary: which IP does our server call out from? (29 Dec 2026)
+
+MSG91 answers error 418 when the caller's IP is not on its allowed list. `GET /internal/diagnostics/outbound-ip`
+asks `api.ipify.org` from inside the server, returns the address and logs it (`outbound_ip`). Admins only.
+Files: `admin/infra/outbound_ip.py`, `admin/api/diagnostics_router.py`, one line in `main.py`, `tests/test_outbound_ip.py`. Delete all four after use.
+
+**Interview points.**
+
+- *Why must the server ask, and not my PC?* Each machine leaves its network through its own address. My browser would show my home IP.
+- *Why is a signed-in admin needed for something so small?* An open endpoint that makes our server call another site can be called in a loop by anyone, and it tells strangers about our network.
+- *Why check that the answer is an IP?* It comes from another company. An error page must become a clean 503, never be passed on.
+- *Inbound or outbound?* The web address people open is inbound. Allowed lists look at outbound, and on a cloud host that can change unless you pay for a fixed one.
+
+## 165. Phone codes with the MSG91 widget (29 Dec 2026)
+
+Until now codes only went by email. The MSG91 OTP widget texts a code from the app itself. It is **off** until its keys are set.
+Built, removed and built again the same day: the first try had no widget id and token in `app/.env`, so the app quietly stayed on email. The app now warns about that in development.
+
+**The way of a code.** (1) The app asks MSG91 to text a code (`sendOTP`). (2) The person types it, MSG91 checks it (`verifyOTP`) and gives
+the app a token. (3) The app sends the token to `POST /v1/auth/otp/widget`. (4) Our server asks MSG91 which number the token proves,
+compares it with the number the app named, and answers with one of our own one-time codes. (5) The app signs in or signs up with that code.
+"Send a new code" is MSG91's `retryOTP` for the same request (its answer is a **new** request id). If MSG91 refuses it, or 5 minutes have passed, a fresh `sendOTP` starts.
+
+**Sign-up sends two codes (owner, 29 Dec).** One by SMS (MSG91 makes it) and one by email (we make it), so the two numbers differ; either one is enough.
+The app asks MSG91 about the typed code first; if MSG91 says it is wrong, our server checks it as the emailed code. If only one of the two could be sent, the page names only that one.
+Someone who used the emailed code has an unproved phone (`phone_verified` false), as with email sign-up before. Sign-in with a code still uses one channel.
+
+**DLT.** MSG91's help says the widget may text without our own DLT registration while it uses MSG91's default template and sender. That text has no Gigssy name.
+Our own template needs DLT. The code passes no channel to `retryOTP`, because the default setup wants none.
+
+| File | What it does |
+|---|---|
+| `app/src/auth/phoneWidget.ts` | Talks to MSG91's package (`@msg91comm/sendotp-react-native` 3.2.0) and swaps the token; keeps each step for "try again" |
+| `app/src/auth/SessionContext.tsx`, `src/api/queries.ts`, `src/config/env.ts` | Use the widget when the server allows it and this build has its ids; else as before |
+| `identity/application/use_cases.py` `SwapWidgetToken` | Token -> our own code, only for the same phone |
+| `identity/infra/adapters.py` `Msg91WidgetVerifier` | The call to MSG91 (`verifyAccessToken`), over IPv4 |
+| `identity/api/router.py` | The new endpoint; sign-up takes `code_channel` ("sms": the code proves the phone) |
+
+**Switching it on.** MSG91 panel, OTP -> Widget: Mobile Integration **on**, Invisible OTP and captcha **off**, OTP length **6**.
+`backend/.env`: `MSG91_WIDGET=true` (and `MSG91_AUTH_KEY`). `app/.env`: `EXPO_PUBLIC_MSG91_WIDGET_ID` and `EXPO_PUBLIC_MSG91_WIDGET_TOKEN`.
+Restart both. The package's native part is only for features we don't use; without it the SDK falls back to `fetch`, so an older development build should do.
+
+**What stays on email:** "forgot password" and the web deletion page. An account made by email sign-up never proved its number, so a
+phone code does not open it (`PHONE_TAKEN`): those people sign in with their password.
+
+**Interview points.**
+
+- *Why not trust the app when MSG91 says "success"?* The app runs on someone else's phone and can be changed. Only our server's own question to MSG91 counts.
+- *Why compare the numbers?* A token proves **a** number. Without the check I could verify my own phone and open your account with it.
+- *Why swap it for our own code?* Sign-in and sign-up already know how to take a code: 5 minutes, one use, limits. One new door in front of old, tested rooms; no new table.
+- *Why no retry on the server?* MSG91 accepts a token once. After a lost answer, a second try could only say "already used".
+- *Is the widget token a secret?* No, it is inside every installed app. The auth key is a secret and stays on the server. Because anyone can read the widget token, set MSG91's own sending limits: the widget's texts do not pass our "3 codes in 10 minutes".
+- *Why "try again later" and not "wrong code" for a bad key?* The person typed the right code. Blaming them hides our mistake.
+- *Why not send the same number to both?* MSG91 makes the SMS code and never shows it to us. Sending our own code by SMS needs our own DLT template.
+- *Why ask MSG91 first and our server second?* The app can't tell which code was typed. A lost connection stops there and is never read as "wrong code".
+- *Why does a resend get its own call?* A retry keeps MSG91's own count of tries for that request, and the widget's settings decide how it is sent.
+
+## 166. A check that ended early, and the photo rule on the server (29 Dec 2026)
+
+**What changed.** Migration `0035_kyc_end_reason` adds one column, `trust.kyc_submissions.end_reason`.
+
+| File | What it does |
+|---|---|
+| `trust/domain/models.py` | `EndReason`: cancelled, expired, abandoned (a day passed), replaced (a newer check took over) |
+| `trust/infra/kyc_providers.py` | Cashfree `CONSENT_DENIED` = cancelled; `EXPIRED`, `url_expired`, `session_expired` = expired |
+| `trust/api/router.py` | `GET /v1/kyc/status` also sends `ended_reason`, only when the person can start again |
+| `app/app/(auth)/kyc.tsx` | Says what happened, above the two ways to verify |
+| `identity/domain/models.py` | `profile_complete` = real name + city + **photo** |
+| `app/app/onboarding.tsx` | Somebody sent back only for a photo keeps their role, skills and side of the app |
+
+**Interview points.**
+
+- *Why a separate column and not new statuses?* Every query, index and screen that reads `status` keeps working. The reason is a detail of one status, and a CHECK makes sure it is only used there.
+- *Why are old rows left empty?* We don't know why they ended. An empty value that says "unknown" is better than a guess.
+- *Why keep "replaced" in the table but not send it?* It helps when reading the data, but the person did it themselves, so there is nothing to tell them.
+- *Why put the photo rule on the server when the app already asked?* A rule only in the app is a suggestion: an old version or another client can skip it.
+- *What does a new rule do to people who joined before it?* They go through the profile page once more. That page started from empty answers, so saving would have replaced their role and skills. A stricter rule always needs a check of the path for existing people.
+
+**Checked:** backend 1120 passed, 8 skipped (Redis on 6380 off); app 963; console 275; ruff, mypy, import rules, tsc, lint and the Android bundle clean. Migration run up, down and up on a copy. Not on a phone, not against the real Cashfree.
+
+## 167. Testing the ID check against the real sandbox (29 Dec 2026)
+
+**What was learned.** A Cashfree link lives 10 minutes. Closing the page leaves it `PENDING`; only the "Deny" button gives `CONSENT_DENIED`. The sandbox opens the real DigiLocker.
+
+**Interview points.**
+
+- *Why test against the real sandbox when a simulated provider passes?* A simulation only knows what we believed when we wrote it. It had a clean "cancelled"; real people mostly just close the page, and nobody reports that.
+- *Why does the return page need a public https address in development?* The provider accepts only https, and the phone's browser must be able to open it. A tunnel gives the PC such an address for as long as it runs.
+- *Why ask the provider for the status as well as listening for its webhook?* A webhook can be late, lost, or unable to reach a PC. Asking gives the same answer, so the flow works without it.
+
+## 168. The public website, and `web/` split in two (29 Dec 2026)
+
+**What changed.** `web/` held the public site and the staff console in one project. Now `admin/` is the console and `website/` is the public site. Each has its own packages, tests, Dockerfile and CI file.
+
+| File in `website/` | What it does |
+|---|---|
+| `src/meta.ts` | Reads `/v1/meta` and checks each field; a missing one is left out |
+| `src/LiveData.tsx` | Categories, plans and support contact, with loading, error and empty states |
+| `src/HomePage.tsx`, `PricingPage.tsx`, `HelpPage.tsx`, `RefundsPage.tsx`, `SafetyPrivacyPage.tsx` | The pages |
+| `src/pageInfo.ts` | Title, description and canonical link of each page |
+| `src/styles/public.css` | The website's styles, each rule under `.public-site` (a test checks it) |
+| `public/` | Favicon, share image, `robots.txt`, `sitemap.xml` |
+
+**Interview points.**
+
+- *Why two projects?* Visitors no longer download the console's code (the website is 83 kB of zipped JavaScript, the console 140 kB), the two can be released separately, and the console can have its own address. The cost: `tokens.css` and the logo exist twice. An app test compares both copies with the app's colours.
+- *Why check the `/v1/meta` answer in the browser?* The contract types it as a free object, so TypeScript can't promise anything. Checking at the edge means the pages only handle clean data.
+- *Why is a price never written in the page?* An admin can change it in the console. A copy in the page would be wrong the same day.
+- *What was the bug the test found?* The error box used the same query hook as its list. When a query has failed, each new user of it asks again. So the box appeared, asked, was replaced by "Loading", failed, and appeared again. One component should own the request and hand down the retry.
+- *Why are `VITE_` settings needed at build time?* Vite writes them into the JavaScript files. nginx only serves those files, so a setting given when it starts comes too late.
+- *Why are the share tags fixed in `index.html`?* WhatsApp and similar apps don't run JavaScript, so they only see the tags in the file.
+
+## 168. Password first on the sign-in page (29 Dec 2026)
+
+**What changed:** the sign-in page now opens on "mobile or email + password", with "Forgot password?" under
+it. Before, it opened on "send me a code". The code form still exists, one tap away.
+
+**Interview Q: Why send the reset code to the email when the person typed a phone number?**
+A reset code gives full control of an account, so it may only go to an address the owner has proven. With
+email sign-up the email is proven and the phone number is only typed. If that number had a typo, a stranger
+would receive the reset code and could take the account.
+
+**Interview Q: Why doesn't "Forgot password" say "no such account"?**
+Then anyone could test numbers and emails to find out who uses Gigssy. The answer is the same either way.
+
+**Interview Q: Why are the SMS code and the email code different?**
+MSG91's widget makes and checks the SMS code itself, so our server never knows it. We make the email code.
+Each code also proves only the place it was sent to, so the server knows whether the phone or the email is real.
+
+## 169. Ten people apply at once: the connection pool deadlock (30 Dec 2026)
+
+**What happened.** The API works on 10 requests at a time and has 12 database connections. A first application held three,
+one inside the other: the locked gig, the plan check (which makes the free-days row), and the sign-up date that row needs.
+Ten at once took 10, then the last 2, and then everybody waited for a third. After 10 s all of them got a 500.
+The rule "pool larger than the number of threads" (section 96) is only safe while a request needs at most two.
+
+**The fix** (`ApplyToJob` in `modules/jobs/application/use_cases.py`):
+1. Read the gig in a short transaction and close it.
+2. Ask the other modules (profile, blocks, category, plan) while holding nothing.
+3. Lock the gig, check again that it is visible and open and that this person hasn't applied, then save.
+
+`Job.ensure_can_apply` holds the gig's own rules, so step 2 still answers "gig is full" before "choose a plan".
+
+**Interview points**
+- *What is a pool deadlock?* Every thread holds one connection and waits for another; nobody finishes, so nobody gives one back.
+- *Why not just a bigger pool?* It moves the limit and uses up Postgres connections. Holding fewer at once removes the cause.
+- *Why check the gig twice?* It can fill between the first look and the lock. The first check gives a quick answer; the one under the lock keeps the data right.
+- *Why did all the tests pass?* They sent one request at a time. This only shows with as many first-time applicants as threads.
+
+## 170. A suspension that really counts (30 Dec 2026)
+
+**Before.** The access token carries the roles. A suspended admin could sign in again, get a token with `admin` in it and open
+the staff pages. A suspended client could still accept applicants and chat: only posting, editing and applying asked.
+
+**Now**
+- `shared/auth.py::current_staff` asks the database for the staff roles that count right now (`identity.staff_roles`). Ordinary requests cost nothing extra.
+- Signing in stays possible: a suspended person needs the app to read that they are suspended and to reach support.
+- `AcceptByApplication` refuses when the client or the worker is suspended; `SendMessage` refuses a suspended sender.
+- A suspended worker can't open a contact, and an open one closes: `SeeAddress` now decides for unlocked workers too, so the gig page and the route agree. `JobPano.read` asks for the entrance photo.
+
+**Interview points**
+- *Why not trust the token?* A JWT is a snapshot. It is fine for "who is this", not for "may this person still do this" where the harm is large.
+- *Why ask Safety and not read `users.status`?* The status is a copy that arrives with an event, and a pending deletion replaces it.
+- *Why doesn't the automatic hide count for staff?* Three reports from anybody cause it. A safety feature must not become a way to lock the admins out.
+- *Why refuse suspending yourself?* The last admin could lock everybody out of the console.
+- *Why hide the address on the server and not in the app?* An old app version would still show whatever it is sent.
+- *Why not delete the unlock?* The suspension may be a mistake or end by itself; hiding while reading needs no undo.
+- *Why "can't be hired right now" and not "suspended"?* The client doesn't need to know; the suspension may be a mistake.
+
 ## 10. Troubleshooting: real errors we hit
 
 ### A test fails only when the PC is busy: `canceling statement due to statement timeout` (22 Dec 2026)

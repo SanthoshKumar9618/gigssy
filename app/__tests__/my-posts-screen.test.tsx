@@ -9,14 +9,15 @@ let mockJobs: Record<string, unknown>;
 let mockFavourites: Record<string, unknown> = { data: undefined, refetch: jest.fn() };
 let mockDrafts: Record<string, unknown> = { isPending: true, isError: false, data: undefined };
 
-jest.mock("expo-router", () => ({ useRouter: () => ({ push: mockPush, replace: jest.fn() }) }));
+jest.mock("expo-router", () => ({ useFocusEffect: jest.fn(), useRouter: () => ({ push: mockPush, replace: jest.fn() }) }));
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
 });
 jest.mock("../src/lib/mapKit", () => ({ mapReady: () => mockMapReady() }));
 jest.mock("../src/api/client", () => ({ friendlyMessage: (e: Error) => e.message }));
-jest.mock("../src/api/queries", () => ({ useMyJobs: () => mockJobs, useDrafts: () => mockDrafts, useFavourites: () => mockFavourites, useInbox: () => ({ data: { items: [] } }) }));
+jest.mock("../src/api/queries", () => ({
+  useMe: () => ({ isLoading: false, refetch: jest.fn(), data: { kyc_status: "verified" } }), useMyJobs: () => mockJobs, useDrafts: () => mockDrafts, useFavourites: () => mockFavourites, useInbox: () => ({ data: { items: [] } }) }));
 jest.mock("../src/state/RoleContext", () => ({
   useSide: (side: string) => mockSide(side),
   useRoleMode: () => ({ mode: "client", setMode: jest.fn() }),

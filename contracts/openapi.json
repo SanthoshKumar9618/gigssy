@@ -3968,7 +3968,8 @@
           "unlock",
           "verify_id",
           "closed",
-          "daily_limit"
+          "daily_limit",
+          "suspended"
         ],
         "title": "HiddenBecause",
         "type": "string"
@@ -4337,7 +4338,7 @@
             ]
           },
           "address_revealed": {
-            "description": "The contact is unlocked, or it is your own gig (BR-06). Not whether the address is shown: that is address_visible",
+            "description": "The contact is unlocked, or it is your own gig (BR-06); false while you are suspended. Not whether the address is shown: that is address_visible",
             "title": "Address Revealed",
             "type": "boolean"
           },
@@ -4753,6 +4754,18 @@
             ],
             "description": "staff | auto",
             "title": "Decided By"
+          },
+          "ended_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The newest DigiLocker check ended with nothing checked: cancelled | expired | abandoned (not finished within a day). ``status`` is then the last real result, or none",
+            "title": "Ended Reason"
           },
           "id_type": {
             "anyOf": [
@@ -5275,7 +5288,7 @@
           },
           "profile_complete": {
             "default": true,
-            "description": "False until the account has a real name and a home city",
+            "description": "False until there is a real name, a home city and a photo",
             "title": "Profile Complete",
             "type": "boolean"
           },
@@ -5886,6 +5899,15 @@
         ],
         "title": "NoShowBody",
         "type": "object"
+      },
+      "OtpChannel": {
+        "description": "Where one-time codes go. Owner, 12 Dec 2026: email (MSG91) until DLT is approved.",
+        "enum": [
+          "sms",
+          "email"
+        ],
+        "title": "OtpChannel",
+        "type": "string"
       },
       "OtpRequestBody": {
         "properties": {
@@ -8192,6 +8214,17 @@
             "title": "Code",
             "type": "string"
           },
+          "code_channel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OtpChannel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What ``code`` proves: 'sms' (the phone; also codes from /v1/auth/otp/widget) or 'email'. Leave out for the server's own channel (/v1/meta auth.code_channel)"
+          },
           "display_name": {
             "maxLength": 80,
             "minLength": 2,
@@ -9593,6 +9626,50 @@
           "client_cohorts"
         ],
         "title": "WeeklyMetricsOut",
+        "type": "object"
+      },
+      "WidgetCodeResponse": {
+        "properties": {
+          "code": {
+            "description": "Use at once as ``code`` in otp/verify or signup",
+            "title": "Code",
+            "type": "string"
+          },
+          "expires_in_seconds": {
+            "default": 300,
+            "title": "Expires In Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "WidgetCodeResponse",
+        "type": "object"
+      },
+      "WidgetTokenBody": {
+        "properties": {
+          "access_token": {
+            "description": "From the MSG91 widget's verifyOTP",
+            "maxLength": 4096,
+            "minLength": 20,
+            "title": "Access Token",
+            "type": "string"
+          },
+          "phone_e164": {
+            "examples": [
+              "9876543210"
+            ],
+            "pattern": "^(\\+91)?[6-9]\\d{9}$",
+            "title": "Phone E164",
+            "type": "string"
+          }
+        },
+        "required": [
+          "phone_e164",
+          "access_token"
+        ],
+        "title": "WidgetTokenBody",
         "type": "object"
       },
       "WorkStatsOut": {
@@ -14399,6 +14476,48 @@
           }
         },
         "summary": "Verify Otp",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
+    "/v1/auth/otp/widget": {
+      "post": {
+        "description": "MSG91 widget: swap the token for a one-time code that proves this phone, for\n/auth/otp/verify or /auth/signup (code_channel 'sms'). 401 INVALID_OTP: bad or used token, or\nanother number. 503 SMS_CODES_OFF: widget off. 503 SMS_UNAVAILABLE: MSG91 did not answer.",
+        "operationId": "swap_widget_token_v1_auth_otp_widget_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WidgetTokenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WidgetCodeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Swap Widget Token",
         "tags": [
           "identity"
         ]

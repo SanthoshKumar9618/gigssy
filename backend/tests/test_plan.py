@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -172,6 +173,18 @@ def test_a_new_account_has_a_free_month_and_can_apply() -> None:
         for options in (p["options"], client.get("/v1/meta").json()["plan"]["options"]):
             got = [(o["code"], o["period_days"], o["price_paise"], o["gst_paise"]) for o in options]
             assert got == want
+
+
+def test_as_many_first_applications_at_once_as_the_api_has_threads() -> None:
+    """The first application also makes the free-days row: the most connections one request
+    needs. On 29 Dec 2026 ten at once used up the pool and all ten got a 500 after 10 s."""
+    with _client() as client:
+        people = client.app.state.container.sync_engine.pool.size() - 2
+        gigs = [_gig(client)[1] for _ in range(people)]
+        workers = [_user(client, f"At Once {i}") for i in range(people)]
+        with ThreadPoolExecutor(people) as pool:
+            answers = list(pool.map(_apply, [client] * people, workers, gigs))
+        assert [a.status_code for a in answers] == [201] * people
 
 
 def test_without_a_plan_applying_is_refused_and_nothing_is_saved() -> None:

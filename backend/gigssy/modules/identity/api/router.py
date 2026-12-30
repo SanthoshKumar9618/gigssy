@@ -25,12 +25,13 @@ from gigssy.modules.identity.application.use_cases import (
 )
 from gigssy.modules.identity.domain.models import (
     PLACEHOLDER_NAME,
+    OtpChannel,
     ProfileAddress,
     UserAccount,
     UserRole,
 )
 from gigssy.modules.identity.infra.wiring import IdentityServices
-from gigssy.shared.auth import CurrentUser, client_ip
+from gigssy.shared.auth import STAFF_ROLES, CurrentUser, client_ip
 
 router = APIRouter(tags=["identity"])
 
@@ -76,6 +77,18 @@ class OtpVerifyBody(BaseModel):
     code: str = Field(..., pattern=r"^\d{6}$")
     display_name: str = Field(default=PLACEHOLDER_NAME, min_length=2, max_length=80)
     city_code: str | None = Field(None, pattern=r"^[A-Z]{3}$")
+
+
+class WidgetTokenBody(BaseModel):
+    phone_e164: IndianPhone
+    access_token: str = Field(
+        ..., min_length=20, max_length=4096, description="From the MSG91 widget's verifyOTP"
+    )
+
+
+class WidgetCodeResponse(BaseModel):
+    code: str = Field(..., description="Use at once as ``code`` in otp/verify or signup")
+    expires_in_seconds: int = 300
 
 
 EMAIL_FIELD = Field(..., min_length=3, max_length=254, examples=["asha@example.com"])
@@ -143,6 +156,11 @@ class SignUpBody(BaseModel):
         description="Leave out to ask in the profile step (profile_complete stays false)",
     )
     email: str = Field(..., min_length=3, max_length=254, examples=["asha@example.com"])
+    code_channel: OtpChannel | None = Field(
+        None,
+        description="What ``code`` proves: 'sms' (the phone; also codes from /v1/auth/otp/widget) "
+        "or 'email'. Leave out for the server's own channel (/v1/meta auth.code_channel)",
+    )
 
 
 class PasswordLoginBody(BaseModel):
@@ -201,7 +219,7 @@ class MeResponse(BaseModel):
     skills: list[str] = []
     bio: str | None = None
     profile_complete: bool = Field(
-        True, description="False until the account has a real name and a home city"
+        True, description="False until there is a real name, a home city and a photo"
     )
     avatar_url: str | None = Field(
         None, description="Signed link to the profile photo (valid 1 hour), or null"
@@ -287,6 +305,9 @@ class PublicProfileResponse(BaseModel):
 def _me(user: UserAccount, identity: IdentityServices) -> MeResponse:
     phone = identity.cipher.decrypt(user.phone_enc) if user.phone_enc else ""
     address = decrypt_address(identity.address_cipher, user.address_enc)
+    roles = {r.value for r in user.roles}
+    if roles & STAFF_ROLES:  # suspended staff: the console must not open
+        roles = (roles - STAFF_ROLES) | identity.staff_roles(user.id)
     return MeResponse(
         terms_accepted=identity.consents().has_accepted_legal(user.id),
         user_id=user.id,
@@ -295,7 +316,7 @@ def _me(user: UserAccount, identity: IdentityServices) -> MeResponse:
         phone_verified=user.phone_verified,
         home_city_code=user.home_city_code,
         status=user.status.value,
-        roles=sorted(r.value for r in user.roles),
+        roles=sorted(roles),
         kyc_status=user.kyc_status.value,
         police_status=user.police_status.value,
         rating_avg=user.rating_avg,
@@ -368,6 +389,17 @@ def verify_otp(body: OtpVerifyBody, identity: Identity) -> TokenResponse:
     )
 
 
+@router.post("/auth/otp/widget", response_model=WidgetCodeResponse)
+def swap_widget_token(
+    body: WidgetTokenBody, request: Request, identity: Identity
+) -> WidgetCodeResponse:
+    """MSG91 widget: swap the token for a one-time code that proves this phone, for
+    /auth/otp/verify or /auth/signup (code_channel 'sms'). 401 INVALID_OTP: bad or used token, or
+    another number. 503 SMS_CODES_OFF: widget off. 503 SMS_UNAVAILABLE: MSG91 did not answer."""
+    code = identity.swap_widget_token()(body.phone_e164, body.access_token, client_ip(request))
+    return WidgetCodeResponse(code=code)
+
+
 def _tokens(pair: TokenPairDTO) -> TokenResponse:
     return TokenResponse(
         user_id=pair.user_id,
@@ -386,7 +418,7 @@ def sign_up(body: SignUpBody, identity: Identity) -> TokenResponse:
     cmd = SignUpCmd(
         body.phone_e164, body.code, body.password, body.display_name, body.city_code, body.email
     )
-    return _tokens(identity.sign_up()(cmd))
+    return _tokens(identity.sign_up(body.code_channel)(cmd))
 
 
 @router.post("/auth/password/login", response_model=TokenResponse)

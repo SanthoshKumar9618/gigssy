@@ -522,6 +522,7 @@ describe("Job detail: the address before an unlock (M6a)", () => {
   it.each([
     ["daily_limit", /opened a lot of addresses today/],
     ["closed", /only while the gig is open/],
+    ["suspended", /Your account is suspended/],
     ["unlock", /appear after you unlock/],
     [undefined, /appear after you unlock/], // a server from before M6a
   ])("explains %s", async (why, text) => {

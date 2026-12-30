@@ -10,6 +10,8 @@ import { addressAt } from "../../src/lib/addresses";
 import { useCurrentLocation, type Coords, type Place } from "../../src/lib/location";
 import { type Draft, draftBody, draftPin, formFromDraft, hasContent } from "../../src/lib/drafts";
 import { hasHeadStart, MAX_INVITES, parseInvites } from "../../src/lib/invites";
+import { useIdCheck } from "../../src/lib/idCheck";
+import { rememberReturn } from "../../src/lib/idReturn";
 import { openAppSettings } from "../../src/lib/links";
 import { makeUuid } from "../../src/lib/uuid";
 import { formatRupeesFromPaise, formatStart, payUnitLabel } from "../../src/lib/format";
@@ -33,6 +35,7 @@ import { AppHeader } from "../../src/components/AppHeader";
 import { CategoryIcon, categoryStyle } from "../../src/components/CategoryIcon";
 import { CategoryTiles } from "../../src/components/CategoryTiles";
 import { PermissionIntro } from "../../src/components/PermissionIntro";
+import { PostIdGate } from "../../src/components/PostIdGate";
 import { PlaceCard } from "../../src/components/PlacePicker";
 import { HoursQuick, HoursStepper, TimeField } from "../../src/components/WhenFields";
 import { suggestedStart } from "../../src/lib/time";
@@ -81,6 +84,16 @@ export default function PostGigScreen() {
   const [opened, setOpened] = useState<Draft | null>(null);
   const found = drafts.isFetching ? undefined : drafts.data?.find((d) => d.draft_id === draftId);
   if (!opened && found) setOpened(found);
+
+  // Posting needs a verified ID: say it before the form is filled in, not after. Decided once:
+  // a form that is open is never taken away. A saved draft was written knowing this.
+  const id = useIdCheck();
+  const [formOpen, setFormOpen] = useState(!!draftId);
+  if (!formOpen) {
+    if (id.loading) return <LoadingState label={t("common.loading")} />;
+    if (id.state) return <PostIdGate state={id.state} invite={invite} onWrite={() => setFormOpen(true)} />;
+    setFormOpen(true);
+  }
 
   if (!draftId || opened) return <PostForm draft={opened} invite={invite} />;
   if (failedToLoad(drafts)) return <ErrorState message={friendlyMessage(drafts.error)} onRetry={() => void drafts.refetch()} retrying={drafts.isFetching} />;
@@ -143,6 +156,8 @@ function PostForm({ draft, invite }: { draft: Draft | null; invite?: string }) {
     setPin(at);
   }
 
+  const putDraft = () => api.put("/v1/me/job-drafts/{draft_id}", { path: { draft_id: draftId }, body: draftBody(step, form, pin, new Date(), invited) });
+
   const post = useMutation({
     mutationFn: () => api.post("/v1/jobs", { idempotencyKey: submitKey.current, body: { ...buildPostJobBody(form, pin!), draft_id: draftId, invite: invited } }),
     onSuccess: (created) => {
@@ -158,6 +173,14 @@ function PostForm({ draft, invite }: { draft: Draft | null; invite?: string }) {
       // rejection (the server said no) makes the next tap a new post.
       if (!(err instanceof ApiError && err.transient)) submitKey.current = makeIdempotencyKey();
       if (isApiError(err, "KYC_REQUIRED")) {
+        // Keep what was written, also if the app is closed during the ID check. If saving fails,
+        // the form is still open behind the ID page.
+        void putDraft()
+          .then(() => {
+            void rememberReturn(`/jobs/new?draft=${draftId}`);
+            return queryClient.invalidateQueries({ queryKey: queryKeys.drafts });
+          })
+          .catch(() => undefined);
         router.push("/(auth)/kyc");
       } else {
         setError(friendlyMessage(err));
@@ -166,7 +189,7 @@ function PostForm({ draft, invite }: { draft: Draft | null; invite?: string }) {
   });
 
   const saveDraft = useMutation({
-    mutationFn: () => api.put("/v1/me/job-drafts/{draft_id}", { path: { draft_id: draftId }, body: draftBody(step, form, pin, new Date(), invited) }),
+    mutationFn: putDraft,
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.drafts });
       router.dismissTo("/jobs/drafts" as Href); // back to the list it was opened from, or a new one

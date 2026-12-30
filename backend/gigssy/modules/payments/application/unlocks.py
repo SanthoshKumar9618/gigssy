@@ -67,6 +67,10 @@ class AlreadyUnlocked(Conflict):
     code = "ALREADY_UNLOCKED"
 
 
+class WorkerSuspended(Forbidden):
+    code = "ACCOUNT_SUSPENDED"
+
+
 class NotAccepted(Conflict):
     code = "NOT_ACCEPTED"
 
@@ -192,6 +196,7 @@ class CreateUnlock:
     uow_factory: Callable[[], PaymentsUnitOfWork]
     facts: ApplicationFactsLookup
     clock: Clock
+    is_suspended: Callable[[uuid.UUID], bool]
 
     def __call__(
         self, user_id: uuid.UUID, application_id: uuid.UUID, idempotency_key: str
@@ -201,6 +206,8 @@ class CreateUnlock:
             raise NotFound("application")
         if facts.freelancer_id != user_id:
             raise Forbidden("only the accepted freelancer can open this contact")
+        if self.is_suspended(user_id):
+            raise WorkerSuspended("your account is suspended")
         with self.uow_factory() as uow:
             same_key = uow.payments.order_by_key(user_id, idempotency_key)
             if same_key is not None:

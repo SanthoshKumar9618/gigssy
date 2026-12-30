@@ -1566,6 +1566,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/otp/widget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Swap Widget Token
+         * @description MSG91 widget: swap the token for a one-time code that proves this phone, for
+         *     /auth/otp/verify or /auth/signup (code_channel 'sms'). 401 INVALID_OTP: bad or used token, or
+         *     another number. 503 SMS_CODES_OFF: widget off. 503 SMS_UNAVAILABLE: MSG91 did not answer.
+         */
+        post: operations["swap_widget_token_v1_auth_otp_widget_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/password/forgot": {
         parameters: {
             query?: never;
@@ -4899,7 +4921,7 @@ export interface components {
          * HiddenBecause
          * @enum {string}
          */
-        HiddenBecause: "unlock" | "verify_id" | "closed" | "daily_limit";
+        HiddenBecause: "unlock" | "verify_id" | "closed" | "daily_limit" | "suspended";
         /** HiringStatsOut */
         HiringStatsOut: {
             /**
@@ -5074,7 +5096,7 @@ export interface components {
             address_hidden_because: components["schemas"]["HiddenBecause"] | null;
             /**
              * Address Revealed
-             * @description The contact is unlocked, or it is your own gig (BR-06). Not whether the address is shown: that is address_visible
+             * @description The contact is unlocked, or it is your own gig (BR-06); false while you are suspended. Not whether the address is shown: that is address_visible
              */
             address_revealed: boolean;
             /**
@@ -5243,6 +5265,11 @@ export interface components {
              * @description staff | auto
              */
             decided_by?: string | null;
+            /**
+             * Ended Reason
+             * @description The newest DigiLocker check ended with nothing checked: cancelled | expired | abandoned (not finished within a day). ``status`` is then the last real result, or none
+             */
+            ended_reason?: string | null;
             /** Id Type */
             id_type?: string | null;
             /**
@@ -5473,7 +5500,7 @@ export interface components {
             police_status: string;
             /**
              * Profile Complete
-             * @description False until the account has a real name and a home city
+             * @description False until there is a real name, a home city and a photo
              * @default true
              */
             profile_complete?: boolean;
@@ -5765,6 +5792,12 @@ export interface components {
              */
             application_id: string;
         };
+        /**
+         * OtpChannel
+         * @description Where one-time codes go. Owner, 12 Dec 2026: email (MSG91) until DLT is approved.
+         * @enum {string}
+         */
+        OtpChannel: "sms" | "email";
         /** OtpRequestBody */
         OtpRequestBody: {
             /**
@@ -6811,6 +6844,8 @@ export interface components {
              * @description /v1/meta auth.code_channel 'email': from POST /v1/auth/email/code (sent to this email); 'sms': from POST /v1/auth/otp/request (sent to this phone)
              */
             code: string;
+            /** @description What ``code`` proves: 'sms' (the phone; also codes from /v1/auth/otp/widget) or 'email'. Leave out for the server's own channel (/v1/meta auth.code_channel) */
+            code_channel?: components["schemas"]["OtpChannel"] | null;
             /** Display Name */
             display_name: string;
             /**
@@ -7407,6 +7442,32 @@ export interface components {
              * @description Newest first
              */
             weeks: components["schemas"]["WeekMetricsOut"][];
+        };
+        /** WidgetCodeResponse */
+        WidgetCodeResponse: {
+            /**
+             * Code
+             * @description Use at once as ``code`` in otp/verify or signup
+             */
+            code: string;
+            /**
+             * Expires In Seconds
+             * @default 300
+             */
+            expires_in_seconds?: number;
+        };
+        /** WidgetTokenBody */
+        WidgetTokenBody: {
+            /**
+             * Access Token
+             * @description From the MSG91 widget's verifyOTP
+             */
+            access_token: string;
+            /**
+             * Phone E164
+             * @example 9876543210
+             */
+            phone_e164: string;
         };
         /** WorkStatsOut */
         WorkStatsOut: {
@@ -10009,6 +10070,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TokenResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    swap_widget_token_v1_auth_otp_widget_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WidgetTokenBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WidgetCodeResponse"];
                 };
             };
             /** @description Validation Error */

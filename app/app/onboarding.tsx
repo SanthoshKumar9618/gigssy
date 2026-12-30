@@ -11,7 +11,7 @@ import { CityPicker } from "../src/components/CityPicker";
 import { PageIntro } from "../src/components/PageIntro";
 import { SkillPicker } from "../src/components/ProfilePickers";
 import { ProfilePhotoEditor } from "../src/components/ProfilePhotoEditor";
-import { type Address, editableName, EMPTY_ADDRESS, nameProblem, pincodeProblem, rolesFor, startModeFor, tidyName, type Intent } from "../src/lib/profile";
+import { type Address, editableName, EMPTY_ADDRESS, nameProblem, pincodeProblem, rolesFor, intentFrom, startModeFor, tidyName, type Intent } from "../src/lib/profile";
 import { useRoleMode } from "../src/state/RoleContext";
 import { categoryColors, colors, radii, shadows, spacing } from "../src/theme/tokens";
 import { ArrowRight, Briefcase, Check, RefreshCw, Users } from "../src/ui/icons";
@@ -48,8 +48,8 @@ const INTENTS: {
 
 /**
  * F1 first-run step: photo (required), name, home city, and which side of Gigssy the person
- * wants. The tabs send every account here until `/v1/me` says `profile_complete` (a real name +
- * a city). Then the ID check, unless one was already sent.
+ * wants. The tabs send every account here until `/v1/me` says `profile_complete` (a real name,
+ * a city and a photo). Then why we check IDs and the ID check, unless one was already sent.
  */
 export default function OnboardingScreen() {
   const router = useRouter();
@@ -62,8 +62,8 @@ export default function OnboardingScreen() {
 
   const [name, setName] = useState<string | null>(null);
   const [city, setCity] = useState<string | null>(null);
-  const [intent, setIntent] = useState<Intent>("freelancer");
-  const [skills, setSkills] = useState<string[]>([]);
+  const [intentPick, setIntent] = useState<Intent | null>(null);
+  const [skillsPick, setSkills] = useState<string[] | null>(null);
   const [address, setAddress] = useState<Address | null>(null);
   const [photoMissing, setPhotoMissing] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
@@ -87,6 +87,11 @@ export default function OnboardingScreen() {
   // Fields start from the account (the prefill is computed once, then the person edits it).
   const nameValue = name ?? editableName(me.data.display_name);
   const cityValue = city ?? me.data.home_city_code ?? null;
+  // Been here before (the city is only saved here), and back for a photo: start from what they
+  // have, or saving would replace their role and skills with this page's defaults.
+  const back = me.data.home_city_code != null;
+  const intent = intentPick ?? (back ? intentFrom(me.data.roles) : "freelancer");
+  const skills = skillsPick ?? (back ? (me.data.skills ?? []) : []);
   const findsWork = intent !== "client";
   const photoUrl = me.data.avatar_url;
   const photoProblem = photoMissing && !photoUrl ? t("onb.photoMissing") : null;
@@ -121,8 +126,8 @@ export default function OnboardingScreen() {
       },
       {
         onSuccess: () => {
-          setMode(startModeFor(intent));
-          if (needsKyc) router.replace({ pathname: "/(auth)/kyc", params: { first: "1" } });
+          if (!back || intentPick) setMode(startModeFor(intent)); // else stay on their side
+          if (needsKyc) router.replace("/why-id?first=1" as Href);
           else router.replace("/allow-notifications" as Href);
         },
         onError: (err) => setError(friendlyMessage(err)),
@@ -142,7 +147,7 @@ export default function OnboardingScreen() {
         <Text variant="caption" color="inkMuted">
           {t("auth.step", { n: 2, total: 3 })}
         </Text>
-        <PageIntro title={t("onb.title")} body={t("onb.intro")} />
+        <PageIntro title={t(back ? "onb.photoTitle" : "onb.title")} body={t(back ? "onb.photoIntro" : "onb.intro")} />
 
         <ProfilePhotoEditor
           name={nameValue || me.data.display_name}

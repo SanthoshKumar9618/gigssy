@@ -71,10 +71,15 @@ class ChatUnitOfWork(Protocol):
 UowFactory = Callable[[], ChatUnitOfWork]
 UnlockLookup = Callable[[uuid.UUID], bool]  # application_id -> paid & unlocked? (Payments)
 BlockLookup = Callable[[uuid.UUID, uuid.UUID], bool]  # (a, b) -> blocked either way? (Safety)
+SuspendedLookup = Callable[[uuid.UUID], bool]  # (Safety)
 
 
 class ChatBlocked(Forbidden):
     code = "BLOCKED"
+
+
+class SenderSuspended(Forbidden):
+    code = "ACCOUNT_SUSPENDED"
 
 
 @dataclass(frozen=True)
@@ -143,6 +148,7 @@ class SendMessage:
     is_unlocked: UnlockLookup
     clock: Clock
     blocked: BlockLookup | None = None
+    is_suspended: SuspendedLookup | None = None
 
     def __call__(
         self,
@@ -151,6 +157,8 @@ class SendMessage:
         body: str,
         client_msg_id: uuid.UUID | None,
     ) -> MessageView:
+        if self.is_suspended is not None and self.is_suspended(sender_id):
+            raise SenderSuspended("your account is suspended")
         with self.uow_factory() as uow:
             # Row lock: two copies of the same retry are serialised, the second finds the first.
             conv = uow.chat.get(conversation_id, lock=True)

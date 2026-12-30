@@ -9,8 +9,10 @@ import { friendlyMessage } from "../../src/api/client";
 import { api } from "../../src/api/instance";
 import { queryKeys, useKycStatus } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
+import { forgetReturn, isPosting, savedReturn } from "../../src/lib/idReturn";
 import { formatUtcToIst } from "../../src/lib/format";
 import {
+  endedText,
   hostedStartFailure,
   KYC_CONSENT_VERSION,
   KYC_RETURN_PATH,
@@ -134,6 +136,7 @@ export default function KycScreen() {
   const router = useRouter();
   const first = useLocalSearchParams<{ first?: string }>().first === "1";
   const openApp = () => router.replace("/allow-notifications" as Href); // the last sign-up step
+  const goHome = () => router.replace("/(tabs)/feed");
   const queryClient = useQueryClient();
   const status = useKycStatus();
   const [idType, setIdType] = useState<IdType>("pan");
@@ -155,6 +158,30 @@ export default function KycScreen() {
   useEffect(() => {
     if (refusedId) setPhotos((p) => ({ ...p, selfie: null }));
   }, [refusedId]);
+
+  // A new answer here changes what the rest of the app allows (posting, applying, the reminder).
+  const answer = s?.status;
+  useEffect(() => {
+    if (answer) void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+  }, [answer, queryClient]);
+
+  // Verified: offer the gig the person came from, once. Read here and not from the pages below,
+  // which are gone if the phone closed the app during the check.
+  const [cameFrom, setCameFrom] = useState<string | null>(null);
+  useEffect(() => {
+    if (answer !== "approved") return;
+    let alive = true;
+    void savedReturn().then((path) => {
+      if (!alive) return;
+      setCameFrom(path);
+      void forgetReturn();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [answer]);
+  // Opened from a link or an alert there is no page to go back to, and so no back arrow.
+  const deadEnd = !first && !router.canGoBack();
 
   // While the provider's result is on its way: ask the server again, waiting longer each time.
   const { refetch } = status;
@@ -267,7 +294,21 @@ export default function KycScreen() {
             </Text>
           ) : null}
         </StatusHero>
-        {first ? <Button title={t("kyc.openApp")} variant="accent" block onPress={openApp} /> : null}
+        {!first && cameFrom ? (
+          <Button
+            title={t(isPosting(cameFrom) ? "idr.toPost" : "idr.toGig")}
+            variant="accent"
+            block
+            onPress={() => {
+              // Back to that page if it is still open underneath. After a restart nothing is:
+              // put the home page there first, so the gig has a way back.
+              if (!deadEnd) return router.dismissTo(cameFrom as Href);
+              goHome();
+              router.push(cameFrom as Href);
+            }}
+          />
+        ) : null}
+        {first || (deadEnd && !cameFrom) ? <Button title={t("kyc.openApp")} variant="accent" block onPress={first ? openApp : goHome} /> : null}
       </Screen>
     );
   }
@@ -285,7 +326,7 @@ export default function KycScreen() {
             onPress={() => void status.refetch()}
           />
         </StatusHero>
-        {first ? <Button title={t("kyc.openApp")} variant="accent" block onPress={openApp} /> : null}
+        {first || deadEnd ? <Button title={t("kyc.openApp")} variant="accent" block onPress={first ? openApp : goHome} /> : null}
       </Screen>
     );
   }
@@ -329,7 +370,8 @@ export default function KycScreen() {
   }
 
   const rejected = s.status === "rejected";
-  const view = mode ?? (rejected && !isHosted ? "photos" : "choice");
+  const ended = endedText(s.ended_reason); // cancelled or ran out since the last real result
+  const view = mode ?? (rejected && !isHosted && !ended ? "photos" : "choice");
 
   if (view === "choice") {
     return (
@@ -338,6 +380,11 @@ export default function KycScreen() {
           {rejected ? (
             <StatusHero tone="coral" icon={<RefreshCw color={colors.coralInk} size={24} />} badge={t("kyc.retryRequired")} meta={when("kyc.checkedAt", s.decided_at)}>
               <Text variant="body">{rejectText(s.reject_reason)}</Text>
+              {ended ? <Text variant="body">{ended}</Text> : null}
+            </StatusHero>
+          ) : ended ? (
+            <StatusHero tone="amber" icon={<RefreshCw color={colors.amberInk} size={24} />} badge={t("kyc.endedBadge")}>
+              <Text variant="body">{ended}</Text>
             </StatusHero>
           ) : (
             <View style={styles.privacy}>

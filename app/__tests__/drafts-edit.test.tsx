@@ -11,7 +11,7 @@ import { emptyPostJob } from "../src/lib/postJob";
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), dismissTo: jest.fn() };
 let mockParams: Record<string, string> = {};
-jest.mock("expo-router", () => ({
+jest.mock("expo-router", () => ({ useFocusEffect: jest.fn(),
   useRouter: () => mockRouter,
   useLocalSearchParams: () => mockParams,
   Stack: { Screen: ({ options }: { options: { header: () => React.ReactNode } }) => options.header() },
@@ -33,6 +33,7 @@ const mockOk = (data: unknown, more = {}) => ({ isPending: false, isError: false
 let mockDrafts: Record<string, unknown>;
 let mockJob: Record<string, unknown>;
 jest.mock("../src/api/queries", () => ({
+  useMe: () => ({ isLoading: false, refetch: jest.fn(), data: { kyc_status: "verified" } }),
   queryKeys: {
     myJobs: ["me", "jobs"],
     drafts: ["me", "job-drafts"],

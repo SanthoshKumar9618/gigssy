@@ -9,6 +9,7 @@ const mockRequestOtp = jest.fn();
 const mockRequestEmailCode = jest.fn();
 const mockSignUp = jest.fn();
 let mockChannel: "sms" | "email" = "email";
+let mockToBoth = false;
 
 jest.mock("expo-router", () => ({
   Redirect: () => null,
@@ -26,13 +27,14 @@ jest.mock("../src/auth/SessionContext", () => ({
     signUp: mockSignUp,
   }),
 }));
-jest.mock("../src/api/queries", () => ({ useCodeChannel: () => mockChannel }));
+jest.mock("../src/api/queries", () => ({ useCodeChannel: () => mockChannel, useSignUpCodesToBoth: () => mockToBoth }));
 
 const GOOD = "Monsoon@Kite42";
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockChannel = "email";
+  mockToBoth = false;
 });
 
 async function fillDetails(phone = "98765 43210", confirm = GOOD) {
@@ -132,5 +134,52 @@ describe("Sign-up with SMS codes (after DLT)", () => {
     expect(mockRequestOtp).toHaveBeenCalledWith("+919876543210");
     expect(mockRequestEmailCode).not.toHaveBeenCalled();
     expect(await screen.findByText(/ending 3210/)).toBeOnTheScreen();
+  });
+});
+
+describe("Sign-up with a code to the phone and to the email (MSG91 widget)", () => {
+  beforeEach(() => {
+    mockChannel = "sms";
+    mockToBoth = true;
+  });
+  const send = async () => {
+    await fillDetails();
+    await fireEvent.press(screen.getByRole("button", { name: "Send code" }));
+  };
+
+  it("sends both, says they differ, and takes one code", async () => {
+    mockRequestOtp.mockResolvedValueOnce({ phone_last4: "3210" });
+    mockRequestEmailCode.mockResolvedValueOnce({ email_masked: "a***@example.com" });
+    mockSignUp.mockResolvedValueOnce(undefined);
+    await send();
+    expect(mockRequestOtp).toHaveBeenCalledWith("+919876543210");
+    expect(mockRequestEmailCode).toHaveBeenCalledWith("asha@example.com");
+    expect(await screen.findByText(/ending 3210 and another to a\*\*\*@example\.com.*The two codes are different/)).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText("OTP"), "482917");
+    await fireEvent.press(screen.getByRole("button", { name: "Create account" }));
+    expect(mockSignUp).toHaveBeenCalledWith(expect.objectContaining({ code: "482917" }));
+  });
+
+  it("goes on with the email code when the SMS can't be sent, and names only the email", async () => {
+    mockRequestOtp.mockRejectedValueOnce(new ApiError(503, "SMS_UNAVAILABLE", ""));
+    mockRequestEmailCode.mockResolvedValueOnce({ email_masked: "a***@example.com" });
+    await send();
+    expect(await screen.findByText(/Sent to a\*\*\*@example\.com/)).toBeOnTheScreen();
+    expect(screen.queryByText(/number ending/)).toBeNull();
+  });
+
+  it("goes on with the SMS when the email can't be sent, and names only the number", async () => {
+    mockRequestOtp.mockResolvedValueOnce({ phone_last4: "3210" });
+    mockRequestEmailCode.mockRejectedValueOnce(new ApiError(503, "EMAIL_UNAVAILABLE", ""));
+    await send();
+    expect(await screen.findByText("Sent to the number ending 3210. Valid for 5 minutes.")).toBeOnTheScreen();
+  });
+
+  it("stays on the details when neither can be sent", async () => {
+    mockRequestOtp.mockRejectedValueOnce(new ApiError(503, "SMS_UNAVAILABLE", ""));
+    mockRequestEmailCode.mockRejectedValueOnce(new ApiError(503, "EMAIL_UNAVAILABLE", ""));
+    await send();
+    expect(screen.getByLabelText("Mobile number")).toBeOnTheScreen();
+    expect(screen.queryByLabelText("OTP")).toBeNull();
   });
 });

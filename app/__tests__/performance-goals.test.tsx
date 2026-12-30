@@ -22,7 +22,7 @@ import {
 } from "../src/lib/stats";
 
 const mockRouter = { push: jest.fn() };
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
+jest.mock("expo-router", () => ({ useFocusEffect: jest.fn(), useRouter: () => mockRouter }));
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };

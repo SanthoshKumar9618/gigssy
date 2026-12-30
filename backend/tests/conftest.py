@@ -17,6 +17,7 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "db"}
 # for the whole run, whatever backend/.env says; the email-code tests (tests/test_email_codes.py)
 # switch to OTP_CHANNEL=email for their own app. Set before any Settings object is made.
 os.environ["OTP_CHANNEL"] = "sms"
+os.environ["MSG91_WIDGET"] = ""  # off, whatever backend/.env says; its own tests turn it on
 os.environ["EMAIL_PROVIDER"] = "console"
 # No Redis for the suite (S7/S8), whatever backend/.env says: hundreds of requests from one
 # test client would hit the rate limits, and a cached /v1/meta would hide rows tests change by

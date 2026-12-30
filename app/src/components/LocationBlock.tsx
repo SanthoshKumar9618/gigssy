@@ -46,6 +46,7 @@ export function LocationBlock({
   function hiddenText() {
     if (hiddenBecause === "verify_id") return t("loc.verifyId");
     if (hiddenBecause === "closed") return t("loc.closed");
+    if (hiddenBecause === "suspended") return t("loc.suspended");
     if (hiddenBecause === "daily_limit") return t("loc.dailyLimit");
     return hasPano ? t("loc.lockedPano") : t("loc.locked");
   }

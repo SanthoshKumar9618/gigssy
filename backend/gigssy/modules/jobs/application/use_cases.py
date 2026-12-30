@@ -16,6 +16,7 @@ from gigssy.modules.jobs.domain.models import (
     IllegalTransition,
     Job,
     JobEdit,
+    NotJobOwner,
     PayUnit,
     Urgency,
     area_label_too_exact,
@@ -110,6 +111,12 @@ class PoliceCheckRequired(NotEligible):
 
 class AccountSuspended(NotEligible):
     code = "ACCOUNT_SUSPENDED"
+
+
+class WorkerUnavailable(NotEligible):
+    """The applicant is suspended. The client isn't told why: that is between them and us."""
+
+    code = "WORKER_UNAVAILABLE"
 
 
 class PlanRequiredToApply(NotEligible):
@@ -299,25 +306,36 @@ class ApplyToJobCmd:
 
 @dataclass
 class ApplyToJob:
+    """Other modules are asked while no transaction is open here. Each of them uses its own
+    database connection, so asking while holding one let a few people applying at once use up
+    the pool and wait for each other (29 Dec 2026). The gig is checked again under the lock."""
+
     uow: UnitOfWork
     directory: ApplicantDirectory
     rules: list[EligibilityRule]
     clock: Clock = field(default_factory=SystemClock)
     may_apply: Callable[[uuid.UUID], bool] | None = None  # Payments: an active plan?
 
+    def _load(self, cmd: ApplyToJobCmd) -> Job:
+        job = self.uow.jobs.get_for_update(cmd.job_id)
+        if not job.can_be_seen_by(cmd.freelancer_id, self.clock.now()):
+            raise NotFound("job")  # the same answer as its page
+        return job
+
     def __call__(self, cmd: ApplyToJobCmd) -> Application:
         with self.uow:
-            job = self.uow.jobs.get_for_update(cmd.job_id)
-            if not job.can_be_seen_by(cmd.freelancer_id, self.clock.now()):
-                raise NotFound("job")  # the same answer as its page
-            who = self.directory.profile_for(cmd.freelancer_id, job.client_id)
-            for rule in self.rules:
-                rule.check(who, job)
+            job = self._load(cmd)
+        who = self.directory.profile_for(cmd.freelancer_id, job.client_id)
+        for rule in self.rules:
+            rule.check(who, job)
+        job.ensure_can_apply(cmd.freelancer_id)
+        # Asked last, after the gig itself said yes: nobody pays for a plan and is then
+        # told the gig is full.
+        if self.may_apply is not None and not self.may_apply(cmd.freelancer_id):
+            raise PlanRequiredToApply("choose a plan to apply to gigs")
+        with self.uow:
+            job = self._load(cmd)  # it may have filled or closed meanwhile
             app = job.add_application(new_id(), cmd.freelancer_id, cmd.note)
-            # Asked last, after the gig itself said yes: nobody pays for a plan and is then
-            # told the gig is full. Nothing has been saved yet.
-            if self.may_apply is not None and not self.may_apply(cmd.freelancer_id):
-                raise PlanRequiredToApply("choose a plan to apply to gigs")
             self.uow.jobs.save(job)
             self.uow.outbox.add(job.pull_events())
             self.uow.commit()
@@ -377,11 +395,24 @@ class _JobCommand:
 
 @dataclass
 class AcceptByApplication(_JobCommand):
-    """POST /applications/{id}/accept: same rules as AcceptApplicant (row lock, slots)."""
+    """POST /applications/{id}/accept: same rules as AcceptApplicant (row lock, slots), and
+    neither side may be suspended. That is asked while no transaction is open, see ApplyToJob."""
+
+    directory: ApplicantDirectory
 
     def __call__(self, cmd: ApplicationCmd) -> Application:
+        with self.uow:
+            job_id = self.uow.jobs.job_id_for_application(cmd.application_id)
+            job = self.uow.jobs.get_for_update(job_id)
+        if job.client_id != cmd.by_user:
+            raise NotJobOwner()
+        if self.directory.profile_for(cmd.by_user, cmd.by_user).suspended:
+            raise AccountSuspended("your account is suspended")
+        worker = job.applications[cmd.application_id].freelancer_id
+        if self.directory.profile_for(worker, cmd.by_user).suspended:
+            raise WorkerUnavailable("this person can't be hired right now; pick someone else")
         job = self._run(
-            self._job_of(cmd.application_id),
+            job_id,
             lambda j: j.accept(cmd.application_id, cmd.by_user, self.clock.now()),
         )
         return job.applications[cmd.application_id]

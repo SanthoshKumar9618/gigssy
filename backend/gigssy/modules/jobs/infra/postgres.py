@@ -1139,11 +1139,12 @@ class SqlJobsReadModel:
         if not rows:
             raise NotFound("job")
         r = rows[0]
-        # BR-06: the client and freelancers whose contact is unlocked (paid) always see the
-        # exact address and pin. For others SeeAddress decides (M6a).
-        revealed = r["client_id"] == viewer_id or r["app_status"] in REVEALED_STATUSES
+        # BR-06: the client always sees the exact address and pin. For everyone else
+        # SeeAddress decides: an open contact shows it unless the worker is suspended.
+        mine = r["client_id"] == viewer_id
+        contact_open = r["app_status"] in REVEALED_STATUSES
         hidden = None
-        if not revealed:
+        if not mine:
             facts = AddressFacts(
                 job_id=r["id"],
                 client_id=r["client_id"],
@@ -1151,6 +1152,7 @@ class SqlJobsReadModel:
                 created_at=r["created_at"],
                 ends_at=r["ends_at"],
                 viewer_hired=r["app_status"] == "accepted",
+                contact_open=contact_open,
             )
             hidden = see_address(facts, viewer_id)
         visible = hidden is None
@@ -1176,7 +1178,7 @@ class SqlJobsReadModel:
             client_rating=None if r["rating_avg"] is None else float(r["rating_avg"]),
             my_application_id=r["app_id"],
             my_application_status=r["app_status"],
-            address_revealed=revealed,
+            address_revealed=mine or (contact_open and visible),
             address_hidden=hidden,
             address=self.cipher.decrypt(bytes(r["address_enc"])) if visible else None,
             lat=float(r["lat"]) if visible else None,

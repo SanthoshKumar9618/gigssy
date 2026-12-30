@@ -86,7 +86,7 @@ export default function EditProfileScreen() {
   return (
     <View style={styles.page}>
       <Screen scroll edges={[]}>
-        <ProfilePhotoEditor name={u.display_name} url={u.avatar_url} />
+        <ProfilePhotoEditor name={u.display_name} url={u.avatar_url} problem={u.avatar_url ? null : t("edit.photoNeeded")} />
         <TextField
           label={t("edit.name")}
           value={nameValue}

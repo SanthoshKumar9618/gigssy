@@ -6,6 +6,7 @@ import uuid
 from datetime import date, datetime
 
 from gigssy.modules.trust.domain.models import (
+    EndReason,
     KycStatus,
     KycSubmission,
     PoliceCheck,
@@ -38,6 +39,10 @@ class InMemoryKycRepository:
             if r.user_id == user_id and r.status is not KycStatus.SUPERSEDED
         ]
         return mine[-1] if mine else None
+
+    def last_ended(self, user_id: uuid.UUID) -> EndReason | None:
+        mine = [r for r in self.rows.values() if r.user_id == user_id]
+        return mine[-1].end_reason if mine else None
 
     def pending_for_user(self, user_id: uuid.UUID) -> KycSubmission | None:
         for row in self.rows.values():

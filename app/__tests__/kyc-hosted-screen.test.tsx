@@ -14,7 +14,7 @@ const mockRefetch = jest.fn(() => Promise.resolve());
 const mockReplace = jest.fn();
 
 jest.mock("expo-router", () => ({
-  useRouter: () => ({ replace: mockReplace }),
+  useRouter: () => ({ replace: mockReplace, canGoBack: () => true }),
   useLocalSearchParams: () => ({}),
 }));
 jest.mock("expo-linking", () => ({ createURL: (path: string) => `gigssy://${path}` }));
@@ -116,6 +116,33 @@ describe("the choice (status none)", () => {
     expect(screen.getByRole("button", { name: "Submit for verification" })).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: "Verify with DigiLocker instead" }));
     expect(screen.getByRole("button", { name: "Verify with DigiLocker" })).toBeOnTheScreen();
+  });
+});
+
+describe("a check that ended with nothing checked (29 Dec 2026)", () => {
+  it.each([
+    ["cancelled", /said no on DigiLocker's page/],
+    ["expired", /ran out of time/],
+    ["abandoned", /not finished within a day/],
+  ])("%s: says so and offers both ways again", async (ended_reason, words) => {
+    mockStatus = { status: "none", ended_reason };
+    await renderScreen();
+    expect(screen.getByText(words)).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Verify with DigiLocker" })).toBeOnTheScreen();
+    expect(screen.getByRole("button", { name: "Use ID photos instead" })).toBeOnTheScreen();
+  });
+
+  it("keeps the last refusal too, also after photos", async () => {
+    mockStatus = { status: "rejected", method: "manual", reject_reason: "blurry", ended_reason: "expired" };
+    await renderScreen();
+    expect(screen.getByText(/blurry or too dark/)).toBeOnTheScreen();
+    expect(screen.getByText(/ran out of time/)).toBeOnTheScreen();
+  });
+
+  it("says nothing for a reason this version doesn't know", async () => {
+    mockStatus = { status: "none", ended_reason: "something_new" };
+    await renderScreen();
+    expect(screen.queryByText("Not finished")).toBeNull();
   });
 });
 

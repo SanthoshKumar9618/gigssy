@@ -24,6 +24,10 @@ class PanoLocked(Forbidden):
     code = "PANO_LOCKED"
 
 
+class ViewerSuspended(Forbidden):
+    code = "ACCOUNT_SUSPENDED"
+
+
 class MediaPort(Protocol):
     """Media's public gateway (wired by the composition root)."""
 
@@ -46,6 +50,7 @@ class JobPano:
     access: AccessLookup
     write: PanoWriter
     media: MediaPort
+    is_suspended: Callable[[uuid.UUID], bool]
 
     def attach(self, job_id: uuid.UUID, user_id: uuid.UUID, media_id: uuid.UUID) -> None:
         self._own_open_job(job_id, user_id)
@@ -70,6 +75,8 @@ class JobPano:
             raise NotFound("360 photo")
         if a.client_id != viewer_id and a.viewer_app_status not in REVEALED_STATUSES:
             raise PanoLocked("the 360° photo opens after you unlock the contact")
+        if a.client_id != viewer_id and self.is_suspended(viewer_id):
+            raise ViewerSuspended("your account is suspended")
         url = self.media.signed_read_url(a.pano_media_id, ttl_seconds=PANO_URL_TTL_SECONDS)
         return PanoUrl(url, PANO_URL_TTL_SECONDS)
 

@@ -8,7 +8,7 @@ const mockReplace = jest.fn();
 let mockParams: { first?: string } = {};
 
 jest.mock("expo-router", () => ({
-  useRouter: () => ({ replace: mockReplace }),
+  useRouter: () => ({ replace: mockReplace, canGoBack: () => true }),
   useLocalSearchParams: () => mockParams,
 }));
 

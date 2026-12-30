@@ -149,6 +149,7 @@ class PaymentsServices:
     joined_at: JoinedAtLookup | None = None
     finished_gigs: FinishedGigsLookup | None = None
     id_approved: IdApprovedLookup | None = None
+    is_suspended: Callable[[uuid.UUID], bool] | None = None  # Safety's answer
     gig_labels: GigLabels | None = None  # gig titles on the Money page (composition root)
     autopay_enabled: bool = False  # AUTOPAY_ENABLED
     police_checks: bool = True  # POLICE_CHECKS_ENABLED
@@ -167,7 +168,8 @@ class PaymentsServices:
         return AccessBook(self.joined_at)
 
     def create_unlock(self) -> CreateUnlock:
-        return CreateUnlock(self._uow, self.facts, self.clock)
+        assert self.is_suspended is not None, "wire payments.is_suspended (composition root)"
+        return CreateUnlock(self._uow, self.facts, self.clock, self.is_suspended)
 
     def get_unlock(self) -> GetUnlock:
         return GetUnlock(self._uow)

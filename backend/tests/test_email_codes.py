@@ -157,6 +157,8 @@ def test_sign_up_leaves_the_profile_step_open() -> None:
     assert user.display_name == "Asha Test" and user.home_city_code is None
     assert user.profile_complete is False
     user.update_profile({"BLR"}, home_city_code="BLR")
+    assert user.profile_complete is False  # still no photo
+    user.set_avatar(uuid.uuid4())
     assert user.profile_complete is True
 
 
@@ -500,7 +502,10 @@ def test_api_email_sign_up_sign_in_forgot_reset() -> None:
     phone = random_phone()
     email = _email_for(phone)
     with _email_app() as client:
-        assert client.get("/v1/meta").json()["auth"] == {"code_channel": "email"}
+        assert client.get("/v1/meta").json()["auth"] == {
+            "code_channel": "email",
+            "phone_widget": False,
+        }
         sent = client.post("/v1/auth/email/code", json={"email": email})
         assert sent.json()["email_masked"] == "e***@example.com"
         made = client.post(
@@ -519,7 +524,7 @@ def test_api_email_sign_up_sign_in_forgot_reset() -> None:
         assert me["phone_verified"] is False and me["phone_last4"] == phone[-4:]
         assert me["profile_complete"] is False and me["home_city_code"] is None
         done = client.patch("/v1/me", json={"home_city_code": "BLR"}, headers=auth).json()
-        assert done["profile_complete"] is True
+        assert done["home_city_code"] == "BLR" and done["profile_complete"] is False  # no photo
 
         user_id = made.json()["user_id"]
         row = _row(

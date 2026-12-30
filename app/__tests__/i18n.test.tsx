@@ -19,7 +19,7 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: (k: string, v: string) => mockSetItem(k, v),
 }));
 const mockNavigation = { setOptions: jest.fn() };
-jest.mock("expo-router", () => ({
+jest.mock("expo-router", () => ({ useFocusEffect: jest.fn(),
   useNavigation: () => mockNavigation,
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   useLocalSearchParams: () => ({}),

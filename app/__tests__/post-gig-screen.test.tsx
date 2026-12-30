@@ -1,9 +1,11 @@
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { ApiError } from "../src/api/errors";
 import PostGigScreen from "../app/jobs/new";
 
 const mockMutate = jest.fn();
 const mockPush = jest.fn();
+const mockPut = jest.fn();
 const mockCategory = (code: string, name: string) => ({ code, name });
 let mockCategories = [mockCategory("event_staff", "Event staff")];
 type MutationOpts = { mutationFn: () => Promise<unknown>; onSuccess: (created: { job_id: string }) => void; onError: (e: unknown) => void };
@@ -13,10 +15,11 @@ const mockBack = jest.fn();
 const mockPlaceFor = jest.fn();
 const mockSearch = jest.fn();
 
+let mockKyc = "verified";
 let mockVisibleFrom: string | null = null;
 let mockParams: { invite?: string } = {};
 let mockFavourites: { user_id: string; display_name: string }[] | undefined;
-jest.mock("expo-router", () => ({
+jest.mock("expo-router", () => ({ useFocusEffect: jest.fn(),
   useRouter: () => ({ replace: mockReplace, push: mockPush, back: mockBack }),
   useLocalSearchParams: () => mockParams,
   // The page sets its own header; draw it so the back arrow can be pressed.
@@ -34,8 +37,9 @@ jest.mock("@tanstack/react-query", () => ({
     return { mutate: mockMutate, isPending: false };
   },
 }));
-jest.mock("../src/api/instance", () => ({ api: { post: jest.fn() } }));
+jest.mock("../src/api/instance", () => ({ api: { post: jest.fn(), put: (...a: unknown[]) => mockPut(...a) } }));
 jest.mock("../src/api/queries", () => ({
+  useMe: () => ({ isLoading: false, refetch: jest.fn(), data: { kyc_status: mockKyc } }),
   queryKeys: { myJobs: ["me", "jobs"], feedAll: ["feed"], drafts: ["me", "job-drafts"] },
   useFavourites: () => ({ data: mockFavourites }),
   useDrafts: () => ({ isPending: true, isError: false, isFetching: false, data: undefined }),
@@ -72,6 +76,8 @@ jest.mock("react-native-maps", () => {
 const ROAD = "100 Feet Road, Indiranagar, Bengaluru 560038";
 beforeEach(() => {
   jest.clearAllMocks();
+  mockKyc = "verified";
+  mockPut.mockResolvedValue({});
   mockPlaceFor.mockResolvedValue({ area: "Indiranagar", address: ROAD });
 });
 
@@ -345,5 +351,46 @@ describe("Inviting favourites first (redesign 6.8)", () => {
     await review();
     expect(screen.queryByText("Invite your favourites first")).toBeNull();
     expect(await sent()).toEqual([]);
+  });
+});
+
+describe("posting needs a verified ID (29 Dec 2026)", () => {
+  it("says so before the form, and leads to the check", async () => {
+    mockKyc = "none";
+    await render(<PostGigScreen />);
+    expect(screen.getByText("Verify your ID to post")).toBeOnTheScreen();
+    expect(screen.queryByLabelText("Gig title")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Verify my ID" }));
+    expect(mockPush).toHaveBeenCalledWith("/(auth)/kyc");
+  });
+
+  it("opens the form by itself once verified", async () => {
+    mockKyc = "in_review";
+    const view = await render(<PostGigScreen />);
+    expect(screen.getByRole("button", { name: "Check status" })).toBeOnTheScreen();
+    mockKyc = "verified";
+    await view.rerender(<PostGigScreen />);
+    expect(screen.getByLabelText("Gig title")).toBeOnTheScreen();
+  });
+
+  it("lets the gig be written first, and never takes an open form away", async () => {
+    mockKyc = "none";
+    const view = await render(<PostGigScreen />);
+    await fireEvent.press(screen.getByRole("button", { name: "Write the gig now, post later" }));
+    await fireEvent.changeText(screen.getByLabelText("Gig title"), "Stage crew");
+    mockKyc = "rejected";
+    await view.rerender(<PostGigScreen />);
+    expect(screen.getByLabelText("Gig title")).toHaveProp("value", "Stage crew");
+  });
+
+  it("keeps the gig as a draft when the server asks for the ID after all", async () => {
+    await render(<PostGigScreen />);
+    await fireEvent.changeText(screen.getByLabelText("Gig title"), "Stage crew");
+    await act(async () => mockMutation.opts!.onError(new ApiError(403, "KYC_REQUIRED", "x")));
+    expect(mockPut).toHaveBeenCalledWith(
+      "/v1/me/job-drafts/{draft_id}",
+      expect.objectContaining({ body: expect.objectContaining({ form: expect.objectContaining({ title: "Stage crew" }) }) }),
+    );
+    expect(mockPush).toHaveBeenCalledWith("/(auth)/kyc");
   });
 });

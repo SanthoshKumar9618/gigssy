@@ -1,6 +1,6 @@
 # Gigssy: development status
 
-**Last updated:** 29 Dec 2026, 09:39 IST · branch `feature/marketplace`, last commit `719852e`. The DigiLocker and face fix and the 29 Dec work are NOT committed. Newest migration: `0034_kyc_identity`: local `gigssy` and Supabase have it (checked 29 Dec), `gigssy_demo` is at `0033`
+**Last updated:** 30 Dec 2026, 11:33 IST · branch `feature/marketplace`, last commit `102e14c`, pushed 29 Dec (DigiLocker and face fix, Excel, police off, worker retry); `master` and `main` fast-forwarded to it. Newest migration: `0035_kyc_end_reason`: local `gigssy` has it (29 Dec, 15:26); Supabase and Railway were at `0034` when last checked, `gigssy_demo` at `0033`
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
@@ -8,12 +8,85 @@ of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
 
-- **Lost updates in the worker fixed (backend, 29 Dec, guide 161, no migration, not committed).** Found by an end-to-end run (real API + worker + Postgres + Redis):
+- **Suspended people can no longer hire, chat or use the staff pages (backend, small app and console texts, 30 Dec, guide 170, no migration, not committed).**
+  Staff pages ask the database on every request: a suspension by staff, or a role taken away, counts at once. Three user reports (automatic hide) do NOT take staff access, or three people could lock the console. Nobody can suspend themselves.
+  Hiring is refused while the client (`ACCOUNT_SUSPENDED`) or the worker (`WORKER_UNAVAILABLE`, new text in 4 languages, needs a native reader) is suspended. A suspended person can read chats, not write; both sides here include the automatic hide.
+  Checks: 36 safety, chat and staff tests pass on the local database; ruff, mypy, import rules, console and app types. FULL_RUN
+  **Owner decided 30 Dec:** a suspended worker can't open a client's contact, and one already open closes again: address, map pin, route and entrance photo (`address_hidden_because` = `suspended`, new text in 4 languages). It comes back when the suspension ends. Chat messages already received stay readable.
+
+- **Applying no longer uses up the database connections (backend, 30 Dec, guide 169, no migration, not committed).**
+  Found in the audit of 29 Dec: 10 people making their first application at once, to 10 gigs, all got a 500 after 10 s. `ApplyToJob` now asks Identity, Safety and Payments before it locks the gig, then checks the gig again under the lock.
+  Checks: whole backend suite on the local database 1141 passed, 8 skipped (Redis off), with the new 10-at-once test; no request in the suite holds more than two connections.
+  **Also found in the audit, not fixed:** (1) hiring works after a gig's end, and a no-show can be marked at once (two = 7 days without applying); (2) an upload link still works for up to 10 minutes after the photo was cleaned, so GPS data can come back (shown with a stand-in store, not real Google storage).
+
+- **Phone codes with the MSG91 widget (backend, app, 29 Dec, guide 165, no migration, not committed). Works locally: the owner signed up with a real SMS code on 30 Dec.** Built, removed and built again the same day.
+  The app sends, resends (`retryOTP`) and checks the code with MSG91; our server asks MSG91 whose number it was (`POST /v1/auth/otp/widget`) before anyone can sign up or in. "Forgot password" stays on email.
+  Sign-up sends one code by SMS and a different one by email; either is enough (owner's choice). With the emailed one the phone stays unproved.
+  **Still on in the MSG91 panel (30 Dec):** Invisible OTP and captcha; turn off.
+  Met: MSG91 error 418 when the PC's public IP changed; the new one had to be allowed for the auth key. The same will happen on Railway if its outbound IP changes.
+  **To switch on:** `MSG91_WIDGET=true` in `backend/.env`; `EXPO_PUBLIC_MSG91_WIDGET_ID` and `_TOKEN` in `app/.env`; in the MSG91 panel Mobile Integration on, Invisible OTP and captcha off, OTP length 6. Restart both.
+  No own DLT needed while the widget uses MSG91's default template (no Gigssy name in the text). For production: allow the server's IP in MSG91, or it can't confirm codes, and set the widget's monthly cap.
+  Checks: backend 1138 passed, 8 skipped; app 997 (after the two-code sign-up), admin 272; ruff, mypy, import rules, tsc, lint 0, Android bundle built. Phone tests by the owner, 30 Dec: right, wrong and resent SMS codes and the emailed code passed. **Next:** commit; then mobile data with Invisible OTP off, an expired code and sign-in by SMS (not reported), and the Railway settings.
+
+- **`web/` split into `admin/` and `website/`, and a new public website (29 Dec, guide 168, no migration, not committed).** Older lines below still say `web/`: read `admin/`.
+  `admin/` is the staff console as it was (port 5173); only its links to the public site and its start address changed. `website/` is new (port 5174): home, `/pricing`, `/help`, `/refunds`, a rewritten `/safety`,
+  and the same terms, privacy and delete-account pages. Prices, free days, categories and support contact come from `GET /v1/meta`.
+  Start: `cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\website; npm run dev` (API on 8080). CI: `admin.yml` and `website.yml` replace `web.yml`.
+  Checks: website 34 tests, admin 272, app colour test 87; tsc, lint 0 and builds pass in both. Seen in a browser at 360, 768 and 1280 px; not on a real phone, not deployed, Docker images not built.
+  Met: with the API down, the error box asked for the data again each time it appeared, so the page switched between "Loading" and the error for ever; the list now hands it the retry.
+  **To put it live:** two hosts (for example gigssy.com and admin.gigssy.com; gigssy.com/admin now shows the home page), `VITE_API_BASE_URL` and `VITE_PLAY_STORE_URL` as build settings, and both addresses in the API's `CORS_ORIGINS`.
+  **Owner decides:** refund for an unused plan, for a running boost when the gig is cancelled, and time limits for refunds. The refund text needs a lawyer.
+
+- **Sign-up journey, phase 4 of 4: server part tested, phones NOT tested yet (29 Dec, guide 167, no code changed).** Checklist and set-up: `docs/PHONE_TEST_ID_CHECK.md` (not in git).
+  Real Cashfree sandbox through our own API on a scratch database: a link is made, the status stays `pending` while the page is open or closed, and after 10 minutes Cashfree says `EXPIRED` and we answer `ended_reason: expired`.
+  **Found:** (1) the sandbox opens the **real** government DigiLocker page, so a full test needs a real Aadhaar (the owner's own); (2) closing the page is not a cancel for Cashfree, only "Deny" is:
+  until the 10 minutes are over the app says "Finishing verification… a few seconds", which is misleading; (3) we always send `user_flow=signup`; Cashfree doesn't say what happens to people who already have a DigiLocker account.
+  Builds: Android "Gigssy Dev" of 23 Dec works for this (not for payments); there has never been an iPhone build, so use Expo Go (App Store has SDK 58). The emulator `gigssy_shots` was not started: under 1 GB of memory free.
+  **Set up 29 Dec, 15:35:** `cloudflared` 2026.12.2 installed; tunnel, API and worker run from the Claude session with `KYC_RETURN_URL` set in the window only (`.env` unchanged). The return page opens from the internet, and Cashfree makes a link with it. **Waiting for the owner:** the 13 checks on both phones, then close the tunnel and decide on (2) and (3).
+  Error seen 29 Dec: worker job "forgotten gigs marked done" stopped once with `statement timeout` (3 s limit) on a busy PC; the query takes 0.06 s, a rerun was clean, no code changed. The job tries again every 15 minutes by itself.
+  The PC sleeps after 3 minutes without use (Windows power setting), which cuts phones off from API, tunnel and Expo; set sleep to Never (plugged in) for phone tests.
+  17:12: the phone could not open the PC's Wi-Fi address, so Expo now runs through a tunnel too. Start (from `app/`, addresses change each time cloudflared starts):
+  `$env:EXPO_PACKAGER_PROXY_URL="https://<expo tunnel>"; $env:EXPO_PUBLIC_API_URL="https://<api tunnel>"; $env:EXPO_PUBLIC_WS_URL="wss://<api tunnel>/v1/ws"; npx expo start --dev-client --clear`
+  Checked from the PC: the app downloads through the tunnel and holds the public API address. The owner opened it on Android at about 17:18.
+  **Sign-in opens on password first (owner's decision, 29 Dec):** mobile or email + password, "Forgot password?" under it; signing in with a code is one tap away (`login.tsx`). Forgot password: mobile or email -> code -> new password twice -> signed in. The reset code goes to the account's EMAIL, also when a mobile number is typed, because an email sign-up's number is not proven. Sign-up sends two different codes (SMS from MSG91, email from us); either works. App tests 997 pass. Not yet tried on a phone.
+  **30 Dec morning (home Wi-Fi, API on Supabase):** the phone reaches the API directly and sign-in works. `POST /v1/kyc/hosted/start` gave 503, two causes:
+  (1) `backend/.env` had `KYC_RETURN_URL=https://gigssy.com`, which is not the return page. Now `https://gigssy-production.up.railway.app/v1/kyc/return`: permanent, no tunnel needed (two new cloudflared addresses never appeared in DNS). It opens `gigssy-staging://`, so with Gigssy Dev the person closes the browser page by hand; the result still comes from `/v1/kyc/status`.
+  (2) Cashfree answers 403 `ip_validation_failed`: the whitelist has the old network's IP. It must be updated at Cashfree each time the network changes.
+  11:05: on another Wi-Fi, so a new public IP, still 403; API, worker and Expo were not running. Cashfree's docs: the IP whitelist is mandatory for Secure ID (a public key does not replace it), IPv4 only, up to 25 addresses, active about 5 seconds after adding. Place: Secure ID, test mode > Developers > Two-Factor Authentication > IP Whitelist, in the account that owns the client id. Production needs a fixed outgoing IP.
+  **Railway and Cashfree (30 Dec):** Static Outbound IPs need Railway's Pro plan; the workspace is on the trial, so it is off. The API's start command prints its outgoing address (`OUTBOUND_IP` in the logs; last value from the 29 Dec deploy), but it can change without a fixed IP. Railway also has no `CASHFREE_KYC_*` variables or `KYC_RETURN_URL` yet, so the Cashfree ID check can't run there.
+  11:16: owner added the IP; the Cashfree sandbox gave a DigiLocker link 6 times out of 6 from this computer.
+  **Next:** start API, worker and Expo (all were stopped), then the 13 checks on this same Wi-Fi.
+
+- **Sign-up journey, phase 3 of 4 (backend, app, 29 Dec, guide 166, migration `0035_kyc_end_reason`, not committed).** When a DigiLocker check is cancelled, runs out of time or is left for a day, the ID page now says so and offers both ways again
+  (`ended_reason` in `GET /v1/kyc/status`; empty for checks that ended before this). `profile_complete` now needs a photo too: members without one see the profile page once; it keeps their role, skills and side.
+  **Order matters:** migration first, then restart API and worker. Until then tests stop with "database is behind". **Don't deploy this to Railway before its photo buckets exist:** nobody could add a photo, so every account without one would be stuck on the profile page.
+  Checks: backend 1120 passed, 8 skipped (Redis 6380 off); app 963, console 275; ruff, mypy, import rules, tsc, lint 0, Android bundle built. Not on a phone; new Hindi, Kannada, Telugu words need a native reader.
+  Met: `test_gig_invites` failed because old invited gigs in the local database had become due; the test now clears them first. A run stopped for 28 minutes when the PC slept, and two sessions testing at once caused `statement timeout`.
+  **Next:** phase 4 (phone test with the Cashfree sandbox; needs an https address that reaches the API), then legal hold.
+
+- **Sign-up journey, phase 2 of 4 (app only, 29 Dec, guide 163, no migration, not committed).** New page `app/why-id.tsx`: after the profile step and from the home reminder, before the ID page; "Do this later" skips it, and who already started never sees it.
+  After approval the ID page offers "Back to the gig" or "Continue with your gig" (`src/lib/idReturn.ts`: the gig's address stays on the phone for up to 7 days, also if Android closed the app; gone after use and on sign-out).
+  Opened from an alert, the ID page now has "Open Gigssy" instead of no way out. **Not seen on a phone;** the new words need a native reader. Checks: app 955 passed, tsc and lint 0, Android bundle built.
+  Met: a test without a `Stack` layout drops the pages underneath, so an open form looked lost; the app itself keeps it.
+
+- **Sign-up journey, phase 1 of 4 (app only, 29 Dec, guide 162, no migration, not committed).** Both home pages show an ID reminder until the person is verified (`src/components/IdCheckCard.tsx`).
+  "Post a gig" explains the ID check before the form (`PostIdGate.tsx`); "Write the gig now, post later" still opens it, and a gig the server refuses with `KYC_REQUIRED` is kept as a draft.
+  A phone with no saved side opens on the account's own side, and signing out forgets the side (`RoleContext.tsx`). The app now asks `/v1/me` again when the ID answer changes: before, an approved person could still be told to verify.
+  Checks: app 946 passed, tsc and lint 0, Android bundle built. **Not seen on a phone.** The new Hindi, Kannada and Telugu words need a native reader.
+
+- **Everything retested on `102e14c` (29 Dec, afternoon, no code changed).** Backend 1105 passed, 0 failed, 8 skipped (they need Gigssy Redis on port 6380: `docker compose up -d redis`);
+  app 934, console 275; ruff, import rules, mypy, tsc 0. `main`, `master` and `feature/marketplace` are the same commit on GitHub.
+  Run the suite one process per database: two at once on the same database take each other's outbox events and fail by chance (28 Dec: 3 such failures, none on separate copies).
+  **Real Cashfree sandbox (29 Dec):** the PC's IP is allowed; DigiLocker, Face Liveness and Face Match all answer, and our own adapter reads the answers correctly.
+  The sandbox passes the face checks even for a plain grey picture (always 98 and 75), so it proves the connection, **not** that a fake face is caught: that needs production keys.
+  **Next:** launch task 1 still needs an https address that reaches the API (`KYC_RETURN_URL` now names gigssy.com, which is the website, without the path), then the phone check. Then task 2 (legal hold).
+
+- **Lost updates in the worker fixed (backend, 29 Dec, guide 161, no migration, committed `102e14c`).** Found by an end-to-end run (real API + worker + Postgres + Redis):
   two events about the same person at the same moment (gig done + rating) clashed, and the loser went to "Dead letters" after one try, so the rating average never changed.
   An ID approval or a suspension could be lost the same way. Now `StaleWrite` (`shared/kernel.py`) is retried after about 10 s. End to end: 47 checks pass (sign-up, ID, gig, hire, chat, done, ratings, plan, refund, cancel, report, dispute, Excel, deletion request); payments, SMS, push and storage were the local stand-ins.
   Done 29 Dec: the two lost ratings on local replayed, worker started on local (85 waiting events delivered, no new dead letters). Supabase: no dead letters, no wrong averages.
 
-- **Excel reports, full contacts for admins, police checks off (backend, app, console, 29 Dec, guide 160, no migration, not committed).**
+- **Excel reports, full contacts for admins, police checks off (backend, app, console, 29 Dec, guide 160, no migration, committed `102e14c`).**
   Admins see the whole phone number, email and "Name on ID"; reviewers still see the last digits. New console page "Excel reports" (`/admin/excel`): 13 reports and "everything",
   with dates, status, city and category; "Excel" buttons on Users, Jobs, Orders, Reports, Disputes; "Download records" on a person's page. Each view and download is in the audit log.
   Not in any file: chats, ID photos or digits, exact addresses. Police screens deleted from app and console; `POLICE_CHECKS_ENABLED=false` switches the server rule off, tables and rows stay.
@@ -32,7 +105,7 @@ of each step is in `DEVELOPER_GUIDE.md`.
   (`shared/links.py` `is_kyc_return_page`, used by `config.py` and `kyc_providers.py`).
   **Waiting for the owner:** allow the PC's IP at Cashfree, fix `KYC_RETURN_URL`. **Then:** sandbox call again, phone check. Lawyer questions (Aadhaar/Cashfree roles, Karnataka gig Act, keeping times) go out at the same time.
 
-- **DigiLocker and face check fixed (backend, app, console, 28 Dec, guide 159, migration `0034_kyc_identity`, not committed, run on local on 29 Dec or before).**
+- **DigiLocker and face check fixed (backend, app, console, 28 Dec, guide 159, migration `0034_kyc_identity`, committed `102e14c`, run on local on 29 Dec or before).**
   All ten audit findings fixed. DigiLocker KYC is now: selfie in the app -> Aadhaar on Cashfree's page -> server checks liveness and selfie against the Aadhaar photo -> a person decides.
   Staff see both photos, the name on the ID next to the profile name, 18+, the three results and "same ID on another account". The server refuses an approval without all of it
   (`KYC_EVIDENCE_MISSING`, `KYC_DUPLICATE_IDENTITY`). New: "Remove" on an approved person, the name is locked while verified (`NAME_LOCKED`), unfinished uploads are refused,
@@ -85,13 +158,18 @@ of each step is in `DEVELOPER_GUIDE.md`.
   Checks: backend 991 passed, 8 skipped (four parts, scratch databases; 6 of them failed at first from one test leaving a refund in the shared queue, fixed, then passed); app 888, web 260; ruff, mypy, import rules, tsc, lint 0.
   Error hit: a few tests failed with `statement timeout` while two sessions ran suites at once; the query takes 8 to 17 ms alone and the rerun passed.
 
-- **S6 Railway exists, API and worker crashed (read 23 Dec 2026).** The owner made "Gigssy Project" by hand in the
-  dashboard on 22 Dec, in a different Railway account from the one the CLI on this PC uses. Services: `gigssy` (API),
-  `worker`, `Postgres` 16, `Redis`, all in Singapore. Postgres and Redis run; migrations reached `0023`. API and worker
-  stop at start-up: `JWT_SECRET`, `PHONE_PEPPER`, `PII_KEY`, `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`,
-  `RAZORPAY_WEBHOOK_SECRET` are missing, weak or dev values. **Do not run `railway config apply`:** the names differ
-  from `.railway/railway.ts` (`api`, `postgres`, `redis`), so it could make second copies. Open: both services deploy
-  `main` (decided: `master`); the environment is named `production` while `APP_ENV=staging`.
+- **Railway staging is LIVE (S6, 29 Dec, 13:03 IST).** `https://gigssy-production.up.railway.app/readyz` answers `ready` (database and schema ok, `0034`);
+  the worker started with its 17 jobs. Commit `102e14c`, `APP_ENV=staging`. The owner typed the secrets on both services; Claude set `MSG91_TEMPLATE_ID` and `GCS_BUCKET_PREFIX`.
+  Settings: Cashfree sandbox; codes by email only (`MSG91_TEMPLATE_ID=dlt-pending` is filler: the SMS sender needs some value to start); photo KYC (`KYC_PROVIDER=none`).
+  **Not working yet:** photos. The 3 buckets `gigssy-staging-kyc-private`, `-jobs-media`, `-avatars` don't exist: Google refuses until billing is linked to the Firebase project.
+  **Email codes: MSG91 accepts them from Railway since 29 Dec, 13:42** (`/v1/auth/email/code` answers 202). Before that, error 418: the allowed IP was not the server's real one. The owner got the code in the inbox (29 Dec). The IP can change with a deploy; before real users, turn on Railway's Static Outbound IPs (Pro plan).
+  **Temporary endpoint (29 Dec, guide 164, not committed or deployed):** `GET /internal/diagnostics/outbound-ip`, admins only, shows and logs the server's public IP. It needs an admin account, and Railway has none yet. **Delete it once MSG91 and Cashfree allow the IP.** Quicker way used 29 Dec, 13:40: the start command of `gigssy` on Railway now prints `OUTBOUND_IP` in the log at every start, then runs gunicorn. The IP can change with a deploy. Put back `gunicorn gigssy.main:app` when done.
+  **Not tested on Railway:** a Cashfree payment, its webhook, push, the app on a phone.
+  **Next:** (1) sign-up email test (done); (2) billing, then the buckets; (3) Cashfree webhook; (4) domain `api.staging.gigssy.com` (the app's preview build uses it, no DNS yet); (5) first admin; (6) console hosting; (7) backups.
+  Error hit: `DefaultCredentialsError` = `GOOGLE_CREDENTIALS_JSON` empty; "must be the key file's JSON, or base64" = wrong text pasted. Railway can show the worker "Online" while it restarts in a loop: read its log.
+  Project "Gigssy Project" (made by hand, not the account of the CLI on this PC): `gigssy` (API), `worker`, `Postgres` 16, `Redis`, Singapore. **Do not run `railway config apply`:** the names differ
+  from `.railway/railway.ts`, so it could make second copies. Open: both deploy `main` (decided: `master`); the environment is named `production` while `APP_ENV=staging`;
+  the worker needs `REDIS_URL` before `APP_ENV=production` (missing there and in `railway.ts`); the runbook lists wrong bucket names.
 
 - **Console: lists of what was decided (backend, console, 24 Dec, guide 149, no migration, not committed).** The owner asked that the console lists
   everything. KYC review has a "Decided" panel under the queue (Approved, Rejected); Police checks too (Approved, Rejected, Expired); Users lists
@@ -1644,7 +1722,7 @@ cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; 
 cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; python -m gigssy.workers
 ```
 ```powershell
-cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\web; npm run dev
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\admin; npm run dev
 ```
 ```powershell
 cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\app; npx expo start

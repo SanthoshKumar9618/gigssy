@@ -88,6 +88,12 @@ class SafetyServices:
         with self._uow() as uow:
             return bool(uow.safety.active_suspensions(user_id, self.clock.now()))
 
+    def suspended_by_staff(self, user_id: uuid.UUID) -> bool:
+        """Not the automatic hide after three reports: anyone can cause that one."""
+        with self._uow() as uow:
+            active = uow.safety.active_suspensions(user_id, self.clock.now())
+            return any(s.source == "staff" for s in active)
+
     def blocked_between(self, a: uuid.UUID, b: uuid.UUID) -> bool:
         with self._uow() as uow:
             return uow.safety.blocked_between(a, b)

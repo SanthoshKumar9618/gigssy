@@ -97,6 +97,7 @@ function AppStack() {
       <Stack.Screen name="(auth)/signup" options={{ title: "" }} />
       <Stack.Screen name="(auth)/forgot-password" options={{ title: "" }} />
       <Stack.Screen name="(auth)/kyc" options={{ title: t("hdr.kyc") }} />
+      <Stack.Screen name="why-id" options={{ title: t("hdr.kyc") }} />
       <Stack.Screen name="kyc/done" options={{ headerShown: false, animation: "none" }} />
       <Stack.Screen name="onboarding" options={{ headerShown: false, gestureEnabled: false }} />
       <Stack.Screen name="terms" options={{ headerShown: false, gestureEnabled: false }} />

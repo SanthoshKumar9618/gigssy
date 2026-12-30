@@ -19,7 +19,7 @@ auto-hides); DPDP-compliant data export and account deletion (7-day undo).
 | Who | Uses | Where in the repo |
 |---|---|---|
 | Freelancers and clients | Mobile app (Android first, iOS later) | `app/` |
-| Staff: reviewers and admins | Admin and ops console in the browser | `web/` (`/admin/*`) |
+| Staff: reviewers and admins | Admin and ops console in the browser | `admin/` (`/admin/*`) |
 | Everything | One API + one worker | `backend/` |
 
 **Core loop:** post job -> nearby workers alerted -> apply (needs a plan) -> client accepts ->
@@ -31,7 +31,8 @@ worker opens the contact and address, free -> chat -> gig done -> both rate each
 |---|---|
 | `backend/` | FastAPI modular monolith, Alembic migrations, worker, tests |
 | `app/` | Expo / React Native mobile app |
-| `web/` | React + Vite public site and staff console |
+| `admin/` | React + Vite staff console |
+| `website/` | React + Vite public website (gigssy.com) |
 | `contracts/openapi.json` | The API contract both frontends are generated from |
 | `infra/terraform/` | Google Cloud deployment (written, not yet applied) |
 | `DEVELOPER_GUIDE.md` | Commands, explanations, diagrams and interview points, one section per step |

@@ -9,6 +9,9 @@ const mockSetAvatar = jest.fn();
 let mockAvatarUrl: string | null = null;
 let mockKyc = "none";
 
+let mockSkills: string[] = [];
+let mockRoles: string[] = [];
+let mockCity: string | null = "BLR"; // null = a new account
 jest.mock("expo-router", () => ({
   Redirect: () => null,
   useRouter: () => ({ replace: mockReplace, push: jest.fn() }),
@@ -32,9 +35,9 @@ jest.mock("../src/api/queries", () => ({
     isError: false,
     data: {
       display_name: "Gigssy User",
-      home_city_code: "BLR",
-      skills: [],
-      roles: [],
+      home_city_code: mockCity,
+      skills: mockSkills,
+      roles: mockRoles,
       avatar_url: mockAvatarUrl,
       kyc_status: mockKyc,
     },
@@ -66,6 +69,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockAvatarUrl = "https://files.example/me.jpg";
   mockKyc = "none";
+  mockSkills = [];
+  mockRoles = [];
+  mockCity = "BLR";
 });
 
 describe("Onboarding screen", () => {
@@ -101,7 +107,31 @@ describe("Onboarding screen", () => {
       expect.any(Object)
     );
     expect(mockSetMode).toHaveBeenCalledWith("freelancer");
-    expect(mockReplace).toHaveBeenCalledWith({ pathname: "/(auth)/kyc", params: { first: "1" } });
+    expect(mockReplace).toHaveBeenCalledWith("/why-id?first=1");
+  });
+
+  it("back only for a photo: keeps their role, skills and side (29 Dec 2026)", async () => {
+    mockRoles = ["client", "freelancer"];
+    mockSkills = ["tuition"];
+    mockKyc = "verified";
+    mockMutate.mockImplementation((_changes, opts) => opts.onSuccess());
+    await render(<OnboardingScreen />);
+    expect(screen.getByText("Add your profile photo")).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText("Your name"), "Asha Rao");
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(mockMutate).toHaveBeenCalledWith(
+      expect.objectContaining({ roles: ["freelancer", "client"], skills: ["tuition"] }),
+      expect.any(Object),
+    );
+    expect(mockSetMode).not.toHaveBeenCalled();
+  });
+
+  it("back only for a photo as a client: stays a client", async () => {
+    mockRoles = ["client"];
+    await render(<OnboardingScreen />);
+    await fireEvent.changeText(screen.getByLabelText("Your name"), "Asha Rao");
+    await fireEvent.press(screen.getByRole("button", { name: "Continue" }));
+    expect(mockMutate).toHaveBeenCalledWith(expect.objectContaining({ roles: ["client"], skills: undefined }), expect.any(Object));
   });
 
   it("skips the ID check when it was already sent", async () => {
@@ -147,6 +177,7 @@ describe("Onboarding screen", () => {
   });
 
   it("U4: intents are cards with what they mean; languages are offered", async () => {
+    mockCity = null;
     await render(<OnboardingScreen />);
     expect(screen.getByRole("radio", { name: "Find work" })).toBeChecked();
     expect(screen.getByText("Post a gig and pick a verified person")).toBeOnTheScreen();

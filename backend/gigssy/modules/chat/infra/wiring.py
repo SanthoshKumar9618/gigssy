@@ -12,6 +12,7 @@ from gigssy.modules.chat.application.chat import (
     ChatQueries,
     OpenChatOnAccept,
     SendMessage,
+    SuspendedLookup,
     UnlockLookup,
 )
 from gigssy.modules.chat.infra.postgres import SqlChatUoW, SqlPresence
@@ -31,6 +32,7 @@ class ChatServices:
     blocked: BlockLookup | None = None  # Safety's answer: a block either way stops chat
     clock: Clock = field(default_factory=SystemClock)
     hidden_from: Callable[[uuid.UUID], frozenset[uuid.UUID]] | None = None  # F4.2 chat list
+    is_suspended: SuspendedLookup | None = None  # Safety's answer; they can read, not write
 
     def __post_init__(self) -> None:
         self.hub = ChatHub()  # this API instance's sockets
@@ -40,7 +42,7 @@ class ChatServices:
         return SqlChatUoW(self.session_factory)
 
     def send(self) -> SendMessage:
-        return SendMessage(self._uow, self.is_unlocked, self.clock, self.blocked)
+        return SendMessage(self._uow, self.is_unlocked, self.clock, self.blocked, self.is_suspended)
 
     def queries(self) -> ChatQueries:
         return ChatQueries(self._uow, self.clock, self.hidden_from)

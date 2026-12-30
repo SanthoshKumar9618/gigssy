@@ -15,7 +15,7 @@
       "runtimeExecutable": "cmd",
       "runtimeArgs": [
         "/c",
-        "set VITE_API_BASE_URL=http://localhost:8090&& npm --prefix web run dev -- --port 5176 --strictPort"
+        "set VITE_API_BASE_URL=http://localhost:8090&& npm --prefix admin run dev -- --port 5176 --strictPort"
       ],
       "port": 5176,
       "autoPort": false
@@ -34,9 +34,16 @@
       "runtimeExecutable": "cmd",
       "runtimeArgs": [
         "/c",
-        "set VITE_API_BASE_URL=http://localhost:8092&& npm --prefix web run dev -- --port 5177 --strictPort"
+        "set VITE_API_BASE_URL=http://localhost:8092&& npm --prefix admin run dev -- --port 5177 --strictPort"
       ],
       "port": 5177,
+      "autoPort": false
+    },
+    {
+      "name": "gigssy-website",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "npm --prefix website run dev -- --port 5174 --strictPort"],
+      "port": 5174,
       "autoPort": false
     },
     {

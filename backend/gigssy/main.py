@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from gigssy.composition import build_container
 from gigssy.config import Settings, get_settings
+from gigssy.modules.admin.api.diagnostics_router import router as admin_diagnostics_router
 from gigssy.modules.admin.api.excel_router import router as admin_excel_router
 from gigssy.modules.admin.api.pages_router import router as admin_pages_router
 from gigssy.modules.admin.api.router import router as admin_router
@@ -152,6 +153,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.reviews = container.reviews
     app.state.maps = container.maps
     app.state.token_verifier = container.identity.tokens  # used by shared.auth
+    app.state.staff_roles = container.identity.staff_roles  # the same
     # S7: shared counters in Redis; None = no general limits (local dev without Redis).
     app.state.rate_counter = RedisCounter(cfg.redis_url) if cfg.redis_url else None
 
@@ -278,7 +280,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "min_app_version": cfg.min_app_version,
             **app.state.public_meta.catalog(),
             # Where sign-up / sign-in / reset codes go: "email" until SMS (DLT) is approved.
-            "auth": {"code_channel": cfg.otp_channel},
+            # phone_widget: the app may prove a mobile number with the MSG91 widget.
+            "auth": {"code_channel": cfg.otp_channel, "phone_widget": cfg.msg91_widget},
             # M6a: once this is set, the posting form tells clients who can see the address.
             # Sent as soon as it is planned, so no client posts under the old promise.
             "address_visible_from": cfg.address_visible_from
@@ -322,6 +325,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(admin_router)
     app.include_router(admin_excel_router)  # /admin/v1/excel/* (.xlsx downloads)
     app.include_router(admin_pages_router)  # /admin/v1/health|rules|boosts|growth|signals|feedback
+    app.include_router(admin_diagnostics_router)  # TEMPORARY: /internal/diagnostics/outbound-ip
     app.include_router(reviews_admin_router)  # /admin/v1/ratings/{id}/moderation
     app.include_router(trust_admin_router)  # /admin/v1/kyc/*, /admin/v1/police-checks/*
     app.include_router(maps_admin_router)  # /admin/v1/maps/usage

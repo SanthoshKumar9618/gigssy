@@ -24,6 +24,7 @@
     "@expo-google-fonts/inter": "^0.4.2",
     "@expo-google-fonts/space-grotesk": "^0.4.1",
     "@maplibre/maplibre-react-native": "^11.5.2",
+    "@msg91comm/sendotp-react-native": "^3.2.0",
     "@tanstack/react-query": "^5.60.0",
     "expo": "~58.1.4",
     "expo-constants": "~58.0.16",

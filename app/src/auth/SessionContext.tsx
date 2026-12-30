@@ -9,6 +9,10 @@ import React, {
 import { useQueryClient } from "@tanstack/react-query";
 import type { Schemas } from "../api/types";
 import { api, onSessionEnded } from "../api/instance";
+import { isApiError } from "../api/errors";
+import { queryKeys } from "../api/queries";
+import { phoneWidget } from "./phoneWidget";
+import { forgetReturn } from "../lib/idReturn";
 import { push } from "../lib/push";
 
 export type SessionStatus = "loading" | "signedOut" | "signedIn";
@@ -69,6 +73,11 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  // The next person on this phone must not be led to the last person's gig.
+  useEffect(() => {
+    if (status === "signedOut") void forgetReturn();
+  }, [status]);
+
   // Refresh token rejected anywhere in the app -> drop cached data, back to login.
   useEffect(
     () =>
@@ -80,12 +89,16 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   );
 
   const requestOtp = useCallback(
-    (phoneE164: string) =>
-      api.post("/v1/auth/otp/request", {
+    (phoneE164: string) => {
+      const meta = queryClient.getQueryData<{ phoneWidget?: boolean }>(queryKeys.meta);
+      if (meta?.phoneWidget) return phoneWidget.send(phoneE164);
+      phoneWidget.forget();
+      return api.post("/v1/auth/otp/request", {
         anonymous: true,
         body: { phone_e164: phoneE164 },
-      }),
-    [],
+      });
+    },
+    [queryClient],
   );
 
   const finish = useCallback(
@@ -119,7 +132,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       finish(
         await api.post("/v1/auth/otp/verify", {
           anonymous: true,
-          body: { phone_e164: phoneE164, code },
+          body: { phone_e164: phoneE164, code: (await phoneWidget.swap(phoneE164, code)) ?? code },
         }),
       ),
     [finish],
@@ -137,19 +150,32 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   );
 
   const signUp = useCallback(
-    async (input: SignUpInput) =>
-      finish(
+    async (input: SignUpInput) => {
+      // Sign-up sends two different codes, one texted and one emailed, and either may be typed.
+      // Not the texted one? Then our server checks it as the emailed one.
+      let swapped: string | null = null;
+      let channel: "sms" | "email" | undefined;
+      try {
+        swapped = await phoneWidget.swap(input.phoneE164, input.code);
+        if (swapped) channel = "sms";
+      } catch (err) {
+        if (!isApiError(err, "INVALID_OTP")) throw err;
+        channel = "email";
+      }
+      await finish(
         await api.post("/v1/auth/signup", {
           anonymous: true,
           body: {
             phone_e164: input.phoneE164,
-            code: input.code,
+            code: swapped ?? input.code,
+            ...(channel ? { code_channel: channel } : {}),
             password: input.password,
             display_name: input.displayName,
             email: input.email,
           },
         }),
-      ),
+      );
+    },
     [finish],
   );
 

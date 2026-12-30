@@ -4,8 +4,8 @@ An admin can make somebody a reviewer, or stop it, in the console. The admin rol
 given and taken on the server (``python -m gigssy.staff_role``): a stolen admin session must
 not be able to make more admins, or lock the real ones out.
 
-A new role counts from the person's next access token, and a removed one stops with it: that
-is at most 15 minutes, because roles are read from the database at every token refresh.
+A new role counts from the person's next access token (at most 15 minutes). A removed one
+stops at once: staff pages also ask the database (``shared.auth.current_staff``).
 """
 
 from __future__ import annotations

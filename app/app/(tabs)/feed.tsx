@@ -8,6 +8,7 @@ import { HomeHeader } from "../../src/components/AppHeader";
 import { CategoryStrip } from "../../src/components/CategoryStrip";
 import { FilterSheet } from "../../src/components/FilterSheet";
 import { GigSearch } from "../../src/components/GigSearch";
+import { IdCheckCard } from "../../src/components/IdCheckCard";
 import { PermissionIntro } from "../../src/components/PermissionIntro";
 import { JobMap } from "../../src/components/maps/JobMap";
 import { WorkFilter } from "../../src/components/maps/WorkFilter";
@@ -147,6 +148,7 @@ export default function FeedScreen() {
   // Scrolls away with the gigs, so a small phone still shows whole cards.
   const listTop = (
     <View style={styles.listTop}>
+      <IdCheckCard side="freelancer" />
       <CategoryStrip categories={categories} skills={skills} selected={picked} onSelect={pick} />
       <View style={styles.sectionHead}>
         <View style={styles.sectionWords}>

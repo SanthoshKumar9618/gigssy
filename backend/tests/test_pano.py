@@ -143,6 +143,12 @@ def test_pano_only_for_client_and_unlocked_freelancer() -> None:
         opened = client.get(f"/v1/jobs/{job_id}/pano", headers=worker["auth"])
         assert opened.status_code == 200 and "ttl=300" in opened.json()["url"]
 
+        client.app.state.jobs.directory.safety.staff().suspend(
+            uuid.UUID(owner["user_id"]), uuid.UUID(worker["user_id"]), "fraud", None, None
+        )
+        closed = client.get(f"/v1/jobs/{job_id}/pano", headers=worker["auth"])
+        assert (closed.status_code, closed.json()["code"]) == (403, "ACCOUNT_SUSPENDED")
+
 
 def test_only_the_client_can_attach_their_own_job_360_upload() -> None:
     with _client() as client:

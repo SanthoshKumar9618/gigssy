@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { rememberReturn } from "../../src/lib/idReturn";
 import { useCancelGig } from "../../src/lib/useCancelGig";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -231,9 +232,14 @@ export default function JobDetailScreen() {
         ? { title: t("apps.unlockContact"), onPress: () => router.push(`/unlock/${myAppId}?jobId=${j.job_id}`) }
         : null;
 
+  function verifyId() {
+    void rememberReturn(`/jobs/${j.job_id}`); // the ID page brings the person back here
+    router.push("/(auth)/kyc");
+  }
+
   function fix(action: ApplyBlock["action"]) {
     setApplying(false);
-    if (action?.fix === "kyc") router.push("/(auth)/kyc");
+    if (action?.fix === "kyc") verifyId();
     else if (action?.fix === "plan") {
       setRefusal(null); // back here after paying: the plan itself says whether applying is open
       router.push(`/plan?jobId=${j.job_id}` as never);
@@ -367,7 +373,7 @@ export default function JobDetailScreen() {
             areaLabel={j.area_label}
             exactAddress={j.address ?? undefined}
             hiddenBecause={j.address_hidden_because}
-            onVerifyId={() => router.push("/(auth)/kyc")}
+            onVerifyId={verifyId}
             route={
               !j.is_mine && ONGOING.includes(j.status) && j.lat != null && j.lng != null ? (
                 <RoutePreview jobId={j.job_id} to={{ lat: j.lat, lng: j.lng }} />

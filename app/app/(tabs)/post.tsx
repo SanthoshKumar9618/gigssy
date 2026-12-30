@@ -6,6 +6,7 @@ import { useDrafts, useFavourites, useMyJobs } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import type { Schemas } from "../../src/api/types";
 import { HomeHeader } from "../../src/components/AppHeader";
+import { IdCheckCard } from "../../src/components/IdCheckCard";
 import { RefreshNote } from "../../src/components/RefreshNote";
 import { formatStart } from "../../src/lib/format";
 import { heldUntil, isHeld } from "../../src/lib/invites";
@@ -46,6 +47,7 @@ export default function MyGigsScreen() {
   const header = (
     <View style={styles.listHead}>
       {jobs.data ? <RefreshNote query={jobs} /> : null}
+      <IdCheckCard side="client" />
       {decision.top ? <DecisionCard job={decision.top} more={decision.more} /> : null}
       {/* Also when they couldn't be loaded: the page behind it says so. */}
       {drafts.data?.length || failedToLoad(drafts) ? <DraftsRow count={drafts.data?.length} /> : null}

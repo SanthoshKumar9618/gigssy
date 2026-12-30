@@ -13,6 +13,7 @@ from gigssy.modules.identity.application.use_cases import decrypt_address, encry
 from gigssy.modules.identity.domain.models import PLACEHOLDER_NAME, ProfileAddress, UserAccount
 from gigssy.modules.identity.infra.adapters import AesGcmAddressCipher
 from gigssy.shared.kernel import DomainError
+from tests.test_avatar import _upload
 from tests.test_leftovers import _client, _login, needs_db
 
 LIVE = {"BLR"}
@@ -20,15 +21,23 @@ LIVE = {"BLR"}
 
 def _account(name: str = PLACEHOLDER_NAME, city: str | None = "BLR") -> UserAccount:
     return UserAccount(
-        id=uuid.uuid4(), phone_hash=b"h", phone_enc=b"e", display_name=name, home_city_code=city
+        id=uuid.uuid4(),
+        phone_hash=b"h",
+        phone_enc=b"e",
+        display_name=name,
+        home_city_code=city,
+        avatar_media_id=uuid.uuid4(),
     )
 
 
 # ---------------------------------------------------------------- domain rules
-def test_profile_complete_needs_a_real_name_and_a_city() -> None:
+def test_profile_complete_needs_a_real_name_a_city_and_a_photo() -> None:
     assert not _account().profile_complete
     assert not _account("Asha Rao", city=None).profile_complete
-    assert _account("Asha Rao").profile_complete
+    user = _account("Asha Rao")
+    assert user.profile_complete
+    user.set_avatar(None)
+    assert not user.profile_complete
 
 
 def test_update_profile_sets_tidied_name_city_and_bio() -> None:
@@ -110,7 +119,10 @@ def test_new_otp_account_onboards_through_patch_me() -> None:
         body = r.json()
         assert body["display_name"] == "Onboarded Om"
         assert body["home_city_code"] == "BLR" and body["bio"] == "Delivery"
-        assert body["profile_complete"] is True
+        assert body["profile_complete"] is False  # no photo yet
+        photo = {"media_id": _upload(client, h)}
+        assert client.put("/v1/me/avatar", json=photo, headers=h).json()["profile_complete"] is True
+        assert client.delete("/v1/me/avatar", headers=h).json()["profile_complete"] is False
         assert client.get("/v1/me", headers=h).json()["display_name"] == "Onboarded Om"
         assert body["address"] is None
 

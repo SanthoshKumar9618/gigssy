@@ -99,6 +99,15 @@ class KycStatus(StrEnum):
     SUPERSEDED = "superseded"
 
 
+class EndReason(StrEnum):
+    """Why a provider check ended with nothing checked (``superseded``)."""
+
+    CANCELLED = "cancelled"  # the person said no on the provider's page
+    EXPIRED = "expired"  # the provider's link ran out
+    ABANDONED = "abandoned"  # nobody finished it within a day
+    REPLACED = "replaced"  # a newer check took its place: nothing to tell the person
+
+
 class KycMethod(StrEnum):
     MANUAL = "manual"
     HOSTED = "hosted"
@@ -159,6 +168,7 @@ class HostedResult:
     provider_ref: str
     finished: bool  # False: the person left / the link expired, nothing was checked
     checks: tuple[VerificationCheck, ...] = ()
+    ended: EndReason = EndReason.CANCELLED  # read only when ``finished`` is False
     id_type: IdType | None = None
     id_last4: str | None = None  # masked document number from the provider, last 4 only
     # What the document says, for the reviewer. Kept out of repr, so it can't reach a log.
@@ -246,6 +256,7 @@ class KycSubmission:
     verified_name: str | None = field(default=None, repr=False)
     adult: bool | None = None
     identity_hash: str | None = field(default=None, repr=False)
+    end_reason: EndReason | None = None  # only with status ``superseded``
     _events: list[DomainEvent] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
@@ -374,11 +385,12 @@ class KycSubmission:
         self.decided_by = "staff"
         self._events.append(self._decided_event("rejected"))
 
-    def supersede(self) -> None:
-        """An unfinished provider session the person replaced (new link, or photo KYC)."""
+    def supersede(self, reason: EndReason) -> None:
+        """Close an unfinished provider session. Nothing was checked: they can start again."""
         if self.status is not KycStatus.PENDING:
             raise Conflict("only an unfinished verification can be replaced")
         self.status = KycStatus.SUPERSEDED
+        self.end_reason = reason
 
     def record_hosted_result(self, result: HostedResult, now: datetime) -> bool:
         """Apply the provider's report once. Returns False for a repeat delivery (already
@@ -388,7 +400,7 @@ class KycSubmission:
         if self.status is not KycStatus.PENDING:
             return False
         if not result.finished:
-            self.supersede()  # the person can start again; no badge change, no message
+            self.supersede(result.ended)  # can start again; no badge change, no message
             return True
         self.checks = list(result.checks)
         self.id_type = result.id_type

@@ -27,6 +27,7 @@ class HiddenBecause(StrEnum):
     VERIFY_ID = "verify_id"
     CLOSED = "closed"
     DAILY_LIMIT = "daily_limit"
+    SUSPENDED = "suspended"  # also takes back a contact that was already open
 
 
 class AddressLocked(DomainError):
@@ -42,6 +43,7 @@ class AddressFacts:
     created_at: datetime
     ends_at: datetime
     viewer_hired: bool  # accepted by the client, not unlocked yet
+    contact_open: bool = False  # unlocked: always shown, unless they are suspended
 
 
 class AddressViews(Protocol):
@@ -58,7 +60,10 @@ class SeeAddress:
     visible_from: datetime | None  # None = nobody sees it before the unlock
 
     def __call__(self, job: AddressFacts, viewer: uuid.UUID) -> HiddenBecause | None:
-        """None = show it. The client and unlocked workers never come through here."""
+        """None = show it. The client never comes through here."""
+        if job.contact_open:
+            suspended = self.directory.profile_for(viewer, job.client_id).suspended
+            return HiddenBecause.SUSPENDED if suspended else None
         # Older gigs keep the promise their client was given when posting.
         if self.visible_from is None or job.created_at < self.visible_from:
             return HiddenBecause.UNLOCK
@@ -69,7 +74,9 @@ class SeeAddress:
         if not going_on:
             return HiddenBecause.CLOSED
         who = self.directory.profile_for(viewer, job.client_id)
-        if who.suspended or who.blocked_by_client:
+        if who.suspended:
+            return HiddenBecause.SUSPENDED
+        if who.blocked_by_client:
             return HiddenBecause.UNLOCK
         if not who.kyc_verified:
             return HiddenBecause.VERIFY_ID

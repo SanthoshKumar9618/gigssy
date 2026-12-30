@@ -60,7 +60,7 @@ flowchart LR
 ## Frontends
 
 - `contracts/openapi.json` is exported from FastAPI; `npm run gen:api` generates typed
-  clients for `app/` and `web/`. CI fails if any of them is stale.
+  clients for `app/` and `admin/`. CI fails if any of them is stale.
 - App: Expo Router, React Query, a UI kit in `app/src/ui/`, design tokens in
   `app/src/theme/tokens.ts`. Three build profiles (development / preview / production) in
   `app/app.config.ts` + `app/eas.json`.

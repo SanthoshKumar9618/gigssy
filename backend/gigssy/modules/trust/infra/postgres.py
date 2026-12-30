@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from gigssy.modules.trust.domain.models import (
     CheckStatus,
     CheckType,
+    EndReason,
     IdType,
     KycDuplicateIdentity,
     KycMethod,
@@ -37,7 +38,7 @@ _KYC_COLUMNS = """
     id, user_id, id_type, id_last4, front_media_id, back_media_id, selfie_media_id,
     business_proof_media_id, status, reviewer_id, reject_reason, reviewer_note,
     submitted_at, decided_at, method, provider, provider_ref, decided_by,
-    verified_name, adult, identity_hash
+    verified_name, adult, identity_hash, end_reason
 """
 _POLICE_COLUMNS = """
     id, user_id, status, certificate_media_id, valid_until, reviewer_id, reviewer_note,
@@ -68,6 +69,7 @@ def _kyc(row: Any) -> KycSubmission:
         verified_name=row["verified_name"],
         adult=row["adult"],
         identity_hash=row["identity_hash"],
+        end_reason=EndReason(row["end_reason"]) if row["end_reason"] else None,
     )
 
 
@@ -119,6 +121,16 @@ class SqlKycRepository:
                 for r in rows
             ]
         return sub
+
+    def last_ended(self, user_id: uuid.UUID) -> EndReason | None:
+        reason = self._s.execute(
+            text(
+                "SELECT end_reason FROM trust.kyc_submissions "
+                "WHERE user_id = :u ORDER BY submitted_at DESC LIMIT 1"
+            ),
+            {"u": user_id},
+        ).scalar()
+        return EndReason(reason) if reason else None
 
     def pending_for_user(self, user_id: uuid.UUID) -> KycSubmission | None:
         return self._one("user_id = :u AND status = 'pending'", {"u": user_id})
@@ -237,6 +249,7 @@ class SqlKycRepository:
             "verified_name": sub.verified_name,
             "adult": sub.adult,
             "identity_hash": sub.identity_hash,
+            "end_reason": sub.end_reason.value if sub.end_reason else None,
         }
         try:
             with self._s.begin_nested():  # savepoint: a unique violation can't poison the txn
@@ -248,13 +261,13 @@ class SqlKycRepository:
                              selfie_media_id, business_proof_media_id, status, reviewer_id,
                              reject_reason, reviewer_note, submitted_at, decided_at,
                              method, provider, provider_ref, decided_by,
-                             verified_name, adult, identity_hash)
+                             verified_name, adult, identity_hash, end_reason)
                         VALUES
                             (:id, :user_id, :id_type, :id_last4, :front, :back, :selfie,
                              :business, :status, :reviewer_id, :reject_reason, :reviewer_note,
                              COALESCE(:submitted_at, now()), :decided_at,
                              :method, :provider, :provider_ref, :decided_by,
-                             :verified_name, :adult, :identity_hash)
+                             :verified_name, :adult, :identity_hash, :end_reason)
                         ON CONFLICT (id) DO UPDATE SET
                             status = EXCLUDED.status, reviewer_id = EXCLUDED.reviewer_id,
                             reject_reason = EXCLUDED.reject_reason,
@@ -264,7 +277,8 @@ class SqlKycRepository:
                             id_type = EXCLUDED.id_type, id_last4 = EXCLUDED.id_last4,
                             front_media_id = EXCLUDED.front_media_id,
                             verified_name = EXCLUDED.verified_name,
-                            adult = EXCLUDED.adult, identity_hash = EXCLUDED.identity_hash
+                            adult = EXCLUDED.adult, identity_hash = EXCLUDED.identity_hash,
+                            end_reason = EXCLUDED.end_reason
                         """
                     ),
                     params,

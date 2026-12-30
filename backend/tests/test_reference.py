@@ -148,6 +148,60 @@ def test_withdraw_after_unlock_reopens_slot_and_flags_no_refund():
     assert event.payload["held_slot"] == "true"
 
 
+def test_apply_asks_other_modules_only_while_no_transaction_is_open():
+    """Each open transaction holds a database connection. Asking Identity, Safety or Payments
+    from inside one needs a second and third; ten people at once then wait for each other."""
+
+    class Watched(InMemoryUoW):
+        is_open = False
+
+        def __enter__(self):
+            self.is_open = True
+            return super().__enter__()
+
+        def __exit__(self, *exc: object) -> None:
+            self.is_open = False
+            super().__exit__(*exc)
+
+    uow, job, asked = Watched(), make_job(1, "event_staff"), []
+    uow.jobs.rows[job.id] = job
+
+    class AskedDirectory(Directory):
+        def profile_for(self, user_id: uuid.UUID, client_id: uuid.UUID) -> ApplicantProfile:
+            asked.append(("directory", uow.is_open))
+            return super().profile_for(user_id, client_id)
+
+    class AskedRules(Rules):
+        def requires_police_check(self, category: str) -> bool:
+            asked.append(("category", uow.is_open))
+            return super().requires_police_check(category)
+
+    def may_apply(user_id: uuid.UUID) -> bool:
+        asked.append(("plan", uow.is_open))
+        return True
+
+    apply = ApplyToJob(
+        uow, AskedDirectory(), default_apply_rules(AskedRules()), may_apply=may_apply
+    )
+    apply(ApplyToJobCmd(job.id, uuid.uuid4()))
+    assert asked == [("directory", False), ("category", False), ("plan", False)]
+    assert [e.type for e in uow.outbox.events] == ["ApplicationSubmitted"]
+
+
+def test_a_gig_that_fills_while_the_plan_is_checked_takes_no_more_applications():
+    uow, job, apply, accept = setup(slots=1)
+    first = apply(ApplyToJobCmd(job.id, uuid.uuid4()))
+
+    def filled_meanwhile(user_id: uuid.UUID) -> bool:
+        accept(AcceptApplicantCmd(job.id, first.id, CLIENT))
+        return True
+
+    apply.may_apply = filled_meanwhile
+    with pytest.raises(SlotsFull):
+        apply(ApplyToJobCmd(job.id, uuid.uuid4()))
+    assert list(job.applications) == [first.id]
+
+
 def _post_job_cmd(urgency: Urgency) -> PostJobCmd:
     return PostJobCmd(
         client_id=CLIENT,

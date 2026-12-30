@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from gigssy.config import get_settings
+from gigssy.modules.jobs.application.address_access import AddressLocked
 from tests.legal_helper import accept_terms
 
 
@@ -459,3 +460,226 @@ def test_a_suspension_lifted_while_a_deletion_waits_is_over() -> None:
         _undo_deletion(client, user)
         assert _status(user) == "active"
         assert _job(client, user).status_code == 201
+
+
+# ---------------------------------------------------------------- suspended staff
+def _staff_page(client: Any, who: dict[str, Any]) -> int:
+    code: int = client.get("/admin/v1/reports", headers=who["auth"]).status_code
+    return code
+
+
+def _shown_roles(client: Any, who: dict[str, Any]) -> set[str]:
+    return set(client.get("/v1/me", headers=who["auth"]).json()["roles"])
+
+
+def _staff_with_phone(client: Any, name: str) -> tuple[dict[str, Any], str]:
+    phone = f"+9188{random.randint(0, 99_999_999):08d}"
+    who = _login(client, phone, name)
+    _sql(
+        "insert into identity.user_roles (user_id, role) values ($1, 'admin')",
+        uuid.UUID(who["user_id"]),
+    )
+    return _login(client, phone, name), phone
+
+
+def test_a_suspended_admin_loses_the_staff_pages_at_once_and_cannot_sign_in_to_them() -> None:
+    with _client() as client:
+        boss = _user(client, "Admin Asha", "admin")
+        bad, phone = _staff_with_phone(client, "Admin Gone Bad")
+        assert _staff_page(client, bad) == 200 and "admin" in _shown_roles(client, bad)
+
+        _suspend(client, boss, bad)
+        assert _staff_page(client, bad) == 403  # the sign-in they already have, before any worker
+        _relay(client)
+        again = _login(client, phone, "Admin Gone Bad")
+        assert _staff_page(client, again) == 403
+        assert "admin" not in _shown_roles(client, again)  # the console says "Not authorised"
+        lift = client.post(
+            f"/admin/v1/users/{bad['user_id']}/unsuspend",
+            json={"note": "let me back in"},
+            headers=again["auth"],
+        )
+        assert lift.status_code == 403
+
+        _ask_deletion(client, again)  # hides the "suspended" status, must not give it back
+        assert _staff_page(client, again) == 403
+        _undo_deletion(client, again)
+
+        r = client.post(
+            f"/admin/v1/users/{bad['user_id']}/unsuspend",
+            json={"note": "cleared"},
+            headers=boss["auth"],
+        )
+        assert r.status_code < 300, r.text
+        assert _staff_page(client, again) == 200 and "admin" in _shown_roles(client, again)
+
+
+def test_a_role_taken_away_stops_at_once() -> None:
+    with _client() as client:
+        reviewer = _user(client, "Reviewer Ravi", "reviewer")
+        assert _staff_page(client, reviewer) == 200
+        _sql(
+            "delete from identity.user_roles where user_id = $1 and role = 'reviewer'",
+            uuid.UUID(reviewer["user_id"]),
+        )
+        assert _staff_page(client, reviewer) == 403
+
+
+def test_a_reviewer_reads_but_cannot_change_money_and_a_former_admin_neither() -> None:
+    with _client() as client:
+        body = {"month_paise": 4900, "reason": "role check test"}
+
+        def change_price(who: dict[str, Any]) -> int:
+            code: int = client.patch("/admin/v1/plan", json=body, headers=who["auth"]).status_code
+            return code
+
+        reviewer = _user(client, "Reviewer Ravi", "reviewer")
+        assert (_staff_page(client, reviewer), change_price(reviewer)) == (200, 403)
+
+        # Their token still says admin; the database says reviewer only.
+        former = _user(client, "Former Admin", "admin", "reviewer")
+        _sql(
+            "delete from identity.user_roles where user_id = $1 and role = 'admin'",
+            uuid.UUID(former["user_id"]),
+        )
+        assert (_staff_page(client, former), change_price(former)) == (200, 403)
+
+
+def test_three_reports_cannot_lock_an_admin_out() -> None:
+    """Anyone can report anyone: only a person on the staff may take staff access away."""
+    with _client() as client:
+        admin, phone = _staff_with_phone(client, "Admin Reported")
+        for i in range(3):
+            assert _report(client, _user(client, f"Reporter {i}"), admin).status_code == 201
+        _relay(client)
+        assert _status(admin) == "suspended"
+        assert _staff_page(client, admin) == 200
+        assert _staff_page(client, _login(client, phone, "Admin Reported")) == 200
+
+
+def test_an_admin_cannot_suspend_themselves() -> None:
+    with _client() as client:
+        admin = _user(client, "Admin Alone", "admin")
+        r = client.post(
+            f"/admin/v1/users/{admin['user_id']}/suspend",
+            json={"reason": "fraud", "duration_days": None},
+            headers=admin["auth"],
+        )
+        assert r.status_code == 409, r.text
+        report = _report(client, _user(client, "Reporter Rina"), admin).json()["report_id"]
+        assert _resolve(client, admin, report, action="suspend").status_code == 409
+        assert _staff_page(client, admin) == 200
+
+
+# ---------------------------------------------------------------- hiring and chat
+def _applied(client: Any, job_id: str, worker: dict[str, Any]) -> str:
+    r = client.post(f"/v1/jobs/{job_id}/applications", json={}, headers=worker["auth"])
+    assert r.status_code == 201, r.text
+    app_id: str = r.json()["application_id"]
+    return app_id
+
+
+def _hire(client: Any, owner: dict[str, Any], app_id: str) -> tuple[int, str | None]:
+    r = client.post(f"/v1/applications/{app_id}/accept", headers=owner["auth"])
+    return r.status_code, r.json().get("code")
+
+
+def _reinstate(client: Any, admin: dict[str, Any], who: dict[str, Any]) -> None:
+    r = client.post(
+        f"/admin/v1/users/{who['user_id']}/unsuspend",
+        json={"note": "cleared"},
+        headers=admin["auth"],
+    )
+    assert r.status_code < 300, r.text
+
+
+def test_nobody_is_hired_while_either_side_is_suspended() -> None:
+    with _client() as client:
+        admin = _user(client, "Admin Asha", "admin")
+        owner, worker, stranger = (_user(client, n) for n in ("Client Kiran", "Joy", "Nosy Nita"))
+        app_id = _applied(client, _job(client, owner).json()["job_id"], worker)
+
+        _suspend(client, admin, owner)
+        assert _hire(client, owner, app_id) == (403, "ACCOUNT_SUSPENDED")
+        _reinstate(client, admin, owner)
+
+        _suspend(client, admin, worker)
+        assert _hire(client, owner, app_id) == (403, "WORKER_UNAVAILABLE")
+        # Somebody else's gig: no word about the worker.
+        assert _hire(client, stranger, app_id) == (403, "NOT_JOB_OWNER")
+        _reinstate(client, admin, worker)
+
+        assert _hire(client, owner, app_id) == (200, None)
+
+
+def test_a_suspended_person_can_read_the_chat_but_not_write() -> None:
+    with _client() as client:
+        admin = _user(client, "Admin Asha", "admin")
+        owner, worker = _user(client, "Client Kiran"), _user(client, "Worker Joy")
+        app_id = _applied(client, _job(client, owner).json()["job_id"], worker)
+        assert _hire(client, owner, app_id)[0] == 200
+        _relay(client)  # chat opens
+        conv = client.get(f"/v1/applications/{app_id}/conversation", headers=owner["auth"]).json()
+        url = f"/v1/conversations/{conv['conversation_id']}/messages"
+
+        _suspend(client, admin, owner)
+        r = client.post(url, json={"body": "pay me first"}, headers=owner["auth"])
+        assert (r.status_code, r.json()["code"]) == (403, "ACCOUNT_SUSPENDED")
+        assert client.get(url, headers=owner["auth"]).status_code == 200
+        r = client.post(url, json={"body": "are you there?"}, headers=worker["auth"])
+        assert r.status_code == 201, r.text
+
+        _reinstate(client, admin, owner)
+        assert client.post(url, json={"body": "yes"}, headers=owner["auth"]).status_code == 201
+
+
+# ---------------------------------------------------------------- the client's address
+def _address(client: Any, who: dict[str, Any], job_id: str) -> tuple[Any, ...]:
+    d = client.get(f"/v1/jobs/{job_id}", headers=who["auth"]).json()
+    keys = ("address", "lat", "lng", "address_revealed", "address_visible")
+    return (*(d[k] for k in keys), d["address_hidden_because"])
+
+
+def test_a_suspended_worker_cannot_open_the_contact_and_loses_an_open_one() -> None:
+    with _client() as client:
+        admin = _user(client, "Admin Asha", "admin")
+        owner, worker = _user(client, "Client Kiran"), _user(client, "Worker Joy")
+        job_id = _job(client, owner).json()["job_id"]
+        app_id = _applied(client, job_id, worker)
+        assert _hire(client, owner, app_id)[0] == 200
+        gone = (None, None, None, False, False, "suspended")
+
+        def unlock() -> tuple[int, str | None]:
+            r = client.post("/v1/unlocks", json={"application_id": app_id}, headers=worker["auth"])
+            return r.status_code, r.json().get("code")
+
+        _suspend(client, admin, worker)
+        assert unlock() == (403, "ACCOUNT_SUSPENDED")
+        _reinstate(client, admin, worker)
+        assert unlock()[0] == 201
+        _relay(client)
+        before = _address(client, worker, job_id)
+        assert before[3:] == (True, True, None) and before[0], before
+
+        _suspend(client, admin, worker)
+        assert _address(client, worker, job_id) == gone
+        with pytest.raises(AddressLocked):  # no route to it either
+            client.app.state.jobs.destination_for(uuid.UUID(job_id), uuid.UUID(worker["user_id"]))
+        assert unlock() == (403, "ACCOUNT_SUSPENDED")
+
+        _suspend(client, admin, owner)  # their own gig: nothing to hide from them
+        assert _address(client, owner, job_id)[0] == before[0]
+
+        _reinstate(client, admin, worker)
+        assert _address(client, worker, job_id) == before
+
+
+def test_a_suspension_lifted_before_the_worker_ran_does_not_stick() -> None:
+    with _client() as client:
+        admin = _user(client, "Admin Asha", "admin")
+        people = [_user(client, f"Quick {i}") for i in range(4)]
+        for who in people:
+            _suspend(client, admin, who)
+            _reinstate(client, admin, who)
+        _relay(client)
+        assert [_status(who) for who in people] == ["active"] * 4

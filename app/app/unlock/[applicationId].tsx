@@ -141,11 +141,12 @@ export default function UnlockScreen() {
               </Text>
             ) : null}
           </Card>
-          {j?.address_revealed ? (
+          {j && (j.address_revealed || j.address_hidden_because === "suspended") ? (
             <LocationBlock
               unlocked
               areaLabel={j.area_label}
               exactAddress={j.address ?? undefined}
+              hiddenBecause={j.address_hidden_because}
               lat={j.lat ?? undefined}
               lng={j.lng ?? undefined}
               hasPano={j.has_pano}

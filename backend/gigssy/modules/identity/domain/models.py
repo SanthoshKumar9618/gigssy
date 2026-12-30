@@ -410,8 +410,13 @@ class UserAccount:
 
     @property
     def profile_complete(self) -> bool:
-        """True once the person has given a real name and a home city (F1 onboarding)."""
-        return self.display_name.strip() != PLACEHOLDER_NAME and self.home_city_code is not None
+        """True once the person has given a real name, a home city (F1 onboarding) and a
+        profile photo (29 Dec 2026; before, only the app asked for it)."""
+        return (
+            self.display_name.strip() != PLACEHOLDER_NAME
+            and self.home_city_code is not None
+            and self.avatar_media_id is not None
+        )
 
     def update_profile(
         self,

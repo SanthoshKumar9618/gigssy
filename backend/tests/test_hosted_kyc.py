@@ -21,6 +21,7 @@ from gigssy.config import InsecureConfiguration, _kyc_app_link, get_settings
 from gigssy.modules.media.application.use_cases import InProcessMediaGateway
 from gigssy.modules.trust.application.use_cases import (
     DropAbandonedHostedKyc,
+    GetMyKycEnding,
     HandleKycWebhook,
     HostedStart,
     StartHostedKyc,
@@ -29,6 +30,7 @@ from gigssy.modules.trust.application.use_cases import (
 from gigssy.modules.trust.domain.models import (
     CheckStatus,
     CheckType,
+    EndReason,
     HostedResult,
     IdType,
     InvalidProviderSignature,
@@ -200,6 +202,7 @@ def test_an_abandoned_check_is_closed_after_a_day_and_its_selfie_deleted() -> No
 
     assert DropAbandonedHostedKyc(uow, Later(23), files)() == 0
     assert DropAbandonedHostedKyc(uow, Later(25), files)() == 1
+    assert GetMyKycEnding(uow)(sub.user_id) is EndReason.ABANDONED
     assert sub.status is KycStatus.SUPERSEDED and sub.selfie_media_id is not None
     assert files.repo.get(sub.selfie_media_id).delete_after is not None
 
@@ -274,7 +277,19 @@ def test_cancelled_on_the_provider_page_lets_the_person_start_again() -> None:
     assert _deliver(uow, mock, ref, "cancelled") == "superseded"
     assert uow.kyc.latest_for_user(me) is None  # status reads "none" again
     assert uow.outbox.events == []  # no badge change, no "not accepted" message
-    _start(uow, mock)(me)
+    assert GetMyKycEnding(uow)(me) is EndReason.CANCELLED  # but the app can say what happened
+    second = _start(uow, mock)(me).submission.provider_ref
+    assert GetMyKycEnding(uow)(me) is None  # a new check is running
+    assert second is not None and _deliver(uow, mock, second, "expired") == "superseded"
+    assert GetMyKycEnding(uow)(me) is EndReason.EXPIRED
+
+
+def test_a_check_replaced_by_photos_is_not_told_as_an_ending() -> None:
+    uow, me, media = InMemoryTrustUoW(), uuid.uuid4(), _media()
+    old = _start(uow)(me).submission
+    SubmitKyc(uow, Clock(), media, _yes)(_kyc_cmd(media, me))
+    assert old.end_reason is EndReason.REPLACED
+    assert GetMyKycEnding(uow)(me) is None
 
 
 def test_bad_signature_wrong_provider_and_unknown_ref() -> None:
@@ -532,7 +547,15 @@ def test_hosted_failure_shows_the_reason_and_the_person_can_retry() -> None:
         assert retry["submission_id"] != started["submission_id"]
         _finish_on_mock_page(client, retry["verify_url"], "cancelled")
         # gave up on the page: back to the last real result, not "superseded"
-        assert client.get("/v1/kyc/status", headers=user["auth"]).json()["status"] == "rejected"
+        after = client.get("/v1/kyc/status", headers=user["auth"]).json()
+        assert (after["status"], after["ended_reason"]) == ("rejected", "cancelled")
+
+        third = _start_http(client, user["auth"])
+        running = client.get("/v1/kyc/status", headers=user["auth"]).json()
+        assert (running["status"], running["ended_reason"]) == ("pending", None)
+        _finish_on_mock_page(client, third["verify_url"], "expired")
+        after = client.get("/v1/kyc/status", headers=user["auth"]).json()
+        assert after["ended_reason"] == "expired"
 
 
 @needs_db

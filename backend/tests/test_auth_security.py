@@ -134,7 +134,11 @@ def test_app_users_are_403_on_staff_pages(client: Any, path: str, roles: tuple[s
     assert resp.json()["code"] == "FORBIDDEN"
 
 
-def test_a_reviewer_may_look_but_not_change_money(client: Any) -> None:
+def test_a_reviewer_may_look_but_not_change_money(
+    client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # No database here: the live answer is "still a reviewer" (test_safety.py checks the real one).
+    monkeypatch.setattr(client.app.state, "staff_roles", lambda _user: frozenset({"reviewer"}))
     body = {"month_paise": 4900, "reason": "role check test"}
     resp = client.patch("/admin/v1/plan", json=body, headers=_bearer("reviewer"))
     assert resp.status_code == 403

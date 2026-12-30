@@ -59,9 +59,9 @@ describe("Visual system v3 tokens", () => {
   });
 });
 
-describe("Admin console colours", () => {
-  // web/src/styles/tokens.css repeats the app's values: a phone app and a web page can't share a file.
-  const css = readFileSync(join(__dirname, "../../web/src/styles/tokens.css"), "utf8");
+describe.each(["admin", "website"])("%s colours", (project) => {
+  // Its src/styles/tokens.css repeats the app's values: a phone app and a web page can't share a file.
+  const css = readFileSync(join(__dirname, `../../${project}/src/styles/tokens.css`), "utf8");
   const PAIRS: [string, string][] = [
     ["ink", colors.ink],
     ["ink-muted", colors.inkMuted],

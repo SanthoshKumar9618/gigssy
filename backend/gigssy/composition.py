@@ -500,6 +500,7 @@ def build_container(
     identity.verified_name = trust.verified_name  # "name on ID" on the console's user page
     safety = build_safety(session_factory)
     identity.is_suspended = safety.is_suspended
+    identity.suspended_by_staff = safety.suspended_by_staff
     jobs = build_jobs(
         settings, session_factory, IdentityBackedApplicantDirectory(identity, safety), media.gateway
     )
@@ -521,6 +522,7 @@ def build_container(
     )
     payments.joined_at = identity.joined_at  # F5.5 referral rules
     payments.finished_gigs = jobs.finished_gigs_any_role
+    payments.is_suspended = safety.is_suspended
     payments.id_approved = identity.id_approved  # referrals count on a checked ID
     jobs.may_apply = payments.may_apply  # a plan is needed to apply
     payments.gig_labels = jobs.gig_labels  # titles on the Money page
@@ -528,6 +530,7 @@ def build_container(
     # F4.2: blocked people (either way) disappear from the feed, applicants and chat list.
     jobs.hidden_from = safety.hidden_from
     chat.hidden_from = safety.hidden_from
+    chat.is_suspended = safety.is_suspended
     notifications.hidden_from = safety.hidden_from  # no new-gig alerts across a block
     notifications.online = chat.is_online
     reviews = build_reviews(session_factory, jobs.rating_facts)

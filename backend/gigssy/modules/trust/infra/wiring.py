@@ -14,6 +14,7 @@ from gigssy.modules.trust.application.use_cases import (
     ExpirePoliceClearances,
     FindSameIdentity,
     GetMyKyc,
+    GetMyKycEnding,
     GetMyPoliceCheck,
     HandleKycWebhook,
     KycDecided,
@@ -79,6 +80,9 @@ class TrustServices:
 
     def my_kyc(self) -> GetMyKyc:
         return GetMyKyc(self._uow())
+
+    def my_kyc_ending(self) -> GetMyKycEnding:
+        return GetMyKycEnding(self._uow())
 
     def review_queue(self) -> KycReviewQueue:
         return KycReviewQueue(self._uow())
@@ -169,7 +173,7 @@ class TrustServices:
             return {
                 "kyc_submissions": q(
                     "SELECT method, id_type, id_last4, verified_name, adult, status, "
-                    "reject_reason, decided_by, "
+                    "reject_reason, decided_by, end_reason, "
                     "submitted_at, decided_at "
                     "FROM trust.kyc_submissions WHERE user_id = :u ORDER BY submitted_at"
                 ),

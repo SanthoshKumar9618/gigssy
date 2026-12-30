@@ -213,7 +213,8 @@ class JobDetailOut(BaseModel):
     my_application_id: uuid.UUID | None
     my_application_status: str | None
     address_revealed: bool = Field(
-        description="The contact is unlocked, or it is your own gig (BR-06). Not whether the "
+        description="The contact is unlocked, or it is your own gig (BR-06); false while you "
+        "are suspended. Not whether the "
         "address is shown: that is address_visible"
     )
     address_visible: bool = Field(

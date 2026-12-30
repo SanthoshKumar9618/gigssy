@@ -18,7 +18,7 @@ same-day gig marketplace (Bengaluru pilot). This file is loaded at the start of 
 1. Inspect existing code before changing it. Follow the existing architecture and naming.
 2. Don't rewrite working modules without a reason. Never delete existing functionality
    without the owner's approval.
-3. Check `backend/pyproject.toml`, `app/package.json` and `web/package.json` before adding a
+3. Check `backend/pyproject.toml`, `app/package.json`, `admin/package.json` and `website/package.json` before adding a
    package; prefer what is already installed.
 4. Never print, commit or log passwords, API keys, tokens or the Supabase URL. Secrets live
    only in `backend/.env` (git-ignored). The phone number is PII: stored hashed + encrypted.
@@ -38,10 +38,11 @@ same-day gig marketplace (Bengaluru pilot). This file is loaded at the start of 
 | Background work | Transactional outbox + its own worker process `python -m gigssy.workers` (`relay.py` delivers events, `cron.py` runs the periodic jobs). `procrastinate` is in pyproject but not used |
 | Auth | Phone OTP + password (Argon2id), JWT access tokens, rotating refresh tokens |
 | Mobile app | Expo SDK 58, React Native 0.88, React 19.3, Expo Router, TypeScript (`app/`) |
-| Admin console | React 18 + Vite + TypeScript (`web/`, routes under `/admin/*`) |
-| API contract | `contracts/openapi.json` -> generated `schema.d.ts` in `app/` and `web/` |
+| Admin console | React 18 + Vite + TypeScript (`admin/`, port 5173, routes under `/admin/*`) |
+| Public website | React 18 + Vite + TypeScript (`website/`, port 5174, gigssy.com) |
+| API contract | `contracts/openapi.json` -> generated `schema.d.ts` in `app/` and `admin/` |
 | Payments | Razorpay adapter written; blocked until real keys exist |
-| SMS | MSG91 adapter written; dev prints the OTP in the API terminal (`[DEV OTP]`) |
+| SMS | MSG91 adapter written; dev prints the OTP in the API terminal (`[DEV OTP]`). Optional MSG91 OTP widget in the app (`MSG91_WIDGET`, off by default) |
 | Storage / push | Google Cloud Storage and FCM adapters written; local stand-ins in dev |
 
 ## Project rules from the owner
@@ -70,10 +71,13 @@ cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\backend; .venv\Scripts\activate; 
 cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\app; npx jest; npx tsc --noEmit; npm run lint
 ```
 ```powershell
-cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\web; npx vitest run; npx tsc -b --noEmit; npm run lint
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\admin; npx vitest run; npx tsc -b --noEmit; npm run lint
+```
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle\website; npx vitest run; npx tsc -b --noEmit; npm run lint
 ```
 If an endpoint changes: `python -m gigssy.openapi_export` (backend), then `npm run gen:api` in
-`app/` and `web/`.
+`app/` and `admin/`.
 
 ## End of every significant task
 

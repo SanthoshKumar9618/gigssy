@@ -10,6 +10,7 @@ from typing import Protocol
 
 from gigssy.modules.trust.domain.models import (
     KYC_CONSENT_PURPOSE,
+    EndReason,
     HostedResult,
     IdType,
     KycAlreadyVerified,
@@ -35,6 +36,10 @@ class KycRepository(Protocol):
     def open_for_user(self, user_id: uuid.UUID) -> KycSubmission | None: ...
     def latest_for_user(self, user_id: uuid.UUID) -> KycSubmission | None:
         """Newest row that is not ``superseded`` (an abandoned provider link never shows)."""
+        ...
+
+    def last_ended(self, user_id: uuid.UUID) -> EndReason | None:
+        """Why the person's newest check ended unfinished; None if a newer one exists."""
         ...
 
     def pending_for_user(self, user_id: uuid.UUID) -> KycSubmission | None: ...
@@ -240,7 +245,7 @@ class SubmitKyc:
                 raise Conflict("kyc already in review")
             pending = self.uow.kyc.pending_for_user(cmd.user_id)
             if pending is not None:  # gave up on the provider's page, sends photos instead
-                pending.supersede()
+                pending.supersede(EndReason.REPLACED)
                 self.uow.kyc.save(pending)
             sub = KycSubmission(
                 id=new_id(),
@@ -323,7 +328,7 @@ class StartHostedKyc:
             self._refuse_if_done(user_id)  # again: a photo KYC may have arrived meanwhile
             old = self.uow.kyc.pending_for_user(user_id)
             if old is not None:
-                old.supersede()
+                old.supersede(EndReason.REPLACED)
                 self.uow.kyc.save(old)
             sub = KycSubmission.start_hosted(
                 submission_id,
@@ -457,7 +462,7 @@ class DropAbandonedHostedKyc:
         with self.uow:
             stale = self.uow.kyc.stale_pending(self.clock.now() - HOSTED_SESSION_MAX_AGE, 200)
             for sub in stale:
-                sub.supersede()
+                sub.supersede(EndReason.ABANDONED)
                 self.uow.kyc.save(sub)
             self.uow.commit()
         for sub in stale:
@@ -601,6 +606,18 @@ class GetMyKyc:
     def __call__(self, user_id: uuid.UUID) -> KycSubmission | None:
         with self.uow:
             return self.uow.kyc.latest_for_user(user_id)
+
+
+@dataclass
+class GetMyKycEnding:
+    """Why the last DigiLocker check ended with no result, to show next to "start again"."""
+
+    uow: TrustUnitOfWork
+
+    def __call__(self, user_id: uuid.UUID) -> EndReason | None:
+        with self.uow:
+            reason = self.uow.kyc.last_ended(user_id)
+        return None if reason is EndReason.REPLACED else reason
 
 
 class PoliceChecksOff(Conflict):

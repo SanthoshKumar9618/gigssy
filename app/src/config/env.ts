@@ -83,6 +83,20 @@ export function mapStyleFrom(raw: string | undefined): string | null {
 /** Expo puts the value in when it bundles, so this name must stay written out in full. */
 export const MAP_STYLE_URL = mapStyleFrom(process.env.EXPO_PUBLIC_MAP_STYLE_URL);
 
+/**
+ * MSG91 OTP widget (panel -> OTP -> Widget), or null when it isn't set up: then codes go by email.
+ * Both values end up inside the app, so they are not secrets; the auth key is, and stays on the server.
+ */
+export function phoneWidgetFrom(id: string | undefined, token: string | undefined) {
+  const widgetId = id?.trim();
+  const tokenAuth = token?.trim();
+  return widgetId && tokenAuth ? { widgetId, tokenAuth } : null;
+}
+export const PHONE_WIDGET = phoneWidgetFrom(
+  process.env.EXPO_PUBLIC_MSG91_WIDGET_ID,
+  process.env.EXPO_PUBLIC_MSG91_WIDGET_TOKEN,
+);
+
 export type AppEnv = "development" | "preview" | "production";
 export const APP_ENV: AppEnv = (Constants.expoConfig?.extra?.appEnv as AppEnv | undefined) ?? "development";
 

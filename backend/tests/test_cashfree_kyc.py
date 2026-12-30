@@ -34,6 +34,7 @@ from gigssy.modules.trust.application.use_cases import (
 from gigssy.modules.trust.domain.models import (
     CheckStatus,
     CheckType,
+    EndReason,
     IdType,
     InvalidProviderSignature,
     KycDuplicateIdentity,
@@ -364,6 +365,7 @@ def test_a_consent_session_that_ran_out_lets_them_start_again() -> None:
     fake.refuse["/document/AADHAAR"] = (400, "session_expired")
     sub = _finish(fake)
     assert sub.status is KycStatus.SUPERSEDED and sub.selfie_media_id is not None
+    assert sub.end_reason is EndReason.EXPIRED
     assert FILES.repo.get(sub.selfie_media_id).delete_after is not None  # selfie goes too
 
 
@@ -407,6 +409,13 @@ def test_pending_or_unrelated_webhooks_are_ignored_and_expired_lets_them_retry()
     )
     fake.status = "EXPIRED"
     assert handle("cashfree", *_signed({"data": {"verification_id": ref}})) == "superseded"
+    assert uow.kyc.by_provider_ref("cashfree", ref).end_reason is EndReason.EXPIRED
+
+
+def test_saying_no_on_digilocker_is_told_apart_from_a_link_that_ran_out() -> None:
+    uow, provider, ref, user = _started(FakeCashfree("CONSENT_DENIED"))
+    RefreshHostedKyc(uow, Clock(), provider, FILES)(user)
+    assert uow.kyc.by_provider_ref("cashfree", ref).end_reason is EndReason.CANCELLED
 
 
 # ================================================================ no webhook needed

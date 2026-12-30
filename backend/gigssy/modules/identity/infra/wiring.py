@@ -42,12 +42,14 @@ from gigssy.modules.identity.application.use_cases import (
     OnPoliceCheckDecidedUpdateBadge,
     OnSafetyDecisionUpdateStatus,
     OtpSender,
+    PhoneTokenVerifier,
     RequestAccountDeletion,
     RequestDeletionWithOtp,
     RequestOtp,
     RotateRefreshToken,
     SetAvatar,
     SetSkills,
+    SwapWidgetToken,
     ToggleRoles,
     UpdateProfile,
     VerifyOtp,
@@ -71,6 +73,7 @@ from gigssy.modules.identity.infra.adapters import (
     LimitedPasswords,
     Msg91EmailCodeSender,
     Msg91OtpSender,
+    Msg91WidgetVerifier,
 )
 from gigssy.modules.identity.infra.postgres import (
     SqlIdentityUoW,
@@ -78,6 +81,7 @@ from gigssy.modules.identity.infra.postgres import (
     SqlUsers,
     job_alert_audience,
 )
+from gigssy.shared.auth import STAFF_ROLES
 from gigssy.shared.kernel import Clock, DomainEvent, NotFound, SystemClock
 
 if TYPE_CHECKING:
@@ -102,10 +106,14 @@ class IdentityServices:
     email_sender: EmailCodeSender = field(
         default_factory=lambda: ConsoleEmailCodeSender(echo=False)
     )
+    # MSG91 OTP widget; None = off.
+    widget_verifier: PhoneTokenVerifier | None = None
     # Media's gateway for the profile photo; set by the composition root after build_media.
     avatar_files: AvatarFiles | None = None
     # Safety's answer (undoing a deletion must not end a suspension); set after build_safety.
     is_suspended: Callable[[uuid.UUID], bool] | None = None
+    # Safety's answer: suspended by a member of staff, not by the automatic hide.
+    suspended_by_staff: Callable[[uuid.UUID], bool] | None = None
     # Notifications' answer: who of these said "available today" (6.9).
     free_today: Callable[[list[uuid.UUID]], set[uuid.UUID]] | None = None
     # Trust's answer: the name on the ID that verified this person (console only).
@@ -129,6 +137,9 @@ class IdentityServices:
             sms_on=self.otp_channel is OtpChannel.SMS,
         )  # fmt: skip
 
+    def swap_widget_token(self) -> SwapWidgetToken:
+        return SwapWidgetToken(self._uow(), self.widget_verifier, self.clock, self.pepper)
+
     def request_email_code(self) -> RequestEmailCode:
         return RequestEmailCode(self._uow(), self.email_sender, self.clock, self.pepper)
 
@@ -140,10 +151,12 @@ class IdentityServices:
             self._uow(), self.sessions, self.clock, self.pepper, self.cipher, self.tokens
         )
 
-    def sign_up(self) -> SignUp:
+    def sign_up(self, proves: OtpChannel | None = None) -> SignUp:
+        """``proves``: what the code proves, if the app says so (widget). The app may choose:
+        a phone code only exists for a proved phone, and an emailed one leaves it unchecked."""
         return SignUp(
             self._uow(), self.sessions, self.clock, self.pepper, self.cipher, self.tokens,
-            self.hasher, self.email_cipher, self.otp_channel,
+            self.hasher, self.email_cipher, proves or self.otp_channel,
         )  # fmt: skip
 
     def password_login(self) -> PasswordLogin:
@@ -259,6 +272,24 @@ class IdentityServices:
             uow.users.save(user)
             uow.commit()
 
+    def staff_roles(self, user_id: uuid.UUID) -> frozenset[str]:
+        """Staff roles that count right now; none while staff have suspended the account."""
+        from sqlalchemy import text
+
+        with self.session_factory() as s:
+            roles = frozenset(
+                s.execute(
+                    text(
+                        "SELECT r.role FROM identity.user_roles r "
+                        "JOIN identity.users u ON u.id = r.user_id "
+                        "WHERE r.user_id = :u AND r.role = ANY(:staff) AND u.status <> 'deleted'"
+                    ),
+                    {"u": user_id, "staff": sorted(STAFF_ROLES)},
+                ).scalars()
+            )
+        assert self.suspended_by_staff is not None, "wire suspended_by_staff (composition root)"
+        return frozenset() if roles and self.suspended_by_staff(user_id) else roles
+
     def joined_at(self, user_id: uuid.UUID) -> datetime | None:
         """When the account was made (F5.5: referral codes only in the first days)."""
         from sqlalchemy import text
@@ -340,4 +371,7 @@ def build_identity(settings: Settings, session_factory: sessionmaker[Session]) -
         clock=clock,
         otp_channel=OtpChannel(settings.otp_channel),
         email_sender=_build_email_sender(settings),
+        widget_verifier=(
+            Msg91WidgetVerifier(settings.msg91_auth_key) if settings.msg91_widget else None
+        ),
     )

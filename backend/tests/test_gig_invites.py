@@ -208,6 +208,7 @@ def test_blocked_and_suspended_people_are_not_favourites() -> None:
 def test_only_the_invited_find_it_until_the_worker_opens_it() -> None:
     at = _spot()
     with _client() as client:
+        client.app.state.jobs.announce_due()()  # gigs an earlier run left behind
         owner, friend, near = (_user(client, n) for n in ("Priya", "Ravi", "Near Neha"))
         for w in (friend, near):
             _alerts_at(client, w, at[0] + 0.005, at[1])

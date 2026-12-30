@@ -232,6 +232,10 @@ class Settings:
     msg91_email_template_id: str = ""  # MSG91 email template with an {{otp}} variable
     # Push (B5): Firebase Cloud Messaging HTTP v1
     fcm_project_id: str = ""
+    # MSG91 OTP widget (29 Dec 2026): the app sends and checks the phone code through MSG91's
+    # SDK, the API confirms the result with MSG91_AUTH_KEY. The widget id and its token are in
+    # the app build (EXPO_PUBLIC_MSG91_WIDGET_*), never here. Other codes follow OTP_CHANNEL.
+    msg91_widget: bool = False
     # Real client IP behind proxies (audit O1): how many proxies in front of the API append
     # to X-Forwarded-For. 0 = use the socket peer (local dev); Cloud Run alone = 1;
     # Cloudflare in front of Cloud Run = 2. Never trust more hops than really exist.
@@ -533,6 +537,7 @@ def get_settings() -> Settings:
         msg91_email_from_name=os.getenv("MSG91_EMAIL_FROM_NAME", "Gigssy"),
         msg91_email_template_id=os.getenv("MSG91_EMAIL_TEMPLATE_ID", ""),
         fcm_project_id=os.getenv("FCM_PROJECT_ID", ""),
+        msg91_widget=_on_off("MSG91_WIDGET"),
         trusted_proxy_hops=int(os.getenv("TRUSTED_PROXY_HOPS", "0")),
         client_ip_header=resolve_client_ip_header(os.environ),
         api_threads=api_threads,

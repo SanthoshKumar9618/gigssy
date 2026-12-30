@@ -52,6 +52,12 @@ export function rolesFor(intent: Intent): AppRole[] {
   return intent === "both" ? ["freelancer", "client"] : [intent];
 }
 
+/** The choice that gives these roles: for somebody who already made it. */
+export function intentFrom(roles: readonly string[]): Intent {
+  const client = roles.includes("client");
+  return roles.includes("freelancer") ? (client ? "both" : "freelancer") : client ? "client" : "both";
+}
+
 /** Which side the app should open on after onboarding. */
 export function startModeFor(intent: Intent): AppRole {
   return intent === "client" ? "client" : "freelancer";

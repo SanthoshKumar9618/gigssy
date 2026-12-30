@@ -102,6 +102,11 @@ class KycStatusResponse(BaseModel):
     )
     submitted_at: datetime | None = None
     decided_at: datetime | None = None
+    ended_reason: str | None = Field(
+        default=None,
+        description="The newest DigiLocker check ended with nothing checked: cancelled | expired | "
+        "abandoned (not finished within a day). ``status`` is then the last real result, or none",
+    )
 
 
 class HostedStartBody(BaseModel):
@@ -254,7 +259,11 @@ def get_kyc_status(user_id: CurrentUser, trust: Trust) -> KycStatusResponse:
     """While a hosted check is pending, this also asks the provider (K4): the app's polling
     finishes it even when the provider's webhook is late or never comes."""
     trust.refresh_hosted_kyc()(user_id)
-    return _kyc_status(trust.my_kyc()(user_id))
+    status = _kyc_status(trust.my_kyc()(user_id))
+    if status.status in ("none", "rejected"):  # else the person has nothing to start again
+        ending = trust.my_kyc_ending()(user_id)
+        status.ended_reason = ending.value if ending else None
+    return status
 
 
 @router.post("/kyc/hosted/start", status_code=201, response_model=HostedStartResponse)
