@@ -47,7 +47,7 @@ class KycRepository(Protocol):
         """Locks the row (FOR UPDATE): two webhook deliveries at once apply only once."""
         ...
 
-    def review_queue(self, limit: int) -> list[KycSubmission]: ...
+    def review_queue(self, limit: int, offset: int = 0) -> list[KycSubmission]: ...
     def decided(self, status: KycStatus, limit: int, offset: int) -> list[KycSubmission]:
         """Approved or rejected ones, newest decision first."""
         ...
@@ -583,9 +583,9 @@ class ViewKycSubmission:
 class KycReviewQueue:
     uow: TrustUnitOfWork
 
-    def __call__(self, limit: int = 50) -> list[KycSubmission]:
+    def __call__(self, limit: int = 50, offset: int = 0) -> list[KycSubmission]:
         with self.uow:
-            return self.uow.kyc.review_queue(limit)  # oldest first (doc 3)
+            return self.uow.kyc.review_queue(limit, offset)  # oldest first (doc 3)
 
 
 @dataclass

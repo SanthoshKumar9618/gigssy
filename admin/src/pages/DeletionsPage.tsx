@@ -1,16 +1,17 @@
-import { useQuery } from "@tanstack/react-query";
 import { Eraser, RefreshCw } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { usePagedList } from "../api/usePagedList";
 import type { DeletionRequestItem } from "../api/types";
 import { ListTabs } from "../components/ListTabs";
+import { LoadMore } from "../components/LoadMore";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { shortId } from "./kyc/logic";
 import { DELETION_TABS, deletionMatches, deletionStage, missingSteps, parseDeletionFilter } from "./ops/logic";
 import { when } from "./users/logic";
 
-const LIMIT = 200;
+const PAGE = 200;
 
 function describeError(err: unknown): string {
   if (err instanceof ApiError) return `${err.code}: ${err.message}`;
@@ -26,12 +27,14 @@ export function DeletionsPage() {
 
   // One status per API call; "In progress" and "Stuck" both come from the newest requests.
   const apiStatus = filter === "completed" || filter === "rejected" ? filter : undefined;
-  const list = useQuery({
+  const { query: list, rows: all } = usePagedList({
     queryKey: ["admin", "deletions", apiStatus ?? "all"],
-    queryFn: () => gigssyWebApi.getDeletionRequests(apiStatus, LIMIT),
+    pageSize: PAGE,
+    load: (limit, offset) => gigssyWebApi.getDeletionRequests(apiStatus, limit, offset),
+    rowsOf: (page) => page,
+    rowId: (r) => r.request_id,
     refetchInterval: 60_000,
   });
-  const all = list.data ?? [];
   const rows = all.filter((r) => deletionMatches(r, filter));
   const stuck = all.filter((r) => r.stuck).length;
 
@@ -61,7 +64,7 @@ export function DeletionsPage() {
             label: t.value === "stuck" && stuck > 0 && filter !== "stuck" ? `${t.label} (${stuck})` : t.label,
           }))}
           value={filter}
-          count={list.data && (all.length === LIMIT ? `${rows.length}+` : String(rows.length))}
+          count={list.data && `${rows.length}${list.hasNextPage ? "+" : ""}`}
           onChange={(next) => setParams(next === "open" ? {} : { show: next })}
           onShowEveryone={() => undefined}
         />
@@ -110,7 +113,7 @@ export function DeletionsPage() {
             </table>
           </div>
         )}
-        {all.length === LIMIT && <p className="panel-line">From the newest {LIMIT} requests.</p>}
+        <LoadMore query={list}>{`From the newest ${all.length} requests`}</LoadMore>
       </div>
     </div>
   );

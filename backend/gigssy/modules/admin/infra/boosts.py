@@ -79,7 +79,7 @@ _LIST = (
     _BOOSTS
     + """, picked AS (
   SELECT * FROM boosts WHERE state = :state
-  ORDER BY COALESCE(starts_at, paid_at) DESC, order_id LIMIT :limit
+  ORDER BY COALESCE(starts_at, paid_at) DESC, order_id LIMIT :limit OFFSET :offset
 )
 SELECT p.*, u.display_name AS client_name,
   (SELECT count(DISTINCT i.user_id) FROM notify.inbox i
@@ -113,9 +113,10 @@ SELECT
 
 
 def read_boosts(
-    session_factory: sessionmaker[Session], state: str, limit: int
+    session_factory: sessionmaker[Session], state: str, limit: int, offset: int = 0
 ) -> tuple[BoostSummary, list[BoostRow]]:
     with session_factory() as s:
         summary = s.execute(text(_SUMMARY)).mappings().one()
-        rows = s.execute(text(_LIST), {"state": state, "limit": limit}).mappings().all()
+        page = {"state": state, "limit": limit, "offset": offset}
+        rows = s.execute(text(_LIST), page).mappings().all()
     return BoostSummary(**summary), [BoostRow(**r) for r in rows]

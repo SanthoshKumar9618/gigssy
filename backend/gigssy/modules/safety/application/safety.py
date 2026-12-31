@@ -80,7 +80,13 @@ class SafetyStore(Protocol):
     def expired_unlifted(self, now: datetime, limit: int) -> list[Any]: ...
     def suspensions_of(self, user_id: uuid.UUID) -> list[dict[str, Any]]: ...
     def reports(
-        self, status: str, user_id: uuid.UUID | None, limit: int, now: datetime, since_24h: datetime
+        self,
+        status: str,
+        user_id: uuid.UUID | None,
+        limit: int,
+        offset: int,
+        now: datetime,
+        since_24h: datetime,
     ) -> list[dict[str, Any]]: ...
 
 
@@ -95,7 +101,13 @@ class StrikesStore(Protocol):
     def get_for_update(self, strike_id: uuid.UUID) -> dict[str, Any] | None: ...
     def void(self, strike_id: uuid.UUID, at: datetime, by: uuid.UUID, note: str) -> None: ...
     def admin_list(
-        self, voided: bool, user_id: uuid.UUID | None, limit: int, now: datetime, since: datetime
+        self,
+        voided: bool,
+        user_id: uuid.UUID | None,
+        limit: int,
+        offset: int,
+        now: datetime,
+        since: datetime,
     ) -> list[dict[str, Any]]: ...
 
 
@@ -279,11 +291,15 @@ class StaffSafety:
     clock: Clock
 
     def reports(
-        self, limit: int, status: str = "open", user_id: uuid.UUID | None = None
+        self,
+        limit: int,
+        status: str = "open",
+        user_id: uuid.UUID | None = None,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         now = self.clock.now()
         with self.uow_factory() as uow:
-            return uow.safety.reports(status, user_id, limit, now, now - WINDOW)
+            return uow.safety.reports(status, user_id, limit, offset, now, now - WINDOW)
 
     def resolve(
         self,
@@ -525,11 +541,15 @@ class NoShowDisputes:
     gig_labels: GigLabels | None = None
 
     def list(
-        self, voided: bool = False, user_id: uuid.UUID | None = None, limit: int = 100
+        self,
+        voided: bool = False,
+        user_id: uuid.UUID | None = None,
+        limit: int = 100,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         now = self.clock.now()
         with self.uow_factory() as uow:
-            rows = uow.strikes.admin_list(voided, user_id, limit, now, now - NO_SHOW_WINDOW)
+            rows = uow.strikes.admin_list(voided, user_id, limit, offset, now, now - NO_SHOW_WINDOW)
         gigs = self.gig_labels([*{r["job_id"] for r in rows}]) if self.gig_labels else {}
         for r in rows:
             r["job_title"], r["client_name"] = gigs.get(r["job_id"], (None, None))

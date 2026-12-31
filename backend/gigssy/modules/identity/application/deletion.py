@@ -29,7 +29,7 @@ class DeletionsStore(Protocol):
     def mark_step(
         self, request_id: uuid.UUID, step: str, at: datetime, all_steps: list[str]
     ) -> str: ...
-    def admin_list(self, status: str | None, limit: int) -> list[dict[str, Any]]: ...
+    def admin_list(self, status: str | None, limit: int, offset: int) -> list[dict[str, Any]]: ...
     def wipe_satellites(self, user_id: uuid.UUID, at: datetime) -> None: ...
     def export(self, user_id: uuid.UUID) -> dict[str, Any]: ...
 
@@ -123,9 +123,9 @@ class AccountDeletion:
             self.uow.commit()
             return status
 
-    def admin_list(self, status: str | None, limit: int) -> list[dict[str, Any]]:
+    def admin_list(self, status: str | None, limit: int, offset: int = 0) -> list[dict[str, Any]]:
         with self.uow:
-            return self.uow.deletions.admin_list(status, limit)
+            return self.uow.deletions.admin_list(status, limit, offset)
 
     def export(self, user_id: uuid.UUID) -> dict[str, Any]:
         with self.uow:

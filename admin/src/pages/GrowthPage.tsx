@@ -21,6 +21,7 @@ export function GrowthPage() {
     queryKey: ["admin", "growth", months],
     queryFn: () => gigssyWebApi.getGrowth(months),
     enabled: isAdmin,
+    staleTime: 300_000,
     placeholderData: keepPreviousData,
   });
   const g = q.data;

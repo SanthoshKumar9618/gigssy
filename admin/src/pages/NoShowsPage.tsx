@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, UserX } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { usePagedList } from "../api/usePagedList";
 import type { NoShowItem } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { ListTabs } from "../components/ListTabs";
+import { LoadMore } from "../components/LoadMore";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
@@ -15,7 +17,7 @@ import { noteValid } from "./safety/logic";
 import { when } from "./users/logic";
 
 const KEY = ["admin", "no-shows"] as const;
-const LIMIT = 100;
+const PAGE = 100;
 
 function describeError(err: unknown): string {
   if (err instanceof ApiError) {
@@ -41,12 +43,14 @@ export function NoShowsPage() {
   const userId = params.get("user") ?? undefined;
   const tab = NO_SHOW_TABS.find((t) => t.value === status)!;
 
-  const list = useQuery({
+  const { query: list, rows, count } = usePagedList({
     queryKey: [...KEY, status, userId ?? "all"],
-    queryFn: () => gigssyWebApi.getNoShows({ status, userId, limit: LIMIT }),
+    pageSize: PAGE,
+    load: (limit, offset) => gigssyWebApi.getNoShows({ status, userId, limit, offset }),
+    rowsOf: (page) => page,
+    rowId: (r) => r.strike_id,
     refetchInterval: 60_000,
   });
-  const rows = list.data ?? [];
   const [search, setSearch] = useState("");
   const shown = rows.filter((r) => noShowMatches(r, search));
 
@@ -97,7 +101,7 @@ export function NoShowsPage() {
         <ListTabs
           tabs={NO_SHOW_TABS}
           value={status}
-          count={list.data && (rows.length === LIMIT ? `${LIMIT}+` : String(rows.length))}
+          count={count}
           onChange={(next) => show(next, userId)}
           userId={userId}
           onShowEveryone={() => show(status)}
@@ -176,7 +180,7 @@ export function NoShowsPage() {
             </table>
           </div>
         )}
-        {rows.length === LIMIT && <p className="panel-line">Showing and searching the newest {LIMIT}.</p>}
+        <LoadMore query={list}>{`Showing and searching the newest ${rows.length}`}</LoadMore>
       </div>
     </div>
   );

@@ -23,6 +23,11 @@ _SESSION_LIMITS_MS = {
 }
 
 
+# Postgres compiles ("JIT") a query it expects to be expensive. Ours are short, but it guesses
+# too high for our reports: measured 31 Dec 2026, up to 1.2 s of compiling for 0.2 s of work.
+_NO_JIT = "SET jit = off"
+
+
 def like_contains(term: str) -> str:
     """A "contains" pattern for ``ILIKE :p ESCAPE '\\'`` that matches ``term`` literally.
 
@@ -79,6 +84,7 @@ def create_sync_db_engine(database_url: str, pool_max: int = SINGLE_THREAD_POOL)
         with dbapi_conn.cursor() as cur:
             for name, value in _SESSION_LIMITS_MS.items():
                 cur.execute(f"SET {name} = {int(value)}")
+            cur.execute(_NO_JIT)
         dbapi_conn.autocommit = autocommit
 
     return engine

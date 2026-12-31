@@ -3,9 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, RotateCcw } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
+import { usePagedList } from "../api/usePagedList";
 import type { RefundQueueItem } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { ListTabs } from "../components/ListTabs";
+import { LoadMore } from "../components/LoadMore";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { Muted, Section } from "../components/Section";
@@ -14,7 +16,7 @@ import { shortId } from "./kyc/logic";
 import { REFUND_TABS, parseRefundTab, refundAskedBy, refundDecidedBy, refundTone } from "./payments/logic";
 import { label, when } from "./users/logic";
 
-const LIMIT = 100;
+const PAGE = 100;
 
 function describeError(err: unknown): string {
   if (err instanceof ApiError) {
@@ -37,9 +39,12 @@ export function PaymentsRefundsPage() {
   const tab = parseRefundTab(params.get("status"));
   const [notice, setNotice] = useState<NoticeValue | null>(null);
 
-  const refunds = useQuery({
+  const { query: refunds, rows, count } = usePagedList({
     queryKey: ["admin", "refunds", tab],
-    queryFn: () => gigssyWebApi.listRefunds(tab === "all" ? undefined : tab, LIMIT),
+    pageSize: PAGE,
+    load: (limit, offset) => gigssyWebApi.listRefunds(tab === "all" ? undefined : tab, limit, offset),
+    rowsOf: (page) => page,
+    rowId: (r) => r.refund_id,
   });
   const done = useQuery({
     queryKey: ["admin", "refunds", "done-recently"],
@@ -72,7 +77,6 @@ export function PaymentsRefundsPage() {
     if (window.confirm(`${verb}\n\n${msg}`)) decide.mutate({ id: r.refund_id, approve });
   }
 
-  const rows = refunds.data ?? [];
   /** The other tabs already say the status in their name. */
   const showStatus = tab === "all" || tab === "failed";
   const busy = decide.isPending || retry.isPending;
@@ -132,7 +136,7 @@ export function PaymentsRefundsPage() {
         <ListTabs
           tabs={REFUND_TABS}
           value={tab}
-          count={refunds.data && (rows.length === LIMIT ? `${LIMIT}+` : String(rows.length))}
+          count={count}
           onChange={(next) => setParams(next === "requested" ? {} : { status: next })}
           onShowEveryone={() => undefined}
         />
@@ -189,7 +193,7 @@ export function PaymentsRefundsPage() {
             </table>
           </div>
         )}
-        {rows.length === LIMIT && <p className="panel-line">Showing the newest {LIMIT}.</p>}
+        <LoadMore query={refunds}>{`Showing the newest ${rows.length}`}</LoadMore>
       </div>
 
       {tab === "requested" && !!done.data?.length && (

@@ -1,9 +1,10 @@
 import { Fragment, useState, type FormEvent } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { RefreshCw, ShoppingBag } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
+import { usePagedList } from "../api/usePagedList";
 import { ListTabs } from "../components/ListTabs";
+import { LoadMore } from "../components/LoadMore";
 import { ExcelLink } from "../components/ExcelLink";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
@@ -21,7 +22,7 @@ function describeError(err: unknown): string {
   return "Can't reach the Gigssy API.";
 }
 
-const LIMIT = 200;
+const PAGE = 200;
 const TABS = (["all", ...ORDER_STATUSES] as const).map((value) => ({ value, label: label(value) }));
 
 /** F3.5: every checkout (unlocks and boosts). Filters live in the URL so a link can be shared. */
@@ -35,9 +36,12 @@ export function OrdersPage() {
   const auth = useAuth();
   const isAdmin = auth.state.status === "authenticated" && auth.state.me.roles.includes("admin");
 
-  const orders = useQuery({
+  const { query: orders, rows: all, count } = usePagedList({
     queryKey: ["admin", "orders", status ?? "all", userId],
-    queryFn: () => gigssyWebApi.listOrders({ status, userId: userId || undefined, limit: LIMIT }),
+    pageSize: PAGE,
+    load: (limit, offset) => gigssyWebApi.listOrders({ status, userId: userId || undefined, limit, offset }),
+    rowsOf: (page) => page,
+    rowId: (o) => o.order_id,
   });
 
   function setParam(key: string, value: string | undefined) {
@@ -47,7 +51,6 @@ export function OrdersPage() {
     setParams(next);
   }
 
-  const all = orders.data ?? [];
   const rows = all.filter((o) => orderMatches(o, search));
 
   /** Typing filters the loaded rows. Enter on a full user id asks the server for that person. */
@@ -76,7 +79,7 @@ export function OrdersPage() {
         <ListTabs
           tabs={TABS}
           value={status ?? "all"}
-          count={orders.data && (all.length === LIMIT ? `${LIMIT}+` : String(all.length))}
+          count={count}
           onChange={(next) => {
             setRefunding(null);
             setParam("status", next === "all" ? undefined : next);
@@ -179,7 +182,7 @@ export function OrdersPage() {
             </table>
           </div>
         )}
-        {all.length === LIMIT && <p className="panel-line">Showing and searching the newest {LIMIT}.</p>}
+        <LoadMore query={orders}>{`Showing and searching the newest ${all.length}`}</LoadMore>
       </div>
     </div>
   );

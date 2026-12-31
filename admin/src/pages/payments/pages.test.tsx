@@ -145,7 +145,7 @@ describe("Orders page", () => {
     expect(api.askedOrders).toHaveLength(1); // not a full id: nothing to ask
     fireEvent.change(box, { target: { value: ASHA } });
     fireEvent.submit(box.closest("form")!);
-    await waitFor(() => expect(api.askedOrders).toContainEqual({ status: undefined, userId: ASHA, limit: 200 }));
+    await waitFor(() => expect(api.askedOrders).toContainEqual({ status: undefined, userId: ASHA, limit: 200, offset: 0 }));
     fireEvent.click(await screen.findByRole("button", { name: "Show everyone" }));
     expect(screen.queryByRole("button", { name: "Show everyone" })).toBeNull();
   });

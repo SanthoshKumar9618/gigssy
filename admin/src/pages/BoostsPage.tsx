@@ -1,27 +1,30 @@
-import { useQuery } from "@tanstack/react-query";
 import { RefreshCw, Zap } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
+import { usePagedList } from "../api/usePagedList";
 import { ListTabs } from "../components/ListTabs";
+import { LoadMore } from "../components/LoadMore";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { Tiles } from "../components/Tiles";
 import { BOOST_TABS, parseBoostState, share } from "./insights/logic";
 import { label, when } from "./users/logic";
 
-const LIMIT = 100;
+const PAGE = 100;
 
 /** Redesign 6.10: paid boosts and what happened after them. */
 export function BoostsPage() {
   const [params, setParams] = useSearchParams();
   const state = parseBoostState(params.get("state"));
-  const boosts = useQuery({
+  const { query: boosts, rows, first } = usePagedList({
     queryKey: ["admin", "boosts", state],
-    queryFn: () => gigssyWebApi.getBoosts(state, LIMIT),
+    pageSize: PAGE,
+    load: (limit, offset) => gigssyWebApi.getBoosts(state, limit, offset),
+    rowsOf: (page) => page.items,
+    rowId: (b) => b.order_id,
     refetchInterval: 60_000,
   });
-  const s = boosts.data?.summary;
-  const rows = boosts.data?.items ?? [];
+  const s = first?.summary;
 
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
@@ -108,7 +111,7 @@ export function BoostsPage() {
             </table>
           </div>
         )}
-        {rows.length === LIMIT && <p className="panel-line">Only the newest {LIMIT} are shown.</p>}
+        <LoadMore query={boosts}>{`Showing the newest ${rows.length}`}</LoadMore>
       </div>
       <p className="muted-line">Alerted and applied are counted while the boost runs. They don&apos;t prove the boost caused them.</p>
     </div>

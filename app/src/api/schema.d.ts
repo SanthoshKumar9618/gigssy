@@ -503,7 +503,8 @@ export interface paths {
         };
         /**
          * Get Kyc Queue
-         * @description Oldest first (doc 3). No images here: opening one is a separate, audited call.
+         * @description Oldest first (doc 3), so ``oldest_age_minutes`` of the first page is the queue's. No
+         *     images here: opening one is a separate, audited call.
          */
         get: operations["get_kyc_queue_admin_v1_kyc_queue_get"];
         put?: never;
@@ -688,7 +689,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Orders */
+        /**
+         * List Orders
+         * @description Newest first.
+         */
         get: operations["list_orders_admin_v1_orders_get"];
         put?: never;
         post?: never;
@@ -6902,6 +6906,8 @@ export interface components {
             fee_bypass_reports_7d: number;
             /** Hidden By Rule */
             hidden_by_rule: number;
+            /** Open Signals */
+            open_signals: number;
         };
         /** SignalsOut */
         SignalsOut: {
@@ -7673,6 +7679,7 @@ export interface operations {
             query?: {
                 state?: "running" | "ended" | "refunded";
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -7793,6 +7800,7 @@ export interface operations {
             query?: {
                 only_open?: boolean;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -7860,6 +7868,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -7895,6 +7904,7 @@ export interface operations {
                 status?: "open" | "waiting" | "resolved";
                 user_id?: string | null;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -8120,6 +8130,7 @@ export interface operations {
                 tab?: "flagged" | "hidden" | "kept" | "all";
                 user_id?: string | null;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -8359,6 +8370,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -8564,6 +8576,7 @@ export interface operations {
                 status?: "counted" | "voided";
                 user_id?: string | null;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -8636,6 +8649,8 @@ export interface operations {
                 status?: string | null;
                 user_id?: string | null;
                 limit?: number;
+                /** @description Rows to skip: the next page */
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -8972,6 +8987,8 @@ export interface operations {
             query?: {
                 status?: string | null;
                 limit?: number;
+                /** @description Rows to skip: the next page */
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -9133,6 +9150,7 @@ export interface operations {
                 status?: "open" | "actioned" | "dismissed";
                 user_id?: string | null;
                 limit?: number;
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -9221,7 +9239,10 @@ export interface operations {
     };
     fraud_signals_admin_v1_signals_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -9235,6 +9256,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignalsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -9643,6 +9673,8 @@ export interface operations {
             query?: {
                 only_problems?: boolean;
                 limit?: number;
+                /** @description Rows to skip: the next page */
+                offset?: number;
             };
             header?: never;
             path?: never;

@@ -41,6 +41,7 @@ export function MetricsPage() {
     queryKey: ["admin", "metrics", weeks],
     queryFn: () => gigssyWebApi.getWeeklyMetrics(weeks),
     enabled: isAdmin,
+    staleTime: 300_000, // the slowest read of the console, and weeks change slowly
     placeholderData: keepPreviousData, // the charts stay while another range loads
   });
 

@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Plug, RefreshCw } from "lucide-react";
 import { useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { usePagedList } from "../api/usePagedList";
 import type { WebhookEvent } from "../api/types";
 import { ListTabs } from "../components/ListTabs";
+import { LoadMore } from "../components/LoadMore";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { webhookMatches, webhookProblem, webhookTone } from "./payments/logic";
@@ -18,7 +19,7 @@ function describeError(err: unknown): string {
   return "Can't reach the Gigssy API.";
 }
 
-const LIMIT = 200;
+const PAGE = 200;
 const TABS = [
   { value: "all", label: "All" },
   { value: "problems", label: "Problems" },
@@ -30,11 +31,13 @@ export function WebhooksPage() {
   const tab = params.get("show") === "problems" ? "problems" : "all";
   const [search, setSearch] = useState("");
 
-  const hooks = useQuery({
+  const { query: hooks, rows: all, count } = usePagedList({
     queryKey: ["admin", "webhooks", tab],
-    queryFn: () => gigssyWebApi.listWebhooks(tab === "problems", LIMIT),
+    pageSize: PAGE,
+    load: (limit, offset) => gigssyWebApi.listWebhooks(tab === "problems", limit, offset),
+    rowsOf: (page) => page,
+    rowId: (w) => w.id,
   });
-  const all = hooks.data ?? [];
   const rows = all.filter((w) => webhookMatches(w, search));
 
   return (
@@ -53,7 +56,7 @@ export function WebhooksPage() {
         <ListTabs
           tabs={TABS}
           value={tab}
-          count={hooks.data && (all.length === LIMIT ? `${LIMIT}+` : String(all.length))}
+          count={count}
           onChange={(next) => setParams(next === "all" ? {} : { show: next })}
           onShowEveryone={() => undefined}
         />
@@ -110,7 +113,7 @@ export function WebhooksPage() {
             </table>
           </div>
         )}
-        {all.length === LIMIT && <p className="panel-line">Showing and searching the newest {LIMIT}.</p>}
+        <LoadMore query={hooks}>{`Showing and searching the newest ${all.length}`}</LoadMore>
       </div>
     </div>
   );

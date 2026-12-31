@@ -181,7 +181,7 @@ describe("Boosts", () => {
     expect(within(row).getByText("38")).toBeTruthy();
     expect(tile("Hired after a boost")).toBe("Hired after a boost80%4 of 5 this month");
     fireEvent.click(screen.getByRole("button", { name: /Refunded/ }));
-    await waitFor(() => expect(calls.at(-1)?.path).toBe("/admin/v1/boosts?state=refunded&limit=100"));
+    await waitFor(() => expect(calls.at(-1)?.path).toBe("/admin/v1/boosts?state=refunded&limit=100&offset=0"));
   });
 
   it("has a dash for the share when no boost ran this month", () => {
@@ -265,7 +265,7 @@ describe("Fraud signals", () => {
         items = [];
         return undefined;
       }
-      return { numbers: { fee_bypass_reports_7d: 2, hidden_by_rule: 0 }, items };
+      return { numbers: { open_signals: 1, fee_bypass_reports_7d: 2, hidden_by_rule: 0 }, items };
     });
     show(<SignalsPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Dismiss the signal about Arjun" }));
@@ -286,7 +286,7 @@ describe("Fraud signals", () => {
     serve((_, method) =>
       method === "POST"
         ? refused(403, "FORBIDDEN", "this signal is about you; another admin has to look at it")
-        : { numbers: { fee_bypass_reports_7d: 2, hidden_by_rule: 0 }, items: [SIGNAL] }
+        : { numbers: { open_signals: 1, fee_bypass_reports_7d: 2, hidden_by_rule: 0 }, items: [SIGNAL] }
     );
     const page = show(<SignalsPage />);
     fireEvent.click(await screen.findByRole("button", { name: /Dismiss the signal/ }));
@@ -362,7 +362,7 @@ describe("Feedback", () => {
     serve(() => [{ ...RATING, moderation: "hidden", moderated_by_name: "Asha", moderated_at: "2026-12-05T07:00:00Z" }]);
     show(<FeedbackPage />, "/?tab=hidden&user=a");
     fireEvent.click(await screen.findByRole("button", { name: /Kiran → Sneha/ }));
-    expect(calls[0].path).toBe("/admin/v1/feedback?tab=hidden&limit=100&user_id=a");
+    expect(calls[0].path).toBe("/admin/v1/feedback?tab=hidden&limit=100&offset=0&user_id=a");
     expect((screen.getByRole("radio", { name: /Hide the whole rating/ }) as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByRole("radio", { name: /Keep as is/ }) as HTMLInputElement).disabled).toBe(false);
     expect(screen.getByText(/Hidden by Asha/)).toBeTruthy();

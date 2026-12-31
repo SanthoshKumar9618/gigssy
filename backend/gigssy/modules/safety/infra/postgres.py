@@ -301,7 +301,13 @@ class SqlSafety:
         ]
 
     def reports(
-        self, status: str, user_id: uuid.UUID | None, limit: int, now: datetime, since_24h: datetime
+        self,
+        status: str,
+        user_id: uuid.UUID | None,
+        limit: int,
+        offset: int,
+        now: datetime,
+        since_24h: datetime,
     ) -> list[dict[str, Any]]:
         """Staff list. Open ones oldest first (a queue); decided ones newest first (a log)."""
         order = "r.created_at ASC" if status == "open" else "r.resolved_at DESC"
@@ -327,9 +333,16 @@ class SqlSafety:
                 LEFT JOIN identity.public_profiles p ON p.id = r.reported_user_id
                 WHERE r.status = :status
                   AND (CAST(:u AS uuid) IS NULL OR r.reported_user_id = CAST(:u AS uuid))
-                ORDER BY {order} LIMIT :n
+                ORDER BY {order}, r.id LIMIT :n OFFSET :skip
                 """,
-                {"n": limit, "since": since_24h, "now": now, "status": status, "u": user_id},
+                {
+                    "n": limit,
+                    "skip": offset,
+                    "since": since_24h,
+                    "now": now,
+                    "status": status,
+                    "u": user_id,
+                },
             )
         ]
 
@@ -418,7 +431,13 @@ class SqlStrikes:
         )
 
     def admin_list(
-        self, voided: bool, user_id: uuid.UUID | None, limit: int, now: datetime, since: datetime
+        self,
+        voided: bool,
+        user_id: uuid.UUID | None,
+        limit: int,
+        offset: int,
+        now: datetime,
+        since: datetime,
     ) -> list[dict[str, Any]]:
         """Counted no-shows newest first (or voided ones, newest decision first), with the
         worker's count in the last 30 days and any running apply ban. ``user_name`` is NULL
@@ -440,10 +459,17 @@ class SqlStrikes:
                 WHERE (s.voided_at IS NOT NULL) = :voided
                   AND (CAST(:u AS uuid) IS NULL OR s.user_id = CAST(:u AS uuid))
                 ORDER BY COALESCE(s.voided_at, s.created_at) DESC, s.id DESC
-                LIMIT :n
+                LIMIT :n OFFSET :skip
                 """
             ),
-            {"voided": voided, "u": user_id, "n": limit, "now": now, "since": since},
+            {
+                "voided": voided,
+                "u": user_id,
+                "n": limit,
+                "skip": offset,
+                "now": now,
+                "since": since,
+            },
         ).mappings()
         return [dict(r) | {"strikes_30d": int(r["strikes_30d"])} for r in rows]
 

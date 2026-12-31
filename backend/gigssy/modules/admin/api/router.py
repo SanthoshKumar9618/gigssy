@@ -173,7 +173,7 @@ def export_audit_log(request: Request, staff: CurrentStaff, query: AuditQuery) -
 class DeadLetterStore(Protocol):
     """``gigssy.workers.relay.DeadLetters`` on the app container (modules never import workers)."""
 
-    def list(self, only_open: bool, limit: int) -> list[dict[str, Any]]: ...
+    def list(self, only_open: bool, limit: int, offset: int) -> list[dict[str, Any]]: ...
     def replay(self, dead_letter_id: int) -> str: ...
 
 
@@ -187,9 +187,10 @@ def list_dead_letters(
     request: Request,
     only_open: bool = True,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[dict[str, Any]]:
     """Events a handler could not process (bad payload, bug). ``only_open`` = not replayed."""
-    return _dead_letters(request).list(only_open, limit)
+    return _dead_letters(request).list(only_open, limit, offset)
 
 
 @router.post("/dead-letters/{dead_letter_id}/replay")

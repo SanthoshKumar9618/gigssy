@@ -281,7 +281,7 @@ export function createApiClient(
     getWeeklyMetrics: (weeks = 12) => request<WeeklyMetrics>(`/admin/v1/metrics/weekly?weeks=${weeks}`),
 
     // ---------------------------------------------------------------- KYC review (Trust)
-    getKycQueue: (limit = 50) => request<KycQueueResponse>(`/admin/v1/kyc/queue?limit=${limit}`),
+    getKycQueue: (limit = 50, offset = 0) => request<KycQueueResponse>(`/admin/v1/kyc/queue?limit=${limit}&offset=${offset}`),
 
     /** Approved or rejected ones, newest decision first. No images, so nothing is audited. */
     getDecidedKyc: (status: DecidedKycStatus, limit = 50, offset = 0) =>
@@ -306,9 +306,9 @@ export function createApiClient(
 
     // ---------------------------------------------------------------- refunds (Payments)
     /** status=requested: waiting for a SECOND admin; status=failed: the gateway refused. */
-    listRefunds: (status?: RefundStatus, limit = 100) =>
+    listRefunds: (status?: RefundStatus, limit = 100, offset = 0) =>
       request<RefundQueueItem[]>(
-        `/admin/v1/refunds?limit=${limit}${status ? `&status=${encodeURIComponent(status)}` : ""}`
+        `/admin/v1/refunds?limit=${limit}&offset=${offset}${status ? `&status=${encodeURIComponent(status)}` : ""}`
       ),
 
     /** The server refuses (409) if you are the admin who requested it (two-person rule). */
@@ -332,8 +332,8 @@ export function createApiClient(
       }),
 
     // ---------------------------------------------------------------- dead letters (F3.6)
-    listDeadLetters: (onlyOpen: boolean, limit = 200) =>
-      request<DeadLetter[]>(`/admin/v1/dead-letters?only_open=${onlyOpen}&limit=${limit}`),
+    listDeadLetters: (onlyOpen: boolean, limit = 200, offset = 0) =>
+      request<DeadLetter[]>(`/admin/v1/dead-letters?only_open=${onlyOpen}&limit=${limit}&offset=${offset}`),
 
     /** Admin only. 409 = the handler failed again (message says why); it stays parked. */
     replayDeadLetter: (id: number) =>
@@ -342,8 +342,8 @@ export function createApiClient(
       }),
 
     // ---------------------------------------------------------------- orders & webhooks (F3.5)
-    listOrders: (f: { status?: string; userId?: string; limit?: number } = {}) => {
-      const q = new URLSearchParams({ limit: String(f.limit ?? 200) });
+    listOrders: (f: { status?: string; userId?: string; limit?: number; offset?: number } = {}) => {
+      const q = new URLSearchParams({ limit: String(f.limit ?? 200), offset: String(f.offset ?? 0) });
       if (f.status) q.set("status", f.status);
       if (f.userId) q.set("user_id", f.userId);
       return request<AdminOrder[]>(`/admin/v1/orders?${q}`);
@@ -353,12 +353,12 @@ export function createApiClient(
       request<AdminUnlock[]>(`/admin/v1/unlocks?user_id=${encodeURIComponent(userId)}&limit=${limit}`),
 
     /** only_problems: bad signature or an error while handling it. */
-    listWebhooks: (onlyProblems: boolean, limit = 200) =>
-      request<WebhookEvent[]>(`/admin/v1/webhooks?only_problems=${onlyProblems}&limit=${limit}`),
+    listWebhooks: (onlyProblems: boolean, limit = 200, offset = 0) =>
+      request<WebhookEvent[]>(`/admin/v1/webhooks?only_problems=${onlyProblems}&limit=${limit}&offset=${offset}`),
 
     // ---------------------------------------------------------------- reports (Safety)
-    getReports: (f: { status?: SafetyReportItem["status"]; userId?: string; limit?: number } = {}) => {
-      const q = new URLSearchParams({ status: f.status ?? "open", limit: String(f.limit ?? 100) });
+    getReports: (f: { status?: SafetyReportItem["status"]; userId?: string; limit?: number; offset?: number } = {}) => {
+      const q = new URLSearchParams({ status: f.status ?? "open", limit: String(f.limit ?? 100), offset: String(f.offset ?? 0) });
       if (f.userId) q.set("user_id", f.userId);
       return request<SafetyReportItem[]>(`/admin/v1/reports?${q}`);
     },
@@ -426,11 +426,11 @@ export function createApiClient(
     // ---------------------------------------------------------------- the pages of step 6.10
     getHealth: () => request<SystemHealth>("/admin/v1/health"),
     getRules: () => request<Rules>("/admin/v1/rules"),
-    getBoosts: (state: "running" | "ended" | "refunded", limit = 100) =>
-      request<Boosts>(`/admin/v1/boosts?state=${state}&limit=${limit}`),
+    getBoosts: (state: "running" | "ended" | "refunded", limit = 100, offset = 0) =>
+      request<Boosts>(`/admin/v1/boosts?state=${state}&limit=${limit}&offset=${offset}`),
     /** Admins only. */
     getGrowth: (months = 6) => request<Growth>(`/admin/v1/growth?months=${months}`),
-    getSignals: () => request<Signals>("/admin/v1/signals"),
+    getSignals: (limit = 100, offset = 0) => request<Signals>(`/admin/v1/signals?limit=${limit}&offset=${offset}`),
 
     /** Admins only, audited. It comes back when something new happens. */
     dismissSignal: (kind: Signal["kind"], userId: string, note: string) =>
@@ -438,8 +438,8 @@ export function createApiClient(
         method: "POST",
         body: JSON.stringify({ note }),
       }),
-    getFeedback: (tab: "flagged" | "hidden" | "kept" | "all", userId?: string, limit = 100) => {
-      const q = new URLSearchParams({ tab, limit: String(limit) });
+    getFeedback: (tab: "flagged" | "hidden" | "kept" | "all", userId?: string, limit = 100, offset = 0) => {
+      const q = new URLSearchParams({ tab, limit: String(limit), offset: String(offset) });
       if (userId) q.set("user_id", userId);
       return request<Feedback[]>(`/admin/v1/feedback?${q}`);
     },
@@ -482,8 +482,8 @@ export function createApiClient(
       }),
 
     // ---------------------------------------------------------------- cases about gigs (6.2)
-    getDisputes: (f: { status?: StaffDispute["status"]; userId?: string; limit?: number } = {}) => {
-      const q = new URLSearchParams({ status: f.status ?? "open", limit: String(f.limit ?? 100) });
+    getDisputes: (f: { status?: StaffDispute["status"]; userId?: string; limit?: number; offset?: number } = {}) => {
+      const q = new URLSearchParams({ status: f.status ?? "open", limit: String(f.limit ?? 100), offset: String(f.offset ?? 0) });
       if (f.userId) q.set("user_id", f.userId);
       return request<StaffDispute[]>(`/admin/v1/disputes?${q}`);
     },
@@ -508,8 +508,8 @@ export function createApiClient(
       }),
 
     // ---------------------------------------------------------------- no-shows + deletions (F4.7)
-    getNoShows: (f: { status?: "counted" | "voided"; userId?: string; limit?: number } = {}) => {
-      const q = new URLSearchParams({ status: f.status ?? "counted", limit: String(f.limit ?? 100) });
+    getNoShows: (f: { status?: "counted" | "voided"; userId?: string; limit?: number; offset?: number } = {}) => {
+      const q = new URLSearchParams({ status: f.status ?? "counted", limit: String(f.limit ?? 100), offset: String(f.offset ?? 0) });
       if (f.userId) q.set("user_id", f.userId);
       return request<NoShowItem[]>(`/admin/v1/no-shows?${q}`);
     },
@@ -563,8 +563,8 @@ export function createApiClient(
     cancelScheduledPrice: (b: { kind: PriceKind; category_code: string; reason: string }) =>
       request<void>("/admin/v1/prices/cancel-scheduled", { method: "POST", body: JSON.stringify(b) }),
 
-    getDeletionRequests: (status?: DeletionRequestItem["status"], limit = 200) => {
-      const q = new URLSearchParams({ limit: String(limit) });
+    getDeletionRequests: (status?: DeletionRequestItem["status"], limit = 200, offset = 0) => {
+      const q = new URLSearchParams({ limit: String(limit), offset: String(offset) });
       if (status) q.set("status", status);
       return request<DeletionRequestItem[]>(`/admin/v1/deletion-requests?${q}`);
     },

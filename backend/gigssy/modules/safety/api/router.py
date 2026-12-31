@@ -173,10 +173,11 @@ def reports_queue(
     status: Literal["open", "actioned", "dismissed"] = "open",
     user_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[dict[str, Any]]:
     """Open reports oldest first, decided ones newest first; ``user_id`` = about that person.
     Each row says how many different people reported them in 24 h and if they're suspended."""
-    return safety.staff().reports(limit, status, user_id)
+    return safety.staff().reports(limit, status, user_id, offset)
 
 
 @admin_router.post("/reports/{report_id}/resolve")
@@ -271,10 +272,11 @@ def disputes_queue(
     status: Literal["open", "waiting", "resolved"] = "open",
     user_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[dict[str, Any]]:
     """Cases about gigs. ``open`` = waits for us, longest wait first; ``waiting`` = waits for the
     person; ``user_id`` = opened by or about them. A name is null once that person is hidden."""
-    return safety.staff_disputes().queue(status, user_id, limit)
+    return safety.staff_disputes().queue(status, user_id, limit, offset)
 
 
 @admin_router.get("/disputes/{dispute_id}", response_model=StaffDisputeDetailOut)
@@ -319,12 +321,13 @@ def no_shows(
     status: Literal["counted", "voided"] = "counted",
     user_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[dict[str, Any]]:
     """F4.7: no-show strikes for review. ``counted`` = still counts towards BR-15 (newest
     first); ``voided`` = withdrawn after a dispute (newest decision first). Each row carries
     the worker's name, the gig's title and client, the worker's counted no-shows in 30 days
     and their running apply ban, if any. A name is null once that person is hidden."""
-    return safety.no_shows().list(status == "voided", user_id, limit)
+    return safety.no_shows().list(status == "voided", user_id, limit, offset)
 
 
 @admin_router.post("/signals/{kind}/{user_id}/dismiss", status_code=204)

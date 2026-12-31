@@ -153,9 +153,10 @@ def _cohort_sql(role: str) -> str:
         + _WEEKS
         + f""",
 members AS (
+  -- The week worked out per person, not each person compared with every week.
   SELECT w.week_start, w.start, r.user_id FROM weeks w
   JOIN identity.user_roles r ON r.role = '{role}'
-   AND r.granted_at >= w.start AND r.granted_at < w.stop
+   AND {_WK.format(col="r.granted_at")} = w.week_start
 ),
 acts AS (
   SELECT DISTINCT m.week_start, m.user_id,

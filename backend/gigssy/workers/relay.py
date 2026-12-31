@@ -344,7 +344,7 @@ class DeadLetters:
     bus: EventBus
     session_factory: sessionmaker[Session]
 
-    def list(self, only_open: bool, limit: int) -> list[dict[str, Any]]:
+    def list(self, only_open: bool, limit: int, offset: int = 0) -> list[dict[str, Any]]:
         from sqlalchemy import text
 
         with self.session_factory() as s:
@@ -355,10 +355,10 @@ class DeadLetters:
                            payload
                     FROM ops.dead_letters
                     WHERE NOT :open OR replayed_at IS NULL
-                    ORDER BY failed_at DESC LIMIT :limit
+                    ORDER BY failed_at DESC, id DESC LIMIT :limit OFFSET :offset
                     """
                 ),
-                {"open": only_open, "limit": limit},
+                {"open": only_open, "limit": limit, "offset": offset},
             ).mappings()
             return [dict(r) for r in rows]
 

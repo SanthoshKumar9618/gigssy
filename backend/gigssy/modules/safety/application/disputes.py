@@ -91,7 +91,9 @@ class DisputesStore(Protocol):
         self, dispute_id: uuid.UUID, outcome: str, staff_id: uuid.UUID, now: datetime
     ) -> None: ...
     def mine(self, user_id: uuid.UUID, limit: int) -> list[dict[str, Any]]: ...
-    def queue(self, status: str, user_id: uuid.UUID | None, limit: int) -> list[dict[str, Any]]: ...
+    def queue(
+        self, status: str, user_id: uuid.UUID | None, limit: int, offset: int
+    ) -> list[dict[str, Any]]: ...
     def cases_about_or_by(self, user_id: uuid.UUID, besides: uuid.UUID) -> int: ...
 
 
@@ -228,10 +230,10 @@ class StaffDisputes:
     gig_labels: GigLabels
 
     def queue(
-        self, status: str, user_id: uuid.UUID | None = None, limit: int = 100
+        self, status: str, user_id: uuid.UUID | None = None, limit: int = 100, offset: int = 0
     ) -> list[dict[str, Any]]:
         with self.uow_factory() as uow:
-            rows = uow.disputes.queue(status, user_id, limit)
+            rows = uow.disputes.queue(status, user_id, limit, offset)
         gigs = self.gig_labels([*{r["job_id"] for r in rows}])
         return [r | {"job_title": gigs.get(r["job_id"], (None, None))[0]} for r in rows]
 

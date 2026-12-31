@@ -75,9 +75,10 @@ def boosts(
     sessions: Sessions,
     state: Literal["running", "ended", "refunded"] = "running",
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> BoostsOut:
     """Paid boosts, newest first, with the workers alerted and the applications since."""
-    summary, items = read_boosts(sessions, state, limit)
+    summary, items = read_boosts(sessions, state, limit, offset)
     return BoostsOut(summary, items)
 
 
@@ -98,9 +99,13 @@ class SignalsOut:
 
 
 @router.get("/signals")
-def fraud_signals(sessions: Sessions) -> SignalsOut:
+def fraud_signals(
+    sessions: Sessions,
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> SignalsOut:
     """Patterns to look at, most serious first. Nobody is blocked by a signal."""
-    numbers, items = read_signals(sessions)
+    numbers, items = read_signals(sessions, limit, offset)
     return SignalsOut(numbers, items)
 
 
@@ -110,7 +115,8 @@ def feedback(
     tab: Literal["flagged", "hidden", "kept", "all"] = "flagged",
     user_id: uuid.UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[FeedbackRow]:
     """Ratings, newest first; ``user_id`` = given or received by them. Phone numbers in the words
     are masked."""
-    return read_feedback(sessions, tab, user_id, limit)
+    return read_feedback(sessions, tab, user_id, limit, offset)

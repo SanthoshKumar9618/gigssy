@@ -171,7 +171,9 @@ class SqlDisputes:
             {"u": user_id, "n": limit},
         )
 
-    def queue(self, status: str, user_id: uuid.UUID | None, limit: int) -> list[dict[str, Any]]:
+    def queue(
+        self, status: str, user_id: uuid.UUID | None, limit: int, offset: int
+    ) -> list[dict[str, Any]]:
         """Open: longest wait first. Waiting: longest silence first. Decided: newest first."""
         order = {
             "open": "d.waiting_since ASC",
@@ -181,8 +183,8 @@ class SqlDisputes:
         return self._rows(
             f"{_WITH_NAMES} WHERE d.status = :s AND (CAST(:u AS uuid) IS NULL "
             "OR d.opened_by = CAST(:u AS uuid) OR d.against_id = CAST(:u AS uuid)) "
-            f"ORDER BY {order}, d.id LIMIT :n",
-            {"s": status, "u": user_id, "n": limit},
+            f"ORDER BY {order}, d.id LIMIT :n OFFSET :skip",
+            {"s": status, "u": user_id, "n": limit, "skip": offset},
         )
 
     def cases_about_or_by(self, user_id: uuid.UUID, besides: uuid.UUID) -> int:

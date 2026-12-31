@@ -1016,24 +1016,27 @@ class SqlJobsReadModel:
                        j.pay_unit, j.pay_note, j.area_label, j.starts_at, j.ends_at, j.slots,
                        j.filled_slots, j.applications_count,
                        {_URGENCY} AS urgency, {_RANK} AS rank,
-                       ST_Distance(a.spot, {_POINT}) AS distance_m,
-                       p.display_name AS client_name,
-                       COALESCE(p.id_verified, false) AS client_verified,
-                       p.rating_avg AS client_rating
+                       ST_Distance(a.spot, {_POINT}) AS distance_m
                 FROM jobs.jobs j
-                LEFT JOIN identity.public_profiles p ON p.id = j.client_id
                 JOIN kernel.categories c ON c.code = j.category_code
                 CROSS JOIN LATERAL (SELECT {_APPROX} AS spot) a
                 WHERE {_FINDABLE}
                   -- The first is wider and only lets the index work; the second decides.
                   AND ST_DWithin(j.location, {_POINT}, :radius_m + {_APPROX_ERROR_M})
                   AND ST_DWithin(a.spot, {_POINT}, :radius_m)
+            ), page AS (
+                SELECT * FROM ranked
+                WHERE CAST(:after_rank AS int) IS NULL
+                   OR (rank, distance_m, id) > (:after_rank, :after_dist, :after_id)
+                ORDER BY rank, distance_m, id
+                LIMIT :limit_plus_one
             )
-            SELECT * FROM ranked
-            WHERE CAST(:after_rank AS int) IS NULL
-               OR (rank, distance_m, id) > (:after_rank, :after_dist, :after_id)
-            ORDER BY rank, distance_m, id
-            LIMIT :limit_plus_one
+            -- Names only for the gigs on this page, not for every gig in the radius.
+            SELECT g.*, p.display_name AS client_name,
+                   COALESCE(p.id_verified, false) AS client_verified,
+                   p.rating_avg AS client_rating
+            FROM page g LEFT JOIN identity.public_profiles p ON p.id = g.client_id
+            ORDER BY g.rank, g.distance_m, g.id
             """,
             {
                 "lat": point.lat,

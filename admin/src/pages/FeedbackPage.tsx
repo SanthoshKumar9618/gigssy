@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { MessageSquareWarning, RefreshCw } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { usePagedList } from "../api/usePagedList";
 import type { Feedback } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { ListTabs } from "../components/ListTabs";
+import { LoadMore } from "../components/LoadMore";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
@@ -14,7 +16,7 @@ import { noteValid } from "./safety/logic";
 import { day, label, when } from "./users/logic";
 
 const KEY = ["admin", "feedback"] as const;
-const LIMIT = 100;
+const PAGE = 100;
 
 function describeError(err: unknown): string {
   if (err instanceof ApiError) return err.status === 403 ? `${err.message}.` : `${err.code}: ${err.message}`;
@@ -32,11 +34,13 @@ export function FeedbackPage() {
   const tab = parseFeedbackTab(params.get("tab"));
   const userId = params.get("user") ?? undefined;
 
-  const list = useQuery({
+  const { query: list, rows, count } = usePagedList({
     queryKey: [...KEY, tab, userId ?? "all"],
-    queryFn: () => gigssyWebApi.getFeedback(tab, userId, LIMIT),
+    pageSize: PAGE,
+    load: (limit, offset) => gigssyWebApi.getFeedback(tab, userId, limit, offset),
+    rowsOf: (page) => page,
+    rowId: (r) => r.rating_id,
   });
-  const rows = list.data ?? [];
 
   const decide = useMutation({
     mutationFn: ({ r, decision, note }: { r: Feedback; decision: Decision; note: string }) =>
@@ -71,7 +75,7 @@ export function FeedbackPage() {
         <ListTabs
           tabs={FEEDBACK_TABS}
           value={tab}
-          count={list.data && `${rows.length}${rows.length === LIMIT ? "+" : ""}`}
+          count={count}
           onChange={(next) => show(next, userId)}
           userId={userId}
           onShowEveryone={() => show(tab)}
@@ -126,7 +130,7 @@ export function FeedbackPage() {
             ))}
           </ul>
         )}
-        {rows.length === LIMIT && <p className="panel-line">Only the newest {LIMIT} are shown.</p>}
+        <LoadMore query={list}>{`Showing the newest ${rows.length}`}</LoadMore>
       </div>
       <p className="muted-line">
         The filters know phone numbers, links, a short list of swear words (English, and Hindi or Kannada in English letters), and low

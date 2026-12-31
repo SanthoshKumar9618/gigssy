@@ -32,7 +32,7 @@ class SqlPaymentsAdminRead:
             return [dict(r) for r in s.execute(text(sql), params).mappings().all()]
 
     def orders(
-        self, status: str | None, user_id: uuid.UUID | None, limit: int
+        self, status: str | None, user_id: uuid.UUID | None, limit: int, offset: int = 0
     ) -> list[dict[str, Any]]:
         return self._q(
             """
@@ -57,12 +57,12 @@ class SqlPaymentsAdminRead:
             ) cp ON true
             WHERE (CAST(:status AS text) IS NULL OR o.status = :status)
               AND (CAST(:u AS uuid) IS NULL OR o.user_id = CAST(:u AS uuid))
-            ORDER BY o.created_at DESC LIMIT :limit
+            ORDER BY o.created_at DESC, o.id DESC LIMIT :limit OFFSET :offset
             """,
-            {"status": status, "u": user_id, "limit": limit},
+            {"status": status, "u": user_id, "limit": limit, "offset": offset},
         )
 
-    def refunds(self, status: str | None, limit: int) -> list[dict[str, Any]]:
+    def refunds(self, status: str | None, limit: int, offset: int = 0) -> list[dict[str, Any]]:
         return self._q(
             """
             SELECT r.id AS refund_id, r.payment_id, p.order_id, o.user_id, r.amount_paise,
@@ -72,21 +72,21 @@ class SqlPaymentsAdminRead:
             JOIN payments.payments p ON p.id = r.payment_id
             JOIN payments.orders o ON o.id = p.order_id
             WHERE (CAST(:status AS text) IS NULL OR r.status = :status)
-            ORDER BY r.created_at DESC LIMIT :limit
+            ORDER BY r.created_at DESC, r.id DESC LIMIT :limit OFFSET :offset
             """,
-            {"status": status, "limit": limit},
+            {"status": status, "limit": limit, "offset": offset},
         )
 
-    def webhooks(self, only_problems: bool, limit: int) -> list[dict[str, Any]]:
+    def webhooks(self, only_problems: bool, limit: int, offset: int = 0) -> list[dict[str, Any]]:
         return self._q(
             """
             SELECT id, gateway, event_id, event_type, signature_ok, error, received_at,
                    processed_at
             FROM payments.webhook_events
             WHERE NOT :only OR signature_ok = false OR error IS NOT NULL
-            ORDER BY received_at DESC LIMIT :limit
+            ORDER BY received_at DESC, id DESC LIMIT :limit OFFSET :offset
             """,
-            {"only": only_problems, "limit": limit},
+            {"only": only_problems, "limit": limit, "offset": offset},
         )
 
     def unlocks_of(self, user_id: uuid.UUID, limit: int) -> list[dict[str, Any]]:

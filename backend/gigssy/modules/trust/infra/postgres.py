@@ -187,13 +187,14 @@ class SqlKycRepository:
         )
         return None if row is None else self._with_checks(_kyc(row))
 
-    def review_queue(self, limit: int) -> list[KycSubmission]:
+    def review_queue(self, limit: int, offset: int = 0) -> list[KycSubmission]:
         rows = self._s.execute(
             text(
                 f"SELECT {_KYC_COLUMNS} FROM trust.kyc_submissions "
-                "WHERE status = 'in_review' ORDER BY submitted_at ASC LIMIT :n"  # kyc_queue index
+                "WHERE status = 'in_review' "  # kyc_queue index
+                "ORDER BY submitted_at ASC, id LIMIT :n OFFSET :o"
             ),
-            {"n": limit},
+            {"n": limit, "o": offset},
         ).mappings()
         return [_kyc(r) for r in rows]
 

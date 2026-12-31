@@ -3,9 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, Scale } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { changePages, usePagedList } from "../api/usePagedList";
 import type { StaffDispute, StaffDisputeDetail } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { ListTabs } from "../components/ListTabs";
+import { LoadMore } from "../components/LoadMore";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { neighbour } from "../components/shortcuts";
@@ -26,7 +28,7 @@ import { formatAge, minutesSince } from "./ops/logic";
 import { when } from "./users/logic";
 
 const KEY = ["admin", "disputes"] as const;
-const LIMIT = 100;
+const PAGE = 100;
 const MAX = 1000;
 const disputeId = (d: StaffDispute) => d.dispute_id;
 const caseNumber = (d: StaffDispute) => `GIG-${d.case_no}`;
@@ -63,12 +65,14 @@ export function DisputesPage() {
   const [picked, setPicked] = useState<{ list: string; dispute: StaffDispute } | null>(null);
   const pick = (dispute: StaffDispute | null) => setPicked(dispute && { list, dispute });
 
-  const disputes = useQuery({
+  const { query: disputes, rows, count } = usePagedList({
     queryKey: listKey,
-    queryFn: () => gigssyWebApi.getDisputes({ status, userId, limit: LIMIT }),
+    pageSize: PAGE,
+    load: (limit, offset) => gigssyWebApi.getDisputes({ status, userId, limit, offset }),
+    rowsOf: (page) => page,
+    rowId: disputeId,
     refetchInterval: 60_000,
   });
-  const rows = disputes.data ?? [];
   // As on Reports: a poll must never swap another case in under a half-written answer.
   const mine = picked?.list === list ? picked.dispute : null;
   const current = mine ? (rows.find((d) => d.dispute_id === mine.dispute_id) ?? mine) : (rows[0] ?? null);
@@ -88,7 +92,7 @@ export function DisputesPage() {
   /** The case moved to another tab: take it off this list and show the one after it. */
   function leave(d: StaffDispute) {
     pick(neighbour(rows, d.dispute_id, disputeId));
-    queryClient.setQueryData<StaffDispute[]>(listKey, (old) => old?.filter((x) => x.dispute_id !== d.dispute_id));
+    changePages<StaffDispute[]>(queryClient, listKey, (page) => page.filter((x) => x.dispute_id !== d.dispute_id));
     refresh();
   }
 
@@ -157,7 +161,7 @@ export function DisputesPage() {
         <ListTabs
           tabs={DISPUTE_TABS}
           value={status}
-          count={disputes.data && (rows.length === LIMIT ? `${LIMIT}+` : String(rows.length))}
+          count={count}
           onChange={(next) => show(next, userId)}
           userId={userId}
           onShowEveryone={() => show(status)}
@@ -193,7 +197,7 @@ export function DisputesPage() {
                   </button>
                 ))}
               </div>
-              {rows.length === LIMIT && <p className="split-keys">Showing the first {LIMIT}.</p>}
+              <LoadMore query={disputes}>{`Showing the first ${rows.length}`}</LoadMore>
             </section>
 
             <section className="split-detail" aria-label="Case" onFocusCapture={() => !mine && pick(current)}>

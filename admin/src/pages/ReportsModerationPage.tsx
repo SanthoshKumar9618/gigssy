@@ -1,14 +1,16 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Flag, RefreshCw } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { changePages, usePagedList } from "../api/usePagedList";
 import type { ReportAction, SafetyReportItem } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { ExcelLink } from "../components/ExcelLink";
 import { initials } from "../components/initials";
 import { ListTabs } from "../components/ListTabs";
+import { LoadMore } from "../components/LoadMore";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { neighbour } from "../components/shortcuts";
@@ -27,7 +29,7 @@ import { formatAge, minutesSince } from "./ops/logic";
 import { when } from "./users/logic";
 
 const KEY = ["admin", "reports"] as const;
-const LIMIT = 100;
+const PAGE = 100;
 
 const ACTIONS: Array<{ value: ReportAction; label: string; hint: string }> = [
   { value: "dismiss", label: "Dismiss", hint: "Nothing wrong found." },
@@ -65,13 +67,14 @@ export function ReportsModerationPage() {
   const [picked, setPicked] = useState<{ list: string; report: SafetyReportItem } | null>(null);
   const pick = (report: SafetyReportItem | null) => setPicked(report && { list, report });
 
-  const reports = useQuery({
+  const { query: reports, rows, count } = usePagedList({
     queryKey: listKey,
-    queryFn: () => gigssyWebApi.getReports({ status, userId, limit: LIMIT }),
+    pageSize: PAGE,
+    load: (limit, offset) => gigssyWebApi.getReports({ status, userId, limit, offset }),
+    rowsOf: (page) => page,
+    rowId: reportId,
     refetchInterval: 60_000,
   });
-
-  const rows = reports.data ?? [];
   const tab = REPORT_TABS.find((t) => t.value === status)!;
 
   // A picked report stays on screen even when a poll drops it (another admin decided it): never
@@ -82,7 +85,7 @@ export function ReportsModerationPage() {
   /** Takes a decided report off the list at once and moves to the one after it. */
   function leave(report: SafetyReportItem) {
     pick(neighbour(rows, report.report_id, reportId));
-    queryClient.setQueryData<SafetyReportItem[]>(listKey, (old) => old?.filter((r) => r.report_id !== report.report_id));
+    changePages<SafetyReportItem[]>(queryClient, listKey, (page) => page.filter((r) => r.report_id !== report.report_id));
     void queryClient.invalidateQueries({ queryKey: KEY });
     void queryClient.invalidateQueries({ queryKey: ["admin", "user", report.reported_user_id] });
     void queryClient.invalidateQueries({ queryKey: ["admin-kpis"] }); // the count in the menu
@@ -139,7 +142,7 @@ export function ReportsModerationPage() {
         <ListTabs
           tabs={REPORT_TABS}
           value={status}
-          count={reports.data && (rows.length === LIMIT ? `${LIMIT}+` : String(rows.length))}
+          count={count}
           onChange={(next) => show(next, userId)}
           userId={userId}
           onShowEveryone={() => show(status)}
@@ -180,11 +183,7 @@ export function ReportsModerationPage() {
                   </button>
                 ))}
               </div>
-              {rows.length === LIMIT && (
-                <p className="split-keys">
-                  Showing the {status === "open" ? "oldest" : "newest"} {LIMIT}.
-                </p>
-              )}
+              <LoadMore query={reports}>{`Showing the ${status === "open" ? "oldest" : "newest"} ${rows.length}`}</LoadMore>
             </section>
 
             {/* Touching the form picks this report, so a refresh can't move on to another one. */}

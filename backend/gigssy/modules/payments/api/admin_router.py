@@ -34,6 +34,7 @@ def get_payments(request: Request) -> PaymentsServices:
 
 Payments = Annotated[PaymentsServices, Depends(get_payments)]
 Limit = Annotated[int, Query(ge=1, le=200)]
+Offset = Annotated[int, Query(ge=0, description="Rows to skip: the next page")]
 
 
 def _admin(staff: Caller) -> Caller:
@@ -71,8 +72,10 @@ def list_orders(
     status: Annotated[str | None, Query(pattern=r"^[a-z_]{3,20}$")] = None,
     user_id: uuid.UUID | None = None,
     limit: Limit = 50,
+    offset: Offset = 0,
 ) -> list[dict[str, Any]]:
-    return payments.admin_read.orders(status, user_id, limit)
+    """Newest first."""
+    return payments.admin_read.orders(status, user_id, limit, offset)
 
 
 @admin_router.get("/unlocks")
@@ -86,9 +89,10 @@ def list_refunds(
     payments: Payments,
     status: Annotated[str | None, Query(pattern=r"^[a-z_]{3,20}$")] = None,
     limit: Limit = 50,
+    offset: Offset = 0,
 ) -> list[dict[str, Any]]:
     """``?status=requested`` = waiting for a second admin; ``?status=failed`` = admin queue."""
-    return payments.admin_read.refunds(status, limit)
+    return payments.admin_read.refunds(status, limit, offset)
 
 
 @admin_router.post("/refunds", status_code=201, response_model=RefundOut)
@@ -282,10 +286,10 @@ def update_category(
 
 @admin_router.get("/webhooks")
 def list_webhooks(
-    payments: Payments, only_problems: bool = False, limit: Limit = 50
+    payments: Payments, only_problems: bool = False, limit: Limit = 50, offset: Offset = 0
 ) -> list[dict[str, Any]]:
     """Webhook log: bad signatures, unknown orders, amount mismatches show up here."""
-    return payments.admin_read.webhooks(only_problems, limit)
+    return payments.admin_read.webhooks(only_problems, limit, offset)
 
 
 @admin_router.get("/ledger/check", response_model=LedgerCheckOut)

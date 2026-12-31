@@ -1,5 +1,6 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
+import { makeQueryClient } from "./api/queryClient";
 import { AdminLayout } from "./components/Layout";
 import { AuthProvider } from "./auth/AuthContext";
 import { AdminDashboardPage } from "./pages/AdminDashboardPage";
@@ -31,7 +32,7 @@ import { JobsPage } from "./pages/JobsPage";
 import { UserDetailPage } from "./pages/UserDetailPage";
 import { UsersPage } from "./pages/UsersPage";
 
-const queryClient = new QueryClient();
+const queryClient = makeQueryClient();
 
 export function App() {
   return (

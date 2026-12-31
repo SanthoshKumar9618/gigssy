@@ -235,12 +235,13 @@ _STAFF_SQL = """
     ORDER BY bool_or(r.role = 'admin') DESC, u.display_name, u.id
 """
 
-_ADMIN_USER_SQL = """
+_ADMIN_USER_JOIN = "FROM identity.users u LEFT JOIN identity.credentials c ON c.user_id = u.id"
+_ADMIN_USER_SQL = f"""
     SELECT u.id, u.display_name, u.phone_enc, u.status, u.kyc_status, u.police_status,
            u.created_at, u.home_city_code, u.rating_avg, u.rating_count, u.jobs_done, c.email_enc,
            COALESCE((SELECT array_agg(role ORDER BY role) FROM identity.user_roles r
-                     WHERE r.user_id = u.id), '{}') AS roles
-    FROM identity.users u LEFT JOIN identity.credentials c ON c.user_id = u.id
+                     WHERE r.user_id = u.id), '{{}}') AS roles
+    {_ADMIN_USER_JOIN}
 """
 
 
@@ -315,11 +316,13 @@ class SqlIdentityAdminRead:
         condition = f"WHERE {' AND '.join(where)}" if where else ""
         in_full = "admin" in viewer.roles
         with self.session_factory.begin() as s:
+            # The page's ids first: otherwise the roles are looked up for every skipped row too.
+            page = (
+                f"SELECT u.id {_ADMIN_USER_JOIN} {condition} "
+                "ORDER BY u.created_at DESC, u.id LIMIT :limit OFFSET :offset"
+            )
             found = s.execute(
-                text(
-                    f"{_ADMIN_USER_SQL} {condition} "
-                    "ORDER BY u.created_at DESC, u.id LIMIT :limit OFFSET :offset"
-                ),
+                text(f"{_ADMIN_USER_SQL} WHERE u.id IN ({page}) ORDER BY u.created_at DESC, u.id"),
                 params,
             ).mappings()
             rows = [self._row(r, in_full) for r in found]

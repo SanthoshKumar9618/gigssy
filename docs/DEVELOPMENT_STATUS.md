@@ -1,6 +1,6 @@
 # Gigssy: development status
 
-**Last updated:** 30 Dec 2026, 11:33 IST · branch `feature/marketplace`, last commit `102e14c`, pushed 29 Dec (DigiLocker and face fix, Excel, police off, worker retry); `master` and `main` fast-forwarded to it. Newest migration: `0035_kyc_end_reason`: local `gigssy` has it (29 Dec, 15:26); Supabase and Railway were at `0034` when last checked, `gigssy_demo` at `0033`
+**Last updated:** 31 Dec 2026, 10:06 IST · branch `feature/marketplace`; `master` and `main` are on the same commit `a21a023`, pushed 30 Dec (MSG91 phone codes, ID check journey, admin and website split, suspension and apply fixes). Newest migration: `0037_list_indexes`: on local `gigssy` and `gigssy_demo` with all 12 indexes (checked 31 Dec); Supabase: the owner says it is run, not checked by Claude. `0036_completed_filled_slots`: local `gigssy` and `gigssy_demo` have it (checked 31 Dec); the owner ran it on Supabase on 31 Dec (their report, not checked by Claude); Railway is at `0035` until the next deploy
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
@@ -8,13 +8,46 @@ of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
 
-- **Suspended people can no longer hire, chat or use the staff pages (backend, small app and console texts, 30 Dec, guide 170, no migration, not committed).**
+- **Admin console speed and paging (31 Dec, 10:04, guide 173, migration `0037_list_indexes`, not committed).**
+  Measured on a throwaway copy with 41,000 people, 60,000 gigs and 409,000 notifications (all dropped again). Feedback 1.6 s to 0.1 s, growth 1.5 to 0.35 s, metrics over 52 weeks 1.8 to 0.8-1.0 s, users page 600 0.4 to 0.04 s, live numbers 0.2 to 0.06-0.1 s, gig feed 0.4 to 0.25 s with 18,000 open gigs in one radius.
+  How: JIT off on every connection (`shared/db.py`), 12 indexes, and less work thrown away (feed, users, growth, cohorts). `offset` on 12 staff lists that stopped at 100 or 200 rows; "Load more" on all of them (`usePagedList`, `LoadMore`). The console reuses an answer for 10 s (growth and metrics 5 minutes); any staff action makes everything old.
+  Error met: the live numbers hit the 3 s statement timeout once while two test suites ran; three of the indexes are for that.
+  Checks: backend 1169 passed, 8 skipped; admin 278; app 999; ruff, mypy, import rules, tsc, lint 0; every console page opened in the browser. Three of the indexes were added after the backend run; the migration was then run down and up again.
+  Not measured: Railway and Supabase, where the distance to the database adds time to every query. Still slowest: weekly metrics; it reads the whole range.
+  31 Dec, 10:06: the owner ran `0037`. **Next (owner):** restart API and worker, commit.
+
+- **The three bugs from the console test are fixed (30 Dec, 14:47, guide 172, migration `0036_completed_filled_slots`, not committed).**
+  (1) A completed gig keeps its number of hired people (it was saved as 0) in the console, Excel and the app; `0036` corrects the gigs already saved and leaves `updated_at` alone, because saved gigs are hidden by it.
+  (2) Plan, free days and suspend for an unknown user id: 404 instead of 500. (3) The console no longer asks again after a 4xx: a wrong link shows its message in under 0.2 s instead of 7 s.
+  Checks: backend 1153 passed, 8 skipped (on throwaway copies at `0036`); admin 274; ruff, mypy, import rules, tsc, lint 0; seen in the browser with real API data. The app's code didn't change and was not looked at on a phone.
+  31 Dec: the owner ran `0036` on `gigssy` and `gigssy_demo`; every completed gig has the right number. Met: `WinError 1225` = Docker Desktop was off. Supabase: done by the owner. **Next (owner):** restart API and worker, commit.
+
+- **Admin console tested end to end (30 Dec, 14:25, no code changed).** Real browser + API + worker on a throwaway copy of the demo data at `0035` (copies deleted afterwards; `gigssy` and `gigssy_demo` untouched, `gigssy_demo` is still at `0033`).
+  All 25 pages load at desktop and 375 px width; staff actions (KYC, reports, disputes, no-shows, ratings, signals, suspend, free days, gig cancel, categories, prices, plan, refund with a second admin, staff, dead letter, CSV, 14 Excel reports) work; visitors, normal users and reviewers are refused where they should be.
+  Checks: backend 1150 passed, 8 skipped; admin 272; ruff, mypy, tsc, lint 0.
+  Not tested: real Cashfree, MSG91, Google storage and push (stand-ins used), "lift apply ban", retry of a failed refund, the Railway site.
+
+- **Website redesigned, more pages, on the live API (30 Dec, guide 171, no migration, not committed).** The first version is live: the owner uploaded it, and prices, cities and links were checked on gigssy.com.
+  **Second version, not uploaded yet:** "What is Gigssy?", "Why Gigssy is for you" and "How to use Gigssy" near the top of the home page (`WhatIsGigssy.tsx`), because the name is new to people.
+  **Also in it: the site in English, Hindi, Kannada and Telugu** (choice in the header, `?lang=hi` in links, else the browser's language), and one inspiring line for each of the 21 kinds of work (`categoryLines.ts`). Terms, privacy, delete account and refunds stay English until a lawyer has read them; city names, page titles and Google texts are English too. **The Hindi, Kannada and Telugu words need a native reader.**
+  New home (map of the open cities with a search), `/for-clients`, `/for-workers`, `/cities`, contact email `gig@gigssy.com` on Help, Refunds and in the footer (no form). A built site, and `npm run dev`, use `https://gigssy-production.up.railway.app`; for a local API set `API_PROXY`.
+  **Found:** gigssy.com is already served by another host (LiteSpeed, files of 29 Dec), not Railway, and the API refused its address. **Changed on Railway:** `CORS_ORIGINS` of service `gigssy` is now admin.staging, admin, gigssy.com and www. The old value could not be read (Railway hides it); only admin.staging was seen working before. If another address stops working, add it there.
+  An empty Railway service `website`, made before that was known, was deleted on 30 Dec (owner's decision). The site stays on its own web host.
+  Checks: website 47 tests, tsc, lint 0, build; 11 pages at 360, 768, 1280 px without sideways scroll. Not on a real phone.
+  **Next:** upload `Claude outputs/gigssy-website.zip` (unpacked) to the host, keep its `.htaccess`, commit.
+
+- **Live on Railway since 30 Dec, 12:04: `a21a023`, `MSG91_WIDGET` on. SMS codes do NOT work there yet: MSG91 error 418, Railway's IP is not allowed.** API ready, database and migration ok, worker online, all GitHub checks green.
+  The outbound IP changed between two deploys one minute apart (152.55.188.7, then .79), so allowing one address is not enough. **Fix:** service `gigssy` -> Settings -> Networking -> Enable Static IPs (Railway Pro), redeploy, allow every address shown in MSG91.
+  Emailed codes use the same MSG91 key, so they are probably refused too (not tested). Photos: check that the storage buckets exist, or people without a photo are stuck on the profile page. "Not committed" in the entries below is out of date up to guide 170.
+
+- **Suspended people can no longer hire, chat or use the staff pages (backend, small app and console texts, 30 Dec, guide 170, no migration, committed as a21a023).**
   Staff pages ask the database on every request: a suspension by staff, or a role taken away, counts at once. Three user reports (automatic hide) do NOT take staff access, or three people could lock the console. Nobody can suspend themselves.
   Hiring is refused while the client (`ACCOUNT_SUSPENDED`) or the worker (`WORKER_UNAVAILABLE`, new text in 4 languages, needs a native reader) is suspended. A suspended person can read chats, not write; both sides here include the automatic hide.
-  Checks: 36 safety, chat and staff tests pass on the local database; ruff, mypy, import rules, console and app types. FULL_RUN
+  Older bug fixed on the way: a suspension lifted before the worker had handled it could stick, because the two events had different aggregate ids; both now use the user id, so the relay keeps their order.
+  Checks: whole backend suite 1149 passed, 8 skipped (Redis off), plus one reviewer/former-admin test added after it started, run on its own; app 998, console 272; ruff, mypy, import rules, types, lint. Not checked on a phone. Restart the API and the worker.
   **Owner decided 30 Dec:** a suspended worker can't open a client's contact, and one already open closes again: address, map pin, route and entrance photo (`address_hidden_because` = `suspended`, new text in 4 languages). It comes back when the suspension ends. Chat messages already received stay readable.
 
-- **Applying no longer uses up the database connections (backend, 30 Dec, guide 169, no migration, not committed).**
+- **Applying no longer uses up the database connections (backend, 30 Dec, guide 169, no migration, committed as a21a023).**
   Found in the audit of 29 Dec: 10 people making their first application at once, to 10 gigs, all got a 500 after 10 s. `ApplyToJob` now asks Identity, Safety and Payments before it locks the gig, then checks the gig again under the lock.
   Checks: whole backend suite on the local database 1141 passed, 8 skipped (Redis off), with the new 10-at-once test; no request in the suite holds more than two connections.
   **Also found in the audit, not fixed:** (1) hiring works after a gig's end, and a no-show can be marked at once (two = 7 days without applying); (2) an upload link still works for up to 10 minutes after the photo was cleaned, so GPS data can come back (shown with a stand-in store, not real Google storage).
@@ -23,6 +56,11 @@ of each step is in `DEVELOPER_GUIDE.md`.
   The app sends, resends (`retryOTP`) and checks the code with MSG91; our server asks MSG91 whose number it was (`POST /v1/auth/otp/widget`) before anyone can sign up or in. "Forgot password" stays on email.
   Sign-up sends one code by SMS and a different one by email; either is enough (owner's choice). With the emailed one the phone stays unproved.
   **Still on in the MSG91 panel (30 Dec):** Invisible OTP and captcha; turn off.
+  30 Dec, not committed: cache keys moved to `app/src/api/queryKeys.ts`, which ends the "Require cycle" warning (queries <-> SessionContext). App 998 passed, tsc and lint 0, bundle built.
+  "BiometricAuth is undefined" in Expo Go is harmless: the MSG91 package's native part (fingerprint, Truecaller) isn't in Expo Go and we don't use it.
+  Met 30 Dec, 13:45: no SMS, MSG91 answered `IPBlocked` = the widget token's throttle limit (too many sends from one public IP; MSG91's example: 3 in 300 s, then a 24 h block). Unblock: MSG91 -> OTP -> Tokens -> Settings -> IP. Not the same as 418 (auth key whitelist).
+  The app now stops at once with "Too many codes requested" (a blocked tap used to send two requests) and prints MSG91's reason in the Expo terminal, dev only. **Before launch:** set the throttle limit with care: people on one mobile network or Wi-Fi can share an IP.
+  30 Dec, 14:03: `IPBlocked` is gone, but the owner's SMS still didn't arrive. With Invisible OTP on, MSG91 sends each request through a mobile-network check (Zumigo) first, and it answers `success` even for the invalid number 9100: success = accepted, not delivered. Look in MSG91's OTP report. 418 still open for the PC's IP.
   Met: MSG91 error 418 when the PC's public IP changed; the new one had to be allowed for the auth key. The same will happen on Railway if its outbound IP changes.
   **To switch on:** `MSG91_WIDGET=true` in `backend/.env`; `EXPO_PUBLIC_MSG91_WIDGET_ID` and `_TOKEN` in `app/.env`; in the MSG91 panel Mobile Integration on, Invisible OTP and captcha off, OTP length 6. Restart both.
   No own DLT needed while the widget uses MSG91's default template (no Gigssy name in the text). For production: allow the server's IP in MSG91, or it can't confirm codes, and set the widget's monthly cap.

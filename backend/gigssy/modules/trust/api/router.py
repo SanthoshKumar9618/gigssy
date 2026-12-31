@@ -384,11 +384,15 @@ def get_my_police_check(user_id: CurrentUser, trust: Trust) -> PoliceCheckRespon
 # ---------------------------------------------------------------- reviewer endpoints
 @admin_router.get("/kyc/queue", response_model=QueueResponse)
 def get_kyc_queue(
-    staff: CurrentStaff, trust: Trust, limit: Annotated[int, Query(ge=1, le=200)] = 50
+    staff: CurrentStaff,
+    trust: Trust,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> QueueResponse:
-    """Oldest first (doc 3). No images here: opening one is a separate, audited call."""
+    """Oldest first (doc 3), so ``oldest_age_minutes`` of the first page is the queue's. No
+    images here: opening one is a separate, audited call."""
     now = trust.clock.now()
-    subs = trust.review_queue()(limit)
+    subs = trust.review_queue()(limit, offset)
     names = trust.names_of([s.user_id for s in subs])
     items = [
         QueueItem(

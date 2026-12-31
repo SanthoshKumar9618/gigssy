@@ -227,6 +227,6 @@ describe("ids are encoded in request paths", () => {
       expect(u).not.toContain("/../");
       expect(u).not.toContain("#");
     }
-    expect(urls[8]).toBe("http://api/admin/v1/refunds?limit=100&status=a%26b");
+    expect(urls[8]).toBe("http://api/admin/v1/refunds?limit=100&offset=0&status=a%26b");
   });
 });

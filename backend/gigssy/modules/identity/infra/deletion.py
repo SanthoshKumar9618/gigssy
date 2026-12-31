@@ -95,7 +95,7 @@ class SqlDeletions:
             return "completed"
         return str(r["status"])
 
-    def admin_list(self, status: str | None, limit: int) -> list[dict[str, Any]]:
+    def admin_list(self, status: str | None, limit: int, offset: int) -> list[dict[str, Any]]:
         return [
             dict(r)
             for r in self._s.execute(
@@ -107,10 +107,10 @@ class SqlDeletions:
                                AS stuck
                     FROM identity.deletion_requests
                     WHERE CAST(:s AS text) IS NULL OR status = :s
-                    ORDER BY requested_at DESC LIMIT :n
+                    ORDER BY requested_at DESC, id LIMIT :n OFFSET :skip
                     """
                 ),
-                {"s": status, "n": limit},
+                {"s": status, "n": limit, "skip": offset},
             ).mappings()
         ]
 

@@ -77,7 +77,7 @@ WITH flagged AS (
   FROM reviews.ratings r
 ), picked AS (
   SELECT * FROM flagged f WHERE {where}
-  ORDER BY COALESCE(f.moderated_at, f.created_at) DESC, f.id LIMIT :limit
+  ORDER BY COALESCE(f.moderated_at, f.created_at) DESC, f.id LIMIT :limit OFFSET :offset
 )"""
 
 _ROWS = """
@@ -111,7 +111,11 @@ _TABS = {
 
 
 def read_feedback(
-    session_factory: sessionmaker[Session], tab: str, user_id: uuid.UUID | None, limit: int
+    session_factory: sessionmaker[Session],
+    tab: str,
+    user_id: uuid.UUID | None,
+    limit: int,
+    offset: int = 0,
 ) -> list[FeedbackRow]:
     where = _TABS[tab]
     params: dict[str, Any] = {
@@ -120,6 +124,7 @@ def read_feedback(
         "contact": CONTACT,
         "rude": RUDE,
         "limit": limit,
+        "offset": offset,
     }
     if user_id:
         where += " AND (f.rater_id = :user OR f.ratee_id = :user)"

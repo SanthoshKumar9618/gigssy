@@ -1,10 +1,12 @@
 import { Fragment, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, ShieldAlert } from "lucide-react";
 import { Link } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { usePagedList } from "../api/usePagedList";
 import type { Signal } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { LoadMore } from "../components/LoadMore";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
@@ -14,6 +16,7 @@ import { noteValid } from "./safety/logic";
 import { accountTone, label, when } from "./users/logic";
 
 const KEY = ["admin", "signals"] as const;
+const PAGE = 100;
 const keyOf = (s: Signal) => `${s.kind}/${s.user_id}`;
 
 function describeError(err: unknown): string {
@@ -28,9 +31,15 @@ export function SignalsPage() {
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<NoticeValue | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  const signals = useQuery({ queryKey: KEY, queryFn: () => gigssyWebApi.getSignals(), refetchInterval: 60_000 });
-  const rows = signals.data?.items ?? [];
-  const numbers = signals.data?.numbers;
+  const { query: signals, rows, first } = usePagedList({
+    queryKey: KEY,
+    pageSize: PAGE,
+    load: (limit, offset) => gigssyWebApi.getSignals(limit, offset),
+    rowsOf: (page) => page.items,
+    rowId: keyOf,
+    refetchInterval: 60_000,
+  });
+  const numbers = first?.numbers;
 
   const dismiss = useMutation({
     mutationFn: ({ s, note }: { s: Signal; note: string }) => gigssyWebApi.dismissSignal(s.kind, s.user_id, note),
@@ -57,7 +66,7 @@ export function SignalsPage() {
       {numbers && (
         <Tiles
           tiles={[
-            { label: "Open signals", value: String(rows.length) },
+            { label: "Open signals", value: String(numbers.open_signals) },
             { label: "Pay-outside reports", value: String(numbers.fee_bypass_reports_7d), hint: "last 7 days" },
             { label: "Accounts hidden by rule", value: String(numbers.hidden_by_rule), hint: "3 reports in 24 h" },
           ]}
@@ -137,6 +146,7 @@ export function SignalsPage() {
             </table>
           </div>
         )}
+        <LoadMore query={signals}>{`Showing ${rows.length} of ${numbers?.open_signals ?? rows.length}, most serious first`}</LoadMore>
       </div>
     </div>
   );

@@ -1,18 +1,20 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Inbox, RefreshCw } from "lucide-react";
 import { useSearchParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
+import { usePagedList } from "../api/usePagedList";
 import type { DeadLetter } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { ListTabs } from "../components/ListTabs";
+import { LoadMore } from "../components/LoadMore";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { DEAD_LETTER_TABS, deadLetterEvent, parseDeadLetterTab } from "./payments/logic";
 import { when } from "./users/logic";
 
-const LIMIT = 200;
+const PAGE = 200;
 
 function describeError(err: unknown): string {
   if (err instanceof ApiError) {
@@ -38,9 +40,12 @@ export function DeadLettersPage() {
   const onlyOpen = tab === "open";
   const [notice, setNotice] = useState<NoticeValue | null>(null);
 
-  const list = useQuery({
+  const { query: list, rows: all } = usePagedList({
     queryKey: ["admin", "dead-letters", onlyOpen],
-    queryFn: () => gigssyWebApi.listDeadLetters(onlyOpen, LIMIT),
+    pageSize: PAGE,
+    load: (limit, offset) => gigssyWebApi.listDeadLetters(onlyOpen, limit, offset),
+    rowsOf: (page) => page,
+    rowId: (d) => d.id,
   });
 
   const replay = useMutation({
@@ -59,7 +64,6 @@ export function DeadLettersPage() {
       replay.mutate(d.id);
   }
 
-  const all = list.data ?? [];
   const rows = tab === "retried" ? all.filter((d) => d.replayed_at) : all;
 
   return (
@@ -79,7 +83,7 @@ export function DeadLettersPage() {
         <ListTabs
           tabs={DEAD_LETTER_TABS}
           value={tab}
-          count={list.data && (all.length === LIMIT ? `${rows.length}+` : String(rows.length))}
+          count={list.data && `${rows.length}${list.hasNextPage ? "+" : ""}`}
           onChange={(next) => setParams(next === "open" ? {} : { show: next })}
           onShowEveryone={() => undefined}
         />
@@ -136,7 +140,7 @@ export function DeadLettersPage() {
             </table>
           </div>
         )}
-        {all.length === LIMIT && <p className="panel-line">From the newest {LIMIT}.</p>}
+        <LoadMore query={list}>{`From the newest ${all.length}`}</LoadMore>
       </div>
       <p className="muted-line">
         {isAdmin

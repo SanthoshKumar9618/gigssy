@@ -5374,8 +5374,58 @@ the staff pages. A suspended client could still accept applicants and chat: only
 - *Why doesn't the automatic hide count for staff?* Three reports from anybody cause it. A safety feature must not become a way to lock the admins out.
 - *Why refuse suspending yourself?* The last admin could lock everybody out of the console.
 - *Why hide the address on the server and not in the app?* An old app version would still show whatever it is sent.
+- *Why must "suspended" and "reinstated" share an aggregate id?* An outbox only promises order inside one aggregate. With two ids, the lift could be handled first and the person stayed suspended.
 - *Why not delete the unlock?* The suspension may be a mistake or end by itself; hiding while reading needs no undo.
 - *Why "can't be hired right now" and not "suspended"?* The client doesn't need to know; the suspension may be a mistake.
+
+## 171. The website on the live API, with a city map (30 Dec 2026)
+
+**What changed.** `website/` builds call the Railway API unless `VITE_API_BASE_URL` says otherwise. The home page draws every open city
+from `GET /v1/meta` as a dot (`CityMap.tsx`) and searches them (`cities.ts`). New pages: for clients, for workers, cities.
+The contact email is in `contact.ts`; one set in the API wins.
+`WhatIsGigssy.tsx` explains the words "gig" and "Gigssy" right after the first screen: a new name has to say what it is before it says why it is good.
+The site speaks four languages without a library: `t("English sentence")` looks the sentence up in `words.ts`.
+
+**Interview points**
+- *Why did the API answer in curl but not in the page?* CORS is enforced by the browser: the API must name the page's origin in `Access-Control-Allow-Origin`. curl doesn't check it.
+- *Why not `*`?* A short list means that only our own sites can read answers in a browser. It is no replacement for sign-in: other programs ignore CORS.
+- *Why not send `/v1` through the website's server and skip CORS?* The API would see one address for all visitors, and its limits per IP would hit everybody together.
+- *Why is the API address in the build and not a setting on the server?* The site is plain files; Vite writes `VITE_*` into them. A change needs a new build, and nothing secret may go there.
+- *Why is the email in the code?* Contact details must show when the API is down; that is when people need them.
+- *Why is the English sentence the key?* The page stays readable, and TypeScript refuses a sentence that is not in the table. The cost: changing the English text means changing the key too.
+- *How do you catch a bad translation without knowing the language?* A test checks the script of every text and that `{n}` and `[link]` are still in it. Meaning still needs a native reader.
+- *Why are the legal pages not translated?* A wrong word there changes what people agree to.
+- *Why does a shared link carry `?lang=`?* The person who opens it should read the language it was sent in.
+- *Why does an unknown path need a server rule?* `/cities` is not a file. The host must answer with `index.html`, then React Router picks the page.
+
+## 172. Hired count, unknown users and quick "not found" (30 Dec 2026)
+
+**What changed.** Three bugs from the end-to-end test of the admin console.
+1. `Job.filled_slots` also counts completed applications (`FILLS_A_SLOT`), so a finished gig keeps "1 of 1 filled" in the console, in Excel and in the app. Migration `0036_completed_filled_slots` corrects the gigs already saved.
+2. Plan, free days and suspend for a user id that doesn't exist answer 404 instead of 500.
+3. The console's `api/queryClient.ts` never asks again after a 4xx, so a wrong link shows its message at once.
+
+**Interview points**
+- *Why did the count go to 0?* It is computed from application statuses, and completing a gig moves them on from `accepted`. A value derived from states must be checked again for every state, the last one too.
+- *Why a second set instead of adding `completed` to `SLOT_HOLDING`?* That set also decides who is cancelled, withdrawn or completed next. "Holds a place now" and "filled a place" are two questions.
+- *Why a migration when no column changes?* The code fixes only gigs that complete from now on. A data migration corrects the old rows once, in the same order on every database.
+- *Why switch the `updated_at` trigger off in it?* The saved-gigs list hides gigs closed more than a day ago by that time. A correction isn't a change of the gig, and a new time would show them all again.
+- *Why catch the foreign key error instead of looking the user up first?* The database already checks it, without a second query and without a gap between check and insert. Only that one constraint becomes a 404; any other error stays a 500.
+- *Why not retry a 404?* Retry what can change: no network, 5xx. The app already did this; the console used the library's default of three tries.
+
+## 173. Faster console and paging (31 Dec 2026)
+
+**What changed.** On a copy with 41,000 people and 60,000 gigs, the slow reads were found and fixed, and 12 staff lists that stopped at 100 or 200 rows got `offset` and a "Load more" button. Migration `0037_list_indexes` adds 12 indexes.
+
+**Interview points**
+- *How did you find what was slow?* Measure first, with a lot of data: on 60 gigs everything is fast. Time every endpoint, then read `EXPLAIN (ANALYZE)` of the slowest. Also count the queries per request, to rule out "one query per row" (N+1).
+- *What was the surprise?* JIT. Postgres compiles a query it thinks is expensive. It guessed too high and spent up to 1.2 s compiling 0.2 s of work. It is off for the app's connections; it suits long analytic queries.
+- *Why does an index help "newest first"?* The index is already in that order, so Postgres reads 50 entries and stops. Without it, it reads and sorts the whole table to show 50.
+- *Why not an index on everything?* Every insert and update must also update each index, and it takes disk space. Each one here belongs to a query that was measured.
+- *Page first, then details.* The users page looked up the roles of every skipped row; the feed joined the client's name for every gig in the radius. Now the page is chosen first and only its rows get the details.
+- *Offset or cursor?* Offset is simple and fine for staff lists, but it reads the skipped rows and a new row shifts the pages; the console shows a repeated row once. The app's gig feed uses a cursor (keyset): stable while gigs are posted, and page 100 costs the same as page 1.
+- *Why a tie-breaker (`id`) in the order?* Two rows with the same time have no fixed order, so one could be on both pages and another on none.
+- *Why may the console reuse an answer for 10 seconds?* Going back to a page shouldn't ask for everything again. After any staff action everything counts as old, so it never shows the state from before.
 
 ## 10. Troubleshooting: real errors we hit
 

@@ -38,6 +38,7 @@ class Signal:
 
 @dataclass(frozen=True)
 class SignalNumbers:
+    open_signals: int  # all of them, not only this page
     fee_bypass_reports_7d: int
     hidden_by_rule: int
 
@@ -76,7 +77,7 @@ FROM found f
 JOIN identity.users u ON u.id = f.user_id AND u.status <> 'deleted'
 LEFT JOIN safety.signal_dismissals d ON d.kind = f.kind AND d.user_id = f.user_id
 WHERE d.dismissed_at IS NULL OR f.last_at > d.dismissed_at
-ORDER BY f.rank, f.last_at DESC
+ORDER BY f.rank, f.last_at DESC, f.user_id
 """
 
 _NUMBERS = """
@@ -88,10 +89,13 @@ SELECT
 """
 
 
-def read_signals(session_factory: sessionmaker[Session]) -> tuple[SignalNumbers, list[Signal]]:
+def read_signals(
+    session_factory: sessionmaker[Session], limit: int, offset: int = 0
+) -> tuple[SignalNumbers, list[Signal]]:
+    """One page. Every signal is worked out to rank them, so the total comes for free."""
     with session_factory() as s:
         numbers = s.execute(text(_NUMBERS)).mappings().one()
-        rows = s.execute(
+        found = s.execute(
             text(_SQL),
             {
                 "reporters": FEE_BYPASS_REPORTERS,
@@ -99,4 +103,6 @@ def read_signals(session_factory: sessionmaker[Session]) -> tuple[SignalNumbers,
                 "cancelled": CANCELLED_AFTER_UNLOCK,
             },
         ).mappings()
-        return SignalNumbers(**numbers), [Signal(**r) for r in rows]
+        rows = found.all()
+    page = rows[offset : offset + limit]
+    return SignalNumbers(open_signals=len(rows), **numbers), [Signal(**r) for r in page]

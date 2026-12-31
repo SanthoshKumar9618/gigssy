@@ -294,7 +294,14 @@ def test_nobody_decides_about_their_own_rating() -> None:
 
 
 def _signals(client: Any, who: dict[str, Any], user_id: str) -> list[dict[str, Any]]:
-    return [i for i in _get(client, who, "signals")["items"] if i["user_id"] == user_id]
+    """Theirs, from every page."""
+    found: list[dict[str, Any]] = []
+    while True:
+        page = _get(client, who, "signals", limit=200, offset=len(found))
+        found += page["items"]
+        if len(page["items"]) < 200:
+            assert len(found) == page["numbers"]["open_signals"]
+            return [i for i in found if i["user_id"] == user_id]
 
 
 def _report(client: Any, target: str, reason: str = "fee_bypass") -> None:
@@ -401,3 +408,52 @@ def test_plan_money_today_counts_paid_plans_only() -> None:
         client.post("/v1/webhooks/fake", content=body, headers={"X-Razorpay-Signature": sig})
         after = _get(client, staff, "kpis")["plan_paid_today_paise"]
         assert after - before == order["amount_paise"] > 0
+
+
+@pytest.mark.parametrize(
+    ("page", "key", "params"),
+    [
+        ("boosts", "order_id", {"state": "refunded"}),
+        ("dead-letters", "id", {"only_open": False}),
+        ("deletion-requests", "request_id", {}),
+        ("disputes", "dispute_id", {"status": "open"}),
+        ("feedback", "rating_id", {"tab": "all"}),
+        ("feedback", "rating_id", {"tab": "flagged"}),
+        ("kyc/queue", "submission_id", {}),
+        ("no-shows", "strike_id", {}),
+        ("orders", "order_id", {}),
+        ("refunds", "refund_id", {}),
+        ("reports", "report_id", {"status": "open"}),
+        ("signals", "user_id", {}),
+        ("users", "user_id", {}),
+        ("webhooks", "id", {}),
+    ],
+)
+def test_pages_of_a_list_join_up(page: str, key: str, params: dict[str, Any]) -> None:
+    """Two pages of two rows are the first four rows: nothing is skipped or shown twice."""
+    client = _client()
+    admin = _user(client, "Pages Admin", "admin")
+
+    def rows(limit: int, offset: int) -> list[Any]:
+        got = _get(client, admin, page, limit=limit, offset=offset, **params)
+        return [r[key] for r in (got if isinstance(got, list) else got["items"])]
+
+    assert rows(2, 0) + rows(2, 2) == rows(4, 0)
+    assert rows(4, 1_000_000) == []
+
+
+def test_a_page_of_people_keeps_their_roles_and_order() -> None:
+    client = _client()
+    admin = _user(client, "Pages Admin", "admin")
+    people = _get(client, admin, "users", limit=5)
+    assert "admin" in people[0]["roles"]  # the newest account: the one just made
+    joined = [p["created_at"] for p in people]
+    assert joined == sorted(joined, reverse=True)
+
+
+def test_connections_do_not_compile_queries() -> None:
+    """JIT made the reports up to 1.2 s slower (31 Dec 2026)."""
+    from sqlalchemy import text
+
+    with _client().app.state.container.identity.session_factory() as s:
+        assert s.execute(text("SHOW jit")).scalar_one() == "off"

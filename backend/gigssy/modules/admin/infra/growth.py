@@ -57,13 +57,14 @@ joined AS (
   UNION
   SELECT a.freelancer_id, date_trunc('month', a.created_at AT TIME ZONE 'Asia/Kolkata')::date
   FROM jobs.applications a, win WHERE a.created_at >= win.lo
-), back AS (
+), back AS MATERIALIZED (  -- once, not once per month shown
   SELECT j.month AS joined, a.month AS active, count(*) AS n
   FROM joined j JOIN active a ON a.user_id = j.id AND a.month > j.month GROUP BY 1, 2
-)
+), joined_n AS MATERIALIZED (SELECT month, count(*) AS n FROM joined GROUP BY 1),
+posted_n AS MATERIALIZED (SELECT month, count(*) AS n FROM posted GROUP BY 1)
 SELECT m.month, m.stop > now() AS partial,
-  (SELECT count(*) FROM joined WHERE joined.month = m.month) AS new_people,
-  (SELECT count(*) FROM posted WHERE posted.month = m.month) AS jobs_posted,
+  COALESCE((SELECT n FROM joined_n WHERE joined_n.month = m.month), 0) AS new_people,
+  COALESCE((SELECT n FROM posted_n WHERE posted_n.month = m.month), 0) AS jobs_posted,
   (SELECT COALESCE(json_object_agg(b.active, b.n), '{}') FROM back b WHERE b.joined = m.month)
     AS back
 FROM months m ORDER BY m.month DESC

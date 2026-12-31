@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, IdCard, RefreshCw } from "lucide-react";
 import { Link } from "react-router";
 import { ApiError, gigssyWebApi, storageUrl } from "../api/client";
+import { changePages, usePagedList } from "../api/usePagedList";
 import type {
   KycCheckResult,
   KycDecision,
@@ -14,6 +15,7 @@ import type {
 import { RemoveVerification } from "./kyc/RemoveVerification";
 import { DecidedPanel, PersonLink } from "../components/DecidedPanel";
 import { HideTimer } from "../components/HideTimer";
+import { LoadMore } from "../components/LoadMore";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { neighbour, shortcutKey } from "../components/shortcuts";
@@ -44,6 +46,7 @@ import {
 } from "./kyc/logic";
 import { when } from "./users/logic";
 
+const PAGE = 100;
 const QUEUE_KEY = ["admin", "kyc-queue"] as const;
 const DECIDED_KEY = ["admin", "kyc-decided"] as const;
 const KEYS = [
@@ -85,13 +88,15 @@ export function KycQueuePage() {
   const [notice, setNotice] = useState<NoticeValue | null>(null);
 
   // The queue holds no images or PII beyond ids, so polling it is safe (no audit rows).
-  const queue = useQuery({
+  const { query: queue, rows: items, first, count } = usePagedList({
     queryKey: QUEUE_KEY,
-    queryFn: () => gigssyWebApi.getKycQueue(100),
+    pageSize: PAGE,
+    load: (limit, offset) => gigssyWebApi.getKycQueue(limit, offset),
+    rowsOf: (page) => page.items,
+    rowId: submissionId,
     refetchInterval: 30_000,
   });
-  const items = queue.data?.items ?? [];
-  const oldest = queue.data?.oldest_age_minutes ?? 0;
+  const oldest = first?.oldest_age_minutes ?? 0;
 
   // A poll may drop the one being reviewed (someone else decided it). Never swap another person
   // in under the reviewer's hands: keep it, and the server answers 409 if they decide it.
@@ -120,10 +125,10 @@ export function KycQueuePage() {
     wanted.current = null;
     setSelected(neighbour(items, id, submissionId));
     setOpened(null);
-    queryClient.setQueryData<KycQueueResponse>(
-      QUEUE_KEY,
-      (old) => old && { ...old, items: old.items.filter((i) => i.submission_id !== id) }
-    );
+    changePages<KycQueueResponse>(queryClient, QUEUE_KEY, (page) => ({
+      ...page,
+      items: page.items.filter((i) => i.submission_id !== id),
+    }));
     void queryClient.invalidateQueries({ queryKey: QUEUE_KEY });
     void queryClient.invalidateQueries({ queryKey: DECIDED_KEY });
     void queryClient.invalidateQueries({ queryKey: ["admin-kpis"] }); // the count in the menu
@@ -187,7 +192,7 @@ export function KycQueuePage() {
           check results) and records a <span className="mono">pii.view</span> in the audit log.
         </PageTitle>
         <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
-          <StatusBadge label={`${items.length} waiting`} tone="ink" />
+          <StatusBadge label={`${count ?? 0} waiting`} tone="ink" />
           <StatusBadge label={`oldest ${formatAge(oldest)} · target 2h`} tone={ageTone(oldest)} />
           <button
             type="button"
@@ -236,6 +241,7 @@ export function KycQueuePage() {
                 />
               ))}
             </div>
+            <LoadMore query={queue}>{`Showing the oldest ${items.length}`}</LoadMore>
             <p className="split-keys">
               {KEYS.map(([key, does]) => (
                 <span key={key}>

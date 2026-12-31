@@ -160,7 +160,8 @@ def deletion_requests(
     identity: Identity,
     status: Annotated[str | None, Query(pattern=r"^[a-z_]{3,20}$")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[dict[str, object]]:
     """DPDP erasure tracker: which modules finished (``steps``) and which requests are
     ``stuck`` (in progress for over an hour: replay the dead letter after fixing the cause)."""
-    return identity.deletion().admin_list(status, limit)
+    return identity.deletion().admin_list(status, limit, offset)
