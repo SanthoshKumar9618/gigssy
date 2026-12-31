@@ -1,33 +1,34 @@
-import { useRef, useState, type KeyboardEvent } from "react";
-import { freeDaysText, usePublicMeta } from "./meta";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Link } from "react-router";
+import { useLanguage, type Text } from "./i18n";
+import { FreeDays } from "./LiveData";
+import { usePublicMeta } from "./meta";
 
 const TABS = [
-  { id: "client", label: "I need help" },
-  { id: "worker", label: "I want work" },
+  { id: "client", label: "I need help", to: "/for-clients", more: "More for clients" },
+  { id: "worker", label: "I want work", to: "/for-workers", more: "More for workers" },
 ] as const;
 
 export function HowItWorks() {
+  const { t } = useLanguage();
   const [active, setActive] = useState(0);
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
   const freeDays = usePublicMeta().data?.freeDays ?? null;
 
-  const steps: Record<(typeof TABS)[number]["id"], Array<[string, string]>> = {
+  const steps: Record<(typeof TABS)[number]["id"], Array<[Text, ReactNode]>> = {
     client: [
-      ["Post your gig", "Say what you need, when, and what you will pay."],
-      ["Workers apply", "Every worker who applies has passed our ID check."],
-      ["Choose one", "Look at their profile and ratings."],
-      ["Chat", "Agree on the details in the app."],
-      ["Rate", "Tell others how it went."],
+      ["Sign up", t("Get the app and pass the ID check. You do this once.")],
+      ["Post your gig", t("Say what you need, when, and what you will pay.")],
+      ["Choose a worker", t("People nearby apply. Look at their profile and ratings, then accept one.")],
+      ["Get it done", t("Agree on the details in chat. Pay the worker directly.")],
+      ["Rate", t("Tell others how it went.")],
     ],
     worker: [
-      ["Verify your ID", "Do it once in the app."],
-      ["Find gigs near you", "See the work, the area and the pay."],
-      [
-        "Apply with a plan",
-        freeDays === null ? "You need a plan to apply." : `New accounts start with ${freeDaysText(freeDays)}.`,
-      ],
-      ["Get accepted", "Open the client's contact for free."],
-      ["Rate", "Do the gig, then rate each other."],
+      ["Sign up", t("Get the app and pass the ID check. You do this once.")],
+      ["Find gigs near you", t("See the work, the area and the pay.")],
+      ["Apply with a plan", freeDays === null ? t("You need a plan to apply.") : <FreeDays />],
+      ["Get accepted", t("Open the client's contact for free.")],
+      ["Do the gig", t("The client pays you directly. Then rate each other.")],
     ],
   };
 
@@ -42,7 +43,7 @@ export function HowItWorks() {
 
   return (
     <>
-      <div className="ps-tabs" role="tablist" aria-label="How it works for" onKeyDown={onKeyDown}>
+      <div className="ps-tabs" role="tablist" aria-label={t("How to use Gigssy")} onKeyDown={onKeyDown}>
         {TABS.map((tab, i) => (
           <button
             key={tab.id}
@@ -57,7 +58,7 @@ export function HowItWorks() {
             tabIndex={i === active ? 0 : -1}
             onClick={() => setActive(i)}
           >
-            {tab.label}
+            {t(tab.label)}
           </button>
         ))}
       </div>
@@ -73,11 +74,14 @@ export function HowItWorks() {
           <ol className="ps-steps">
             {steps[tab.id].map(([title, text]) => (
               <li key={title}>
-                <h3>{title}</h3>
+                <h3>{t(title)}</h3>
                 <p>{text}</p>
               </li>
             ))}
           </ol>
+          <Link to={tab.to} className="ps-more">
+            {t(tab.more)}
+          </Link>
         </div>
       ))}
     </>

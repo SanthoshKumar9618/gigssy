@@ -10,9 +10,22 @@ interface PageInfo {
 /** Every public page. public/sitemap.xml lists the same paths (a test compares them). */
 export const PAGES: Record<string, PageInfo> = {
   "/": {
-    title: "Gigssy: same-day local help and gigs near you",
+    title: "Gigssy: the app for small jobs near you",
     description:
-      "Post a small job and choose an ID-checked worker near you, or find a same-day gig nearby. Across India.",
+      "What is Gigssy? An app for small jobs near you. Post a job and choose an ID-checked worker, or take a job and earn. Across India.",
+  },
+  "/for-clients": {
+    title: "Find a worker near you today | Gigssy",
+    description:
+      "Post a small job, see who applies, and choose one ID-checked worker. Cleaning, moving, cooking, events and more. Posting is free.",
+  },
+  "/for-workers": {
+    title: "Find same-day gigs near you | Gigssy",
+    description: "See gigs near you with the pay and the time. Choose the work and hours you want. The client pays you directly.",
+  },
+  "/cities": {
+    title: "Cities where Gigssy is open | Gigssy",
+    description: "Search your city and see everywhere in India where you can post a gig or find work with Gigssy.",
   },
   "/pricing": {
     title: "Plans and prices | Gigssy",

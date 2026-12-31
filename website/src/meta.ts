@@ -7,12 +7,24 @@ export interface PlanOption {
   pricePaise: number;
 }
 
+export interface City {
+  code: string;
+  name: string;
+  state: string;
+  lat: number;
+  lng: number;
+}
+
 export interface PublicMeta {
+  /** Open cities, by name. */
+  cities: City[];
   categories: Array<{ code: string; name: string }>;
   plans: PlanOption[];
   /** Free days for a new account; null = none, or the API did not say. */
   freeDays: number | null;
   gstIncluded: boolean;
+  /** Free days for both people when an invited friend's ID is approved. */
+  inviteDays: number | null;
   support: { email: string | null; phone: string | null; replyHours: number | null };
 }
 
@@ -33,6 +45,15 @@ export function readMeta(raw: unknown): PublicMeta {
   const plan = asObject(body.plan);
   const support = asObject(body.support);
   return {
+    cities: asList(body.cities).flatMap((c) => {
+      const code = asText(c.code);
+      const name = asText(c.name);
+      const state = asText(c.state);
+      const { lat, lng } = c;
+      return code && name && state && c.is_live === true && typeof lat === "number" && typeof lng === "number"
+        ? [{ code, name, state, lat, lng }]
+        : [];
+    }),
     categories: asList(body.categories).flatMap((c) => {
       const code = asText(c.code);
       const name = asText(c.name);
@@ -48,6 +69,7 @@ export function readMeta(raw: unknown): PublicMeta {
       .sort((a, b) => a.days - b.days),
     freeDays: asPositive(plan.welcome_days),
     gstIncluded: asPositive(plan.gst_bps) !== null,
+    inviteDays: asPositive(plan.referral_days),
     support: {
       email: asText(support.email),
       phone: asText(support.phone),
@@ -74,5 +96,3 @@ export function planLength(days: number): string {
   if (months % 12 === 0) return months === 12 ? "1 year" : `${months / 12} years`;
   return months === 1 ? "1 month" : `${months} months`;
 }
-
-export const freeDaysText = (days: number) => (days === 1 ? "1 free day" : `${days} free days`);

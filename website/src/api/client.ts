@@ -2,9 +2,12 @@
  * The four public API calls the website makes. No sign-in, no tokens. (The staff console in
  * `admin/` has its own, larger client.)
  *
- * No address set = the same address as the page; in development Vite passes /v1 on to the API.
+ * VITE_API_BASE_URL picks another API. Without it a built site calls the live one on Railway, and
+ * in development Vite passes /v1 on (vite.config.ts). The API must list the site's address in
+ * CORS_ORIGINS, or the browser blocks every answer.
  */
-const BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
+const LIVE_API = "https://gigssy-production.up.railway.app";
+const BASE_URL = (import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? LIVE_API : "")).replace(/\/$/, "");
 
 interface ProblemDetail {
   code: string;

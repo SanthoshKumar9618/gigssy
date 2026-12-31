@@ -4,8 +4,10 @@ import { Link, NavLink, useLocation } from "react-router";
 import MARK from "./assets/logo-mark.png";
 import WORDMARK from "./assets/wordmark.png";
 import { DownloadButton } from "./DownloadButton";
+import { LANGUAGES, useLanguage, type Lang } from "./i18n";
 
 export function SiteHeader() {
+  const { lang, setLang, t } = useLanguage();
   // On phones and tablets (CSS) the links sit behind the Menu button; wide screens ignore this.
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -27,6 +29,18 @@ export function SiteHeader() {
           <img src={MARK} alt="" width={40} height={40} />
           <img src={WORDMARK} alt="" width={78} height={25} />
         </Link>
+        <select
+          className="ps-language"
+          aria-label={t("Language")}
+          value={lang}
+          onChange={(e) => setLang(e.target.value as Lang)}
+        >
+          {LANGUAGES.map((l) => (
+            <option key={l.code} value={l.code} lang={l.code}>
+              {l.name}
+            </option>
+          ))}
+        </select>
         <button
           ref={button}
           type="button"
@@ -36,13 +50,15 @@ export function SiteHeader() {
           onClick={() => setOpen(!open)}
         >
           {open ? <X size={20} aria-hidden /> : <Menu size={20} aria-hidden />}
-          {open ? "Close" : "Menu"}
+          <span>{t(open ? "Close" : "Menu")}</span>
         </button>
         <nav id="site-menu" className="ps-nav" data-open={open} aria-label="Main">
-          <Link to="/#how-it-works">How it works</Link>
-          <NavLink to="/pricing">Pricing</NavLink>
-          <NavLink to="/safety">Safety</NavLink>
-          <NavLink to="/help">Help</NavLink>
+          <Link to="/#how-it-works">{t("How it works")}</Link>
+          <NavLink to="/for-clients">{t("For clients")}</NavLink>
+          <NavLink to="/for-workers">{t("For workers")}</NavLink>
+          <NavLink to="/pricing">{t("Pricing")}</NavLink>
+          <NavLink to="/safety">{t("Safety")}</NavLink>
+          <NavLink to="/help">{t("Help")}</NavLink>
           <DownloadButton short />
         </nav>
       </div>

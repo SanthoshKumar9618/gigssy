@@ -1,8 +1,8 @@
-import { Link } from "react-router";
-import { Faq, type Question } from "./Faq";
+import { Faq } from "./Faq";
+import { LinkText, useLanguage, type Text } from "./i18n";
 import { SupportContact } from "./LiveData";
 
-const GROUPS: Array<{ id: string; title: string; items: Question[] }> = [
+const GROUPS: Array<{ id: string; title: Text; items: Array<{ q: Text; a: Text; to?: string }> }> = [
   {
     id: "clients",
     title: "For clients",
@@ -31,11 +31,8 @@ const GROUPS: Array<{ id: string; title: string; items: Question[] }> = [
     items: [
       {
         q: "What do I need before I can apply?",
-        a: (
-          <>
-            You need to pass the ID check and have an active plan. See <Link to="/pricing">Pricing</Link>.
-          </>
-        ),
+        a: "You need to pass the ID check and have an active plan. See [Pricing].",
+        to: "/pricing",
       },
       { q: "When can I open the client's contact?", a: "After the client accepts you. It is free." },
       {
@@ -59,11 +56,8 @@ const GROUPS: Array<{ id: string; title: string; items: Question[] }> = [
       },
       {
         q: "When do I get money back?",
-        a: (
-          <>
-            For example, when a payment is taken twice. Read <Link to="/refunds">Refunds</Link>.
-          </>
-        ),
+        a: "For example, when a payment is taken twice. Read [Refunds].",
+        to: "/refunds",
       },
     ],
   },
@@ -81,26 +75,23 @@ const GROUPS: Array<{ id: string; title: string; items: Question[] }> = [
       },
       {
         q: "How do I delete my account?",
-        a: (
-          <>
-            In the app, open Profile, then Privacy. No app? Use the{" "}
-            <Link to="/delete-account">Delete account</Link> page. You have 7 days to change your mind.
-          </>
-        ),
+        a: "In the app, open Profile, then Privacy. No app? Use the [Delete account] page. You have 7 days to change your mind.",
+        to: "/delete-account",
       },
     ],
   },
 ];
 
 export function HelpPage() {
+  const { t } = useLanguage();
   return (
     <div className="ps-wrap ps-page">
-      <h1>Help</h1>
-      <p className="ps-lead">Short answers for clients and workers.</p>
+      <h1>{t("Help")}</h1>
+      <p className="ps-lead">{t("Short answers for clients and workers.")}</p>
       {GROUPS.map((g) => (
         <section key={g.id} aria-labelledby={g.id}>
-          <h2 id={g.id}>{g.title}</h2>
-          <Faq items={g.items} />
+          <h2 id={g.id}>{t(g.title)}</h2>
+          <Faq items={g.items.map(({ q, a, to }) => ({ q, a: to ? <LinkText text={a} to={to} /> : t(a) }))} />
         </section>
       ))}
       <SupportContact />

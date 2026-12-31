@@ -13,6 +13,12 @@ import sitemap from "../public/sitemap.xml?raw";
 import styles from "./styles/public.css?raw";
 
 const META = {
+  cities: [
+    { code: "blr", name: "Bengaluru", state: "Karnataka", is_live: true, lat: 12.97, lng: 77.59 },
+    { code: "mys", name: "Mysuru", state: "Karnataka", is_live: true, lat: 12.3, lng: 76.64 },
+    { code: "pnq", name: "Pune", state: "Maharashtra", is_live: true, lat: 18.52, lng: 73.86 },
+    { code: "xyz", name: "Closedpur", state: "Bihar", is_live: false, lat: 25, lng: 85 },
+  ],
   categories: [
     { code: "gardening", name: "Gardening", requires_police_check: false },
     { code: "delivery", name: "Delivery", requires_police_check: false },
@@ -38,6 +44,7 @@ beforeEach(() => {
   answer = ok(META);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.endsWith("/v1/meta") ? answer() : down())));
   vi.stubEnv("VITE_PLAY_STORE_URL", "");
+  localStorage.clear();
   Element.prototype.scrollIntoView = vi.fn(); // jsdom has no layout
   document.title = "Before";
   document.head.innerHTML = '<meta name="description" content="Before">';
@@ -63,16 +70,23 @@ describe("home page", () => {
     await open("/");
     await heading(/Get help today\.\s*Find work today\./);
     for (const name of [
-      "How it works",
-      "What do you need done?",
+      "What is Gigssy?",
+      "Made for people who want to move ahead",
+      "Why Gigssy is for you",
+      "How to use Gigssy",
+      "There is a place here for your skill",
+      "One app for both sides",
+      "Use Gigssy in your language",
       "Know who you are dealing with",
       "Simple plans for workers",
       "Questions",
-      "Need a hand, or need work?",
+      "Your next step can start today.",
     ]) {
       expect(screen.getByRole("heading", { level: 2, name })).toBeTruthy();
     }
-    expect(within(screen.getByRole("figure")).getByText("Example")).toBeTruthy();
+    const figures = screen.getAllByRole("figure");
+    expect(figures).toHaveLength(2);
+    for (const figure of figures) expect(within(figure).getByText("Example")).toBeTruthy();
     expect(document.querySelectorAll("details")).toHaveLength(5);
     expect(document.body.textContent).not.toMatch(/KYC|DPDP|webhook|Bengaluru|police|background check/i);
   });
@@ -85,7 +99,7 @@ describe("home page", () => {
 
     fireEvent.click(worker);
     expect(worker.getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("tabpanel").textContent).toMatch(/Verify your ID/);
+    expect(screen.getByRole("tabpanel").textContent).toMatch(/Find gigs near you/);
 
     fireEvent.keyDown(worker, { key: "ArrowRight" });
     expect(client.getAttribute("aria-selected")).toBe("true");
@@ -106,7 +120,7 @@ describe("home page", () => {
     await open("/");
     const alerts = await screen.findAllByRole("alert");
     expect(alerts.map((a) => a.textContent).join()).toMatch(/can't load the list.*can't load the plans/s);
-    expect(screen.getByRole("heading", { level: 2, name: "How it works" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "How to use Gigssy" })).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/free days/);
 
     answer = ok(META);
@@ -120,7 +134,48 @@ describe("home page", () => {
     await open("/");
     expect(await screen.findByText("Gig types will show here soon.")).toBeTruthy();
     expect(screen.getByText("Plans will show here soon.")).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/0 free days|Prices include GST/);
+    expect(document.body.textContent).not.toMatch(/\b0 free days|Prices include GST/);
+  });
+});
+
+describe("cities", () => {
+  it("draws a dot for each open city and answers a search, also by an old name", async () => {
+    await open("/");
+    const box = await screen.findByLabelText("Is Gigssy in your city?");
+    expect(screen.getByRole("img", { name: /3 cities/ }).querySelectorAll("circle")).toHaveLength(3);
+    expect(screen.getByRole("status").textContent).toBe("Open in 3 cities.");
+
+    fireEvent.change(box, { target: { value: "bangalore" } });
+    expect(screen.getByRole("status").textContent).toBe("Yes, Gigssy is open in Bengaluru, Karnataka.");
+    expect(document.querySelectorAll(".ps-dot-found")).toHaveLength(1);
+
+    fireEvent.change(box, { target: { value: "karnataka" } });
+    expect(screen.getByRole("status").textContent).toBe("Open in Bengaluru, Mysuru.");
+
+    fireEvent.change(box, { target: { value: "Closedpur" } });
+    expect(screen.getByRole("status").textContent).toMatch(/can't find that name/);
+  });
+
+  it("lists them by state, and offers another try when the API is down", async () => {
+    answer = down;
+    await open("/cities");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/can't load the cities/);
+    answer = ok(META);
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Bengaluru, Mysuru")).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(
+      expect.arrayContaining(["Karnataka", "Maharashtra"])
+    );
+    expect(screen.queryByText("Closedpur")).toBeNull();
+  });
+});
+
+describe("sharing", () => {
+  it("opens WhatsApp with the site's address", async () => {
+    await open("/");
+    const link = await screen.findByRole("link", { name: "Share on WhatsApp" });
+    expect(link.getAttribute("href")).toMatch(/^https:\/\/wa\.me\/\?text=/);
+    expect(decodeURIComponent(link.getAttribute("href")!)).toContain(SITE_URL);
   });
 });
 
@@ -146,24 +201,32 @@ describe("support contact", () => {
   it("is shown when the API sends it", async () => {
     answer = ok({ ...META, support: { email: "help@example.com", phone: "+91 80 0000 0000", reply_hours: 24 } });
     await open("/help");
-    expect((await screen.findByRole("link", { name: "help@example.com" })).getAttribute("href")).toBe(
-      "mailto:help@example.com"
-    );
+    const links = await screen.findAllByRole("link", { name: "help@example.com" });
+    expect(links).toHaveLength(2); // Contact us and the footer
+    for (const link of links) expect(link.getAttribute("href")).toBe("mailto:help@example.com");
     expect(screen.getByRole("link", { name: "+91 80 0000 0000" }).getAttribute("href")).toBe("tel:+918000000000");
     expect(screen.getByText("We aim to reply within 24 hours.")).toBeTruthy();
   });
 
-  it("is left out when there is none", async () => {
+  it.each([
+    ["the API has none", ok(META)],
+    ["the API is down", down],
+  ])("is our own email, with no phone and no form, when %s", async (_when, reply) => {
+    answer = reply;
     await open("/help");
     await heading("Help");
-    await waitFor(() => expect(screen.queryByText(/Loading our contact details/)).toBeNull());
-    expect(screen.queryByRole("heading", { name: "Contact us" })).toBeNull();
-    expect(document.querySelector('a[href^="mailto:"], a[href^="tel:"]')).toBeNull();
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+    expect(screen.getByRole("heading", { name: "Contact us" })).toBeTruthy();
+    expect(document.querySelectorAll('a[href="mailto:gig@gigssy.com"]')).toHaveLength(2);
+    expect(document.querySelector('a[href^="tel:"], form')).toBeNull();
   });
 });
 
 describe("pages, menu and links", () => {
   it.each([
+    ["/for-clients", "Find someone near you to help today"],
+    ["/for-workers", "Find work near you, on the days you want"],
+    ["/cities", "Where Gigssy is open"],
     ["/pricing", "Plans and prices"],
     ["/safety", "Safety"],
     ["/help", "Help"],
@@ -220,6 +283,16 @@ describe("pages, menu and links", () => {
     );
   });
 
+  it("goes to What is Gigssy from the footer of another page", async () => {
+    await open("/pricing");
+    const footer = await screen.findByRole("navigation", { name: "Footer" });
+    fireEvent.click(within(footer).getByRole("link", { name: "What is Gigssy?" }));
+    await heading(/Get help today/);
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.instances).toContain(
+      document.getElementById("what-is-gigssy")
+    );
+  });
+
   it("sends an unknown address to the home page", async () => {
     await open("/nothing-here");
     await heading(/Get help today/);
@@ -235,7 +308,7 @@ describe("files and data", () => {
   });
 
   it("keeps every style rule inside .public-site", () => {
-    const css = styles.replace(/\/\*[\s\S]*?\*\//g, "");
+    const css = styles.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@keyframes ps-[\w-]+ \{[^{}]*\{[^{}]*\}\s*\}/g, "");
     const selectors = [...css.matchAll(/([^{}]+)\{/g)].map((m) => m[1].trim()).filter((s) => !s.startsWith("@"));
     expect(selectors.length).toBeGreaterThan(50);
     for (const selector of selectors) {
@@ -246,9 +319,11 @@ describe("files and data", () => {
   it("leaves out what the API did not send instead of inventing it", () => {
     for (const odd of [null, "x", {}, { plan: null, categories: "no", support: 3 }]) {
       expect(readMeta(odd)).toEqual({
+        cities: [],
         categories: [],
         plans: [],
         freeDays: null,
+        inviteDays: null,
         gstIncluded: false,
         support: { email: null, phone: null, replyHours: null },
       });
