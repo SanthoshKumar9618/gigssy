@@ -14,12 +14,26 @@ export function parseDisputeStatus(raw: string | null): DisputeStatus {
   return DISPUTE_TABS.find((t) => t.value === raw)?.value ?? "open";
 }
 
+/** Everything, only problems on a gig, or only questions about an account (appeals, ID, payments, the app). */
+export const ABOUT_OPTIONS = [
+  { value: "", label: "All cases" },
+  { value: "gig", label: "About a gig" },
+  { value: "account", label: "About an account" },
+] as const;
+export type About = "gig" | "account";
+export const parseAbout = (raw: string | null): About | undefined => (raw === "gig" || raw === "account" ? raw : undefined);
+
 export const KIND_LABEL: Record<StaffDispute["kind"], string> = {
   unlock_refund: "Refund for an unlock",
   not_paid: "Pay not received",
   no_show: "About a no-show",
   gig_different: "Gig not as described",
   other: "Something else",
+  appeal: "Suspended or can't apply",
+  id_check: "ID check",
+  payment: "Payment or plan",
+  account: "Account or details",
+  app: "The app, or something else",
 };
 
 export type Answer = "ask" | "upheld" | "rejected";
@@ -36,11 +50,16 @@ export function answerValid(answer: Answer, message: string, tellOther: boolean,
 }
 
 export const personName = (name: string | null) => name ?? "Hidden user";
+/** Only for a case about a gig. */
 export const otherRole = (d: StaffDispute) => (d.opened_as === "worker" ? "client" : "worker");
 const workerId = (d: StaffDispute) => (d.opened_as === "worker" ? d.opened_by : d.against_id);
 
 /** The decision itself changes nothing else: this is where the admin carries it out. */
 export function nextStep(d: StaffDispute): { to: string; label: string } | undefined {
+  const theirPage = `/admin/users/${d.opened_by}`;
+  if (d.kind === "appeal") return { to: theirPage, label: "Reinstate them on their page" };
+  if (d.kind === "id_check" || d.kind === "account") return { to: theirPage, label: "Open their page" };
+  if (d.kind === "payment") return { to: `/admin/orders?user=${d.opened_by}`, label: "Open their payments" };
   if (d.kind === "unlock_refund") return { to: `/admin/orders?user=${d.opened_by}`, label: "Refund it in Orders" };
   const worker = workerId(d);
   if (d.kind === "no_show" && worker) return { to: `/admin/no-shows?user=${worker}`, label: "Open their no-shows" };

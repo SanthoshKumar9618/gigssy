@@ -9,6 +9,7 @@ import { initials } from "./initials";
 import { NAV_GROUPS } from "./navigation";
 import { needsAttention } from "../pages/ops/logic";
 import { SearchBar } from "./SearchBar";
+import { SecondStepGate } from "./SecondStep";
 import { StaffLogo } from "./StaffLogo";
 
 function CenteredCard({ children }: { children: ReactNode }) {
@@ -49,7 +50,11 @@ export function AdminLayout() {
       </CenteredCard>
     );
   }
-  return <AdminShell name={state.me.display_name} roles={state.me.roles} onLogout={logout} />;
+  return (
+    <SecondStepGate userId={state.me.user_id} card={CenteredCard} onLogout={logout}>
+      <AdminShell name={state.me.display_name} roles={state.me.roles} onLogout={logout} />
+    </SecondStepGate>
+  );
 }
 
 const SIDEBAR_KEY = "gigssy.staff.sidebar";
@@ -144,14 +149,26 @@ function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; 
         </nav>
         <div className="admin-account">
           <div className="account-card">
-            <span className="avatar" aria-hidden title={collapsed ? name : undefined}>
+            <Link
+              to="/admin/sign-in-code"
+              onClick={close}
+              className="avatar"
+              tabIndex={collapsed ? 0 : -1}
+              aria-hidden={!collapsed}
+              aria-label="My sign-in code"
+              title={`${name}: my sign-in code`}
+              style={{ textDecoration: "none" }}
+            >
               {initials(name)}
-            </span>
+            </Link>
             <div className="side-text" style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
               <div style={{ color: "var(--color-ink)", fontSize: "0.875rem", fontWeight: 600 }}>{name}</div>
               <div className="mono" style={{ fontSize: "0.69rem" }}>
                 {roles.filter((r) => r === "reviewer" || r === "admin").join(" · ")}
               </div>
+              <Link to="/admin/sign-in-code" onClick={close} style={{ fontSize: "0.75rem" }}>
+                My sign-in code
+              </Link>
             </div>
             <button type="button" className="icon-btn" aria-label="Sign out" title="Sign out" onClick={() => void onLogout()}>
               <LogOut size={18} aria-hidden />

@@ -74,7 +74,8 @@ export function DeleteAccountPage() {
       </div>
       <div>
         <strong>What is kept without your name or phone</strong>: gig and application records, payment and tax
-        records the law requires, ratings and our staff audit log. Details in the{" "}
+        records the law requires, ratings and our staff audit log. If a report or case about you is still open, or the law
+        requires it, erasing waits until that is over. Details in the{" "}
         <Link to="/privacy">Privacy policy</Link>.
       </div>
 

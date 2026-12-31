@@ -259,6 +259,29 @@ class DeletionOut(BaseModel):
     undo_window_days: int = 7
 
 
+class ContactOut(BaseModel):
+    """What you sign in with, masked."""
+
+    phone_last4: str | None = Field(description="null = the account has no number")
+    phone_verified: bool
+    email_masked: str | None
+    has_password: bool = Field(description="A change needs the password")
+
+
+class ChangePhoneBody(BaseModel):
+    phone_e164: IndianPhone
+    code: str = Field(
+        ..., pattern=r"^\d{6}$", description="Sent to the NEW number (otp/request or otp/widget)"
+    )
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class ChangeEmailBody(BaseModel):
+    email: str = EMAIL_FIELD
+    code: str = Field(..., pattern=r"^\d{6}$", description="Sent to the NEW email (email/code)")
+    password: str = Field(..., min_length=1, max_length=128)
+
+
 class ProfileUpdateBody(BaseModel):
     """Send only what changes. An empty ``bio``, or an ``address`` with every part empty,
     clears it."""
@@ -490,6 +513,33 @@ def update_me(body: ProfileUpdateBody, user_id: CurrentUser, identity: Identity)
     address = None if body.address is None else ProfileAddress(**body.address.model_dump())
     cmd = UpdateProfileCmd(body.display_name, body.home_city_code, body.bio, address)
     return _me(identity.update_profile()(user_id, cmd), identity)
+
+
+@router.get("/me/contact", response_model=ContactOut)
+def my_contact(user_id: CurrentUser, identity: Identity) -> ContactOut:
+    return ContactOut.model_validate(identity.my_contact(user_id))
+
+
+@router.post("/me/phone", response_model=TokenResponse)
+def change_phone(
+    body: ChangePhoneBody, request: Request, user_id: CurrentUser, identity: Identity
+) -> TokenResponse:
+    """A new mobile number (or proving the one you typed at sign-up). Signs out every device and
+    returns new tokens for this one. 422 WRONG_PASSWORD (5 = LOGIN_LOCKED) or INVALID_OTP,
+    409 PASSWORD_MISSING, 409 PHONE_TAKEN: another account proved this number."""
+    change = identity.change_my_contact()
+    ip = client_ip(request)
+    return _tokens(change.phone(user_id, body.phone_e164, body.code, body.password, ip))
+
+
+@router.post("/me/email", response_model=TokenResponse)
+def change_email(
+    body: ChangeEmailBody, request: Request, user_id: CurrentUser, identity: Identity
+) -> TokenResponse:
+    """A new email address; the old one is told. Answers like /me/phone, with 409 EMAIL_TAKEN."""
+    change = identity.change_my_contact()
+    ip = client_ip(request)
+    return _tokens(change.email(user_id, body.email, body.code, body.password, ip))
 
 
 @router.put("/me/avatar", response_model=MeResponse)

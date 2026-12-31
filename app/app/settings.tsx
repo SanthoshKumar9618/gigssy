@@ -2,7 +2,7 @@ import React from "react";
 import Constants from "expo-constants";
 import { useRouter, type Href } from "expo-router";
 import { StyleSheet, View } from "react-native";
-import { useMe, useMeta, useNotificationPrefs } from "../src/api/queries";
+import { useContact, useMeta, useNotificationPrefs } from "../src/api/queries";
 import { LanguageList } from "../src/components/LanguageList";
 import { MenuCard, MenuRow } from "../src/components/MenuRow";
 import { useT } from "../src/i18n";
@@ -12,13 +12,18 @@ import { alertsSummary } from "../src/lib/notifications";
 import { UNDO_DAYS } from "../src/lib/privacy";
 import { spacing } from "../src/theme/tokens";
 import { Screen, Text, TextLink } from "../src/ui";
-import { Bell, MapPin, Smartphone, Trash2 } from "../src/ui/icons";
+import { Bell, Mail, MapPin, Smartphone, Trash2 } from "../src/ui/icons";
+
+function phoneLine(c: { phone_last4: string | null; phone_verified: boolean }, t: ReturnType<typeof useT>["t"]): string {
+  if (!c.phone_last4) return t("contact.noPhone");
+  return t(c.phone_verified ? "settings.ending" : "contact.unchecked", { last4: c.phone_last4 });
+}
 
 /** Profile -> Settings (redesign step 4.10): language, alerts, location, account. */
 export default function SettingsScreen() {
   const router = useRouter();
   const { t } = useT();
-  const me = useMe().data;
+  const contact = useContact().data;
   const prefs = useNotificationPrefs().data;
   const legal = useMeta().data?.legal;
   const located = useLocationAllowed();
@@ -52,15 +57,20 @@ export default function SettingsScreen() {
         {t("settings.account")}
       </Text>
       <MenuCard>
-        {me ? (
-          // No arrow: a number can't be changed in the app yet.
-          <MenuRow
-            Icon={Smartphone}
-            tint="grey"
-            title={t("settings.mobile")}
-            sub={t("settings.ending", { last4: me.phone_last4 })}
-          />
-        ) : null}
+        <MenuRow
+          Icon={Smartphone}
+          tint="grey"
+          title={t("settings.mobile")}
+          sub={contact && phoneLine(contact, t)}
+          onPress={() => router.push("/change-contact?what=phone" as Href)}
+        />
+        <MenuRow
+          Icon={Mail}
+          tint="grey"
+          title={t("auth.email")}
+          sub={contact && (contact.email_masked ?? t("contact.noEmail"))}
+          onPress={() => router.push("/change-contact?what=email" as Href)}
+        />
         <MenuRow
           Icon={Trash2}
           tint="coral"

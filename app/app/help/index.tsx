@@ -109,6 +109,7 @@ export default function HelpScreen() {
           iconAfter={<TriangleAlert color={colors.onPrimary} size={18} />}
           onPress={() => router.push("/help/new" as Href)}
         />
+        <Button title={t("help.ask")} variant="secondary" block onPress={() => router.push("/help/account" as Href)} />
       </BottomBar>
     </View>
   );

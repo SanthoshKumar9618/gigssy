@@ -297,7 +297,8 @@ def test_chat_text_is_kept_while_a_report_is_open() -> None:
         me = _busy_client_account(client)
         client.post(
             "/v1/reports",
-            json={"reported_user_id": me["user_id"], "reason": "harassment"},
+            # Not one of the serious reasons: those keep the whole account (test_legal_holds.py).
+            json={"reported_user_id": me["user_id"], "reason": "other"},
             headers=me["worker"]["auth"],
         )
         _erase_now(client, me)

@@ -8,7 +8,7 @@ import { LoadMore } from "../components/LoadMore";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { shortId } from "./kyc/logic";
-import { DELETION_TABS, deletionMatches, deletionStage, missingSteps, parseDeletionFilter } from "./ops/logic";
+import { DELETION_TABS, deletionMatches, deletionStage, HELD_FOR, missingSteps, parseDeletionFilter } from "./ops/logic";
 import { when } from "./users/logic";
 
 const PAGE = 200;
@@ -25,8 +25,8 @@ export function DeletionsPage() {
   const filter = parseDeletionFilter(params.get("show"));
   const tab = DELETION_TABS.find((t) => t.value === filter)!;
 
-  // One status per API call; "In progress" and "Stuck" both come from the newest requests.
-  const apiStatus = filter === "completed" || filter === "rejected" ? filter : undefined;
+  // One status per API call; "In progress" and "Stuck" both come from the newest requests, "On hold" from the waiting ones.
+  const apiStatus = filter === "completed" || filter === "cancelled" ? filter : filter === "held" ? "requested" : undefined;
   const { query: list, rows: all } = usePagedList({
     queryKey: ["admin", "deletions", apiStatus ?? "all"],
     pageSize: PAGE,
@@ -43,7 +43,7 @@ export function DeletionsPage() {
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
         <PageTitle icon={Eraser} title="Account deletions (DPDP)">
           DPDP: a person can undo for 7 days; then the worker erases them module by module. Payments, ratings and
-          the audit log are kept without their name.
+          the audit log are kept without their name. An admin's hold, a serious open report or a case about them makes it wait.
         </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void list.refetch()} disabled={list.isFetching}>
           <RefreshCw size={16} /> Refresh
@@ -120,8 +120,16 @@ export function DeletionsPage() {
 }
 
 function ModulesLeft({ r }: { r: DeletionRequestItem }) {
+  if (r.held_for) {
+    return (
+      <span className="split-row-sub">
+        {HELD_FOR[r.held_for]}
+        {r.held_for === "hold" && r.hold_until && `, until ${when(r.hold_until)}`}
+      </span>
+    );
+  }
   if (r.status === "requested") return <span className="split-row-sub">waiting for the 7 days to end</span>;
-  if (r.status === "rejected") return <span className="split-row-sub">nothing was erased</span>;
+  if (r.status === "cancelled" || r.status === "rejected") return <span className="split-row-sub">nothing was erased</span>;
   const left = r.status === "in_progress" ? missingSteps(r.steps) : [];
   if (!left.length) return <span className="split-row-sub">none</span>;
   return (

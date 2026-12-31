@@ -15,7 +15,7 @@ from gigssy.modules.chat.application.chat import (
     SuspendedLookup,
     UnlockLookup,
 )
-from gigssy.modules.chat.infra.postgres import SqlChatUoW, SqlPresence
+from gigssy.modules.chat.infra.postgres import MessageRow, SqlChatUoW, SqlPresence
 from gigssy.modules.chat.infra.realtime import ChatHub
 from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
 
@@ -53,6 +53,18 @@ class ChatServices:
     def is_online(self, user_id: uuid.UUID) -> bool:
         """For Notifications: push a chat message only if the recipient is offline."""
         return self.presence.seen_within(user_id, OFFLINE_AFTER_SECONDS)
+
+    def between_on_gig(
+        self, job_id: uuid.UUID, a: uuid.UUID, b: uuid.UUID, limit: int = 500
+    ) -> tuple[list[MessageRow], bool]:
+        """For Safety's report page (A3): the newest messages of these two on this gig, oldest
+        first, and whether older ones were left out."""
+        with self._uow() as uow:
+            conversation = uow.chat.on_gig(job_id, a, b)
+            if conversation is None:
+                return [], False
+            newest = uow.chat.history(conversation, None, limit + 1)
+        return newest[:limit][::-1], len(newest) > limit
 
     # -- DPDP (Phase 4d)
     def erase_user(self, user_id: uuid.UUID, keep_bodies: bool) -> None:

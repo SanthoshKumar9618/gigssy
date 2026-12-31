@@ -74,7 +74,9 @@ class AccessTokenIssuer(Protocol):
     @property
     def ttl_seconds(self) -> int: ...
 
-    def issue(self, user_id: uuid.UUID, roles: frozenset[str]) -> str: ...
+    def issue(
+        self, user_id: uuid.UUID, roles: frozenset[str], session_id: uuid.UUID | None = None
+    ) -> str: ...
 
 
 class SessionStore(Protocol):
@@ -137,11 +139,15 @@ class TokenPairDTO:
 
 
 def _issue_pair(
-    tokens: AccessTokenIssuer, user_id: uuid.UUID, roles: frozenset[str], refresh_raw: str
+    tokens: AccessTokenIssuer,
+    user_id: uuid.UUID,
+    roles: frozenset[str],
+    refresh_raw: str,
+    session_id: uuid.UUID,
 ) -> TokenPairDTO:
     return TokenPairDTO(
         user_id=user_id,
-        access_token=tokens.issue(user_id, roles),
+        access_token=tokens.issue(user_id, roles, session_id),
         refresh_token=refresh_raw,
         expires_in=tokens.ttl_seconds,
     )
@@ -313,9 +319,10 @@ class VerifyOtp:
             self.uow.commit()
 
         refresh_raw = secrets.token_urlsafe(32)
-        self.sessions.create_session(user.id, new_id(), hash_refresh_token(refresh_raw))
+        session_id = new_id()
+        self.sessions.create_session(user.id, session_id, hash_refresh_token(refresh_raw))
         return _issue_pair(
-            self.tokens, user.id, frozenset(r.value for r in user.roles), refresh_raw
+            self.tokens, user.id, frozenset(r.value for r in user.roles), refresh_raw, session_id
         )
 
 
@@ -329,7 +336,7 @@ class RotateRefreshToken:
 
     def __call__(self, refresh_token: str) -> TokenPairDTO:
         new_raw = secrets.token_urlsafe(32)
-        user_id, _ = self.sessions.rotate_session(
+        user_id, session_id = self.sessions.rotate_session(
             hash_refresh_token(refresh_token), hash_refresh_token(new_raw)
         )
         with self.uow:
@@ -338,7 +345,9 @@ class RotateRefreshToken:
         # press "cancel deletion" during the 7-day undo window.
         if user.status not in {AccountStatus.ACTIVE, AccountStatus.DELETION_PENDING}:
             raise RefreshTokenReused("account is not active")
-        return _issue_pair(self.tokens, user_id, frozenset(r.value for r in user.roles), new_raw)
+        return _issue_pair(
+            self.tokens, user_id, frozenset(r.value for r in user.roles), new_raw, session_id
+        )
 
 
 @dataclass

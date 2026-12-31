@@ -599,6 +599,76 @@ def account_suspended_handler(store: NotifyStore, push: PushSender, clock: Clock
     )
 
 
+_CONTACT_TEXT = {
+    "phone": (
+        "Your mobile number was changed",
+        "Not you? Set a new password now and write to Gigssy from Help.",
+    ),
+    "email": (
+        "Your email address was changed",
+        "Not you? Write to Gigssy from Help at once.",
+    ),
+    "phone_removed": (
+        "Your mobile number was removed",
+        "It belongs to another person on Gigssy. Sign in with your email and add your own number "
+        "in Settings.",
+    ),
+}
+
+
+_CONTACT_BY_STAFF = (
+    "Your email address was changed",
+    "Gigssy did this after comparing your ID. Now set a password with Forgot password, then add "
+    "your mobile number in Settings. Not you? Write to us at once.",
+)
+
+
+def _contact_text(p: dict[str, object]) -> tuple[str, str]:
+    if (p["kind"], p.get("source")) == ("email", "staff"):
+        return _CONTACT_BY_STAFF
+    return _CONTACT_TEXT[str(p["kind"])]
+
+
+def contact_changed_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Identity ContactChanged -> the account it happened to (A4)."""
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.CONTACT_CHANGED,
+        title=lambda p: _contact_text(p)[0],
+        body=lambda p: _contact_text(p)[1],
+    )
+
+
+_NOT_YOU = "Not you? Set a new password now and tell an admin."
+_SECOND_STEP_TEXT = {
+    "set_up": ("Your staff sign-in code is set up", f"On a new authenticator app. {_NOT_YOU}"),
+    "recovery_code": ("A recovery code was used", f"To sign in to the staff console. {_NOT_YOU}"),
+    "reset": (
+        "Your staff sign-in code was reset",
+        "An admin did this. You are signed out everywhere; set up a new code at your next staff "
+        "sign-in.",
+    ),
+}
+
+
+def second_step_changed_handler(
+    store: NotifyStore, push: PushSender, clock: Clock
+) -> NotifyOneUser:
+    """Identity StaffSecondStepChanged -> the member of staff (A5)."""
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.SECOND_STEP_CHANGED,
+        title=lambda p: _SECOND_STEP_TEXT[str(p["change"])][0],
+        body=lambda p: _SECOND_STEP_TEXT[str(p["change"])][1],
+    )
+
+
 def rate_gig_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
     return NotifyOneUser(
         store,

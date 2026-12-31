@@ -12,6 +12,8 @@ import { banLabel } from "./ops/logic";
 import { orderTone } from "./payments/logic";
 import { UserPlanSection } from "./plan/UserPlanSection";
 import { AccountActions } from "./safety/AccountActions";
+import { ContactSection } from "./users/ContactSection";
+import { HoldSection } from "./users/HoldSection";
 import { accountTone, badgeTone, day, isActiveSuspension, label, when } from "./users/logic";
 
 const REPORTS_LIMIT = 100;
@@ -369,6 +371,10 @@ function UserDetail({ userId }: { userId: string }) {
               </ul>
             )}
           </Section>
+
+          {isAdmin && <ContactSection user={u} myId={state.me.user_id} />}
+
+          {isAdmin && <HoldSection userId={userId} myId={state.me.user_id} erased={u.status === "deleted"} />}
 
           <Section title="Profile">
             <dl className="fact-list">

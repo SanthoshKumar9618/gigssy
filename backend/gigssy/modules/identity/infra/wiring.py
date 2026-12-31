@@ -15,7 +15,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from gigssy.modules.identity.application.deletion import AccountDeletion
+from gigssy.modules.identity.application.contact import ChangeMyContact, StaffContactChanges
+from gigssy.modules.identity.application.deletion import AccountDeletion, EvidenceLookup
+from gigssy.modules.identity.application.holds import LegalHolds
 from gigssy.modules.identity.application.passwords import (
     EmailCodeSender,
     ForgotPassword,
@@ -28,6 +30,7 @@ from gigssy.modules.identity.application.passwords import (
     hash_email,
     make_dummy_hash,
 )
+from gigssy.modules.identity.application.second_step import SECOND_STEP_TTL, StaffSecondStep
 from gigssy.modules.identity.application.staff import SetReviewer
 from gigssy.modules.identity.application.use_cases import (
     AVATAR_URL_TTL_SECONDS,
@@ -54,7 +57,12 @@ from gigssy.modules.identity.application.use_cases import (
     UpdateProfile,
     VerifyOtp,
 )
-from gigssy.modules.identity.domain.models import OtpChannel, normalise_email
+from gigssy.modules.identity.domain.models import (
+    OtpChannel,
+    PhoneNeeded,
+    mask_email,
+    normalise_email,
+)
 from gigssy.modules.identity.infra.account_extras import (
     SqlConsents,
     SqlDevices,
@@ -66,6 +74,7 @@ from gigssy.modules.identity.infra.adapters import (
     AesGcmAddressCipher,
     AesGcmEmailCipher,
     AesGcmPhoneCipher,
+    AesGcmSecondStepCipher,
     Argon2Passwords,
     ConsoleEmailCodeSender,
     ConsoleOtpSender,
@@ -75,6 +84,7 @@ from gigssy.modules.identity.infra.adapters import (
     Msg91OtpSender,
     Msg91WidgetVerifier,
 )
+from gigssy.modules.identity.infra.contact import ContactChangesRead
 from gigssy.modules.identity.infra.postgres import (
     SqlIdentityUoW,
     SqlSessionStore,
@@ -83,11 +93,14 @@ from gigssy.modules.identity.infra.postgres import (
 )
 from gigssy.shared.auth import STAFF_ROLES
 from gigssy.shared.kernel import Clock, DomainEvent, NotFound, SystemClock
+from gigssy.shared.observability import get_logger
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session, sessionmaker
 
     from gigssy.config import Settings
+
+logger = get_logger(__name__)
 
 
 @dataclass
@@ -99,6 +112,7 @@ class IdentityServices:
     sender: OtpSender
     email_cipher: AesGcmEmailCipher
     address_cipher: AesGcmAddressCipher
+    second_step_cipher: AesGcmSecondStepCipher
     hasher: PasswordHasher = field(default_factory=Argon2Passwords)
     clock: Clock = field(default_factory=SystemClock)
     # Where one-time codes go (OTP_CHANNEL); email codes are sent by ``email_sender``.
@@ -106,12 +120,17 @@ class IdentityServices:
     email_sender: EmailCodeSender = field(
         default_factory=lambda: ConsoleEmailCodeSender(echo=False)
     )
+    second_step_required: bool = True
+    # The name in the authenticator app; other than production it says which one it is.
+    second_step_issuer: str = "Gigssy staff"
     # MSG91 OTP widget; None = off.
     widget_verifier: PhoneTokenVerifier | None = None
     # Media's gateway for the profile photo; set by the composition root after build_media.
     avatar_files: AvatarFiles | None = None
     # Safety's answer (undoing a deletion must not end a suspension); set after build_safety.
     is_suspended: Callable[[uuid.UUID], bool] | None = None
+    # Safety's answer: open reports and cases that keep an account from being erased (A3).
+    evidence_about: EvidenceLookup | None = None
     # Safety's answer: suspended by a member of staff, not by the automatic hide.
     suspended_by_staff: Callable[[uuid.UUID], bool] | None = None
     # Notifications' answer: who of these said "available today" (6.9).
@@ -125,6 +144,10 @@ class IdentityServices:
         self.devices = SqlDevices(self.session_factory)
         self.admin_read = SqlIdentityAdminRead(
             self.session_factory, self.cipher, self.email_cipher, self.pepper
+        )
+
+        self.contact_changes = ContactChangesRead(
+            self.session_factory, self.cipher.decrypt, self.email_cipher.decrypt
         )
 
     def _uow(self) -> SqlIdentityUoW:
@@ -176,6 +199,56 @@ class IdentityServices:
             self._uow(), self.sessions, self.clock, self.pepper, self.tokens, self.hasher,
             self.cipher, self.email_cipher, self.otp_channel,
         )  # fmt: skip
+
+    def change_my_contact(self) -> ChangeMyContact:
+        return ChangeMyContact(
+            self._uow(), self.sessions, self.clock, self.pepper, self.cipher, self.email_cipher,
+            self.tokens, self.hasher,
+        )  # fmt: skip
+
+    def second_step(self) -> StaffSecondStep:
+        return StaffSecondStep(
+            self._uow(), self.clock, self.pepper, self.second_step_cipher, self.second_step_issuer
+        )
+
+    def second_step_passed(self, user_id: uuid.UUID, session_id: uuid.UUID) -> bool:
+        at = self.sessions.second_step_at(user_id, session_id)
+        return at is not None and self.clock.now() - at < SECOND_STEP_TTL
+
+    def on_second_step_changed(self, event: DomainEvent) -> None:
+        """Outbox handler: an email too, so somebody who set it up with a stolen password is
+        noticed."""
+        with self._uow() as uow:
+            creds = uow.credentials.get(uuid.UUID(str(event.payload["user_id"])))
+        if creds is None or creds.email_enc is None:
+            return
+        address = self.email_cipher.decrypt(creds.email_enc)
+        if not self.email_sender.send_notice(address, "staff sign-in code"):
+            logger.warning("second_step_notice_not_sent", extra={"why": "no email template"})
+
+    def staff_contact_changes(self) -> StaffContactChanges:
+        return StaffContactChanges(self._uow(), self.clock, self.pepper, self.email_cipher)
+
+    def my_contact(self, user_id: uuid.UUID) -> dict[str, object]:
+        """What the account signs in with, masked."""
+        with self._uow() as uow:
+            user, creds = uow.users.get(user_id), uow.credentials.get(user_id)
+        email = self.email_cipher.decrypt(creds.email_enc) if creds and creds.email_enc else None
+        return {
+            "phone_last4": self.cipher.decrypt(user.phone_enc)[-4:] if user.phone_enc else None,
+            "phone_verified": user.phone_verified,
+            "email_masked": mask_email(email) if email else None,
+            "has_password": creds is not None and creds.password_hash is not None,
+        }
+
+    def on_contact_changed(self, event: DomainEvent) -> None:
+        """Outbox handler: warn the address the account had before. Retried when MSG91 fails."""
+        address = self.contact_changes.notice_address(uuid.UUID(str(event.payload["change_id"])))
+        if address is None:
+            return
+        changed = "email address" if event.payload["kind"] == "email" else "mobile number"
+        if not self.email_sender.send_notice(address, changed):
+            logger.warning("contact_notice_not_sent", extra={"why": "no email template"})
 
     def rotate_refresh(self) -> RotateRefreshToken:
         return RotateRefreshToken(self.sessions, self._uow(), self.tokens)
@@ -253,7 +326,14 @@ class IdentityServices:
 
     def deletion(self) -> AccountDeletion:
         """DPDP erasure: request / cancel / start due / erase identity / steps / export."""
-        return AccountDeletion(self._uow(), self.clock, self.is_suspended)
+        return AccountDeletion(self._uow(), self.clock, self.is_suspended, self.evidence_about)
+
+    def holds(self) -> LegalHolds:
+        return LegalHolds(self._uow(), self.clock)
+
+    def held_by_evidence(self, user_id: uuid.UUID) -> str | None:
+        assert self.evidence_about is not None
+        return self.evidence_about([user_id]).get(user_id)
 
     # -- outbox event handlers (run by the worker's relay); fresh UoW per event
     def on_kyc_submitted(self, event: DomainEvent) -> None:
@@ -308,7 +388,10 @@ class IdentityServices:
     def phone_for_payment(self, user_id: uuid.UUID) -> str:
         """The payer's own number, for a payment gateway that requires one. Never logged."""
         with self.session_factory() as s:
-            return self.cipher.decrypt(SqlUsers(s).get(user_id).phone_enc)
+            phone_enc = SqlUsers(s).get(user_id).phone_enc
+        if not phone_enc:
+            raise PhoneNeeded("add your mobile number first (Settings)")
+        return self.cipher.decrypt(phone_enc)
 
     def set_jobs_done(self, user_id: uuid.UUID, jobs_done: int) -> None:
         with self._uow() as uow:
@@ -349,6 +432,7 @@ def _build_email_sender(settings: Settings) -> EmailCodeSender:
             settings.msg91_email_from,
             settings.msg91_email_template_id,
             settings.msg91_email_from_name,
+            notice_template_id=settings.msg91_email_notice_template_id,
         )
     raise RuntimeError(f"unknown EMAIL_PROVIDER={settings.email_provider!r}")
 
@@ -363,6 +447,13 @@ def build_identity(settings: Settings, session_factory: sessionmaker[Session]) -
         sender=_build_sender(settings),
         email_cipher=AesGcmEmailCipher(settings.pii_key_b64),
         address_cipher=AesGcmAddressCipher(settings.pii_key_b64),
+        second_step_cipher=AesGcmSecondStepCipher(settings.pii_key_b64),
+        second_step_required=settings.staff_second_step,
+        second_step_issuer=(
+            "Gigssy staff"
+            if settings.app_env == "production"
+            else f"Gigssy staff ({settings.app_env})"
+        ),
         # Tests create thousands of accounts: cheap settings there, real cost everywhere else.
         hasher=LimitedPasswords(
             Argon2Passwords(1, 1024, 1) if settings.app_env == "test" else Argon2Passwords(),

@@ -4,6 +4,9 @@ import type { SafetyReportItem } from "../../api/types";
 
 export const AUTO_HIDE_AT = 3; // BR-20: 3 different reporters in 24 h hides the account
 
+/** An open report for one of these keeps the account from being erased (Safety's `evidence_about`). */
+export const SERIOUS_REASONS: readonly string[] = ["harassment", "fraud", "unsafe"];
+
 export type ReportStatus = SafetyReportItem["status"];
 
 export const REPORT_TABS: Array<{ value: ReportStatus; label: string; empty: string }> = [

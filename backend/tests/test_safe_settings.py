@@ -36,6 +36,7 @@ def _production() -> Settings:
         otp_channel="email",
         email_provider="msg91",
         push_provider="fcm",
+        staff_second_step=True,
         storage_backend="gcs",
         payment_gateway="razorpay",
         razorpay_key_id="rzp_live_abc123",

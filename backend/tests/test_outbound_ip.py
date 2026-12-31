@@ -42,6 +42,9 @@ class _Tokens:
             raise Unauthorized("invalid token")
         return uuid.uuid4(), frozenset(roles[token])
 
+    def session_id(self, token: str) -> uuid.UUID | None:
+        return None
+
 
 @pytest.fixture
 def calls(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:

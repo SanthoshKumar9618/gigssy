@@ -4,10 +4,11 @@ import SuspendedScreen from "../app/suspended";
 
 const mockRefetch = jest.fn();
 const mockReplace = jest.fn();
+const mockPush = jest.fn();
 const mockOpen = jest.fn();
 let mockMe: Record<string, unknown>;
 
-jest.mock("expo-router", () => ({ useRouter: () => ({ replace: mockReplace }) }));
+jest.mock("expo-router", () => ({ useRouter: () => ({ replace: mockReplace, push: mockPush }) }));
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
   return { SafeAreaView: View, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) };
@@ -28,6 +29,8 @@ it("explains the suspension with the newest status, and links the rules", async 
   expect(screen.getByText("Your account is suspended")).toBeTruthy();
   await fireEvent.press(screen.getByRole("button", { name: "Read the rules" }));
   expect(mockOpen).toHaveBeenCalledWith("https://x/terms");
+  await fireEvent.press(screen.getByRole("button", { name: "Ask us to look again" }));
+  expect(mockPush).toHaveBeenCalledWith("/help/account?kind=appeal");
 });
 
 it("an old alert: waits for the server, then says the account is active", async () => {

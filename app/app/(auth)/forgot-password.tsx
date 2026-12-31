@@ -2,9 +2,10 @@ import React, { useEffect, useState } from "react";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { StyleSheet, View } from "react-native";
 import { friendlyMessage, isApiError } from "../../src/api/client";
-import { useCodeChannel } from "../../src/api/queries";
+import { useCodeChannel, useMeta } from "../../src/api/queries";
 import { useSession } from "../../src/auth/SessionContext";
 import { CODE_LENGTH, CodeBoxes, RESEND_AFTER_S, ResendLink } from "../../src/components/CodeBoxes";
+import { SupportContact } from "../../src/components/SupportContact";
 import { PageIntro } from "../../src/components/PageIntro";
 import { passwordError, toLoginIdentifier } from "../../src/lib/identifier";
 import { colors, radii, spacing } from "../../src/theme/tokens";
@@ -30,6 +31,8 @@ export default function ForgotPasswordScreen() {
   const [error, setError] = useState<string | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
   const channel = useCodeChannel();
+  const support = useMeta().data?.support;
+  const hasSupport = !!(support?.email || support?.phone);
   const [sentBy, setSentBy] = useState<string>(channel);
 
   useEffect(() => {
@@ -189,6 +192,14 @@ export default function ForgotPasswordScreen() {
             {t("auth.forgotNote")}
           </Text>
         </View>
+        {hasSupport ? (
+          <>
+            <Text variant="caption" color="inkMuted">
+              {t("contact.lostBoth")}
+            </Text>
+            <SupportContact />
+          </>
+        ) : null}
       </Screen>
       <BottomBar>
         <Button

@@ -29,6 +29,7 @@ export const AUDIT_GROUPS: Array<{ value: string; label: string }> = [
   { value: "rating", label: "Ratings hidden or kept" },
   { value: "signal", label: "Fraud signals dismissed" },
   { value: "job", label: "Jobs" },
+  { value: "contact", label: "Phone and email changes" },
   { value: "refund", label: "Refunds" },
   { value: "price", label: "Prices" },
   { value: "category", label: "Categories" },
@@ -157,7 +158,7 @@ export const PERMISSIONS: Array<{ what: string; reviewer: boolean; admin: boolea
   { what: "Ask for a refund, or approve one another admin asked for", reviewer: false, admin: true },
   { what: "Change prices, categories and the worker plan", reviewer: false, admin: true },
   { what: "See weekly metrics, growth and the audit log", reviewer: false, admin: true },
-  { what: "Add and remove reviewers", reviewer: false, admin: true },
+  { what: "Add and remove reviewers, reset a colleague's sign-in code", reviewer: false, admin: true },
 ];
 
 /** "now", "2 h ago", "3 d ago". The console refreshes its session every 15 minutes at most. */

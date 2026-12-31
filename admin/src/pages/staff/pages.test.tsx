@@ -48,6 +48,9 @@ vi.mock("../../api/client", () => ({
       api.asked.push(q);
       return api.users;
     },
+    resetSecondStep: async (id: string, reason: string) => {
+      api.sent.push(["reset", id, reason]);
+    },
     setReviewer: async (id: string, b: object) => {
       if (api.fail) throw api.fail;
       api.sent.push([id, b]);
@@ -81,6 +84,7 @@ const member = (id: string, roles: string[], more: Partial<StaffMember> = {}): S
   roles,
   since: "2026-12-01T10:00:00Z",
   last_active: null,
+  second_step_since: null,
   ...more,
 });
 
@@ -179,6 +183,25 @@ describe("Staff page", () => {
     fireEvent.click(form.getByRole("button", { name: "Make Name imran a reviewer" }));
     expect((await screen.findByRole("status")).textContent).toContain("is a reviewer now");
     expect(api.sent).toEqual([["imran", { on: true, reason: "New hire" }]]);
+  });
+
+  it("resets a colleague's sign-in code with a reason, never one's own", async () => {
+    const since = "2026-12-30T10:00:00Z";
+    api.staff = [
+      member("boss", ["admin", "reviewer"], { second_step_since: since }),
+      member("omar", ["admin", "reviewer"], { second_step_since: since }),
+      member("divya", ["reviewer"]),
+    ];
+    show(<StaffPage />);
+    await screen.findByText("Name omar");
+    expect(screen.getAllByRole("button", { name: /^Reset the code of/ })).toHaveLength(1);
+    expect(screen.getByText("not set up")).toBeTruthy();
+    fireEvent.click(button("Reset the code of Name omar"));
+    expect(button("Reset the code").disabled).toBe(true);
+    type("Reason, for the audit log", " Lost phone, met in office ");
+    fireEvent.click(button("Reset the code"));
+    expect((await screen.findByRole("status")).textContent).toContain("signed out everywhere");
+    expect(api.sent).toEqual([["reset", "omar", "Lost phone, met in office"]]);
   });
 
   it("a refusal keeps the form open", async () => {

@@ -12,7 +12,7 @@ export const REPORT_TEXT: Record<ExcelKind, { title: string; hint: string }> = {
   refunds: { title: "Refunds", hint: "What went back to whom, and why" },
   id_checks: { title: "ID checks", hint: "Who was approved or refused, when and by whom. No ID photos" },
   reports: { title: "Reports", hint: "Complaints about people, and what staff decided" },
-  disputes: { title: "Disputes", hint: "Cases about a job, and their result" },
+  disputes: { title: "Disputes", hint: "Help cases about a job or an account, and their result" },
   no_shows: { title: "No-shows", hint: "Hired workers who didn't come" },
   suspensions: { title: "Suspensions", hint: "Blocked accounts, with reason and dates" },
   ratings: { title: "Ratings", hint: "Stars and comments" },

@@ -56,6 +56,9 @@ for _name in (
 ):
     os.environ[_name] = ""
 os.environ["POLICE_CHECKS_ENABLED"] = "true"  # the same: off for people, the code stays tested
+# Off here: hundreds of tests use a staff token right after sign-in. tests/test_second_step.py
+# turns it on for its own app, and checks that staging and production refuse to start without it.
+os.environ["STAFF_SECOND_STEP"] = "false"
 os.environ["AUTOPAY_ENABLED"] = "true"  # off for people; the code behind it stays tested
 
 

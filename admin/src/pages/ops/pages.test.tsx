@@ -73,6 +73,8 @@ const KPIS: OpsKpiSnapshot = {
   apply_bans_active: 1,
   deletions_pending: 2,
   deletions_stuck: 1,
+  contact_changes_waiting: 0,
+  oldest_contact_change_minutes: 0,
   refunds_waiting: 0,
   oldest_refund_minutes: 0,
   refunds_failed: 1,
@@ -308,6 +310,8 @@ const req = (over: Partial<DeletionRequestItem>): DeletionRequestItem => ({
   completed_at: null,
   steps: {},
   stuck: false,
+  held_for: null,
+  hold_until: null,
   ...over,
 });
 
@@ -323,6 +327,20 @@ describe("Deletions page", () => {
     }),
     req({ request_id: "r3", status: "completed" }),
   ];
+
+  it("says what keeps a deletion waiting", async () => {
+    const past = "2026-12-08T00:00:00Z";
+    serve(() => [
+      req({ request_id: "h1", erase_after: past, held_for: "report" }),
+      req({ request_id: "h2", erase_after: past, held_for: "hold", hold_until: "2099-01-01T00:00:00Z" }),
+      req({ request_id: "h3" }),
+    ]);
+    show(<DeletionsPage />, "/admin/deletions?show=held");
+    expect(await screen.findByText("a serious report about them is open")).toBeTruthy();
+    expect(screen.getByText(/held by an admin, until/)).toBeTruthy();
+    expect(screen.getAllByText("on hold")).toHaveLength(2);
+    expect(screen.queryByText("waiting for the 7 days to end")).toBeNull();
+  });
 
   it("warns about stuck requests and says what to do", async () => {
     serve(() => rows);

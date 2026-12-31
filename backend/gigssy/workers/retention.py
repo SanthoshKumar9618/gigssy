@@ -86,6 +86,13 @@ RULES: tuple[Rule, ...] = (
         "id",
         "read_at IS NOT NULL AND created_at < now() - interval '90 days'",
     ),
+    # A4: long enough for "that wasn't me"; the audit log keeps who and when, without addresses.
+    Rule(
+        "old contact changes",
+        "identity.contact_changes",
+        "id",
+        "status <> 'requested' AND decided_at < now() - interval '180 days'",
+    ),
     # 6.4: the app tells people "deleted after 30 days" (jobs/infra/drafts.py KEEP_DAYS).
     Rule(
         "gig drafts",

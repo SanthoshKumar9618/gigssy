@@ -229,6 +229,7 @@ class Settings:
     msg91_email_domain: str = ""  # verified sending domain in MSG91, e.g. mail.gigssy.com
     msg91_email_from: str = ""  # sender address on that domain, e.g. no-reply@mail.gigssy.com
     msg91_email_from_name: str = "Gigssy"
+    msg91_email_notice_template_id: str = ""  # "your {{changed}} was changed" (A4); "" = none
     msg91_email_template_id: str = ""  # MSG91 email template with an {{otp}} variable
     # Push (B5): Firebase Cloud Messaging HTTP v1
     fcm_project_id: str = ""
@@ -277,6 +278,9 @@ class Settings:
     # Police verification: off until there is a policy for it (owner, 29 Dec 2026). Off = no gig
     # asks for it and no certificate is taken; the rule per category and old checks are kept.
     police_checks_enabled: bool = False
+    # Staff enter a code from an authenticator app after signing in (A5). Can only be switched off
+    # on a developer's computer; a staging or production API refuses to start without it.
+    staff_second_step: bool = True
     # Public website (privacy policy, terms, account deletion page): sent to the app in /v1/meta
     public_web_url: str = "https://gigssy.com"
     # Help page (6.2): what the app may show. Empty = the app shows no contact and promises
@@ -326,6 +330,8 @@ class Settings:
             problems.append("PUSH_PROVIDER=console")
         if self.storage_backend == "local":
             problems.append("STORAGE_BACKEND=local")
+        if not self.staff_second_step:
+            problems.append("STAFF_SECOND_STEP=false")
         # A known webhook secret = anyone can forge "payment.captured" and unlock for free.
         if self.payment_gateway == "fake":
             problems.append("PAYMENT_GATEWAY=fake")
@@ -483,11 +489,11 @@ def _payment_gateway(raw: str) -> str:
     return value
 
 
-def _on_off(name: str) -> bool:
+def _on_off(name: str, default: bool = False) -> bool:
     raw = os.getenv(name, "").strip().lower()
     if raw not in ("", "true", "false"):
         raise ValueError(f"{name} must be true or false, not {raw!r}")
-    return raw == "true"
+    return raw == "true" if raw else default
 
 
 def _otp_channel(raw: str) -> str:
@@ -535,6 +541,7 @@ def get_settings() -> Settings:
         msg91_email_domain=os.getenv("MSG91_EMAIL_DOMAIN", ""),
         msg91_email_from=os.getenv("MSG91_EMAIL_FROM", ""),
         msg91_email_from_name=os.getenv("MSG91_EMAIL_FROM_NAME", "Gigssy"),
+        msg91_email_notice_template_id=os.getenv("MSG91_EMAIL_NOTICE_TEMPLATE_ID", ""),
         msg91_email_template_id=os.getenv("MSG91_EMAIL_TEMPLATE_ID", ""),
         fcm_project_id=os.getenv("FCM_PROJECT_ID", ""),
         msg91_widget=_on_off("MSG91_WIDGET"),
@@ -555,6 +562,7 @@ def get_settings() -> Settings:
         cashfree_pg_api_version=os.getenv("CASHFREE_PG_API_VERSION", "2026-01-01").strip(),
         autopay_enabled=_on_off("AUTOPAY_ENABLED"),
         police_checks_enabled=_on_off("POLICE_CHECKS_ENABLED"),
+        staff_second_step=_on_off("STAFF_SECOND_STEP", default=True),
         kyc_webhook_secret=os.getenv(
             "KYC_WEBHOOK_SECRET", _DEV_KYC_WEBHOOK_SECRET if app_env in DEV_ENVS else ""
         ),

@@ -6,6 +6,7 @@ import { filterQuery, type GigFilters } from "../lib/gigFilters";
  */
 export const queryKeys = {
   me: ["me"] as const,
+  contact: ["me", "contact"] as const,
   meta: ["meta"] as const,
   // ~110 m of rounding: a GPS wobble while walking doesn't throw away the loaded pages.
   feed: (lat: number, lng: number, only: GigFilters, search: string | null) =>

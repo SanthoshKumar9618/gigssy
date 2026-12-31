@@ -22,6 +22,7 @@ from gigssy.modules.chat.api.router import router as chat_router
 from gigssy.modules.chat.infra.realtime import PgNotifyBridge
 from gigssy.modules.identity.api.admin_router import admin_router as identity_admin_router
 from gigssy.modules.identity.api.router import router as identity_router
+from gigssy.modules.identity.api.second_step_router import second_step_router
 from gigssy.modules.identity.application.use_cases import LEGAL_VERSION
 from gigssy.modules.jobs.api.admin_router import admin_router as jobs_admin_router
 from gigssy.modules.jobs.api.router import router as jobs_router
@@ -154,6 +155,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.maps = container.maps
     app.state.token_verifier = container.identity.tokens  # used by shared.auth
     app.state.staff_roles = container.identity.staff_roles  # the same
+    app.state.second_step_required = container.identity.second_step_required  # the same (A5)
+    app.state.second_step_passed = container.identity.second_step_passed
     # S7: shared counters in Redis; None = no general limits (local dev without Redis).
     app.state.rate_counter = RedisCounter(cfg.redis_url) if cfg.redis_url else None
 
@@ -331,6 +334,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(maps_admin_router)  # /admin/v1/maps/usage
     app.include_router(jobs_admin_router)  # /admin/v1/jobs/*
     app.include_router(identity_admin_router)  # /admin/v1/users (search, detail)
+    app.include_router(second_step_router)  # /admin/v1/second-step (authenticator code)
     app.include_router(payments_admin_router)  # /admin/v1/orders|refunds|webhooks|ledger
     app.include_router(safety_admin_router)  # /admin/v1/reports, users/{id}/suspend
     return app

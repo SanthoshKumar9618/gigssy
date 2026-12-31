@@ -222,13 +222,16 @@ class StaffMember:
     roles: list[str]
     since: datetime
     last_active: datetime | None
+    second_step_since: datetime | None
 
 
 _STAFF_SQL = """
     SELECT u.id, u.display_name, u.phone_enc, u.status,
            array_agg(r.role ORDER BY r.role) AS roles, min(r.granted_at) AS since,
            (SELECT max(s.created_at) FROM identity.sessions s WHERE s.user_id = u.id)
-               AS last_active
+               AS last_active,
+           (SELECT t.set_up_at FROM identity.staff_second_step t WHERE t.user_id = u.id)
+               AS second_step_since
     FROM identity.user_roles r JOIN identity.users u ON u.id = r.user_id
     WHERE r.role IN ('reviewer', 'admin') AND u.status <> 'deleted'
     GROUP BY u.id
@@ -263,7 +266,9 @@ class SqlIdentityAdminRead:
         return AdminUserRow(
             user_id=r["id"],
             display_name=r["display_name"],
-            phone_masked=self._masked(r["phone_enc"]),
+            phone_masked=self._masked(r["phone_enc"])
+            if phone or r["status"] == "deleted"
+            else "(no number)",
             status=r["status"],
             kyc_status=r["kyc_status"],
             police_status=r["police_status"],
@@ -346,6 +351,7 @@ class SqlIdentityAdminRead:
                     roles=list(r["roles"]),
                     since=r["since"],
                     last_active=r["last_active"],
+                    second_step_since=r["second_step_since"],
                 )
                 for r in s.execute(text(_STAFF_SQL)).mappings()
             ]

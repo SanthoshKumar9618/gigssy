@@ -71,13 +71,16 @@ def list_blocks(user_id: CurrentUser, safety: Safety) -> list[dict[str, Any]]:
     return safety.blocks().list(user_id)
 
 
-# ---------------------------------------------------------------- cases about a gig (6.2)
+# ---------------------------------------------------------------- help cases (6.2, A2)
 Words = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 Sentence = Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=1000)]
 
 
 class DisputeBody(BaseModel):
-    job_id: uuid.UUID
+    job_id: uuid.UUID | None = Field(
+        default=None,
+        description="Leave out for appeal, id_check, payment, account and app; the others need it",
+    )
     kind: DisputeKind
     message: Sentence
     about_user_id: uuid.UUID | None = Field(
@@ -100,7 +103,7 @@ class DisputeMessageOut(BaseModel):
 class DisputeOut(BaseModel):
     dispute_id: uuid.UUID
     case_no: int
-    job_id: uuid.UUID
+    job_id: uuid.UUID | None = Field(description="null = not about a gig")
     job_title: str | None
     kind: DisputeKind
     status: Literal["open", "waiting", "resolved"] = Field(
@@ -119,8 +122,9 @@ class DisputeDetailOut(DisputeOut):
 
 @router.post("/disputes", status_code=201, response_model=DisputeDetailOut)
 def open_dispute(body: DisputeBody, user_id: CurrentUser, safety: Safety) -> dict[str, Any]:
-    """Open a case about a gig: its client, or a worker accepted on it. The same request again
-    returns the same case; 409 ``DISPUTE_OPEN`` = another case about this gig is running."""
+    """Open a case. About a gig: its client, or a worker accepted on it. About the account
+    (no ``job_id``): anyone signed in, also while suspended. The same request again returns the
+    same case; 409 ``DISPUTE_OPEN`` = another one about this gig, or of this kind, is running."""
     return safety.my_disputes().open(
         user_id, body.job_id, body.kind.value, body.message, body.about_user_id
     )
@@ -221,6 +225,29 @@ def suspension_history(user_id: uuid.UUID, safety: Safety) -> list[dict[str, Any
     return safety.staff().history(user_id)
 
 
+class ReportChatMessageOut(BaseModel):
+    message_id: uuid.UUID
+    sender: Literal["reporter", "reported", "system", "deleted"] = Field(
+        description="deleted = written by an account that was erased since"
+    )
+    body: str
+    created_at: datetime
+
+
+class ReportChatOut(BaseModel):
+    messages: list[ReportChatMessageOut] = Field(description="Oldest first; empty = no chat")
+    older_left_out: bool = Field(description="Only the newest 500 are sent")
+
+
+@admin_router.get("/reports/{report_id}/chat", response_model=ReportChatOut)
+def report_chat(report_id: uuid.UUID, staff: CurrentStaff, safety: Safety) -> dict[str, Any]:
+    """Admin only. What the reporter and the reported person wrote to each other on the gig of
+    this report. Writes a ``report.chat_view`` audit row first, on every call. 422 = the report
+    names no gig; 403 = the admin is part of it."""
+    s = _admin(staff)
+    return safety.reported_chat()(s.user_id, report_id, s.ip)
+
+
 class StaffDisputeMessageOut(DisputeMessageOut):
     author_id: uuid.UUID | None
 
@@ -230,10 +257,10 @@ class StaffDisputeOut(BaseModel):
     case_no: int
     opened_by: uuid.UUID
     opened_by_name: str | None
-    opened_as: Literal["client", "worker"]
+    opened_as: Literal["client", "worker"] | None = Field(description="null = not about a gig")
     against_id: uuid.UUID | None
     against_name: str | None
-    job_id: uuid.UUID
+    job_id: uuid.UUID | None
     job_title: str | None
     kind: DisputeKind
     status: Literal["open", "waiting", "resolved"]
@@ -271,12 +298,14 @@ def disputes_queue(
     safety: Safety,
     status: Literal["open", "waiting", "resolved"] = "open",
     user_id: uuid.UUID | None = None,
+    about: Literal["gig", "account"] | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[dict[str, Any]]:
-    """Cases about gigs. ``open`` = waits for us, longest wait first; ``waiting`` = waits for the
-    person; ``user_id`` = opened by or about them. A name is null once that person is hidden."""
-    return safety.staff_disputes().queue(status, user_id, limit, offset)
+    """Help cases; ``about`` = only those with a gig, or only those without. ``open`` = waits for
+    us, longest wait first; ``waiting`` = waits for the person; ``user_id`` = opened by or about
+    them. A name is null once that person is hidden."""
+    return safety.staff_disputes().queue(status, user_id, limit, offset, about)
 
 
 @admin_router.get("/disputes/{dispute_id}", response_model=StaffDisputeDetailOut)

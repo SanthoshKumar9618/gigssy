@@ -126,6 +126,12 @@ class PhoneTaken(Conflict):
     code = "PHONE_TAKEN"
 
 
+class PhoneNeeded(Conflict):
+    """The account lost its number (it is someone else's now) and the bank asks for one."""
+
+    code = "PHONE_NEEDED"
+
+
 class SmsCodesOff(DomainError):
     """OTP_CHANNEL=email: codes go by email until SMS (DLT) is ready, so the phone-code
     endpoints refuse honestly instead of pretending to send a text."""
@@ -225,16 +231,16 @@ def mask_email(email: str) -> str:
     return f"{name[:1]}***@{domain}"
 
 
-def check_password_policy(password: str, phone_e164: str, email: str | None) -> None:
+def check_password_policy(password: str, phone_e164: str | None, email: str | None) -> None:
     problems = password_problems(password)
     if problems:
         raise WeakPassword("the password needs " + ", ".join(problems))
     lowered = password.lower()
     if lowered in _COMMON_PASSWORDS:
         raise WeakPassword("this is one of the most common passwords; pick something else")
-    digits = phone_e164.removeprefix("+91")
+    digits = phone_e164.removeprefix("+91") if phone_e164 else None
     name = email.split("@")[0].lower() if email else ""
-    if digits in password or (len(name) >= 3 and name in lowered):
+    if (digits and digits in password) or (len(name) >= 3 and name in lowered):
         raise WeakPassword("don't use your phone number or email name in the password")
 
 
@@ -266,6 +272,10 @@ class Credentials:
     def record_success(self) -> None:
         self.failed_attempts = 0
         self.locked_until = None
+
+    def set_email(self, email_hash: bytes, email_enc: bytes, proved_at: datetime | None) -> None:
+        self.email_hash, self.email_enc = email_hash, email_enc
+        self.email_verified_at = proved_at
 
     def set_password(self, password_hash: str, now: datetime) -> None:
         self.password_hash = password_hash
@@ -448,6 +458,14 @@ class UserAccount:
             if len(text) > BIO_MAX:
                 raise DomainError(f"bio must be at most {BIO_MAX} characters")
             self.bio = text or None
+
+    def set_phone(self, phone_hash: bytes, phone_enc: bytes) -> None:
+        """A new number, just proved with a code."""
+        self.phone_hash, self.phone_enc, self.phone_verified = phone_hash, phone_enc, True
+
+    def remove_phone(self, random_hash: bytes) -> None:
+        """The number is someone else's. The account goes on with its email sign-in."""
+        self.phone_hash, self.phone_enc, self.phone_verified = random_hash, b"", False
 
     def set_avatar(self, media_id: uuid.UUID | None) -> uuid.UUID | None:
         """Profile photo (an ``avatar`` upload the caller owns; checked by the use case).

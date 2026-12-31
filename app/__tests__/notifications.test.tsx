@@ -46,6 +46,8 @@ describe("inboxTarget", () => {
     expect(inboxTarget({ type: "kyc_decided", data: {} })).toBe("/(auth)/kyc");
     expect(inboxTarget({ type: "account_warning", data: {} })).toBe("/(tabs)/profile");
     expect(inboxTarget({ type: "account_suspended", data: {} })).toBe("/suspended");
+    expect(inboxTarget({ type: "contact_changed", data: {} })).toBe("/settings");
+    expect(inboxTarget({ type: "second_step_changed", data: {} })).toBe("/settings");
     expect(inboxTarget({ type: "apply_banned", data: {} })).toBe("/applications");
     // F4.7: a voided no-show opens the gig it was about, else the Applications tab.
     expect(inboxTarget({ type: "no_show_voided", data: { job_id: "j1" } })).toBe("/jobs/j1");

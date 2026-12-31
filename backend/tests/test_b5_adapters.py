@@ -341,6 +341,7 @@ def test_production_refuses_console_push_and_local_storage() -> None:
         kyc_provider="none",  # K1: tests default to the local-only mock
         redis_url="redis://redis:6379",  # S7: production needs rate limits
         cors_origins=("https://admin.gigssy.com",),
+        staff_second_step=True,
     )
     with pytest.raises(InsecureConfiguration) as err:
         dataclasses.replace(
@@ -366,6 +367,7 @@ def test_production_refuses_wildcard_or_http_cors_origins() -> None:
         pii_key_b64="cHJvZC1rZXktMzItYnl0ZXMtISEhISEhISEhISEhISE=",
         sms_provider="msg91",
         push_provider="fcm",
+        staff_second_step=True,
         storage_backend="gcs",
         payment_gateway="razorpay",
         razorpay_key_id="rzp_live_abc123",

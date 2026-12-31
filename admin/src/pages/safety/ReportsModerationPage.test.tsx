@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   rows: [] as unknown[],
   asked: [] as Array<{ status: string; userId?: string }>,
   resolved: [] as Array<{ id: string; body: unknown }>,
+  chats: [] as string[],
 }));
 vi.mock("../../auth/AuthContext", () => ({
   useAuth: () => ({ state: { status: "authenticated", me: { roles: api.roles } } }),
@@ -22,6 +23,16 @@ vi.mock("../../api/client", () => ({
     getReports: async (q: { status: string; userId?: string }) => {
       api.asked.push({ status: q.status, userId: q.userId });
       return (api.rows as SafetyReportItem[]).filter((r) => r.status === q.status);
+    },
+    getReportChat: async (id: string) => {
+      api.chats.push(id);
+      return {
+        older_left_out: false,
+        messages: [
+          { message_id: "m1", sender: "reported", body: "Pay me first or else", created_at: "2026-12-16T04:00:00Z" },
+          { message_id: "m2", sender: "reporter", body: "Please stop", created_at: "2026-12-16T04:01:00Z" },
+        ],
+      };
     },
     resolveReport: async (id: string, body: unknown) => {
       api.resolved.push({ id, body });
@@ -53,6 +64,7 @@ beforeEach(() => {
   api.rows = [report(1, { open_reports: 2 }), report(2), report(3)];
   api.asked = [];
   api.resolved = [];
+  api.chats = [];
 });
 afterEach(cleanup);
 
@@ -70,6 +82,46 @@ function show(url = "/admin/reports") {
   );
   return client;
 }
+
+describe("the chat behind a report", () => {
+  it("is asked for only on a click, once, and closes with the report", async () => {
+    show();
+    await heading("Person 1");
+    expect(api.chats).toEqual([]); // every read is in the audit log
+    fireEvent.click(screen.getByRole("button", { name: "Read their chat" }));
+    const chat = within(await screen.findByRole("group", { name: "Chat about this gig" }));
+    expect(await chat.findByText("Pay me first or else")).toBeTruthy();
+    expect(chat.getByText("Person 1")).toBeTruthy();
+    window.dispatchEvent(new Event("focus"));
+    fireEvent.click(screen.getByRole("button", { name: /Person 2/ }));
+    await heading("Person 2");
+    expect(screen.queryByText("Pay me first or else")).toBeNull();
+    expect(api.chats).toEqual(["report-1"]);
+  });
+
+  it("isn't offered to a reviewer, or without a gig", async () => {
+    api.roles = ["reviewer"];
+    show();
+    await heading("Person 1");
+    expect(screen.queryByRole("button", { name: "Read their chat" })).toBeNull();
+    cleanup();
+    api.roles = ["admin"];
+    api.rows = [report(4, { job_id: null })];
+    show();
+    await heading("Person 4");
+    expect(screen.queryByRole("button", { name: "Read their chat" })).toBeNull();
+  });
+
+  it("says that a serious report keeps the account, and others don't", async () => {
+    api.rows = [report(1, { reason: "harassment" }), report(2)];
+    show();
+    await heading("Person 1");
+    expect(screen.getByRole("link", { name: "their page" }).getAttribute("href")).toBe("/admin/users/user-1-long-id");
+    fireEvent.click(screen.getByRole("button", { name: /Person 2/ }));
+    await heading("Person 2");
+    expect(screen.queryByRole("link", { name: "their page" })).toBeNull();
+  });
+});
 
 describe("Safety reports", () => {
   it("shows the oldest report with everything needed to decide it", async () => {

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Collection
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -11,6 +12,12 @@ from sqlalchemy import text
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
+
+
+_HELD = (
+    "EXISTS (SELECT 1 FROM identity.legal_holds h WHERE h.user_id = d.user_id "
+    "AND h.released_at IS NULL AND h.until > :now)"
+)
 
 
 class SqlDeletions:
@@ -46,22 +53,48 @@ class SqlDeletions:
             {"id": request_id},
         )
 
-    def claim_due(self, now: datetime, limit: int) -> list[dict[str, Any]]:
-        """Requests whose undo window ended: mark them in_progress (SKIP LOCKED: one worker
-        each) and hand them to the saga."""
+    def due_users(self, now: datetime) -> list[uuid.UUID]:
+        return list(
+            self._s.execute(
+                text(
+                    "SELECT user_id FROM identity.deletion_requests "
+                    "WHERE status = 'requested' AND erase_after <= :now"
+                ),
+                {"now": now},
+            ).scalars()
+        )
+
+    def claim_due(
+        self, now: datetime, limit: int, held: Collection[uuid.UUID]
+    ) -> list[dict[str, Any]]:
+        """Requests whose undo window ended and that nothing holds: mark them in_progress (SKIP
+        LOCKED: one worker each) and hand them to the saga.
+
+        Two statements on purpose: placing a hold locks the request first, so once we have the
+        lock, the second statement sees every hold placed before it (each statement reads what
+        is committed when it starts)."""
+        ids = list(
+            self._s.execute(
+                text(
+                    f"""
+                    SELECT d.id FROM identity.deletion_requests d
+                    WHERE d.status = 'requested' AND d.erase_after <= :now
+                      AND NOT (d.user_id = ANY(CAST(:held AS uuid[]))) AND NOT {_HELD}
+                    ORDER BY d.erase_after LIMIT :n FOR UPDATE SKIP LOCKED
+                    """
+                ),
+                {"now": now, "n": limit, "held": [str(u) for u in held]},
+            ).scalars()
+        )
         rows = self._s.execute(
             text(
-                """
-                UPDATE identity.deletion_requests SET status = 'in_progress', started_at = :now
-                WHERE id IN (
-                    SELECT id FROM identity.deletion_requests
-                    WHERE status = 'requested' AND erase_after <= :now
-                    ORDER BY erase_after LIMIT :n FOR UPDATE SKIP LOCKED
-                )
-                RETURNING id, user_id
+                f"""
+                UPDATE identity.deletion_requests d SET status = 'in_progress', started_at = :now
+                WHERE d.id = ANY(CAST(:ids AS uuid[])) AND NOT {_HELD}
+                RETURNING d.id, d.user_id
                 """
             ),
-            {"now": now, "n": limit},
+            {"now": now, "ids": [str(i) for i in ids]},
         ).mappings()
         return [dict(r) for r in rows]
 
@@ -104,8 +137,11 @@ class SqlDeletions:
                     SELECT id AS request_id, user_id, status, requested_at, erase_after,
                            started_at, completed_at, steps,
                            (status = 'in_progress' AND started_at < now() - interval '1 hour')
-                               AS stuck
-                    FROM identity.deletion_requests
+                               AS stuck,
+                           (SELECT max(h.until) FROM identity.legal_holds h
+                            WHERE h.user_id = d.user_id AND h.released_at IS NULL
+                              AND h.until > now()) AS hold_until
+                    FROM identity.deletion_requests d
                     WHERE CAST(:s AS text) IS NULL OR status = :s
                     ORDER BY requested_at DESC, id LIMIT :n OFFSET :skip
                     """
@@ -116,10 +152,17 @@ class SqlDeletions:
 
     # ------------------------------------------------------------ Identity's own erase step
     def wipe_satellites(self, user_id: uuid.UUID, at: datetime) -> None:
-        """Devices, sessions and login details (email, password) gone; active consents
+        """Devices, sessions, login details (email, password) and old contacts gone; active consents
         withdrawn (history kept as proof)."""
         self._s.execute(text("DELETE FROM identity.devices WHERE user_id = :u"), {"u": user_id})
         self._s.execute(text("DELETE FROM identity.credentials WHERE user_id = :u"), {"u": user_id})
+        self._s.execute(
+            text("DELETE FROM identity.contact_changes WHERE user_id = :u"), {"u": user_id}
+        )
+        for table in ("staff_recovery_codes", "staff_second_step"):
+            self._s.execute(
+                text(f"DELETE FROM identity.{table} WHERE user_id = :u"), {"u": user_id}
+            )
         self._s.execute(
             text(
                 "UPDATE identity.sessions SET revoked_at = :at "
@@ -163,6 +206,15 @@ class SqlDeletions:
                 "SELECT email_enc IS NOT NULL AS email_on_file, "
                 "password_hash IS NOT NULL AS password_set, password_changed_at "
                 "FROM identity.credentials WHERE user_id = :u"
+            ),
+            "staff_second_step": rows(
+                "SELECT set_up_at FROM identity.staff_second_step "
+                "WHERE user_id = :u AND set_up_at IS NOT NULL"
+            ),
+            "contact_changes": rows(
+                "SELECT kind, source AS changed_by, decided_at AS changed_at "
+                "FROM identity.contact_changes WHERE user_id = :u AND status = 'applied' "
+                "ORDER BY decided_at"
             ),
             "deletion_requests": rows(
                 "SELECT status, requested_at, erase_after, completed_at "

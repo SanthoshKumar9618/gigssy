@@ -279,6 +279,69 @@ class Blocks:
 
 # ---------------------------------------------------------------- staff
 @dataclass(frozen=True)
+class ChatLine:
+    message_id: uuid.UUID
+    sender_id: uuid.UUID | None  # None = the system, or an erased account
+    system: bool
+    body: str
+    created_at: datetime
+
+
+# Chat's answer: the newest messages (oldest first) two people wrote on one gig, and if there
+# are older ones.
+GigChat = Callable[[uuid.UUID, uuid.UUID, uuid.UUID], tuple[list[ChatLine], bool]]
+
+
+@dataclass
+class ReadReportedChat:
+    """An admin reads the chat of ONE report: that gig, those two people, nothing else. Private
+    talk, so every look is in the audit log before the words are shown (A3)."""
+
+    uow_factory: UowFactory
+    gig_chat: GigChat
+
+    def __call__(self, staff_id: uuid.UUID, report_id: uuid.UUID, ip: str | None) -> dict[str, Any]:
+        with self.uow_factory() as uow:
+            r = uow.safety.report_for_update(report_id)
+            if r is None:
+                raise NotFound("report")
+            if staff_id in (r.reporter_id, r.reported_user_id):
+                raise Forbidden("you are part of this report")
+            if r.job_id is None:
+                raise DomainError("this report isn't about a gig, so it has no chat")
+            uow.audit.append(
+                AuditEntry(
+                    staff_id,
+                    "staff",
+                    "report.chat_view",
+                    "report",
+                    report_id,
+                    {"job_id": str(r.job_id), "reported_user_id": str(r.reported_user_id)},
+                    ip,
+                )
+            )
+            uow.commit()
+        lines, older = self.gig_chat(r.job_id, r.reporter_id, r.reported_user_id)
+        who = {r.reporter_id: "reporter", r.reported_user_id: "reported"}
+        return {
+            "messages": [
+                {
+                    "message_id": m.message_id,
+                    "sender": "system"
+                    if m.system
+                    else who.get(m.sender_id, "deleted")
+                    if m.sender_id
+                    else "deleted",
+                    "body": m.body,
+                    "created_at": m.created_at,
+                }
+                for m in lines
+            ],
+            "older_left_out": older,
+        }
+
+
+@dataclass(frozen=True)
 class Resolution:
     status: str
     # Dismiss and warn don't lift a hide or suspension: staff must decide that separately.

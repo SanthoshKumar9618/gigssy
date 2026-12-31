@@ -1,9 +1,8 @@
-import { Fragment, useState, type FormEvent } from "react";
+import { Fragment, useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, UserCog } from "lucide-react";
 import { Link } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
-import type { StaffMember } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
@@ -37,7 +36,8 @@ export function StaffPage() {
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<NoticeValue | null>(null);
   const [adding, setAdding] = useState(false);
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [open, setOpen] = useState<{ id: string; what: "remove" | "reset" } | null>(null);
+  const toggle = (id: string, what: "remove" | "reset") => setOpen(open?.id === id && open.what === what ? null : { id, what });
 
   const staff = useQuery({ queryKey: KEY, queryFn: () => gigssyWebApi.listStaff(), enabled: isAdmin });
 
@@ -45,7 +45,7 @@ export function StaffPage() {
     mutationFn: (c: Change) => gigssyWebApi.setReviewer(c.userId, { on: c.on, reason: c.reason }),
     onSuccess: (res, c) => {
       setAdding(false);
-      setRemoving(null);
+      setOpen(null);
       setNotice({
         tone: "teal",
         text: !res.changed
@@ -60,6 +60,16 @@ export function StaffPage() {
       setNotice({ tone: "coral", text: describeError(err) });
       void queryClient.invalidateQueries({ queryKey: KEY });
     },
+  });
+
+  const reset = useMutation({
+    mutationFn: (r: { userId: string; name: string; reason: string }) => gigssyWebApi.resetSecondStep(r.userId, r.reason),
+    onSuccess: (_, r) => {
+      setOpen(null);
+      setNotice({ tone: "teal", text: `${r.name} is signed out everywhere and sets up a new code at the next sign-in. Stay on the phone with them until it is done.` });
+      void queryClient.invalidateQueries({ queryKey: KEY });
+    },
+    onError: (err) => setNotice({ tone: "coral", text: describeError(err) }),
   });
 
   const title = (
@@ -112,6 +122,7 @@ export function StaffPage() {
                   <th>Role</th>
                   <th>Since</th>
                   <th>Last active</th>
+                  <th>Sign-in code</th>
                   <th aria-label="Actions" />
                 </tr>
               </thead>
@@ -134,29 +145,62 @@ export function StaffPage() {
                       <td className="mono" title={m.last_active ? when(m.last_active) : "No sign-in on record"}>
                         {activeAgo(m.last_active)}
                       </td>
+                      <td>
+                        {m.second_step_since ? (
+                          <span title={when(m.second_step_since)}>Set up {day(m.second_step_since)}</span>
+                        ) : (
+                          <StatusBadge label="not set up" tone="amber" />
+                        )}
+                      </td>
                       <td className="num">
                         <Link to={`/admin/audit?by=${m.user_id}`}>What they did</Link>{" "}
+                        {m.second_step_since && m.user_id !== me?.user_id && (
+                          <button
+                            type="button"
+                            className="btn btn-outline"
+                            aria-expanded={open?.id === m.user_id && open.what === "reset"}
+                            aria-label={`Reset the code of ${m.display_name}`}
+                            onClick={() => toggle(m.user_id, "reset")}
+                          >
+                            Reset code…
+                          </button>
+                        )}{" "}
                         {!isAdminMember(m) && (
                           <button
                             type="button"
                             className="btn btn-outline"
-                            aria-expanded={removing === m.user_id}
+                            aria-expanded={open?.id === m.user_id && open.what === "remove"}
                             aria-label={`Remove ${m.display_name}`}
-                            onClick={() => setRemoving(removing === m.user_id ? null : m.user_id)}
+                            onClick={() => toggle(m.user_id, "remove")}
                           >
                             Remove…
                           </button>
                         )}
                       </td>
                     </tr>
-                    {removing === m.user_id && (
+                    {open?.id === m.user_id && (
                       <tr>
-                        <td colSpan={5}>
-                          <RemoveReviewer
-                            member={m}
-                            busy={change.isPending}
-                            onRemove={(reason) => change.mutate({ userId: m.user_id, name: m.display_name, on: false, reason })}
-                          />
+                        <td colSpan={6}>
+                          {open.what === "remove" ? (
+                            <ReasonForm
+                              key="remove"
+                              button="Remove as reviewer"
+                              busy={change.isPending}
+                              onSend={(reason) => change.mutate({ userId: m.user_id, name: m.display_name, on: false, reason })}
+                            >
+                              {m.display_name} keeps their normal account but can&apos;t open the console any more.
+                            </ReasonForm>
+                          ) : (
+                            <ReasonForm
+                              key="reset"
+                              button="Reset the code"
+                              busy={reset.isPending}
+                              onSend={(reason) => reset.mutate({ userId: m.user_id, name: m.display_name, reason })}
+                            >
+                              Only when {m.display_name} has lost the phone and the recovery codes. See or call them first: somebody who
+                              has their password could be asking. Until they set up a new code, the password alone lets a person do that.
+                            </ReasonForm>
+                          )}
                         </td>
                       </tr>
                     )}
@@ -195,7 +239,8 @@ export function StaffPage() {
       </section>
       <p className="muted-line">
         Admins are only made and removed on the server, with <code>python -m gigssy.staff_role</code>. That way nobody who gets into
-        one admin&apos;s account can make more admins.
+        one admin&apos;s account can make more admins. The only admin who lost the phone and the recovery codes is helped there too, with{" "}
+        <code>--reset-second-step</code>.
       </p>
     </div>
   );
@@ -291,23 +336,33 @@ function AddReviewer({
   );
 }
 
-function RemoveReviewer({ member, busy, onRemove }: { member: StaffMember; busy: boolean; onRemove: (reason: string) => void }) {
+function ReasonForm({
+  button,
+  busy,
+  onSend,
+  children,
+}: {
+  button: string;
+  busy: boolean;
+  onSend: (reason: string) => void;
+  children: ReactNode;
+}) {
   const [reason, setReason] = useState("");
   return (
     <form
       style={{ display: "grid", gap: "0.75rem", maxWidth: 520 }}
       onSubmit={(e) => {
         e.preventDefault();
-        if (noteValid(reason) && !busy) onRemove(reason.trim());
+        if (noteValid(reason) && !busy) onSend(reason.trim());
       }}
     >
-      <p style={{ margin: 0 }}>{member.display_name} keeps their normal account but can&apos;t open the console any more.</p>
+      <p style={{ margin: 0 }}>{children}</p>
       <label className="field-label">
         Reason, for the audit log
         <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} disabled={busy} />
       </label>
       <button type="submit" className="btn btn-danger-outline" style={{ justifySelf: "start" }} disabled={!noteValid(reason) || busy}>
-        {busy ? "Saving…" : "Remove as reviewer"}
+        {busy ? "Saving…" : button}
       </button>
     </form>
   );

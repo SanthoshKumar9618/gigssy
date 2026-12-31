@@ -92,8 +92,18 @@ export function PrivacyPage() {
         law requires them), ratings, and our staff audit log. Chat that is part of an open report is kept until the
         report is closed.
       </p>
+      <p>
+        <strong>When erasing has to wait.</strong> If a report about you for harassment, fraud or safety, or a case about a gig
+        with you, is still open, we erase your data after it is decided. An admin can also keep an account for up to 180 days at a
+        time when it is needed for an investigation, a legal claim or a request from the police or a court. Each time needs a
+        reason and is logged, and it ends by itself.
+      </p>
 
       <h2>5. Security and storage</h2>
+      <p>
+        Our staff don&apos;t read your chats. The exception: when someone reports a person about a gig, an admin can read the chat
+        of those two people on that gig. Every time this happens is logged.
+      </p>
       <p>
         Data travels over HTTPS and is stored in India on Google Cloud. Phone numbers, emails and addresses are
         encrypted. Staff access is limited by role and every staff action is logged. Admins can make

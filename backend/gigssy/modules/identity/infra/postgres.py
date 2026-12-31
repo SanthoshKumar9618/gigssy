@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from gigssy.modules.identity.domain.models import (
     AccountStatus,
@@ -19,6 +20,7 @@ from gigssy.modules.identity.domain.models import (
     KycBadgeStatus,
     OtpChallenge,
     OtpChannel,
+    PhoneTaken,
     PoliceBadgeStatus,
     RefreshTokenReused,
     SessionInvalid,
@@ -26,9 +28,19 @@ from gigssy.modules.identity.domain.models import (
     UserRole,
 )
 from gigssy.modules.identity.infra.adapters import REFRESH_TOKEN_TTL
+from gigssy.modules.identity.infra.contact import SqlContactChanges
 from gigssy.modules.identity.infra.deletion import SqlDeletions
+from gigssy.modules.identity.infra.holds import SqlHolds
+from gigssy.modules.identity.infra.second_step import SqlSecondStep
 from gigssy.shared.audit import SqlAuditLog
-from gigssy.shared.kernel import Clock, NotFound, StaleWrite, SystemClock, new_id
+from gigssy.shared.kernel import (
+    Clock,
+    NotFound,
+    StaleWrite,
+    SystemClock,
+    Unauthorized,
+    new_id,
+)
 from gigssy.shared.sql_outbox import SqlOutbox
 
 if TYPE_CHECKING:
@@ -125,7 +137,7 @@ class SqlUsers:
         }
         if user.id in self._loaded:
             params["expected_version"] = self._loaded[user.id]
-            updated = self._s.execute(
+            updated = self._update(
                 text(
                     """
                     UPDATE identity.users SET
@@ -166,6 +178,14 @@ class SqlUsers:
         self._replace_roles_and_skills(user)
 
     # -- internals
+    def _update(self, sql: Any, params: dict[str, Any]) -> Any:
+        try:
+            return self._s.execute(sql, params)
+        except IntegrityError as exc:  # two people changed to the same number at once
+            if "phone_hash" not in str(exc.orig):
+                raise
+            raise PhoneTaken("this mobile number is already used by another account") from exc
+
     def _replace_roles_and_skills(self, user: UserAccount) -> None:
         self._s.execute(
             text("DELETE FROM identity.user_roles WHERE user_id = :id AND NOT (role = ANY(:keep))"),
@@ -357,8 +377,6 @@ class SqlCredentials:
         return found
 
     def save(self, creds: Credentials) -> None:
-        from sqlalchemy.exc import IntegrityError
-
         from gigssy.modules.identity.domain.models import EmailTaken
 
         try:
@@ -408,6 +426,9 @@ class SqlIdentityUoW:
     credentials: SqlCredentials
     outbox: SqlOutbox
     deletions: SqlDeletions
+    holds: SqlHolds
+    contacts: SqlContactChanges
+    second_step: SqlSecondStep
     audit: SqlAuditLog
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
@@ -424,6 +445,9 @@ class SqlIdentityUoW:
         self.credentials = SqlCredentials(self._session)
         self.outbox = SqlOutbox(self._session, aggregate_type="UserAccount")
         self.deletions = SqlDeletions(self._session)
+        self.holds = SqlHolds(self._session)
+        self.contacts = SqlContactChanges(self._session)
+        self.second_step = SqlSecondStep(self._session)
         self.audit = SqlAuditLog(self._session)  # same transaction as the change it records
         return self
 
@@ -502,7 +526,7 @@ class SqlSessionStore:
                 s.execute(
                     text(
                         """
-                    SELECT user_id, family_id, expires_at, revoked_at
+                    SELECT user_id, family_id, expires_at, revoked_at, second_step_at
                     FROM identity.sessions WHERE refresh_token_hash = :h FOR UPDATE
                     """
                     ),
@@ -526,8 +550,9 @@ class SqlSessionStore:
                     text(
                         """
                         INSERT INTO identity.sessions
-                            (id, user_id, family_id, refresh_token_hash, expires_at)
-                        VALUES (:id, :user_id, :family_id, :h, :expires_at)
+                            (id, user_id, family_id, refresh_token_hash, expires_at,
+                             second_step_at)
+                        VALUES (:id, :user_id, :family_id, :h, :expires_at, :second_step_at)
                         """
                     ),
                     {
@@ -536,6 +561,7 @@ class SqlSessionStore:
                         "family_id": row["family_id"],
                         "h": new_hash,
                         "expires_at": now + self.ttl,
+                        "second_step_at": row["second_step_at"],
                     },
                 )
                 return row["user_id"], row["family_id"]
@@ -581,6 +607,21 @@ class SqlSessionStore:
                 ),
                 {"now": self.clock.now(), "u": user_id},
             )
+
+    def second_step_at(self, user_id: uuid.UUID, family_id: uuid.UUID) -> datetime | None:
+        """When this sign-in passed the staff second step. Unauthorized = it has ended."""
+        with self.session_factory() as s:
+            row = s.execute(
+                text(
+                    "SELECT second_step_at FROM identity.sessions "
+                    "WHERE family_id = :f AND user_id = :u AND revoked_at IS NULL"
+                ),
+                {"f": family_id, "u": user_id},
+            ).first()
+        if row is None:
+            raise Unauthorized("this session has ended")
+        at: datetime | None = row[0]
+        return at
 
     @staticmethod
     def _revoke_family(s: Session, family_id: uuid.UUID, now: datetime) -> None:

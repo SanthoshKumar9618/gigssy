@@ -20,7 +20,10 @@ jest.mock("react-native-safe-area-context", () => {
 jest.mock("../src/auth/SessionContext", () => ({
   useSession: () => ({ status: "signedOut", forgotPassword: mockForgot, resetPassword: mockReset }),
 }));
-jest.mock("../src/api/queries", () => ({ useCodeChannel: () => "email" }));
+jest.mock("../src/api/queries", () => ({
+  useCodeChannel: () => "email",
+  useMeta: () => ({ data: { support: { email: "help@example.com", phone: null } } }),
+}));
 
 const NEW = "Brand#New2Phrase";
 
@@ -51,6 +54,12 @@ describe("Forgot password (17 Dec 2026)", () => {
     await fill();
     expect(mockReset).toHaveBeenCalledWith("asha@example.com", "482917", NEW);
     expect(mockReplace).toHaveBeenCalledWith("/(tabs)/feed");
+  });
+
+  it("says where to write for somebody who lost both", async () => {
+    await render(<ForgotPasswordScreen />);
+    expect(screen.getByText(/Lost your phone and your email/)).toBeOnTheScreen();
+    expect(screen.getByText("help@example.com")).toBeOnTheScreen();
   });
 
   it("doesn't save while the two passwords differ", async () => {

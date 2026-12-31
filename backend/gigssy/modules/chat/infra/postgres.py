@@ -119,6 +119,19 @@ class SqlChat:
         )
         return rows[0]["id"] if rows else None
 
+    def on_gig(self, job_id: uuid.UUID, a: uuid.UUID, b: uuid.UUID) -> uuid.UUID | None:
+        """The chat these two people have on this gig, in either role."""
+        rows = self._rows(
+            """
+            SELECT c.id FROM chat.conversations c
+            JOIN chat.participants pa ON pa.conversation_id = c.id AND pa.user_id = :a
+            JOIN chat.participants pb ON pb.conversation_id = c.id AND pb.user_id = :b
+            WHERE c.job_id = :j
+            """,
+            {"j": job_id, "a": a, "b": b},
+        )
+        return rows[0]["id"] if rows else None
+
     def list_for(
         self, user_id: uuid.UUID, limit: int, hidden: frozenset[uuid.UUID] = frozenset()
     ) -> list[dict[str, Any]]:

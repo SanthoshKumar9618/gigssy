@@ -37,6 +37,7 @@ jest.mock("../src/lib/location", () => ({
 jest.mock("../src/api/queries", () => ({
   useNotificationPrefs: () => ({ data: undefined }),
   usePlan: () => ({ isPending: false, data: undefined }),
+  useContact: () => ({ data: undefined }),
   FEED_RADII_KM: [2, 5, 10, 25],
   DEFAULT_FEED_RADIUS_KM: 10,
   useMe: () => ({

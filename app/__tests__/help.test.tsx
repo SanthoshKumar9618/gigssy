@@ -3,11 +3,12 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { Linking } from "react-native";
+import AskGigssyScreen from "../app/help/account";
 import CaseScreen from "../app/help/[caseId]";
 import HelpScreen from "../app/help/index";
 import NewCaseScreen from "../app/help/new";
 import { ApiError } from "../src/api/errors";
-import { caseState, caseStep, helpAnswers, kindsFor, newCaseProblem, searchHelp } from "../src/lib/disputes";
+import { caseState, caseStep, helpAnswers, kindsFor, newCasePath, newCaseProblem, searchHelp } from "../src/lib/disputes";
 import { inboxTarget } from "../src/lib/notifications";
 
 const mockPush = jest.fn();
@@ -183,6 +184,51 @@ describe("opening a case", () => {
     await fireEvent.changeText(screen.getByLabelText("Tell us what happened"), "It was all wrong.");
     await fireEvent.press(screen.getByText("Send to Gigssy"));
     expect(await screen.findByText(/You can open a case only about your own gig/)).toBeOnTheScreen();
+  });
+});
+
+describe("asking about the account", () => {
+  const APPEAL = { ...CASE, dispute_id: "d-9", case_no: 1009, job_id: null, job_title: null, kind: "appeal" };
+
+  it("opens from Help, and sends the question without a gig", async () => {
+    mockPost.mockResolvedValue(APPEAL);
+    await show(<HelpScreen />);
+    await fireEvent.press(screen.getByText("Ask about something else"));
+    expect(mockPush).toHaveBeenCalledWith("/help/account");
+    await show(<AskGigssyScreen />);
+    await fireEvent.press(screen.getByText("Send to Gigssy"));
+    expect(screen.getByText("Choose what happened.")).toBeOnTheScreen();
+    await fireEvent.press(screen.getByText("My ID check"));
+    await fireEvent.changeText(screen.getByLabelText("Tell us what happened"), " My name is right on the card. ");
+    await fireEvent.press(screen.getByText("Send to Gigssy"));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/help/d-9"));
+    expect(mockPost).toHaveBeenCalledWith("/v1/disputes", { body: { kind: "id_check", message: "My name is right on the card." } });
+  });
+
+  it("the link chooses the reason; a wrong one chooses nothing", async () => {
+    mockParams = { kind: "appeal" };
+    await show(<AskGigssyScreen />);
+    expect(screen.getByRole("radio", { checked: true })).toHaveTextContent(/My account is suspended/);
+    await screen.unmount();
+    mockParams = { kind: "not_paid" };
+    await show(<AskGigssyScreen />);
+    expect(screen.queryByRole("radio", { checked: true })).toBeNull();
+  });
+
+  it("offers the running case of that kind, and still lets me ask about another", async () => {
+    mockParams = { kind: "appeal" };
+    mockData.cases = [APPEAL, { ...CASE, kind: "other" }];
+    await show(<AskGigssyScreen />);
+    expect(screen.queryByText("Send to Gigssy")).toBeNull();
+    await fireEvent.press(screen.getByLabelText(/GIG-1009/));
+    expect(mockReplace).toHaveBeenCalledWith("/help/d-9");
+    await fireEvent.press(screen.getByText("A payment or my plan"));
+    expect(screen.getByText("Send to Gigssy")).toBeOnTheScreen();
+  });
+
+  it("a closed one starts again with the same reason, not with a gig", () => {
+    expect(newCasePath({ job_id: null, kind: "appeal" })).toBe("/help/account?kind=appeal");
+    expect(newCasePath({ job_id: "job-1", kind: "other" })).toBe("/help/new?jobId=job-1");
   });
 });
 

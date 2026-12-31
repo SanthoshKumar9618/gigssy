@@ -35,6 +35,8 @@ class InboxType:
     REFUND_ISSUED = "refund_issued"
     ACCOUNT_WARNING = "account_warning"
     ACCOUNT_SUSPENDED = "account_suspended"
+    CONTACT_CHANGED = "contact_changed"
+    SECOND_STEP_CHANGED = "second_step_changed"
     RATE_GIG = "rate_gig"
     NO_SHOW = "no_show"
     APPLY_BANNED = "apply_banned"

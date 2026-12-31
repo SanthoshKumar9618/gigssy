@@ -29,6 +29,7 @@ from gigssy.modules.notifications.application.use_cases import (
     case_decided_handler,
     case_notice_handler,
     case_reply_handler,
+    contact_changed_handler,
     gig_invite_handler,
     job_cancelled_handler,
     job_changed_handler,
@@ -41,6 +42,7 @@ from gigssy.modules.notifications.application.use_cases import (
     rate_gig_handler,
     refund_issued_handler,
     saved_gig_soon_handler,
+    second_step_changed_handler,
     unlock_granted_handler,
     worker_arrived_handler,
     worker_withdrew_handler,
@@ -222,6 +224,12 @@ class NotificationsServices:
 
     def on_user_suspended(self, event: DomainEvent) -> None:
         account_suspended_handler(self.store, self.push, self.clock)(event)
+
+    def on_contact_changed(self, event: DomainEvent) -> None:
+        contact_changed_handler(self.store, self.push, self.clock)(event)
+
+    def on_second_step_changed(self, event: DomainEvent) -> None:
+        second_step_changed_handler(self.store, self.push, self.clock)(event)
 
     def on_kyc_decided(self, event: DomainEvent) -> None:
         handler: NotifyOneUser = kyc_decided_handler(self.store, self.push, self.clock)

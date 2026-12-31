@@ -132,6 +132,48 @@ export interface paths {
         patch: operations["update_category_admin_v1_categories__code__patch"];
         trace?: never;
     };
+    "/admin/v1/contact-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Contact Changes
+         * @description Admin only, newest first, contacts in full: audited as ``pii.contact``. 180 days kept.
+         */
+        get: operations["contact_changes_admin_v1_contact_changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/contact-changes/{change_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Contact Change
+         * @description Approving needs a different admin than the one who asked (403 TWO_PERSON_RULE); rejecting
+         *     doesn't. A new email also takes the lost number and the password off, and signs
+         *     out every device.
+         */
+        post: operations["decide_contact_change_admin_v1_contact_changes__change_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/dead-letters": {
         parameters: {
             query?: never;
@@ -184,6 +226,8 @@ export interface paths {
          * Deletion Requests
          * @description DPDP erasure tracker: which modules finished (``steps``) and which requests are
          *     ``stuck`` (in progress for over an hour: replay the dead letter after fixing the cause).
+         *     ``held_for`` = why a waiting one doesn't start: ``hold`` (an admin's, until ``hold_until``),
+         *     ``report`` or ``case`` (open, about this person).
          */
         get: operations["deletion_requests_admin_v1_deletion_requests_get"];
         put?: never;
@@ -203,8 +247,9 @@ export interface paths {
         };
         /**
          * Disputes Queue
-         * @description Cases about gigs. ``open`` = waits for us, longest wait first; ``waiting`` = waits for the
-         *     person; ``user_id`` = opened by or about them. A name is null once that person is hidden.
+         * @description Help cases; ``about`` = only those with a gig, or only those without. ``open`` = waits for
+         *     us, longest wait first; ``waiting`` = waits for the person; ``user_id`` = opened by or about
+         *     them. A name is null once that person is hidden.
          */
         get: operations["disputes_queue_admin_v1_disputes_get"];
         put?: never;
@@ -391,6 +436,26 @@ export interface paths {
         get: operations["system_health_admin_v1_health_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/holds/{hold_id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Release Hold
+         * @description Admin only, audited. 403 = the admin who placed it; 409 = it has already ended.
+         */
+        post: operations["release_hold_admin_v1_holds__hold_id__release_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -975,6 +1040,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/reports/{report_id}/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Report Chat
+         * @description Admin only. What the reporter and the reported person wrote to each other on the gig of
+         *     this report. Writes a ``report.chat_view`` audit row first, on every call. 422 = the report
+         *     names no gig; 403 = the admin is part of it.
+         */
+        get: operations["report_chat_admin_v1_reports__report_id__chat_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/reports/{report_id}/resolve": {
         parameters: {
             query?: never;
@@ -1011,6 +1098,105 @@ export interface paths {
         get: operations["platform_rules_admin_v1_rules_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/second-step": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Second Step Status */
+        get: operations["second_step_status_admin_v1_second_step_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/second-step/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * New Recovery Codes
+         * @description Ten new ones; the old ones stop working. Audited.
+         */
+        post: operations["new_recovery_codes_admin_v1_second_step_recovery_codes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/second-step/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Second Step Setup
+         * @description A new key; it counts after ``/setup/confirm``. 422 = ``code`` missing or wrong while an
+         *     authenticator is set up.
+         */
+        post: operations["start_second_step_setup_admin_v1_second_step_setup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/second-step/setup/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm Second Step Setup
+         * @description The first code from the app switches it on and passes this session. Audited, and the
+         *     person is told.
+         */
+        post: operations["confirm_second_step_setup_admin_v1_second_step_setup_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/second-step/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify Second Step
+         * @description 422 SECOND_STEP_WRONG_CODE; five of them = 429 SECOND_STEP_LOCKED for 15 minutes.
+         */
+        post: operations["verify_second_step_admin_v1_second_step_verify_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1099,6 +1285,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/staff/{user_id}/second-step/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset Second Step
+         * @description Admin only, audited: for a lost phone and lost recovery codes. The person is signed out
+         *     everywhere, told, and sets it up again. 403 = your own; 409 = they have none.
+         */
+        post: operations["reset_second_step_admin_v1_staff__user_id__second_step_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/unlocks": {
         parameters: {
             query?: never;
@@ -1154,6 +1361,73 @@ export interface paths {
         get: operations["user_detail_admin_v1_users__user_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/users/{user_id}/contact/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask New Email
+         * @description For somebody who lost both phone and email. Nothing changes until a second admin approves.
+         *     409 = no approved ID, a staff account, EMAIL_TAKEN, or one is already waiting.
+         */
+        post: operations["ask_new_email_admin_v1_users__user_id__contact_email_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/users/{user_id}/contact/remove-phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask Phone Removal
+         * @description The number belongs to somebody else now. Needs a second admin. 409 = the account has no
+         *     email (nobody could sign in any more) or no number.
+         */
+        post: operations["ask_phone_removal_admin_v1_users__user_id__contact_remove_phone_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/users/{user_id}/holds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * User Holds
+         * @description Admin only. What keeps this account from being erased, now and before.
+         */
+        get: operations["user_holds_admin_v1_users__user_id__holds_get"];
+        put?: never;
+        /**
+         * Place Hold
+         * @description Admin only, audited. The account can still ask for deletion and undo it; the erasure waits.
+         *     The person isn't told. 409 = already erased or being erased.
+         */
+        post: operations["place_hold_admin_v1_users__user_id__holds_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1853,8 +2127,9 @@ export interface paths {
         put?: never;
         /**
          * Open Dispute
-         * @description Open a case about a gig: its client, or a worker accepted on it. The same request again
-         *     returns the same case; 409 ``DISPUTE_OPEN`` = another case about this gig is running.
+         * @description Open a case. About a gig: its client, or a worker accepted on it. About the account
+         *     (no ``job_id``): anyone signed in, also while suspended. The same request again returns the
+         *     same case; 409 ``DISPUTE_OPEN`` = another one about this gig, or of this kind, is running.
          */
         post: operations["open_dispute_v1_disputes_post"];
         delete?: never;
@@ -2463,6 +2738,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/contact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Contact */
+        get: operations["my_contact_v1_me_contact_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/data-export": {
         parameters: {
             query?: never;
@@ -2589,6 +2881,26 @@ export interface paths {
         post?: never;
         /** Unmark Pay Received */
         delete: operations["unmark_pay_received_v1_me_earnings__application_id__received_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/email": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Email
+         * @description A new email address; the old one is told. Answers like /me/phone, with 409 EMAIL_TAKEN.
+         */
+        post: operations["change_email_v1_me_email_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2766,6 +3078,28 @@ export interface paths {
         get: operations["my_payment_v1_me_payments__payment_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Phone
+         * @description A new mobile number (or proving the one you typed at sign-up). Signs out every device and
+         *     returns new tokens for this one. 422 WRONG_PASSWORD (5 = LOGIN_LOCKED) or INVALID_OTP,
+         *     409 PASSWORD_MISSING, 409 PHONE_TAKEN: another account proved this number.
+         */
+        post: operations["change_phone_v1_me_phone_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4066,6 +4400,44 @@ export interface components {
             /** Sort Order */
             sort_order?: number | null;
         };
+        /** ChangeEmailBody */
+        ChangeEmailBody: {
+            /**
+             * Code
+             * @description Sent to the NEW email (email/code)
+             */
+            code: string;
+            /**
+             * Email
+             * @example asha@example.com
+             */
+            email: string;
+            /** Password */
+            password: string;
+        };
+        /** ChangePhoneBody */
+        ChangePhoneBody: {
+            /**
+             * Code
+             * @description Sent to the NEW number (otp/request or otp/widget)
+             */
+            code: string;
+            /** Password */
+            password: string;
+            /**
+             * Phone E164
+             * @example 9876543210
+             */
+            phone_e164: string;
+        };
+        /** CodeBody */
+        CodeBody: {
+            /**
+             * Code
+             * @description 6 digits from the app, or a recovery code
+             */
+            code: string;
+        };
         /** CohortOut */
         CohortOut: {
             /**
@@ -4108,6 +4480,98 @@ export interface components {
             version: string;
             /** Withdrawn At */
             withdrawn_at: string | null;
+        };
+        /** ContactAskedOut */
+        ContactAskedOut: {
+            /**
+             * Change Id
+             * Format: uuid
+             */
+            change_id: string;
+        };
+        /** ContactChangeOut */
+        ContactChangeOut: {
+            /**
+             * Change Id
+             * Format: uuid
+             */
+            change_id: string;
+            /** Decided At */
+            decided_at: string | null;
+            /** Decided By */
+            decided_by: string | null;
+            /** Decided By Name */
+            decided_by_name: string | null;
+            /** Decision Note */
+            decision_note: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "phone" | "email" | "phone_removed";
+            /** New */
+            new: string | null;
+            /** Old */
+            old: string | null;
+            /** Reason */
+            reason: string | null;
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            requested_at: string;
+            /** Requested By */
+            requested_by: string | null;
+            /** Requested By Name */
+            requested_by_name: string | null;
+            /**
+             * Source
+             * @description proved = removed because somebody else showed the number is theirs
+             * @enum {string}
+             */
+            source: "self" | "staff" | "proved";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "requested" | "applied" | "rejected";
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** User Name */
+            user_name: string;
+        };
+        /** ContactDecisionBody */
+        ContactDecisionBody: {
+            /** Approve */
+            approve: boolean;
+            /**
+             * Note
+             * @description Kept in the audit log
+             */
+            note: string;
+        };
+        /**
+         * ContactOut
+         * @description What you sign in with, masked.
+         */
+        ContactOut: {
+            /** Email Masked */
+            email_masked: string | null;
+            /**
+             * Has Password
+             * @description A change needs the password
+             */
+            has_password: boolean;
+            /**
+             * Phone Last4
+             * @description null = the account has no number
+             */
+            phone_last4: string | null;
+            /** Phone Verified */
+            phone_verified: boolean;
         };
         /** CreateBoostBody */
         CreateBoostBody: {
@@ -4259,9 +4723,9 @@ export interface components {
             about_user_id?: string | null;
             /**
              * Job Id
-             * Format: uuid
+             * @description Leave out for appeal, id_check, payment, account and app; the others need it
              */
-            job_id: string;
+            job_id?: string | null;
             kind: components["schemas"]["DisputeKind"];
             /** Message */
             message: string;
@@ -4286,9 +4750,9 @@ export interface components {
             in_review: boolean;
             /**
              * Job Id
-             * Format: uuid
+             * @description null = not about a gig
              */
-            job_id: string;
+            job_id: string | null;
             /** Job Title */
             job_title: string | null;
             kind: components["schemas"]["DisputeKind"];
@@ -4312,7 +4776,7 @@ export interface components {
          * DisputeKind
          * @enum {string}
          */
-        DisputeKind: "unlock_refund" | "not_paid" | "no_show" | "gig_different" | "other";
+        DisputeKind: "unlock_refund" | "not_paid" | "no_show" | "gig_different" | "other" | "appeal" | "id_check" | "payment" | "account" | "app";
         /** DisputeMessageOut */
         DisputeMessageOut: {
             /**
@@ -4353,9 +4817,9 @@ export interface components {
             in_review: boolean;
             /**
              * Job Id
-             * Format: uuid
+             * @description null = not about a gig
              */
-            job_id: string;
+            job_id: string | null;
             /** Job Title */
             job_title: string | null;
             kind: components["schemas"]["DisputeKind"];
@@ -4980,6 +5444,74 @@ export interface components {
              * @description A Monday
              */
             starts_on: string;
+        };
+        /** HoldBody */
+        HoldBody: {
+            /** Days */
+            days: number;
+            /**
+             * Reason
+             * @description Staff only, audited
+             */
+            reason: string;
+        };
+        /** HoldOut */
+        HoldOut: {
+            /** Active */
+            active: boolean;
+            /**
+             * Hold Id
+             * Format: uuid
+             */
+            hold_id: string;
+            /**
+             * Placed At
+             * Format: date-time
+             */
+            placed_at: string;
+            /**
+             * Placed By
+             * Format: uuid
+             */
+            placed_by: string;
+            /** Placed By Name */
+            placed_by_name: string;
+            /** Reason */
+            reason: string;
+            /** Release Note */
+            release_note: string | null;
+            /** Released At */
+            released_at: string | null;
+            /** Released By */
+            released_by: string | null;
+            /** Released By Name */
+            released_by_name: string | null;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+        };
+        /** HoldReleaseBody */
+        HoldReleaseBody: {
+            /**
+             * Note
+             * @description Kept in the audit log
+             */
+            note: string;
+        };
+        /** HoldsOut */
+        HoldsOut: {
+            /**
+             * Evidence
+             * @description An open serious report or a running case about them also holds the erasure
+             */
+            evidence: ("report" | "case") | null;
+            /**
+             * Holds
+             * @description Newest first
+             */
+            holds: components["schemas"]["HoldOut"][];
         };
         /** HostedStartBody */
         HostedStartBody: {
@@ -5788,6 +6320,22 @@ export interface components {
              */
             tax_paise: number | null;
         };
+        /** NewEmailBody */
+        NewEmailBody: {
+            /** Email */
+            email: string;
+            /**
+             * Id Compared
+             * @description You compared the person with the approved ID check of this account
+             * @constant
+             */
+            id_compared: true;
+            /**
+             * Reason
+             * @description Staff only, audited
+             */
+            reason: string;
+        };
         /** NoShowBody */
         NoShowBody: {
             /**
@@ -6509,6 +7057,14 @@ export interface components {
             /** Stars */
             stars: number;
         };
+        /** RecoveryCodesOut */
+        RecoveryCodesOut: {
+            /**
+             * Recovery Codes
+             * @description Shown once; each works once
+             */
+            recovery_codes: string[];
+        };
         /** ReferralOut */
         ReferralOut: {
             /** Can Enter Code */
@@ -6616,6 +7172,14 @@ export interface components {
          * @enum {string}
          */
         RejectReason: "blurry" | "mismatch_face" | "mismatch_name" | "expired_id" | "tampered" | "other" | "liveness_failed" | "document_not_verified" | "under_age";
+        /** RemovePhoneBody */
+        RemovePhoneBody: {
+            /**
+             * Reason
+             * @description Staff only, audited
+             */
+            reason: string;
+        };
         /** ReportBody */
         ReportBody: {
             /** Details */
@@ -6628,6 +7192,40 @@ export interface components {
              * Format: uuid
              */
             reported_user_id: string;
+        };
+        /** ReportChatMessageOut */
+        ReportChatMessageOut: {
+            /** Body */
+            body: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /**
+             * Sender
+             * @description deleted = written by an account that was erased since
+             * @enum {string}
+             */
+            sender: "reporter" | "reported" | "system" | "deleted";
+        };
+        /** ReportChatOut */
+        ReportChatOut: {
+            /**
+             * Messages
+             * @description Oldest first; empty = no chat
+             */
+            messages: components["schemas"]["ReportChatMessageOut"][];
+            /**
+             * Older Left Out
+             * @description Only the newest 500 are sent
+             */
+            older_left_out: boolean;
         };
         /** ReportOut */
         ReportOut: {
@@ -6826,6 +7424,31 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** SecondStepOut */
+        SecondStepOut: {
+            /**
+             * Passed
+             * @description This session may open the staff pages
+             */
+            passed: boolean;
+            /** Recovery Codes Left */
+            recovery_codes_left: number;
+            /**
+             * Required
+             * @description False only on a developer's computer
+             */
+            required: boolean;
+            /** Set Up */
+            set_up: boolean;
+        };
+        /** SecondStepResetBody */
+        SecondStepResetBody: {
+            /**
+             * Reason
+             * @description Kept in the audit log
+             */
+            reason: string;
+        };
         /** SendMessageBody */
         SendMessageBody: {
             /** Body */
@@ -6835,6 +7458,27 @@ export interface components {
              * @description Made on the phone per message; a retry with it is a no-op
              */
             client_msg_id?: string | null;
+        };
+        /** SetupBody */
+        SetupBody: {
+            /**
+             * Code
+             * @description Needed when one is set up already
+             */
+            code?: string | null;
+        };
+        /** SetupOut */
+        SetupOut: {
+            /**
+             * Key
+             * @description To type into the authenticator app
+             */
+            key: string;
+            /**
+             * Link
+             * @description otpauth:// link, for the QR code
+             */
+            link: string;
         };
         /** SignUpBody */
         SignUpBody: {
@@ -6977,11 +7621,8 @@ export interface components {
              * Format: uuid
              */
             dispute_id: string;
-            /**
-             * Job Id
-             * Format: uuid
-             */
-            job_id: string;
+            /** Job Id */
+            job_id: string | null;
             /** Job Title */
             job_title: string | null;
             kind: components["schemas"]["DisputeKind"];
@@ -6989,9 +7630,9 @@ export interface components {
             messages: components["schemas"]["StaffDisputeMessageOut"][];
             /**
              * Opened As
-             * @enum {string}
+             * @description null = not about a gig
              */
-            opened_as: "client" | "worker";
+            opened_as: ("client" | "worker") | null;
             /**
              * Opened By
              * Format: uuid
@@ -7062,19 +7703,16 @@ export interface components {
              * Format: uuid
              */
             dispute_id: string;
-            /**
-             * Job Id
-             * Format: uuid
-             */
-            job_id: string;
+            /** Job Id */
+            job_id: string | null;
             /** Job Title */
             job_title: string | null;
             kind: components["schemas"]["DisputeKind"];
             /**
              * Opened As
-             * @enum {string}
+             * @description null = not about a gig
              */
-            opened_as: "client" | "worker";
+            opened_as: ("client" | "worker") | null;
             /**
              * Opened By
              * Format: uuid
@@ -7113,6 +7751,11 @@ export interface components {
              * @description Staff roles only
              */
             roles: string[];
+            /**
+             * Second Step Since
+             * @description When they set up the authenticator app; null = not yet
+             */
+            second_step_since: string | null;
             /**
              * Since
              * Format: date-time
@@ -7795,6 +8438,73 @@ export interface operations {
             };
         };
     };
+    contact_changes_admin_v1_contact_changes_get: {
+        parameters: {
+            query?: {
+                status?: ("requested" | "applied" | "rejected") | null;
+                user_id?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactChangeOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_contact_change_admin_v1_contact_changes__change_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                change_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ContactDecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_dead_letters_admin_v1_dead_letters_get: {
         parameters: {
             query?: {
@@ -7903,6 +8613,7 @@ export interface operations {
             query?: {
                 status?: "open" | "waiting" | "resolved";
                 user_id?: string | null;
+                about?: ("gig" | "account") | null;
                 limit?: number;
                 offset?: number;
             };
@@ -8205,6 +8916,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthOut"];
+                };
+            };
+        };
+    };
+    release_hold_admin_v1_holds__hold_id__release_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                hold_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HoldReleaseBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -9180,6 +9924,37 @@ export interface operations {
             };
         };
     };
+    report_chat_admin_v1_reports__report_id__chat_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportChatOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     resolve_report_admin_v1_reports__report_id__resolve_post: {
         parameters: {
             query?: never;
@@ -9233,6 +10008,156 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Rules"];
+                };
+            };
+        };
+    };
+    second_step_status_admin_v1_second_step_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondStepOut"];
+                };
+            };
+        };
+    };
+    new_recovery_codes_admin_v1_second_step_recovery_codes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_second_step_setup_admin_v1_second_step_setup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetupBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_second_step_setup_admin_v1_second_step_setup_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecoveryCodesOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_second_step_admin_v1_second_step_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -9358,6 +10283,39 @@ export interface operations {
             };
         };
     };
+    reset_second_step_admin_v1_staff__user_id__second_step_reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecondStepResetBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_unlocks_admin_v1_unlocks_get: {
         parameters: {
             query: {
@@ -9445,6 +10403,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminUserDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_new_email_admin_v1_users__user_id__contact_email_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewEmailBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactAskedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_phone_removal_admin_v1_users__user_id__contact_remove_phone_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemovePhoneBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactAskedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    user_holds_admin_v1_users__user_id__holds_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    place_hold_admin_v1_users__user_id__holds_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HoldBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldsOut"];
                 };
             };
             /** @description Validation Error */
@@ -11795,6 +12889,26 @@ export interface operations {
             };
         };
     };
+    my_contact_v1_me_contact_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactOut"];
+                };
+            };
+        };
+    };
     export_my_data_v1_me_data_export_get: {
         parameters: {
             query?: never;
@@ -11997,6 +13111,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_email_v1_me_email_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeEmailBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenResponse"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -12318,6 +13465,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyPaymentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_phone_v1_me_phone_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePhoneBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenResponse"];
                 };
             };
             /** @description Validation Error */

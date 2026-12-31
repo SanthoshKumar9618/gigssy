@@ -7,11 +7,13 @@ import { AdminDashboardPage } from "./pages/AdminDashboardPage";
 import { AdminLoginPage } from "./pages/AdminLoginPage";
 import { KycQueuePage } from "./pages/KycQueuePage";
 import { DeadLettersPage } from "./pages/DeadLettersPage";
+import { ContactChangesPage } from "./pages/ContactChangesPage";
 import { DeletionsPage } from "./pages/DeletionsPage";
 import { AuditLogPage } from "./pages/AuditLogPage";
 import { BoostsPage } from "./pages/BoostsPage";
 import { FeedbackPage } from "./pages/FeedbackPage";
 import { GrowthPage } from "./pages/GrowthPage";
+import { SecondStepPage } from "./pages/SecondStepPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SignalsPage } from "./pages/SignalsPage";
 import { SystemHealthPage } from "./pages/SystemHealthPage";
@@ -45,6 +47,7 @@ export function App() {
             <Route index element={<AdminDashboardPage />} />
             <Route path="kyc" element={<KycQueuePage />} />
             <Route path="excel" element={<ExcelReportsPage />} />
+            <Route path="sign-in-code" element={<SecondStepPage />} />
             <Route path="users" element={<UsersPage />} />
             <Route path="users/:userId" element={<UserDetailPage />} />
             <Route path="jobs" element={<JobsPage />} />
@@ -68,6 +71,7 @@ export function App() {
             <Route path="settings" element={<SettingsPage />} />
             <Route path="signals" element={<SignalsPage />} />
             <Route path="health" element={<SystemHealthPage />} />
+            <Route path="contact-changes" element={<ContactChangesPage />} />
             <Route path="deletions" element={<DeletionsPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/admin" replace />} />

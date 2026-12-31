@@ -25,6 +25,8 @@ const req = (over: Partial<DeletionRequestItem> = {}): DeletionRequestItem => ({
   completed_at: null,
   steps: {},
   stuck: false,
+  held_for: null,
+  hold_until: null,
   ...over,
 });
 
@@ -73,8 +75,8 @@ describe("no-shows", () => {
 
 describe("deletion tracker", () => {
   it("lists the modules that haven't finished", () => {
-    expect(missingSteps({ identity: "t", jobs: "t" })).toEqual(["chat", "notifications", "safety", "media", "reviews"]);
-    expect(missingSteps(null)).toHaveLength(7);
+    expect(missingSteps({ identity: "t", jobs: "t" })).toEqual(["chat", "notifications", "safety", "media", "reviews", "trust"]);
+    expect(missingSteps(null)).toHaveLength(8);
   });
   it("filters by tab", () => {
     expect(parseDeletionFilter("stuck")).toBe("stuck");
@@ -82,13 +84,18 @@ describe("deletion tracker", () => {
     expect(deletionMatches(req({ status: "in_progress" }), "open")).toBe(true);
     expect(deletionMatches(req({ status: "completed" }), "open")).toBe(false);
     expect(deletionMatches(req({ status: "in_progress", stuck: true }), "stuck")).toBe(true);
+    expect(deletionMatches(req({ held_for: "report" }), "held")).toBe(true);
+    expect(deletionMatches(req(), "held")).toBe(false);
+    expect(deletionMatches(req({ status: "cancelled" }), "cancelled")).toBe(true); // the API's word for "undone"
   });
   it("describes each stage", () => {
     const now = new Date("2026-12-05T00:00:00Z");
     expect(deletionStage(req(), now).label).toBe("undo window: 3 days left");
     expect(deletionStage(req({ erase_after: "2026-12-05T10:00:00Z" }), now).label).toBe("undo window: 10 h left");
     expect(deletionStage(req({ erase_after: "2026-12-04T00:00:00Z" }), now).tone).toBe("amber");
-    expect(deletionStage(req({ status: "in_progress", steps: { identity: "t" } }), now).label).toBe("erasing: 1/7");
+    expect(deletionStage(req({ erase_after: "2026-12-04T00:00:00Z", held_for: "hold" }), now).label).toBe("on hold");
+    expect(deletionStage(req({ held_for: "hold" }), now).label).toBe("undo window: 3 days left"); // not needed yet
+    expect(deletionStage(req({ status: "in_progress", steps: { identity: "t" } }), now).label).toBe("erasing: 1/8");
     expect(deletionStage(req({ status: "in_progress", stuck: true }), now)).toEqual({ label: "stuck", tone: "coral" });
     expect(deletionStage(req({ status: "completed" }), now).label).toBe("erased");
   });
@@ -100,7 +107,7 @@ describe("dashboard attention list", () => {
   it("splits waiting from clear and counts in plain words", () => {
     const { waiting, clear } = needsAttention(kpis({ refunds_waiting: 1, oldest_refund_minutes: 20 }));
     expect(waiting).toMatchObject([{ title: "1 refund waiting", minutes: 20, tone: "amber", to: "/admin/payments" }]);
-    expect(clear).toHaveLength(7);
+    expect(clear).toHaveLength(8);
     expect(clear).not.toContain("Refunds");
   });
 

@@ -35,7 +35,7 @@ import {
   ArrowRight,
   ShieldCheck,
 } from "../../src/ui/icons";
-import { Badge, BottomBar, Button, Card, Checkbox, Chip, ErrorState, LoadingState, Screen, Text, TextField, TicketDivider } from "../../src/ui";
+import { Badge, BottomBar, Button, Card, Checkbox, Chip, ErrorState, LoadingState, Screen, Text, TextField, TextLink, TicketDivider } from "../../src/ui";
 import { type StringKey, translate, useT } from "../../src/i18n";
 
 type IdType = "pan" | "driving_licence" | "voter_id" | "aadhaar";
@@ -381,6 +381,7 @@ export default function KycScreen() {
             <StatusHero tone="coral" icon={<RefreshCw color={colors.coralInk} size={24} />} badge={t("kyc.retryRequired")} meta={when("kyc.checkedAt", s.decided_at)}>
               <Text variant="body">{rejectText(s.reject_reason)}</Text>
               {ended ? <Text variant="body">{ended}</Text> : null}
+              <GetHelp />
             </StatusHero>
           ) : ended ? (
             <StatusHero tone="amber" icon={<RefreshCw color={colors.amberInk} size={24} />} badge={t("kyc.endedBadge")}>
@@ -470,6 +471,7 @@ export default function KycScreen() {
             meta={when("kyc.checkedAt", s.decided_at)}
           >
             <Text variant="body">{rejectText(s.reject_reason)}</Text>
+            <GetHelp />
           </StatusHero>
         ) : (
           <View style={styles.privacy}>
@@ -574,6 +576,13 @@ export default function KycScreen() {
       </BottomBar>
     </View>
   );
+}
+
+/** Refused and they don't agree, or it keeps failing: a person at Gigssy looks at it (A2). */
+function GetHelp() {
+  const router = useRouter();
+  const { t } = useT();
+  return <TextLink title={t("kyc.getHelp")} color="coralInk" onPress={() => router.push("/help/account?kind=id_check" as Href)} />;
 }
 
 const styles = StyleSheet.create({

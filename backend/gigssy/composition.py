@@ -45,6 +45,8 @@ from gigssy.modules.safety.application.safety import (
     BAN_AFTER,
     BAN_LENGTH,
     NO_SHOW_WINDOW,
+    ChatLine,
+    GigChat,
 )
 from gigssy.modules.safety.application.safety import WINDOW as REPORT_WINDOW
 from gigssy.modules.safety.infra.wiring import SafetyServices, build_safety
@@ -177,6 +179,19 @@ def _gig_people_from_jobs(jobs: JobsServices) -> Callable[[uuid.UUID], GigPeople
     def lookup(job_id: uuid.UUID) -> GigPeople | None:
         people = jobs.gig_people(job_id)
         return None if people is None else GigPeople(*people)
+
+    return lookup
+
+
+def _gig_chat_from_chat(chat: ChatServices) -> GigChat:
+    """Safety shows an admin the chat behind a report; Chat reads its own tables."""
+
+    def lookup(job_id: uuid.UUID, a: uuid.UUID, b: uuid.UUID) -> tuple[list[ChatLine], bool]:
+        rows, older = chat.between_on_gig(job_id, a, b)
+        lines = [
+            ChatLine(m.id, m.sender_id, m.kind == "system", m.body, m.created_at) for m in rows
+        ]
+        return lines, older
 
     return lookup
 
@@ -359,6 +374,16 @@ def build_event_bus(
     bus.subscribe(
         "UserSuspended", "notifications.account_suspended", notifications.on_user_suspended
     )
+    bus.subscribe(
+        "ContactChanged", "notifications.contact_changed", notifications.on_contact_changed
+    )
+    bus.subscribe("ContactChanged", "identity.contact_notice", identity.on_contact_changed)
+    bus.subscribe(
+        "StaffSecondStepChanged", "notifications.second_step", notifications.on_second_step_changed
+    )
+    bus.subscribe(
+        "StaffSecondStepChanged", "identity.second_step_notice", identity.on_second_step_changed
+    )
     bus.subscribe("UserWarned", "notifications.account_warning", notifications.on_user_warned)
     # Phase 4b: ratings, profile numbers, BR-15 no-shows
     bus.subscribe("RatingSubmitted", "identity.rating_summary", stats.on_rating_submitted)
@@ -501,6 +526,7 @@ def build_container(
     safety = build_safety(session_factory)
     identity.is_suspended = safety.is_suspended
     identity.suspended_by_staff = safety.suspended_by_staff
+    identity.evidence_about = safety.evidence_about  # what keeps an erasure waiting
     jobs = build_jobs(
         settings, session_factory, IdentityBackedApplicantDirectory(identity, safety), media.gateway
     )
@@ -531,6 +557,7 @@ def build_container(
     jobs.hidden_from = safety.hidden_from
     chat.hidden_from = safety.hidden_from
     chat.is_suspended = safety.is_suspended
+    safety.gig_chat = _gig_chat_from_chat(chat)
     notifications.hidden_from = safety.hidden_from  # no new-gig alerts across a block
     notifications.online = chat.is_online
     reviews = build_reviews(session_factory, jobs.rating_facts)

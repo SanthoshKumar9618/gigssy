@@ -40,6 +40,9 @@ interface SessionValue {
     code: string,
     newPassword: string,
   ) => Promise<void>;
+  /** A new phone or email, proved with a code sent to it. Other devices are signed out. */
+  changePhone: (phoneE164: string, code: string, password: string) => Promise<void>;
+  changeEmail: (email: string, code: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   /** Lost phone: revoke every session of the account on the server, then sign out here. */
   signOutEverywhere: () => Promise<void>;
@@ -198,6 +201,22 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     [finish],
   );
 
+  const changePhone = useCallback(
+    async (phoneE164: string, code: string, password: string) =>
+      finish(
+        await api.post("/v1/me/phone", {
+          body: { phone_e164: phoneE164, code: (await phoneWidget.swap(phoneE164, code)) ?? code, password },
+        }),
+      ),
+    [finish],
+  );
+
+  const changeEmail = useCallback(
+    async (email: string, code: string, password: string) =>
+      finish(await api.post("/v1/me/email", { body: { email, code, password } })),
+    [finish],
+  );
+
   const signOut = useCallback(async () => {
     await push.forgetOnSignOut(); // while still signed in: this phone stops getting alerts
     await api.signOut();
@@ -224,6 +243,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       signUp,
       forgotPassword,
       resetPassword,
+      changePhone,
+      changeEmail,
       signOut,
       signOutEverywhere,
     }),
@@ -237,6 +258,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       signUp,
       forgotPassword,
       resetPassword,
+      changePhone,
+      changeEmail,
       signOut,
       signOutEverywhere,
     ],

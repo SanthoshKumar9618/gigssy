@@ -27,6 +27,7 @@ ALLOWED_TABLES = {
     "ops.idempotency_keys",
     "identity.otp_challenges",
     "identity.sessions",
+    "identity.contact_changes",
     "notify.inbox",
     "jobs.job_drafts",
     "jobs.saved_jobs",
@@ -145,6 +146,22 @@ def test_old_rows_go_and_rows_still_in_use_stay(sf: Any, user: uuid.UUID) -> Non
                 t=title,
             )
 
+        # A contact change made long ago (goes), made now, and one still waiting (both stay).
+        for kind, state, at in (
+            ("email", "applied", OLD),
+            ("email", "applied", "now()"),
+            ("phone", "requested", OLD),
+        ):
+            q(
+                "INSERT INTO identity.contact_changes (id, user_id, kind, source, status, new_enc, "
+                "requested_at, decided_at) VALUES (:i, :u, :k, 'self', :s, '\\x00', "
+                f"{at}, CASE WHEN :s = 'requested' THEN NULL ELSE {at} END)",
+                i=uuid.uuid4(),
+                u=user,
+                k=kind,
+                s=state,
+            )
+
         # A gig draft nobody saved for 30 days (goes) and one saved now (stays).
         for saved in (OLD, "now()"):
             q(
@@ -172,6 +189,8 @@ def test_old_rows_go_and_rows_still_in_use_stay(sf: Any, user: uuid.UUID) -> Non
     removed = Retention(sf).run()
 
     assert _one(sf, "SELECT count(*) FROM jobs.saved_jobs WHERE user_id = :u", u=user) == 1
+    changes = "SELECT count(*) FROM identity.contact_changes WHERE user_id = :u"
+    assert _one(sf, changes, u=user) == 2
     drafts = "SELECT count(*) FROM jobs.job_drafts WHERE client_id = :u"
     assert _one(sf, drafts, u=user) == 1
     for label in RULES:

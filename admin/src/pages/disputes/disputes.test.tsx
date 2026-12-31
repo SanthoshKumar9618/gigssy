@@ -6,9 +6,9 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminJobDetail, StaffDispute, StaffDisputeDetail } from "../../api/types";
 import { DisputesPage } from "../DisputesPage";
-import { answerValid, nextStep, whatHappened } from "./logic";
+import { answerValid, nextStep, parseAbout, whatHappened } from "./logic";
 
-const api = vi.hoisted(() => ({ roles: ["admin"], rows: [] as unknown[], sent: [] as unknown[], fail: null as unknown }));
+const api = vi.hoisted(() => ({ roles: ["admin"], asked: [] as unknown[], jobs: 0, rows: [] as unknown[], sent: [] as unknown[], fail: null as unknown }));
 const FakeError = vi.hoisted(
   () =>
     class extends Error {
@@ -33,9 +33,19 @@ vi.mock("../../api/client", () => {
   return {
     ApiError: FakeError,
     gigssyWebApi: {
-      getDisputes: async (q: { status: string }) => rows().filter((d) => d.status === q.status),
+      getDisputes: async (q: { status: string; about?: string }) => {
+        api.asked.push(q.about);
+        return rows().filter((d) => d.status === q.status && (!q.about || (q.about === "gig") === (d.job_id !== null)));
+      },
+      getUserSuspensions: async () => [
+        { id: "s-1", reason: "report fraud: took cash", source: "staff", starts_at: "2026-12-09T05:00:00Z", ends_at: null, lifted_at: null },
+        { id: "s-0", reason: "an old one", source: "staff", starts_at: "2026-11-01T05:00:00Z", ends_at: null, lifted_at: "2026-11-02T05:00:00Z" },
+      ],
       getDispute: async (id: string) => rows().find((d) => d.dispute_id === id),
-      getAdminJob: async () => ({ history: [], applicants: [] }),
+      getAdminJob: async () => {
+        api.jobs += 1;
+        return { history: [], applicants: [] };
+      },
       assignDispute: (id: string) => send(id, "assign", null, { assigned_to: "admin-1" }),
       replyDispute: (id: string, m: string) => send(id, "reply", m, { status: "waiting", waiting_since: null }),
       resolveDispute: (id: string, b: { outcome: string }) => send(id, "resolve", b, { status: "resolved", waiting_since: null, ...b }),
@@ -72,6 +82,8 @@ beforeEach(() => {
   api.roles = ["admin"];
   api.rows = [dispute(1), dispute(2)];
   api.sent = [];
+  api.asked = [];
+  api.jobs = 0;
   api.fail = null;
 });
 afterEach(cleanup);
@@ -101,7 +113,7 @@ describe("Disputes page", () => {
     expect(api.sent).toEqual([
       ["resolve", "case-1", { outcome: "upheld", message: "Your fee is refunded.", other_message: null }],
     ]);
-    expect(screen.getByRole("status").textContent).toContain("moves no money");
+    expect(screen.getByRole("status").textContent).toContain("changes nothing else by itself");
     expect(screen.getByRole("link", { name: "Refund it in Orders" }).getAttribute("href")).toBe("/admin/orders?user=opener-1");
     expect((screen.getByLabelText(/Message to Anjali 2/) as HTMLTextAreaElement).value).toBe("");
   });
@@ -167,6 +179,42 @@ describe("Disputes page", () => {
     await screen.findByText("Words 3");
     expect(within(screen.getByRole("region", { name: "Case" })).getByRole("link", { name: "Hidden user" })).toBeTruthy();
     expect(screen.queryByRole("form", { name: "Answer the case" })).toBeNull();
+  });
+});
+
+describe("cases about an account", () => {
+  const appeal = () =>
+    dispute(5, { kind: "appeal", job_id: null, job_title: null, opened_as: null, against_id: null, against_name: null });
+
+  it("an appeal shows why they are suspended, asks for no gig, and leads to their page", async () => {
+    api.rows = [appeal()];
+    show();
+    await screen.findByText("Words 5");
+    const why = await screen.findByRole("group", { name: "Why they are suspended" });
+    await within(why).findByText(/took cash/);
+    expect(within(why).queryByText(/an old one/)).toBeNull();
+    expect(screen.queryByText("Gig")).toBeNull();
+    expect(api.jobs).toBe(0);
+    expect(document.body.textContent).not.toContain("(null)");
+    fireEvent.click(screen.getByLabelText(/Agree with the person/));
+    expect(screen.queryByLabelText(/Also write to/)).toBeNull(); // nobody else is part of it
+    type(/Message to Anjali 5/, "Sorry, this was our mistake.");
+    fireEvent.click(button("Decide and send"));
+    const link = await screen.findByRole("link", { name: "Reinstate them on their page" });
+    expect(link.getAttribute("href")).toBe("/admin/users/opener-5");
+  });
+
+  it("the list can show only one sort, also after changing the tab", async () => {
+    api.rows = [dispute(1), appeal()];
+    show();
+    await screen.findByText("Words 1");
+    fireEvent.change(screen.getByLabelText("Show"), { target: { value: "account" } });
+    await screen.findByText("Words 5");
+    expect(screen.queryByText(/GIG-1001/)).toBeNull();
+    fireEvent.click(button("Decided"));
+    await screen.findByText("No case has been decided yet.");
+    expect(api.asked.at(-1)).toBe("account");
+    expect(parseAbout("nonsense")).toBeUndefined();
   });
 });
 

@@ -18,6 +18,7 @@ export function kpiTone(key: keyof OpsKpiSnapshot, value: number | null | undefi
     case "oldest_dispute_minutes":
     case "oldest_report_minutes": // safety first: look within a day
       return value > 1440 ? "coral" : value > 240 ? "amber" : "teal";
+    case "oldest_contact_change_minutes": // somebody can't get into their account
     case "oldest_refund_minutes": // money owed back: within hours
       return value > 1440 ? "coral" : value > 240 ? "amber" : "teal";
     case "refunds_failed": // the gateway refused: a person must act
@@ -30,6 +31,7 @@ export function kpiTone(key: keyof OpsKpiSnapshot, value: number | null | undefi
     case "kyc_queue_depth":
     case "apply_bans_active":
     case "refunds_waiting":
+    case "contact_changes_waiting":
       return value > 0 ? "amber" : "teal";
     default:
       return "ink"; // plain counts with no target
@@ -85,6 +87,7 @@ const QUEUES: Queue[] = [
   { key: "open_disputes", name: "Disputes", one: "case waiting for an answer", many: "cases waiting for an answer", detail: "Disputes · an admin answers", to: "/admin/disputes", age: "oldest_dispute_minutes" },
   { key: "kyc_queue_depth", name: "KYC", one: "ID to review", many: "IDs to review", detail: "KYC review · target under 2 h", to: "/admin/kyc", age: "oldest_kyc_minutes" },
   { key: "refunds_waiting", name: "Refunds", one: "refund waiting", many: "refunds waiting", detail: "Refunds · a second admin approves", to: "/admin/payments", age: "oldest_refund_minutes" },
+  { key: "contact_changes_waiting", name: "Phone and email", one: "contact change waiting", many: "contact changes waiting", detail: "Phone and email · a second admin approves", to: "/admin/contact-changes", age: "oldest_contact_change_minutes" },
   { key: "refunds_failed", name: "Failed refunds", one: "refund failed", many: "refunds failed", detail: "Refunds · the payment gateway refused", to: "/admin/payments" },
   { key: "stuck_unlocks", name: "Paid, not unlocked", one: "payment without its unlock", many: "payments without their unlock", detail: "Orders · paid over 10 minutes ago", to: "/admin/orders" },
   { key: "deletions_stuck", name: "Stuck deletions", one: "account deletion stuck", many: "account deletions stuck", detail: "Deletions · legal deadline (DPDP)", to: "/admin/deletions?show=stuck" },
@@ -169,7 +172,7 @@ export function voidedMessage(res: { strikes_30d: number; ban_lifted: boolean })
 
 // ---------------------------------------------------------------- deletion tracker
 /** Must match ERASURE_STEPS in backend/gigssy/composition.py (the saga's modules, in order). */
-export const ERASURE_STEPS = ["identity", "jobs", "chat", "notifications", "safety", "media", "reviews"] as const;
+export const ERASURE_STEPS = ["identity", "jobs", "chat", "notifications", "safety", "media", "reviews", "trust"] as const;
 
 export function missingSteps(steps: Record<string, string> | null | undefined): string[] {
   return ERASURE_STEPS.filter((s) => !steps?.[s]);
@@ -179,9 +182,10 @@ export const DELETION_TABS: Array<{ value: DeletionFilter; label: string; empty:
   { value: "open", label: "In progress", empty: "No deletion is waiting or running." },
   { value: "stuck", label: "Stuck", empty: "Nothing stuck." },
   { value: "completed", label: "Completed", empty: "No account has been erased yet." },
-  { value: "rejected", label: "Undone", empty: "Nobody has undone a deletion request." },
+  { value: "held", label: "On hold", empty: "Nothing keeps a deletion waiting." },
+  { value: "cancelled", label: "Undone", empty: "Nobody has undone a deletion request." },
 ];
-export type DeletionFilter = "open" | "stuck" | "completed" | "rejected";
+export type DeletionFilter = "open" | "stuck" | "held" | "completed" | "cancelled";
 
 export function parseDeletionFilter(raw: string | null): DeletionFilter {
   return DELETION_TABS.find((t) => t.value === raw)?.value ?? "open";
@@ -190,9 +194,16 @@ export function parseDeletionFilter(raw: string | null): DeletionFilter {
 /** The API filters by one status; "open" and "stuck" are narrowed here. */
 export function deletionMatches(item: DeletionRequestItem, filter: DeletionFilter): boolean {
   if (filter === "stuck") return item.stuck;
+  if (filter === "held") return item.held_for !== null;
   if (filter === "open") return item.status === "requested" || item.status === "in_progress";
   return item.status === filter;
 }
+
+export const HELD_FOR: Record<NonNullable<DeletionRequestItem["held_for"]>, string> = {
+  hold: "held by an admin",
+  report: "a serious report about them is open",
+  case: "a case about them is open",
+};
 
 /** One line on where a request stands. */
 export function deletionStage(item: DeletionRequestItem, now = new Date()): { label: string; tone: Tone } {
@@ -200,6 +211,7 @@ export function deletionStage(item: DeletionRequestItem, now = new Date()): { la
   switch (item.status) {
     case "requested": {
       const ms = new Date(item.erase_after).getTime() - now.getTime();
+      if (ms <= 0 && item.held_for) return { label: "on hold", tone: "amber" };
       if (ms <= 0) return { label: "starts within the hour", tone: "amber" };
       const h = Math.ceil(ms / 3_600_000);
       return { label: h > 48 ? `undo window: ${Math.ceil(h / 24)} days left` : `undo window: ${h} h left`, tone: "ink" };

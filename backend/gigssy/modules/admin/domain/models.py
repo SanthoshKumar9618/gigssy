@@ -26,6 +26,8 @@ class OpsKpiSnapshot:
     apply_bans_active: int = 0
     deletions_pending: int = 0
     deletions_stuck: int = 0
+    contact_changes_waiting: int = 0  # A4: a second admin decides
+    oldest_contact_change_minutes: int = 0
     # F5.3 daily ops: the money queues
     refunds_waiting: int = 0  # requested or approved, not sent to the gateway yet
     oldest_refund_minutes: int = 0

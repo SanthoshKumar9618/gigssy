@@ -26,6 +26,23 @@ class DisputeKind(StrEnum):
     NO_SHOW = "no_show"
     GIG_DIFFERENT = "gig_different"
     OTHER = "other"
+    # Not about a gig (A2): anyone with an account may ask, also while suspended.
+    APPEAL = "appeal"  # a suspension or an apply ban
+    ID_CHECK = "id_check"
+    PAYMENT = "payment"
+    ACCOUNT = "account"
+    APP = "app"  # the app itself, or anything else
+
+
+ACCOUNT_KINDS = frozenset(
+    {
+        DisputeKind.APPEAL,
+        DisputeKind.ID_CHECK,
+        DisputeKind.PAYMENT,
+        DisputeKind.ACCOUNT,
+        DisputeKind.APP,
+    }
+)
 
 
 class ReportStatus(StrEnum):

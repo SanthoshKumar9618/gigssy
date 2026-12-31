@@ -10,6 +10,7 @@ let mockHeader: { headerRight?: () => React.ReactElement } = {};
 const mockNavigation = { setOptions: (o: typeof mockHeader) => (mockHeader = o) };
 const mockRouter = { push: mockPush };
 let mockMe: Record<string, unknown>;
+let mockContact = { phone_last4: "4321" as string | null, phone_verified: true, email_masked: null as string | null, has_password: true };
 let mockLocated: boolean | null = true;
 
 jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useNavigation: () => mockNavigation }));
@@ -23,6 +24,7 @@ jest.mock("../src/lib/location", () => ({ useLocationAllowed: () => mockLocated 
 jest.mock("../src/api/client", () => ({ friendlyMessage: (e: Error) => e.message }));
 jest.mock("../src/api/queries", () => ({
   usePlan: () => ({ data: undefined }),
+  useContact: () => ({ data: mockContact }),
   useMe: () => ({ isPending: false, isError: false, data: mockMe }),
   useMeta: () => ({
     data: {
@@ -112,6 +114,16 @@ describe("Profile", () => {
 });
 
 describe("Settings", () => {
+  it("says so when the number was never checked, or is gone", async () => {
+    mockContact = { ...mockContact, phone_verified: false };
+    const { rerender } = await render(<SettingsScreen />);
+    expect(screen.getByText("Ending 4321 · not confirmed yet")).toBeTruthy();
+    mockContact = { ...mockContact, phone_last4: null };
+    await rerender(<SettingsScreen />);
+    expect(screen.getByText("No mobile number")).toBeTruthy();
+    mockContact = { ...mockContact, phone_last4: "4321", phone_verified: true };
+  });
+
   it("says how location stands, and opens the phone's settings for it", async () => {
     mockLocated = false;
     await render(<SettingsScreen />);
@@ -120,10 +132,14 @@ describe("Settings", () => {
     expect(screen.getByText(/^Off\. Tap/)).toBeTruthy();
   });
 
-  it("shows only the end of the number, with nothing to press, and leads to deletion", async () => {
+  it("shows only the end of the number, and leads to its change and to deletion", async () => {
     await render(<SettingsScreen />);
     expect(screen.getByText("Ending 4321")).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /^Mobile number/ })).toBeNull();
+    expect(screen.getByText("No email address yet")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("link", { name: /^Mobile number/ }));
+    expect(mockPush).toHaveBeenCalledWith("/change-contact?what=phone");
+    await fireEvent.press(screen.getByRole("link", { name: /^Email/ }));
+    expect(mockPush).toHaveBeenCalledWith("/change-contact?what=email");
     await fireEvent.press(screen.getByRole("link", { name: /^Delete my account/ }));
     expect(mockPush).toHaveBeenCalledWith("/delete-account");
   });

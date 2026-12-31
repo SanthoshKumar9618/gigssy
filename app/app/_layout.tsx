@@ -104,6 +104,7 @@ function AppStack() {
       <Stack.Screen name="allow-notifications" options={{ headerShown: false, gestureEnabled: false }} />
       <Stack.Screen name="people/[userId]" options={{ title: t("hdr.person") }} />
       <Stack.Screen name="edit-profile" options={{ title: t("hdr.editProfile") }} />
+      <Stack.Screen name="change-contact" options={{ title: "" }} />
       <Stack.Screen name="settings" options={{ title: t("hdr.settings") }} />
       <Stack.Screen name="notification-settings" options={{ title: t("hdr.notifications") }} />
       <Stack.Screen name="pano/[jobId]" options={{ title: t("hdr.pano") }} />
@@ -113,6 +114,7 @@ function AppStack() {
       <Stack.Screen name="plan" options={{ title: t("hdr.plan") }} />
       <Stack.Screen name="help/index" options={{ title: t("hdr.help") }} />
       <Stack.Screen name="help/new" options={{ title: t("hdr.newCase") }} />
+      <Stack.Screen name="help/account" options={{ title: t("hdr.ask") }} />
       <Stack.Screen name="help/[caseId]" options={{ title: t("hdr.help") }} />
       <Stack.Screen name="money/index" options={{ title: t("money.title") }} />
       <Stack.Screen name="money/[paymentId]" options={{ title: t("money.payment") }} />

@@ -19,9 +19,13 @@ const api = vi.hoisted(() => ({
   noShows: async (): Promise<unknown[]> => [],
   reports: [] as unknown[],
   suspended: [] as unknown[],
+  holds: [] as unknown[],
+  held: [] as unknown[],
+  changes: [] as unknown[],
+  contact: [] as unknown[],
 }));
 vi.mock("../../auth/AuthContext", () => ({
-  useAuth: () => ({ state: { status: "authenticated", me: { roles: api.roles } } }),
+  useAuth: () => ({ state: { status: "authenticated", me: { user_id: "admin-1", roles: api.roles } } }),
 }));
 vi.mock("../../api/client", () => ({
   ApiError: class ApiError extends Error {},
@@ -39,6 +43,23 @@ vi.mock("../../api/client", () => ({
     getNoShows: () => api.noShows(),
     getReports: async () => api.reports,
     getUserPlan: async () => ({ active: false, access_until: null, days_left: 0, in_free_period: false, autopay_status: "none", autopay_next_charge_at: null, grants: [] }),
+    getHolds: async () => ({ holds: api.holds, evidence: null }),
+    placeHold: async (id: string, body: unknown) => {
+      api.held.push([id, body]);
+    },
+    releaseHold: async (id: string, note: string) => {
+      api.held.push([id, note]);
+    },
+    listContactChanges: async () => api.changes,
+    askNewEmail: async (id: string, body: unknown) => {
+      api.contact.push(["email", id, body]);
+    },
+    askPhoneRemoval: async (id: string, reason: string) => {
+      api.contact.push(["remove", id, reason]);
+    },
+    decideContactChange: async (id: string, approve: boolean, note: string) => {
+      api.contact.push([id, approve, note]);
+    },
     suspendUser: async (id: string, body: unknown) => {
       api.suspended.push({ id, body });
     },
@@ -65,6 +86,10 @@ beforeEach(() => {
   api.noShows = async () => [];
   api.reports = [];
   api.suspended = [];
+  api.holds = [];
+  api.held = [];
+  api.changes = [];
+  api.contact = [];
 });
 afterEach(cleanup);
 
@@ -82,6 +107,90 @@ function open(path: string) {
 }
 const tile = (name: string) => screen.getByText(name).closest(".kpi-tile")!;
 const restrictions = () => within(screen.getByRole("region", { name: "Restrictions" }));
+
+describe("Phone and email changes", () => {
+  const change = (n: number, by: string) => ({
+    change_id: `change-${n}`, user_id: ID, user_name: "Asha Rao", kind: "email", source: "staff", status: "requested",
+    old: "old@example.com", new: `new${n}@example.com`, reason: `Lost both ${n}`, requested_by: by, requested_by_name: "Some Admin",
+    requested_at: "2026-12-31T04:00:00Z", decided_by: null, decided_by_name: null, decided_at: null, decision_note: null,
+  });
+
+  it("asks for a new email only after the ID was compared", async () => {
+    open(`/admin/users/${ID}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Lost phone and email…" }));
+    const form = within(screen.getByRole("form", { name: "Ask for a new email" }));
+    const ask = form.getByRole("button", { name: "Ask a second admin" }) as HTMLButtonElement;
+    fireEvent.change(form.getByLabelText(/New email/), { target: { value: " asha.new@example.com " } });
+    fireEvent.change(form.getByLabelText(/Why\?/), { target: { value: "Video call done today" } });
+    expect(ask.disabled).toBe(true);
+    fireEvent.click(form.getByRole("checkbox"));
+    fireEvent.click(ask);
+    await screen.findByText(/Nothing changes until a different admin/);
+    expect(api.contact).toEqual([
+      ["email", ID, { email: "asha.new@example.com", reason: "Video call done today", id_compared: true }],
+    ]);
+  });
+
+  it("the admin who asked can only withdraw; another one approves", async () => {
+    api.changes = [change(1, "admin-1"), change(2, "admin-2")];
+    open(`/admin/users/${ID}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Withdraw…" }));
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Decide…" }));
+    const approve = screen.getByRole("button", { name: "Approve" }) as HTMLButtonElement;
+    expect(approve.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/What did you check/), { target: { value: "same face" } });
+    fireEvent.click(approve);
+    await waitFor(() => expect(api.contact).toEqual([["change-2", true, "same face"]]));
+  });
+
+  it("isn't there for a reviewer", async () => {
+    api.roles = ["reviewer"];
+    open(`/admin/users/${ID}`);
+    await screen.findByText("Restrictions");
+    expect(screen.queryByText("Phone and email changes")).toBeNull();
+  });
+});
+
+describe("Keep from being erased", () => {
+  const hold = (n: number, by: string) => ({
+    hold_id: `hold-${n}`, reason: `Police request ${n}`, placed_by: by, placed_by_name: "Some Admin", placed_at: "2026-12-20T04:00:00Z",
+    until: "2027-01-20T04:00:00Z", released_by: null, released_by_name: null, released_at: null, release_note: null, active: true,
+  });
+
+  it("needs a real reason and 1 to 180 days", async () => {
+    open(`/admin/users/${ID}`);
+    const form = within(await screen.findByRole("form", { name: "Place a hold" }));
+    const place = form.getByRole("button", { name: "Place hold" }) as HTMLButtonElement;
+    fireEvent.change(form.getByLabelText(/Why\?/), { target: { value: "too short" } });
+    expect(place.disabled).toBe(true);
+    fireEvent.change(form.getByLabelText(/Why\?/), { target: { value: " Police request 12/2026 " } });
+    fireEvent.change(form.getByLabelText(/Days/), { target: { value: "181" } });
+    expect(place.disabled).toBe(true);
+    fireEvent.change(form.getByLabelText(/Days/), { target: { value: "60" } });
+    fireEvent.click(place);
+    await waitFor(() => expect(api.held).toEqual([[ID, { reason: "Police request 12/2026", days: 60 }]]));
+  });
+
+  it("offers Release only for another admin's hold", async () => {
+    api.holds = [hold(1, "admin-1"), hold(2, "admin-2")];
+    open(`/admin/users/${ID}`);
+    await screen.findByText("Police request 1");
+    expect(screen.getAllByRole("button", { name: "Release…" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Release…" }));
+    fireEvent.change(screen.getByLabelText(/Why release it/), { target: { value: "case closed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Release hold" }));
+    await waitFor(() => expect(api.held).toEqual([["hold-2", "case closed"]]));
+  });
+
+  it("isn't there for a reviewer", async () => {
+    api.roles = ["reviewer"];
+    open(`/admin/users/${ID}`);
+    await screen.findByRole("region", { name: "Restrictions" });
+    expect(screen.queryByText("Keep from being erased")).toBeNull();
+  });
+});
 
 describe("Users", () => {
   it("lists everyone before a search, and one account status per tab", async () => {

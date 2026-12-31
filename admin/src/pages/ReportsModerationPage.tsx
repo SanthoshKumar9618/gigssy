@@ -15,6 +15,7 @@ import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
 import { neighbour } from "../components/shortcuts";
 import { StatusBadge } from "../components/StatusBadge";
+import { ReportChat } from "./safety/ReportChat";
 import {
   AUTO_HIDE_AT,
   daysValid as checkDays,
@@ -23,6 +24,7 @@ import {
   REPORT_TABS,
   reportersLabel,
   resolvedMessage,
+  SERIOUS_REASONS,
   suspensionLabel,
 } from "./safety/logic";
 import { formatAge, minutesSince } from "./ops/logic";
@@ -189,9 +191,12 @@ export function ReportsModerationPage() {
             {/* Touching the form picks this report, so a refresh can't move on to another one. */}
             <section className="split-detail" aria-label="Report" onFocusCapture={() => !mine && pick(current)}>
               <ReportDetail report={current} onlyThisUser={userId !== undefined} />
+              {isAdmin && current.job_id && <ReportChat key={`chat-${current.report_id}`} report={current} />}
               {status === "open" && isAdmin && (
                 <ResolveForm
                   key={current.report_id}
+                  holdsErasure={SERIOUS_REASONS.includes(current.reason)}
+                  userId={current.reported_user_id}
                   saving={resolve.isPending}
                   onSkip={rows.length > 1 ? skip : undefined}
                   onSubmit={(action, note, days) => resolve.mutate({ report: current, action, note, days })}
@@ -251,10 +256,14 @@ function ReportDetail({ report: r, onlyThisUser }: { report: SafetyReportItem; o
 }
 
 function ResolveForm({
+  holdsErasure,
+  userId,
   saving,
   onSkip,
   onSubmit,
 }: {
+  holdsErasure: boolean;
+  userId: string;
   saving: boolean;
   onSkip?: () => void;
   onSubmit: (action: ReportAction, note: string, days: number | null) => void;
@@ -317,6 +326,13 @@ function ResolveForm({
           disabled={saving}
         />
       </label>
+
+      {holdsErasure && (
+        <small>
+          While this report is open, the account can't be erased. After your decision a waiting deletion goes on. Need the data
+          longer? First place a hold on <Link to={`/admin/users/${userId}`}>their page</Link>.
+        </small>
+      )}
 
       <div style={{ display: "flex", gap: "0.5rem" }}>
         <button

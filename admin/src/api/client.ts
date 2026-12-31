@@ -20,6 +20,8 @@ import type {
   Rules,
   Signal,
   Signals,
+  SecondStepSetup,
+  SecondStepState,
   StaffMember,
   SystemHealth,
   StaffDispute,
@@ -44,6 +46,9 @@ import type {
   UserPlan,
   WeeklyMetrics,
   DeletionRequestItem,
+  ReportChat,
+  ContactChange,
+  UserHolds,
   MapUsage,
   OpsKpiSnapshot,
   ProblemDetail,
@@ -103,13 +108,15 @@ export function createApiClient(
   fetchImpl: FetchFn = (input, init) => fetch(input, init),
   store: TokenStore = defaultTokenStore,
   baseUrl: string = BASE_URL,
-  onSessionExpired: () => void = () => undefined
+  onSessionExpired: () => void = () => undefined,
+  onSecondStepNeeded: () => void = () => undefined
 ) {
   let refreshing: Promise<boolean> | null = null;
 
   async function parse<T>(res: Response): Promise<T> {
     if (!res.ok) {
       const body = (await res.json().catch(() => null)) as ProblemDetail | null;
+      if (body?.code === "SECOND_STEP_NEEDED") onSecondStepNeeded();
       if (body?.code) throw new ApiError(body);
       throw new ApiError({
         type: "about:blank",
@@ -363,6 +370,44 @@ export function createApiClient(
       return request<SafetyReportItem[]>(`/admin/v1/reports?${q}`);
     },
 
+    /** Admins only. Every call is audited (`report.chat_view`): ask on a click, never in a loop. */
+    getReportChat: (reportId: string) => request<ReportChat>(`/admin/v1/reports/${encodeURIComponent(reportId)}/chat`),
+
+    // ---------------------------------------------------------------- legal holds (A3), admins only
+    getHolds: (userId: string) => request<UserHolds>(`/admin/v1/users/${encodeURIComponent(userId)}/holds`),
+
+    placeHold: (userId: string, b: { reason: string; days: number }) =>
+      request<UserHolds>(`/admin/v1/users/${encodeURIComponent(userId)}/holds`, { method: "POST", body: JSON.stringify(b) }),
+
+    /** 403 = the admin who placed it; 409 = already ended. */
+    releaseHold: (holdId: string, note: string) =>
+      request<void>(`/admin/v1/holds/${encodeURIComponent(holdId)}/release`, { method: "POST", body: JSON.stringify({ note }) }),
+
+    // ---------------------------------------------------------------- phone and email changes (A4), admins only
+    listContactChanges: (f: { status?: ContactChange["status"]; userId?: string; limit?: number; offset?: number }) => {
+      const q = new URLSearchParams({ limit: String(f.limit ?? 100), offset: String(f.offset ?? 0) });
+      if (f.status) q.set("status", f.status);
+      if (f.userId) q.set("user_id", f.userId);
+      return request<ContactChange[]>(`/admin/v1/contact-changes?${q}`);
+    },
+
+    /** Nothing changes until a second admin approves. */
+    askNewEmail: (userId: string, b: { email: string; reason: string; id_compared: true }) =>
+      request<{ change_id: string }>(`/admin/v1/users/${encodeURIComponent(userId)}/contact/email`, { method: "POST", body: JSON.stringify(b) }),
+
+    askPhoneRemoval: (userId: string, reason: string) =>
+      request<{ change_id: string }>(`/admin/v1/users/${encodeURIComponent(userId)}/contact/remove-phone`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      }),
+
+    /** 403 TWO_PERSON_RULE = the admin who asked can't approve. */
+    decideContactChange: (changeId: string, approve: boolean, note: string) =>
+      request<void>(`/admin/v1/contact-changes/${encodeURIComponent(changeId)}/decision`, {
+        method: "POST",
+        body: JSON.stringify({ approve, note }),
+      }),
+
     resolveReport: (
       reportId: string,
       payload: { action: ReportAction; note: string; duration_days?: number | null }
@@ -472,6 +517,22 @@ export function createApiClient(
       return requestFile(`/admin/v1/excel/${kind}?${new URLSearchParams(used)}`, { method: "POST" });
     },
 
+    // ---------------------------------------------------------------- second sign-in step (A5)
+    getSecondStep: () => request<SecondStepState>("/admin/v1/second-step"),
+    /** 422 SECOND_STEP_WRONG_CODE, 429 SECOND_STEP_LOCKED after five. */
+    verifySecondStep: (code: string) =>
+      request<void>("/admin/v1/second-step/verify", { method: "POST", body: JSON.stringify({ code }) }),
+    /** A new key. ``code`` is needed when an authenticator is set up already. */
+    startSecondStep: (code?: string) =>
+      request<SecondStepSetup>("/admin/v1/second-step/setup", { method: "POST", body: JSON.stringify({ code: code ?? null }) }),
+    confirmSecondStep: (code: string) =>
+      request<{ recovery_codes: string[] }>("/admin/v1/second-step/setup/confirm", { method: "POST", body: JSON.stringify({ code }) }),
+    newRecoveryCodes: (code: string) =>
+      request<{ recovery_codes: string[] }>("/admin/v1/second-step/recovery-codes", { method: "POST", body: JSON.stringify({ code }) }),
+    /** Admins only, audited. 403 = your own, 409 = they have none. */
+    resetSecondStep: (userId: string, reason: string) =>
+      request<void>(`/admin/v1/staff/${encodeURIComponent(userId)}/second-step/reset`, { method: "POST", body: JSON.stringify({ reason }) }),
+
     listStaff: () => request<StaffMember[]>("/admin/v1/staff"),
 
     /** Admins only, audited. 409 = the account is an admin's, or not active. */
@@ -481,9 +542,10 @@ export function createApiClient(
         body: JSON.stringify(body),
       }),
 
-    // ---------------------------------------------------------------- cases about gigs (6.2)
-    getDisputes: (f: { status?: StaffDispute["status"]; userId?: string; limit?: number; offset?: number } = {}) => {
+    // ---------------------------------------------------------------- help cases (6.2, A2)
+    getDisputes: (f: { status?: StaffDispute["status"]; about?: "gig" | "account"; userId?: string; limit?: number; offset?: number } = {}) => {
       const q = new URLSearchParams({ status: f.status ?? "open", limit: String(f.limit ?? 100), offset: String(f.offset ?? 0) });
+      if (f.about) q.set("about", f.about);
       if (f.userId) q.set("user_id", f.userId);
       return request<StaffDispute[]>(`/admin/v1/disputes?${q}`);
     },
@@ -586,6 +648,17 @@ export function onSessionExpired(listener: () => void): () => void {
   return () => sessionExpiredListeners.delete(listener);
 }
 
-export const gigssyWebApi = createApiClient(undefined, undefined, undefined, () =>
-  sessionExpiredListeners.forEach((listener) => listener())
+/** A staff page answered "enter the code first": the layout shows the code screen. */
+const secondStepListeners = new Set<() => void>();
+export function onSecondStepNeeded(listener: () => void): () => void {
+  secondStepListeners.add(listener);
+  return () => secondStepListeners.delete(listener);
+}
+
+export const gigssyWebApi = createApiClient(
+  undefined,
+  undefined,
+  undefined,
+  () => sessionExpiredListeners.forEach((listener) => listener()),
+  () => secondStepListeners.forEach((listener) => listener())
 );

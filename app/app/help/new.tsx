@@ -9,10 +9,11 @@ import { queryKeys, useApplicants, useDisputes, useJob, useMyApplications, useMy
 import { failedToLoad } from "../../src/api/queryState";
 import { CaseCard } from "../../src/components/CaseCard";
 import { DangerBar } from "../../src/components/DangerBar";
+import { KindChoice } from "../../src/components/KindChoice";
 import { useT } from "../../src/i18n";
-import { type DisputeKind, kindLabel, kindsFor, mayHaveCase, MESSAGE_MAX, newCaseProblem } from "../../src/lib/disputes";
+import { type DisputeKind, kindsFor, mayHaveCase, MESSAGE_MAX, newCaseProblem } from "../../src/lib/disputes";
 import { formatStart } from "../../src/lib/format";
-import { colors, radii, shadows, spacing, touch } from "../../src/theme/tokens";
+import { colors, shadows, spacing, touch } from "../../src/theme/tokens";
 import { BottomBar, Button, Card, Chip, EmptyState, ErrorState, LoadingState, Screen, Text, TextField } from "../../src/ui";
 import { ChevronRight, SendHorizontal } from "../../src/ui/icons";
 
@@ -133,25 +134,7 @@ function CaseForm({ jobId }: { jobId: string }) {
           </Text>
         </Card>
         <Text variant="heading">{t("report.what")}</Text>
-        <View accessibilityRole="radiogroup" accessibilityLabel={t("report.what")} style={styles.kinds}>
-          {kindsFor(isClient).map((k) => {
-            const on = kind === k;
-            return (
-              <Pressable
-                key={k}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: on }}
-                onPress={() => setKind(k)}
-                style={[styles.kind, on && styles.kindOn]}
-              >
-                <Text variant={on ? "bodyStrong" : "body"} style={styles.flex}>
-                  {t(kindLabel(k))}
-                </Text>
-                <View style={[styles.radio, on && styles.radioOn]}>{on ? <View style={styles.dot} /> : null}</View>
-              </Pressable>
-            );
-          })}
-        </View>
+        <KindChoice label={t("report.what")} kinds={kindsFor(isClient)} value={kind} onChange={setKind} />
         {workers.length > 1 ? (
           <>
             <Text variant="bodyStrong">{t("newcase.who")}</Text>
@@ -213,31 +196,5 @@ const styles = StyleSheet.create({
     ...shadows.card,
   },
   pressed: { backgroundColor: colors.surfaceMuted },
-  kinds: { gap: spacing.sm },
-  kind: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.sm + 4,
-    minHeight: touch.minHeight + 4,
-    paddingHorizontal: 14,
-    paddingVertical: spacing.xs,
-    borderRadius: 16,
-    borderWidth: 2,
-    borderColor: "transparent",
-    backgroundColor: colors.surface,
-    ...shadows.card,
-  },
-  kindOn: { borderColor: colors.amber },
-  radio: {
-    width: 22,
-    height: 22,
-    borderRadius: radii.pill,
-    borderWidth: 2,
-    borderColor: colors.inkMuted,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  radioOn: { borderColor: colors.amberInk },
-  dot: { width: 12, height: 12, borderRadius: radii.pill, backgroundColor: colors.amberInk },
   people: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
 });

@@ -13,6 +13,7 @@ import { PageTitle } from "../components/PageTitle";
 import { neighbour } from "../components/shortcuts";
 import { StatusBadge } from "../components/StatusBadge";
 import {
+  ABOUT_OPTIONS,
   ANSWERS,
   type Answer,
   answerValid,
@@ -20,12 +21,13 @@ import {
   KIND_LABEL,
   nextStep,
   otherRole,
+  parseAbout,
   parseDisputeStatus,
   personName,
   whatHappened,
 } from "./disputes/logic";
 import { formatAge, minutesSince } from "./ops/logic";
-import { when } from "./users/logic";
+import { isActiveSuspension, when } from "./users/logic";
 
 const KEY = ["admin", "disputes"] as const;
 const PAGE = 100;
@@ -49,7 +51,7 @@ interface AnswerInput {
   otherMessage: string | null;
 }
 
-/** Cases about gigs (redesign 6.2): the list on the left, one case and its answer on the right. */
+/** Help cases, about a gig (redesign 6.2) or about an account (A2): the list on the left, one case and its answer on the right. */
 export function DisputesPage() {
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<NoticeValue | null>(null);
@@ -59,8 +61,9 @@ export function DisputesPage() {
   const [params, setParams] = useSearchParams();
   const status = parseDisputeStatus(params.get("status"));
   const userId = params.get("user") ?? undefined;
+  const about = parseAbout(params.get("about"));
 
-  const listKey = [...KEY, "list", status, userId ?? "all"];
+  const listKey = [...KEY, "list", status, userId ?? "all", about ?? "all"];
   const list = listKey.join("/");
   const [picked, setPicked] = useState<{ list: string; dispute: StaffDispute } | null>(null);
   const pick = (dispute: StaffDispute | null) => setPicked(dispute && { list, dispute });
@@ -68,7 +71,7 @@ export function DisputesPage() {
   const { query: disputes, rows, count } = usePagedList({
     queryKey: listKey,
     pageSize: PAGE,
-    load: (limit, offset) => gigssyWebApi.getDisputes({ status, userId, limit, offset }),
+    load: (limit, offset) => gigssyWebApi.getDisputes({ status, about, userId, limit, offset }),
     rowsOf: (page) => page,
     rowId: disputeId,
     refetchInterval: 60_000,
@@ -112,7 +115,7 @@ export function DisputesPage() {
         text:
           v.answer === "ask"
             ? `${caseNumber(v.dispute)}: question sent.`
-            : `${caseNumber(v.dispute)} is decided and the person was told.${next ? " The decision moves no money and removes no no-show by itself." : ""}`,
+            : `${caseNumber(v.dispute)} is decided and the person was told.${next ? " The decision changes nothing else by itself: do that next." : ""}`,
         link: next,
       });
       if (v.answer === "ask" && status === "waiting") refresh(); // it stays on this tab
@@ -133,8 +136,12 @@ export function DisputesPage() {
     },
   });
 
-  function show(nextStatus: string, user?: string) {
-    setParams({ ...(nextStatus !== "open" ? { status: nextStatus } : {}), ...(user ? { user } : {}) });
+  function show(nextStatus: string, user?: string, nextAbout: string | undefined = about) {
+    setParams({
+      ...(nextStatus !== "open" ? { status: nextStatus } : {}),
+      ...(nextAbout ? { about: nextAbout } : {}),
+      ...(user ? { user } : {}),
+    });
   }
 
   const busy = answer.isPending || assign.isPending;
@@ -145,7 +152,7 @@ export function DisputesPage() {
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
         <PageTitle icon={Scale} title="Disputes">
-          Problems people report about a gig, longest wait first. Every answer is logged. Reviewers read; admins answer and decide.
+          Problems people report about a gig or their account, longest wait first. Every answer is logged. Reviewers read; admins answer and decide.
         </PageTitle>
         <button type="button" className="btn btn-outline" onClick={refresh}>
           <RefreshCw size={16} /> Refresh
@@ -166,6 +173,18 @@ export function DisputesPage() {
           userId={userId}
           onShowEveryone={() => show(status)}
         />
+        <div className="panel-bar audit-filters">
+          <label>
+            Show
+            <select value={about ?? ""} onChange={(e) => show(status, userId, e.target.value)}>
+              {ABOUT_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         {disputes.isError && (
           <p role="alert" className="panel-line">
             {describeError(disputes.error)}
@@ -240,7 +259,8 @@ function CaseHead({ dispute: d, myId }: { dispute: StaffDispute; myId?: string }
         <div className="split-meta">
           <span className="mono">{caseNumber(d)}</span>
           <span>
-            opened by <Link to={`/admin/users/${d.opened_by}`}>{personName(d.opened_by_name)}</Link> ({d.opened_as})
+            opened by <Link to={`/admin/users/${d.opened_by}`}>{personName(d.opened_by_name)}</Link>
+            {d.opened_as && ` (${d.opened_as})`}
           </span>
           {d.against_id && (
             <span>
@@ -270,17 +290,27 @@ function CaseHead({ dispute: d, myId }: { dispute: StaffDispute; myId?: string }
 function CaseBody({ dispute: d }: { dispute: StaffDisputeDetail }) {
   const job = useQuery({
     queryKey: ["admin", "job", d.job_id],
-    queryFn: () => gigssyWebApi.getAdminJob(d.job_id),
+    queryFn: () => gigssyWebApi.getAdminJob(d.job_id!),
+    enabled: d.job_id !== null,
   });
   return (
     <>
       <dl className="case-facts">
-        <div>
-          <dt>Gig</dt>
-          <dd>
-            <Link to={`/admin/jobs/${d.job_id}`}>{d.job_title ?? "Open the gig"}</Link>
-          </dd>
-        </div>
+        {d.job_id ? (
+          <div>
+            <dt>Gig</dt>
+            <dd>
+              <Link to={`/admin/jobs/${d.job_id}`}>{d.job_title ?? "Open the gig"}</Link>
+            </dd>
+          </div>
+        ) : (
+          <div>
+            <dt>Account</dt>
+            <dd>
+              <Link to={`/admin/users/${d.opened_by}`}>ID check, plan and history</Link>
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Orders</dt>
           <dd>
@@ -300,6 +330,8 @@ function CaseBody({ dispute: d }: { dispute: StaffDisputeDetail }) {
           </dd>
         </div>
       </dl>
+
+      {d.kind === "appeal" && <WhySuspended userId={d.opened_by} />}
 
       <div className="split-quote" role="group" aria-label="What happened">
         <strong>What happened</strong>
@@ -329,6 +361,38 @@ function CaseBody({ dispute: d }: { dispute: StaffDisputeDetail }) {
         ))}
       </ol>
     </>
+  );
+}
+
+/** For an appeal: the staff note behind the suspension. The person never sees it, because it can
+ * name who reported them; the admin explains it in their own words. */
+function WhySuspended({ userId }: { userId: string }) {
+  const suspensions = useQuery({
+    queryKey: ["admin", "user", userId, "suspensions"],
+    queryFn: () => gigssyWebApi.getUserSuspensions(userId),
+  });
+  const active = suspensions.data?.filter((s) => isActiveSuspension(s)) ?? [];
+  return (
+    <div className="split-quote" role="group" aria-label="Why they are suspended">
+      <strong>Why they are suspended (only staff see this)</strong>
+      {suspensions.isError ? (
+        <span role="alert">{describeError(suspensions.error)}</span>
+      ) : suspensions.isPending ? (
+        <span>Loading…</span>
+      ) : active.length === 0 ? (
+        <span>Not suspended now. A pause after two no-shows is on their page.</span>
+      ) : (
+        active.map((s) => (
+          <span key={s.id}>
+            {s.reason}{" "}
+            <small>
+              since {when(s.starts_at)}, {s.ends_at ? `until ${when(s.ends_at)}` : "until lifted"}
+              {s.source === "auto" && ", automatic"}
+            </small>
+          </span>
+        ))
+      )}
+    </div>
   );
 }
 

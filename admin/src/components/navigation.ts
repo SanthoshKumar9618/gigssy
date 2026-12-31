@@ -2,6 +2,7 @@ import {
   Briefcase,
   CalendarCheck,
   ChartColumn,
+  ContactRound,
   Eraser,
   FileSpreadsheet,
   FileText,
@@ -63,6 +64,7 @@ export const NAV_GROUPS: Array<{ title?: string; items: NavItem[] }> = [
     title: "Marketplace",
     items: [
       { to: "/admin/users", label: "Users", icon: Users },
+      { to: "/admin/contact-changes", label: "Phone and email", icon: ContactRound, count: "contact_changes_waiting" },
       { to: "/admin/jobs", label: "Jobs", icon: Briefcase },
       { to: "/admin/categories", label: "Categories", icon: LayoutGrid },
     ],

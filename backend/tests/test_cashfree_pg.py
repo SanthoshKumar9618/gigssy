@@ -321,6 +321,7 @@ def _production(**changes: Any) -> Any:
         otp_channel="email",
         email_provider="msg91",
         push_provider="fcm",
+        staff_second_step=True,
         storage_backend="gcs",
         payment_gateway="cashfree",
         cashfree_pg_client_id="live_id",

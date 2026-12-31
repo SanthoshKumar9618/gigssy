@@ -59,6 +59,10 @@ SELECT
   (SELECT count(*) FROM identity.deletion_requests
     WHERE status = 'in_progress' AND started_at < now() - interval '1 hour')
       AS deletions_stuck,
+  (SELECT count(*) FROM identity.contact_changes WHERE status = 'requested')
+      AS contact_changes_waiting,
+  (SELECT COALESCE(floor(extract(epoch FROM now() - min(requested_at)) / 60), 0)
+     FROM identity.contact_changes WHERE status = 'requested') AS oldest_contact_change_minutes,
   (SELECT count(*) FROM payments.refunds WHERE status IN ('requested','approved'))
       AS refunds_waiting,
   (SELECT COALESCE(floor(extract(epoch FROM now() - min(created_at)) / 60), 0)
@@ -97,6 +101,8 @@ def read_kpis(session_factory: sessionmaker[Session]) -> OpsKpiSnapshot:
         apply_bans_active=int(row["apply_bans_active"]),
         deletions_pending=int(row["deletions_pending"]),
         deletions_stuck=int(row["deletions_stuck"]),
+        contact_changes_waiting=int(row["contact_changes_waiting"]),
+        oldest_contact_change_minutes=int(row["oldest_contact_change_minutes"]),
         refunds_waiting=int(row["refunds_waiting"]),
         oldest_refund_minutes=int(row["oldest_refund_minutes"]),
         refunds_failed=int(row["refunds_failed"]),

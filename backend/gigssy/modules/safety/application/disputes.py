@@ -1,8 +1,12 @@
-"""Help and disputes (redesign step 6.2): a person opens a case about a gig, staff answer it.
+"""Help and disputes (redesign step 6.2; A2): a person opens a case, staff answer it.
 
 * Who may open one: the gig's client, or a worker the client accepted on it. Jobs answers that
   (``GigParties``, composition root), so Safety never reads Jobs' tables.
-* One running case per person per gig. The same request again returns the same case.
+* A case can also be about the account instead of a gig (A2: an appeal, the ID check, a payment,
+  the account, the app). Anyone signed in may open one, a suspended person too: it is their way
+  to say that we made a mistake.
+* One running case per person per gig, or per kind when there is no gig. The same request again
+  returns the same case.
 * The case is private to the person who opened it. The other person only hears about it if
   staff write to them when deciding.
 * Deciding moves no money and removes no no-show: refunds keep their own two-admin approval and
@@ -17,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
+from gigssy.modules.safety.domain.models import ACCOUNT_KINDS
 from gigssy.shared.audit import AuditEntry, AuditWriter
 from gigssy.shared.kernel import (
     Clock,
@@ -60,15 +65,17 @@ GigParties = Callable[[uuid.UUID], GigPeople | None]
 
 
 class DisputesStore(Protocol):
-    def running(self, user_id: uuid.UUID, job_id: uuid.UUID) -> dict[str, Any] | None: ...
+    def running(
+        self, user_id: uuid.UUID, job_id: uuid.UUID | None, kind: str
+    ) -> dict[str, Any] | None: ...
     def opened_since(self, user_id: uuid.UUID, since: datetime) -> int: ...
     def insert(
         self,
         dispute_id: uuid.UUID,
         opened_by: uuid.UUID,
-        opened_as: str,
+        opened_as: str | None,
         against_id: uuid.UUID | None,
-        job_id: uuid.UUID,
+        job_id: uuid.UUID | None,
         kind: str,
         now: datetime,
     ) -> bool: ...
@@ -92,7 +99,12 @@ class DisputesStore(Protocol):
     ) -> None: ...
     def mine(self, user_id: uuid.UUID, limit: int) -> list[dict[str, Any]]: ...
     def queue(
-        self, status: str, user_id: uuid.UUID | None, limit: int, offset: int
+        self,
+        status: str,
+        user_id: uuid.UUID | None,
+        limit: int,
+        offset: int,
+        about: str | None = None,
     ) -> list[dict[str, Any]]: ...
     def cases_about_or_by(self, user_id: uuid.UUID, besides: uuid.UUID) -> int: ...
 
@@ -140,21 +152,16 @@ class MyDisputes:
     def open(
         self,
         user_id: uuid.UUID,
-        job_id: uuid.UUID,
+        job_id: uuid.UUID | None,
         kind: str,
         body: str,
         about: uuid.UUID | None,
     ) -> dict[str, Any]:
-        gig = self.gig_parties(job_id)
-        if gig is None:
-            raise NotFound("job")
-        opened_as, against = _other_person(gig, user_id, about)
-        if opened_as == "client" and kind in WORKER_ONLY:
-            raise DomainError("only the worker can open this kind of case")
+        opened_as, against = self._parties(user_id, job_id, kind, about)
         now = self.clock.now()
         dispute_id = new_id()
         with self.uow_factory() as uow:
-            running = uow.disputes.running(user_id, job_id)
+            running = uow.disputes.running(user_id, job_id, kind)
             if running is None:
                 if uow.disputes.opened_since(user_id, now - DAY) >= MAX_CASES_PER_DAY:
                     raise TooManyDisputes("too many new cases today; try again tomorrow")
@@ -162,13 +169,33 @@ class MyDisputes:
                     uow.disputes.add_message(new_id(), dispute_id, "user", user_id, body, now)
                     uow.commit()
                 else:  # the same person won the race on another connection
-                    running = uow.disputes.running(user_id, job_id)
+                    running = uow.disputes.running(user_id, job_id, kind)
             if running is not None:
                 first = uow.disputes.messages(running["dispute_id"])[:1]
                 if running["kind"] != kind or not first or first[0]["body"] != body:
-                    raise DisputeOpen("you already have an open case about this gig")
+                    raise DisputeOpen("you already have an open case about this")
                 dispute_id = running["dispute_id"]
         return self.get(user_id, dispute_id)
+
+    def _parties(
+        self, user_id: uuid.UUID, job_id: uuid.UUID | None, kind: str, about: uuid.UUID | None
+    ) -> tuple[str | None, uuid.UUID | None]:
+        """(opened as, the other person); both None for a case that isn't about a gig."""
+        if (kind in ACCOUNT_KINDS) != (job_id is None):
+            raise DomainError(
+                "this kind of case needs a gig" if job_id is None else "this kind has no gig"
+            )
+        if job_id is None:
+            if about is not None:
+                raise DomainError("to tell us about a person, report them")
+            return None, None
+        gig = self.gig_parties(job_id)
+        if gig is None:
+            raise NotFound("job")
+        opened_as, against = _other_person(gig, user_id, about)
+        if opened_as == "client" and kind in WORKER_ONLY:
+            raise DomainError("only the worker can open this kind of case")
+        return opened_as, against
 
     def list(self, user_id: uuid.UUID) -> list[dict[str, Any]]:
         with self.uow_factory() as uow:
@@ -208,8 +235,12 @@ class MyDisputes:
         return self.get(user_id, dispute_id)
 
     def _titles(self, rows: Rows) -> Rows:
-        gigs = self.gig_labels([*{r["job_id"] for r in rows}])
-        return [r | {"job_title": gigs.get(r["job_id"], (None, None))[0]} for r in rows]
+        return _with_titles(rows, self.gig_labels)
+
+
+def _with_titles(rows: Rows, gig_labels: GigLabels) -> Rows:
+    gigs = gig_labels([*{r["job_id"] for r in rows if r["job_id"]}])
+    return [r | {"job_title": gigs.get(r["job_id"], (None, None))[0]} for r in rows]
 
 
 def _mine(d: dict[str, Any]) -> dict[str, Any]:
@@ -230,12 +261,16 @@ class StaffDisputes:
     gig_labels: GigLabels
 
     def queue(
-        self, status: str, user_id: uuid.UUID | None = None, limit: int = 100, offset: int = 0
+        self,
+        status: str,
+        user_id: uuid.UUID | None = None,
+        limit: int = 100,
+        offset: int = 0,
+        about: str | None = None,
     ) -> list[dict[str, Any]]:
         with self.uow_factory() as uow:
-            rows = uow.disputes.queue(status, user_id, limit, offset)
-        gigs = self.gig_labels([*{r["job_id"] for r in rows}])
-        return [r | {"job_title": gigs.get(r["job_id"], (None, None))[0]} for r in rows]
+            rows = uow.disputes.queue(status, user_id, limit, offset, about)
+        return _with_titles(rows, self.gig_labels)
 
     def get(self, dispute_id: uuid.UUID) -> dict[str, Any]:
         with self.uow_factory() as uow:
@@ -249,8 +284,7 @@ class StaffDisputes:
                 if d["against_id"]
                 else 0
             )
-        d["job_title"] = self.gig_labels([d["job_id"]]).get(d["job_id"], (None, None))[0]
-        return d
+        return _with_titles([d], self.gig_labels)[0]
 
     def assign(self, staff_id: uuid.UUID, dispute_id: uuid.UUID, ip: str | None) -> None:
         now = self.clock.now()

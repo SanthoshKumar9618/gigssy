@@ -35,11 +35,14 @@ class SqlDisputes:
     def _count(self, sql: str, params: dict[str, Any]) -> int:
         return int(self._s.execute(text(sql), params).scalar_one())
 
-    def running(self, user_id: uuid.UUID, job_id: uuid.UUID) -> dict[str, Any] | None:
+    def running(
+        self, user_id: uuid.UUID, job_id: uuid.UUID | None, kind: str
+    ) -> dict[str, Any] | None:
+        same = "d.job_id = :j" if job_id else "d.job_id IS NULL AND d.kind = :k"
         rows = self._rows(
             f"{_CASE} FROM safety.disputes d "
-            "WHERE d.opened_by = :u AND d.job_id = :j AND d.status <> 'resolved'",
-            {"u": user_id, "j": job_id},
+            f"WHERE d.opened_by = :u AND {same} AND d.status <> 'resolved'",
+            {"u": user_id, "j": job_id, "k": kind},
         )
         return rows[0] if rows else None
 
@@ -53,20 +56,21 @@ class SqlDisputes:
         self,
         dispute_id: uuid.UUID,
         opened_by: uuid.UUID,
-        opened_as: str,
+        opened_as: str | None,
         against_id: uuid.UUID | None,
-        job_id: uuid.UUID,
+        job_id: uuid.UUID | None,
         kind: str,
         now: datetime,
     ) -> bool:
-        """False = this person already has a running case about this gig (unique index)."""
+        """False = this person already has a running case about this gig, or of this
+        kind when it isn't about a gig (two unique indexes)."""
         row = self._s.execute(
             text(
                 """
                 INSERT INTO safety.disputes (id, opened_by, opened_as, against_id, job_id, kind,
                                              waiting_since, created_at, updated_at)
                 VALUES (:id, :by, :role, :against, :job, :kind, :now, :now, :now)
-                ON CONFLICT (opened_by, job_id) WHERE status <> 'resolved' DO NOTHING
+                ON CONFLICT DO NOTHING
                 RETURNING id
                 """
             ),
@@ -172,7 +176,12 @@ class SqlDisputes:
         )
 
     def queue(
-        self, status: str, user_id: uuid.UUID | None, limit: int, offset: int
+        self,
+        status: str,
+        user_id: uuid.UUID | None,
+        limit: int,
+        offset: int,
+        about: str | None = None,
     ) -> list[dict[str, Any]]:
         """Open: longest wait first. Waiting: longest silence first. Decided: newest first."""
         order = {
@@ -180,8 +189,9 @@ class SqlDisputes:
             "waiting": "d.updated_at ASC",
             "resolved": "d.decided_at DESC",
         }[status]
+        only = {"gig": "AND d.job_id IS NOT NULL ", "account": "AND d.job_id IS NULL ", None: ""}
         return self._rows(
-            f"{_WITH_NAMES} WHERE d.status = :s AND (CAST(:u AS uuid) IS NULL "
+            f"{_WITH_NAMES} WHERE d.status = :s {only[about]}AND (CAST(:u AS uuid) IS NULL "
             "OR d.opened_by = CAST(:u AS uuid) OR d.against_id = CAST(:u AS uuid)) "
             f"ORDER BY {order}, d.id LIMIT :n OFFSET :skip",
             {"s": status, "u": user_id, "n": limit, "skip": offset},

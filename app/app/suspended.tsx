@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { useRouter } from "expo-router";
+import { type Href, useRouter } from "expo-router";
 import { StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../src/api/client";
 import { useMe, useMeta } from "../src/api/queries";
@@ -14,7 +14,8 @@ import { Ban } from "../src/ui/icons";
 
 /**
  * Opened from the "account on hold" alert and from Profile. The API says only that the account is
- * suspended: no reason and no end date, so this page doesn't show any.
+ * suspended: no reason and no end date, so this page doesn't show any. Asking us to look again
+ * opens a case (A2); staff explain the reason there in their own words.
  */
 export default function SuspendedScreen() {
   const { t } = useT();
@@ -48,11 +49,12 @@ export default function SuspendedScreen() {
         </Card>
         <SupportContact />
       </Screen>
-      {legal ? (
-        <BottomBar>
+      <BottomBar>
+        <Button title={t("suspended.appeal")} variant="accent" block onPress={() => router.push("/help/account?kind=appeal" as Href)} />
+        {legal ? (
           <Button title={t("suspended.rules")} variant="secondary" block onPress={() => openLink(legal.terms_url)} />
-        </BottomBar>
-      ) : null}
+        ) : null}
+      </BottomBar>
     </View>
   );
 }

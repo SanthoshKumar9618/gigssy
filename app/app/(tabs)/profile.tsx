@@ -70,7 +70,7 @@ function MeCard() {
             {u.display_name}
           </Text>
           <Text variant="caption" color="inkMuted">
-            {t("profile.mobileEnding", { last4: u.phone_last4 })}
+            {u.phone_last4 ? t("profile.mobileEnding", { last4: u.phone_last4 }) : t("contact.noPhone")}
             {u.home_city_code ? ` · ${cityName(u.home_city_code)}` : ""}
           </Text>
           <View style={styles.badges}>

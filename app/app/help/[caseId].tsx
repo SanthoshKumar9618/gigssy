@@ -9,7 +9,7 @@ import { queryKeys, useDispute, useMeta } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { RefreshNote } from "../../src/components/RefreshNote";
 import { useT } from "../../src/i18n";
-import { caseNumber, caseState, caseStep, kindLabel, MESSAGE_MAX } from "../../src/lib/disputes";
+import { caseNumber, caseState, caseStep, kindLabel, MESSAGE_MAX, newCasePath } from "../../src/lib/disputes";
 import { clock } from "../../src/lib/format";
 import { dayLabel, shortWhen } from "../../src/lib/notifications";
 import { makeUuid } from "../../src/lib/uuid";
@@ -141,7 +141,7 @@ export default function CaseScreen() {
             title={t("case.newOne")}
             variant="secondary"
             block
-            onPress={() => router.push(`/help/new?jobId=${d.job_id}` as Href)}
+            onPress={() => router.push(newCasePath(d) as Href)}
           />
         </BottomBar>
       ) : (

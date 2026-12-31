@@ -422,6 +422,16 @@ export function useMyPayment(paymentId: string) {
   });
 }
 
+/** What I sign in with, masked (A4). */
+export function useContact() {
+  const enabled = useSignedIn();
+  return useQuery({
+    queryKey: queryKeys.contact,
+    queryFn: ({ signal }) => api.get("/v1/me/contact", { signal }),
+    enabled,
+  });
+}
+
 /** My cases about gigs: running ones first. */
 export function useDisputes() {
   const enabled = useSignedIn();

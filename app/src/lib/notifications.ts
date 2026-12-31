@@ -32,6 +32,9 @@ export function inboxTarget(item: { type: string; data?: Record<string, unknown>
     case "no_show":
     case "no_show_voided":
       return job ? `/jobs/${job}` : "/applications";
+    case "contact_changed":
+    case "second_step_changed": // staff only; "Not you?" = password and sign out everywhere
+      return "/settings";
     case "account_warning":
       return "/(tabs)/profile";
     case "account_suspended":
@@ -131,6 +134,8 @@ export function inboxKind(type: string): InboxKind {
     case "no_show":
     case "account_warning":
     case "account_suspended":
+    case "contact_changed":
+    case "second_step_changed":
     case "plan_ending":
     case "job_cancelled":
     case "worker_withdrew":

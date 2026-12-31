@@ -200,7 +200,14 @@ class ConsoleEmailCodeSender:
 
     def __init__(self, echo: bool = True) -> None:
         self.sent: list[tuple[str, str]] = []
+        self.notices: list[tuple[str, str]] = []
         self._echo = echo
+
+    def send_notice(self, email: str, changed: str) -> bool:
+        self.notices.append((email, changed))
+        if self._echo:
+            print(f"[DEV EMAIL] {mask_email(email)}: your {changed} was changed", file=sys.stderr)
+        return True
 
     def send(self, email: str, code: str) -> None:
         self.sent.append((email, code))
@@ -255,6 +262,7 @@ class Msg91EmailCodeSender:
     from_name: str = "Gigssy"
     http: object | None = None
     url: str = MSG91_EMAIL_URL
+    notice_template_id: str = ""  # "your {{changed}} was changed"; "" = not made in MSG91 yet
 
     def __post_init__(self) -> None:
         missing = [
@@ -280,6 +288,16 @@ class Msg91EmailCodeSender:
             )
 
     def send(self, email: str, code: str) -> None:
+        self._send(email, self.template_id, {"otp": code})
+
+    def send_notice(self, email: str, changed: str) -> bool:
+        """Tell an address that the account's ``changed`` ("mobile number") is a new one now."""
+        if not self.notice_template_id:
+            return False
+        self._send(email, self.notice_template_id, {"changed": changed})
+        return True
+
+    def _send(self, email: str, template_id: str, variables: dict[str, str]) -> None:
         import httpx
 
         from gigssy.shared.resilience import TransientError, retry
@@ -287,10 +305,10 @@ class Msg91EmailCodeSender:
         client = self.http
         assert isinstance(client, httpx.Client)
         payload = {
-            "recipients": [{"to": [{"email": email}], "variables": {"otp": code}}],
+            "recipients": [{"to": [{"email": email}], "variables": variables}],
             "from": {"email": self.from_email, "name": self.from_name},
             "domain": self.domain,
-            "template_id": self.template_id,
+            "template_id": template_id,
         }
         domain = email.partition("@")[2]
 
@@ -351,6 +369,13 @@ class AesGcmEmailCipher(AesGcmCipher):
 
     def __init__(self, key_b64: str) -> None:
         super().__init__(key_b64, purpose="email")
+
+
+class AesGcmSecondStepCipher(AesGcmCipher):
+    """AES-256-GCM for the authenticator keys of staff (``staff_second_step``)."""
+
+    def __init__(self, key_b64: str) -> None:
+        super().__init__(key_b64, purpose="staff_second_step")
 
 
 class AesGcmAddressCipher(AesGcmCipher):
@@ -441,7 +466,9 @@ class JwtAccessTokens:
     def ttl_seconds(self) -> int:
         return int(self.ttl.total_seconds())
 
-    def issue(self, user_id: uuid.UUID, roles: frozenset[str]) -> str:
+    def issue(
+        self, user_id: uuid.UUID, roles: frozenset[str], session_id: uuid.UUID | None = None
+    ) -> str:
         import jwt
 
         now = self.clock.now()
@@ -453,10 +480,20 @@ class JwtAccessTokens:
             "exp": int((now + self.ttl).timestamp()),
             "jti": str(new_id()),
         }
+        if session_id is not None:
+            claims["sid"] = str(session_id)
         return jwt.encode(claims, self.secret, algorithm="HS256")
 
     def verify(self, token: str) -> tuple[uuid.UUID, frozenset[str]]:
         """Return (user_id, roles) or raise Unauthorized."""
+        user_id, roles, _ = self._read(token)
+        return user_id, roles
+
+    def session_id(self, token: str) -> uuid.UUID | None:
+        """The sign-in this token belongs to; it stays the same over refreshes."""
+        return self._read(token)[2]
+
+    def _read(self, token: str) -> tuple[uuid.UUID, frozenset[str], uuid.UUID | None]:
         import jwt
 
         try:
@@ -467,7 +504,12 @@ class JwtAccessTokens:
                 audience=self.audience,
                 options={"require": ["sub", "exp", "aud"]},
             )
-            return uuid.UUID(claims["sub"]), frozenset(claims.get("roles", []))
+            sid = claims.get("sid")
+            return (
+                uuid.UUID(claims["sub"]),
+                frozenset(claims.get("roles", [])),
+                uuid.UUID(sid) if sid else None,
+            )
         except (jwt.PyJWTError, ValueError, KeyError) as exc:
             raise Unauthorized("invalid or expired access token") from exc
 

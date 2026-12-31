@@ -5427,6 +5427,67 @@ The site speaks four languages without a library: `t("English sentence")` looks 
 - *Why a tie-breaker (`id`) in the order?* Two rows with the same time have no fixed order, so one could be on both pages and another on none.
 - *Why may the console reuse an answer for 10 seconds?* Going back to a page shouldn't ask for everything again. After any staff action everything counts as old, so it never shows the state from before.
 
+## 174. Help cases that aren't about a gig (A2, 31 Dec 2026)
+
+**What changed.** A help case needed a gig, so a suspended person, or one whose ID was refused, had no way to write to us. `safety.disputes.job_id` may now be empty and there are five new kinds: `appeal`, `id_check`, `payment`, `account`, `app` (migration `0038_cases_without_a_gig`). Same table, same endpoints, same staff queue. In the app: Help, the suspended page, a refused ID check and a payment lead to one form (`app/app/help/account.tsx`). In the console: a filter gig / account, and for an appeal the staff note behind the suspension.
+
+**Interview points**
+- *Why not a second table for these cases?* Messages, waiting time, assigning, deciding, notifications and the data export would all exist twice. Only the link to the gig differs, so that link became optional.
+- *An optional column makes wrong rows possible. How do you stop that?* A CHECK constraint: a gig kind must have a gig, an account kind must not. The API says it nicely (422); the database guarantees it, also for scripts and future code.
+- *Why two unique indexes for "one running case"?* In a unique index two NULLs are not equal, so `(opened_by, job_id)` allows endless cases without a gig. A second partial index on `(opened_by, kind) WHERE job_id IS NULL AND status <> 'resolved'` closes that. A check in code alone loses when two requests arrive at once.
+- *Why may a suspended person open a case?* It is the only way to tell us we were wrong. The limit of 5 new cases a day still applies.
+- *Why doesn't the person see the staff's reason?* The note is written for staff and can point to who reported them. Admins see it next to the appeal and explain it in their own words.
+- *Why doesn't "Agree" lift the suspension by itself?* A decision and an action are separate and logged separately, as with refunds. The console links to the page where it is done.
+- *Why does the downgrade refuse to run when such cases exist?* The old table can't hold them, and a migration must not quietly delete what people wrote.
+
+## 175. Evidence holds: deleting the account doesn't delete the proof (A3, 31 Dec 2026)
+
+**What changed.** Seven days after someone asked for deletion, everything was erased, also when they had just harassed or cheated someone. Now the erasure waits while (1) an admin holds the account (`identity.legal_holds`, migration `0039`), (2) a report about them for harassment, fraud or something unsafe is open, or (3) a case about them is running. An admin can also read the chat behind ONE report; every look is in the audit log (`report.chat_view`).
+
+**Interview points**
+- *Why is only the admin's hold stored?* The other two are worked out from the reports and cases at the moment it matters. A stored copy could be forgotten when the report is decided; a derived answer can't go stale. The hourly job looks again, so a waiting deletion goes on by itself.
+- *How do you stop a hold and the erasure from crossing?* Placing a hold locks the deletion request; so does the worker. After getting the lock the worker checks for holds again in a second statement, because in Postgres (READ COMMITTED) each statement sees what was committed when it started. A test runs both at once 12 times: always "held" or "refused", never both.
+- *That covers admin holds. And a report filed in the same instant?* Not covered: Safety is asked just before the lock. If it loses by milliseconds, the older rule still keeps the message texts while a report is open. Closing it fully would need a lock shared by two modules, for a gap of milliseconds after a 7-day wait.
+- *Why skip held people in the query and not after it?* The job takes 50 at a time, oldest first. 50 held accounts would block everybody behind them.
+- *Why must every hold have an end?* Privacy law (DPDP): keeping data against someone's wish is the exception. At most 180 days; for longer, place a new one with a new reason. For the same reason a case that waits for the other side's answer counts for 30 days only, or silence would keep someone's data forever.
+- *Why can't the admin who placed it release it?* Two people decide, as with refunds. The rule is in the code and as a CHECK in the table.
+- *Why is the audit row saved before the chat is read?* If reading fails we have a row too many; the other way round someone could read without a trace. The console asks only on a click and never refetches, so one look is one row.
+- *How does Safety get the chat without reading Chat's tables?* Chat offers `between_on_gig(job, a, b)`; `composition.py` hands it over as a function. Only these two people on this gig: nobody can browse chats.
+
+## 176. Changing a phone or email, and getting back in after losing both (A4, 31 Dec 2026)
+
+**What changed.** In the app: Settings, Mobile number or Email. A code goes to the new one, plus the password (`POST /v1/me/phone`, `/v1/me/email`). For people who lost both, one admin asks for a new email after comparing the person with the approved ID, a different admin approves; the lost number and the password are taken off, and the person sets a password by email and adds the new number with a code. The same two-admin step takes a number off an account when it belongs to someone else now. Table `identity.contact_changes` (migration `0040`).
+
+**Interview points**
+- *Why a code AND the password?* The code proves the new contact is theirs. The password proves it isn't somebody holding their unlocked phone. Wrong passwords count towards the same lock as at sign-in (5, then 15 minutes), or this would be a second place to guess.
+- *Why is staff never allowed to type a phone number?* A number is an identity here: whoever has it signs in by SMS. Staff open one door (an email), and the person proves the rest. Two admins, a reason, an audit row, never for oneself or a staff account; the first rules are also a CHECK in the table.
+- *Why does the rescue remove the old number too?* It was lost. Its next holder could sign in with a texted code, and signing up with it would even have set a password on the account, because the rescue cleared the old one. Found while trying the finished flow; now a test plays that next holder.
+- *What broke when an account has no phone?* "Forgot password" skipped such accounts and the password rule expected a number: they could never have set a password again. When a value becomes optional, look for every reader of it.
+- *Someone typed my number at sign-up without proving it. Who gets it?* The one who proves it with a code. The other account keeps its email sign-in and is told. If the number was proved before, the answer is 409 and staff look at it.
+- *Why is "taken" only said after the code is right?* Otherwise anyone signed in could test which numbers are on Gigssy.
+- *Two people prove one number at the same moment?* The unique index on `phone_hash` decides; the loser gets a normal "taken" answer. A test runs it 5 times with two threads.
+- *Why are the sessions closed in the same transaction as the change?* If the second step failed, a thief's phone would stay signed in to an account that looks repaired.
+- *Why 422 and not 401 for a wrong password here?* The app answers a 401 by refreshing its session and sending again: one typo would count twice.
+- *How long are old contacts kept?* 180 days, encrypted, then the daily clean-up deletes them; the audit log keeps who and when, without addresses.
+
+## 177. A second sign-in step for staff (A5, 31 Dec 2026)
+
+**What changed.** After the password or the one-time code, staff enter a 6-digit code from an authenticator app (`/admin/v1/second-step`). The first sign-in leads to setting it up: a QR code, a first code to prove it, ten recovery codes shown once. It is asked again after 12 hours. "My sign-in code" makes new recovery codes or moves to another phone; on the Staff page an admin resets a colleague's, with a reason. Migration `0041`: `identity.staff_second_step`, `identity.staff_recovery_codes`, `sessions.second_step_at`. Code: `domain/totp.py`, `application/second_step.py`, `shared/auth.py`.
+
+**Interview points**
+- *What does it protect from?* A stolen password (reused, phished, guessed). Before, that alone opened people's ID photos. Now a second thing is needed that the thief doesn't have: the phone.
+- *How does the code work without the internet?* TOTP, RFC 6238: phone and server share a key; both compute HMAC-SHA1(key, number of the current 30 seconds) and keep 6 digits. About 10 lines with Python's `hmac`, checked against the examples in the RFC, so no new package.
+- *Where is it enforced?* In one place, `current_staff`, which every `/admin/v1` route already uses. A test reads the list of routes from the app and calls each one without the code: a route added next year is covered too.
+- *Why is the mark in the database and not in the access token?* A token is valid for 15 minutes whatever happens. The token only says which sign-in it belongs to (`sid`); the database says whether that sign-in passed. So a reset or a sign-out counts at once. Cost: one small indexed query per staff request.
+- *Can someone who saw the code use it again?* No. The 30-second window of the last used code is stored, and only later windows count.
+- *A million codes: can they be guessed?* Five wrong ones stop it for 15 minutes. The row is locked while checking, so five guesses at the same moment count as five, and the count is saved before the error is raised, or the rollback would forget it.
+- *Why is the key encrypted and the recovery code hashed?* The server needs the key to compute codes, so it must be readable: AES-GCM with its own purpose. A recovery code only has to be compared: an HMAC with the server's pepper is enough.
+- *Why does moving to a new phone need a code of the old one?* An open console on an unlocked laptop must not be enough to take the account over. The old key works until the new one is proved, so nobody locks themselves out half way.
+- *What if the only admin loses phone and codes?* `python -m gigssy.staff_role --reset-second-step` on the server, like the admin role itself.
+- *What is still weak?* Until somebody has set it up (new staff, or after a reset), whoever has the password can set it up on their own phone. They are told in the inbox and by email, the Staff page shows "not set up", and a reset is done while talking to the person. Passkeys would also stop a fake sign-in page that passes the code on at once; TOTP doesn't.
+- *Why draw the QR code in the browser?* The QR code is the key. An outside QR service would get it. `uqr` has no dependencies.
+- *Why can't production switch it off?* `STAFF_SECOND_STEP=false` is for a developer's computer; staging and production refuse to start with it. Most tests run with it off and `tests/test_second_step.py` with it on.
+
 ## 10. Troubleshooting: real errors we hit
 
 ### A test fails only when the PC is busy: `canceling statement due to statement timeout` (22 Dec 2026)

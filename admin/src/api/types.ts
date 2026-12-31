@@ -50,6 +50,9 @@ export interface OpsKpiSnapshot {
   apply_bans_active: number;
   deletions_pending: number;
   deletions_stuck: number;
+  /** A4: new emails and removed numbers waiting for a second admin */
+  contact_changes_waiting: number;
+  oldest_contact_change_minutes: number;
   // F5.3: money queues
   refunds_waiting: number;
   oldest_refund_minutes: number;
@@ -172,8 +175,8 @@ export interface NoShowItem {
 export interface DeletionRequestItem {
   request_id: string;
   user_id: string;
-  /** "rejected" = the user undid it within 7 days */
-  status: "requested" | "in_progress" | "completed" | "rejected";
+  /** "cancelled" = the user undid it */
+  status: "requested" | "in_progress" | "completed" | "rejected" | "cancelled";
   requested_at: string;
   erase_after: string;
   started_at: string | null;
@@ -182,6 +185,10 @@ export interface DeletionRequestItem {
   steps: Record<string, string> | null;
   /** in progress for over an hour */
   stuck: boolean;
+  /** why a waiting request doesn't start: an admin's hold, a serious open report or a case */
+  held_for: "hold" | "report" | "case" | null;
+  /** end of the longest running hold */
+  hold_until: string | null;
 }
 
 // ---------------------------------------------------------------- identity (backend: identity/api)
@@ -437,6 +444,8 @@ export type Signal = Schemas["Signal"];
 export type Feedback = Schemas["FeedbackRow"];
 export type RatingDecision = Schemas["ModerateBody"];
 export type StaffMember = Schemas["StaffMemberOut"];
+export type SecondStepState = Schemas["SecondStepOut"];
+export type SecondStepSetup = Schemas["SetupOut"];
 export type ReviewerChange = Schemas["ReviewerBody"];
 /** Cases about gigs (Safety, 6.2). */
 export type StaffDispute = Schemas["StaffDisputeOut"];
@@ -445,6 +454,15 @@ export type DisputeDecision = Schemas["DisputeResolveBody"];
 export type AdminJobList = Schemas["AdminJobListOut"];
 /** GET /admin/v1/jobs/{id}: applicants, status history and staff actions. */
 export type AdminJobDetail = Schemas["AdminJobDetailOut"];
+
+/** A new phone or email, by the person or by two admins (A4). */
+export type ContactChange = Schemas["ContactChangeOut"];
+
+/** Legal holds and the chat behind a report (A3). */
+export type UserHolds = Schemas["HoldsOut"];
+export type LegalHold = Schemas["HoldOut"];
+export type ReportChat = Schemas["ReportChatOut"];
+export type ReportChatMessage = Schemas["ReportChatMessageOut"];
 
 /** Row of GET /admin/v1/users/{id}/suspensions (newest first). */
 export interface SuspensionRecord {

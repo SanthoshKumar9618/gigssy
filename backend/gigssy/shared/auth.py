@@ -25,6 +25,13 @@ _bearer = HTTPBearer(auto_error=False)
 
 class TokenVerifier(Protocol):
     def verify(self, token: str) -> tuple[uuid.UUID, frozenset[str]]: ...
+    def session_id(self, token: str) -> uuid.UUID | None: ...
+
+
+class SecondStepNeeded(Forbidden):
+    """Signed in, but the code from the authenticator app is missing (or 12 hours old)."""
+
+    code = "SECOND_STEP_NEEDED"
 
 
 @dataclass(frozen=True)
@@ -32,6 +39,7 @@ class Caller:
     user_id: uuid.UUID
     roles: frozenset[str]
     ip: str | None
+    session_id: uuid.UUID | None = None  # filled for staff only
 
 
 def client_ip(request: Request) -> str | None:
@@ -78,8 +86,12 @@ def current_user_id(caller: Annotated[Caller, Depends(current_caller)]) -> uuid.
     return caller.user_id
 
 
-def current_staff(request: Request, caller: Annotated[Caller, Depends(current_caller)]) -> Caller:
-    """Reviewer/admin only (doc 3: staff-only role on /admin/v1).
+def staff_before_second_step(
+    request: Request,
+    caller: Annotated[Caller, Depends(current_caller)],
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> Caller:
+    """Reviewer/admin, second step or not: only for the second-step endpoints themselves.
 
     The token says who was staff when it was made. Here the database is asked too, so a
     suspension or a removed role counts at once and not when the token runs out."""
@@ -89,9 +101,27 @@ def current_staff(request: Request, caller: Annotated[Caller, Depends(current_ca
     roles = caller.roles & staff_roles(caller.user_id)
     if not roles:
         raise Forbidden("this account has no staff access now")
-    return replace(caller, roles=roles)
+    assert credentials is not None  # current_caller has checked it
+    verifier: TokenVerifier = request.app.state.token_verifier
+    return replace(caller, roles=roles, session_id=verifier.session_id(credentials.credentials))
+
+
+def current_staff(
+    request: Request, staff: Annotated[Caller, Depends(staff_before_second_step)]
+) -> Caller:
+    """Reviewer/admin only (doc 3: staff-only role on /admin/v1), and past the second sign-in
+    step (A5). The database is asked each time, so a sign-out or a reset counts at once."""
+    if not request.app.state.second_step_required:
+        return staff
+    if staff.session_id is None:  # a token from before the step existed; a refresh brings a new one
+        raise Unauthorized("sign in again")
+    passed: Callable[[uuid.UUID, uuid.UUID], bool] = request.app.state.second_step_passed
+    if not passed(staff.user_id, staff.session_id):
+        raise SecondStepNeeded("enter the code from your authenticator app")
+    return staff
 
 
 CurrentCaller = Annotated[Caller, Depends(current_caller)]
 CurrentUser = Annotated[uuid.UUID, Depends(current_user_id)]
 CurrentStaff = Annotated[Caller, Depends(current_staff)]
+StaffBeforeSecondStep = Annotated[Caller, Depends(staff_before_second_step)]

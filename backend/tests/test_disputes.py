@@ -286,6 +286,109 @@ def test_the_queue_is_longest_wait_first_and_counted() -> None:
         assert kpis["oldest_dispute_minutes"] >= 180
 
 
+def _ask(client: Any, who: dict[str, Any], kind: str, message: str = WORDS, **more: Any) -> Any:
+    body = {"kind": kind, "message": message} | more
+    return client.post("/v1/disputes", json=body, headers=who["auth"])
+
+
+@needs_db
+def test_a_suspended_person_can_appeal_and_read_the_answer() -> None:
+    with _client() as client:
+        person, admin = _user(client, "Held Hari"), _staff(client)
+        hold = {"reason": "secret staff note", "duration_days": 7}
+        url = f"/admin/v1/users/{person['user_id']}/suspend"
+        assert client.post(url, json=hold, headers=admin["auth"]).is_success
+        r = _ask(client, person, "appeal", "This was my brother, not me.")
+        assert r.status_code == 201, r.text
+        case = r.json()
+        assert (case["job_id"], case["job_title"], case["kind"]) == (None, None, "appeal")
+
+        staff_url = f"/admin/v1/disputes/{case['dispute_id']}"
+        seen = client.get(staff_url, headers=admin["auth"]).json()
+        assert (seen["opened_as"], seen["against_id"], seen["against_other_cases"]) == (
+            None,
+            None,
+            0,
+        )
+        answer = {"outcome": "upheld", "message": "Sorry, it is lifted."}
+        refused = client.post(
+            f"{staff_url}/resolve", json=answer | {"other_message": "x"}, headers=admin["auth"]
+        )
+        assert refused.status_code == 422  # there is no other person to write to
+        done = client.post(f"{staff_url}/resolve", json=answer, headers=admin["auth"])
+        assert done.status_code == 200, done.text
+        _relay(client)
+        assert [i["type"] for i in _inbox(client, person)] == ["case_decided"]
+        # The decision doesn't lift it, and the staff note never reaches the person.
+        assert client.get("/v1/me", headers=person["auth"]).json()["status"] == "suspended"
+        mine = client.get(f"/v1/disputes/{case['dispute_id']}", headers=person["auth"])
+        assert "secret staff note" not in mine.text
+
+
+@needs_db
+def test_one_running_account_case_per_kind() -> None:
+    with _client() as client:
+        person, stranger = _user(client, "Asking Anu"), _user(client, "Nosy Nia")
+        first = _ask(client, person, "payment")
+        assert first.status_code == 201, first.text
+        assert _ask(client, person, "payment").json()["dispute_id"] == first.json()["dispute_id"]
+        again = _ask(client, person, "payment", "A different payment problem.")
+        assert (again.status_code, again.json()["code"]) == (409, "DISPUTE_OPEN")
+        assert _ask(client, person, "account").status_code == 201  # another kind, another case
+        assert _ask(client, stranger, "payment").status_code == 201  # and so is another person
+        url = f"/v1/disputes/{first.json()['dispute_id']}"
+        assert client.get(url, headers=stranger["auth"]).status_code == 404
+        nobody = client.post("/v1/disputes", json={"kind": "app", "message": WORDS})
+        assert nobody.status_code == 401
+        assert len(client.get("/v1/disputes", headers=person["auth"]).json()) == 2
+
+
+@needs_db
+def test_the_kind_decides_whether_a_gig_is_needed() -> None:
+    with _client() as client:
+        _, worker, job_id = _gig(client)
+        assert _ask(client, worker, "not_paid").status_code == 422
+        assert _ask(client, worker, "appeal", job_id=job_id).status_code == 422
+        about = {"about_user_id": worker["user_id"]}
+        assert _ask(client, worker, "account", **about).status_code == 422
+        assert _open(client, worker, job_id).status_code == 201
+        assert _ask(client, worker, "app").status_code == 201  # next to a running gig case
+
+
+@needs_db
+def test_the_queue_can_show_only_one_sort() -> None:
+    with _client() as client:
+        _, worker, job_id = _gig(client)
+        admin = _staff(client)
+        gig = _open(client, worker, job_id).json()["dispute_id"]
+        account = _ask(client, worker, "id_check").json()["dispute_id"]
+
+        def ids(**params: str) -> set[str]:
+            q = {"user_id": worker["user_id"]} | params
+            r = client.get("/admin/v1/disputes", params=q, headers=admin["auth"])
+            return {d["dispute_id"] for d in r.json()}
+
+        assert ids() == {gig, account}
+        assert ids(about="gig") == {gig}
+        assert ids(about="account") == {account}
+
+
+@needs_db
+def test_the_database_refuses_a_case_that_is_half_a_gig_case() -> None:
+    with _client() as client:
+        person = uuid.UUID(_user(client, "Raw Ravi")["user_id"])
+    for kind, opened_as in (("other", "worker"), ("appeal", "worker"), ("other", None)):
+        with pytest.raises(Exception, match="disputes_gig_or_account"):
+            _sql(
+                "insert into safety.disputes (id, opened_by, opened_as, kind, waiting_since) "
+                "values ($1, $2, $3, $4, now())",
+                uuid.uuid4(),
+                person,
+                opened_as,
+                kind,
+            )
+
+
 @needs_db
 def test_export_and_erasure() -> None:
     with _client() as client:

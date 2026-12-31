@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from gigssy.modules.safety.application.disputes import (
     ERASED,
@@ -19,9 +20,11 @@ from gigssy.modules.safety.application.safety import (
     DismissSignal,
     ExpireSuspensions,
     FileReport,
+    GigChat,
     GigLabels,
     NoShowDisputes,
     NoShowPolicy,
+    ReadReportedChat,
     StaffSafety,
 )
 from gigssy.modules.safety.infra.postgres import SqlSafetyUoW
@@ -37,6 +40,7 @@ class SafetyServices:
     clock: Clock = field(default_factory=SystemClock)
     gig_labels: GigLabels | None = None  # Jobs' answer (composition root), for the staff list
     gig_parties: GigParties | None = None  # Jobs' answer: who may open a case about a gig
+    gig_chat: GigChat | None = None  # Chat's answer: what two people wrote on one gig
 
     def _uow(self) -> SqlSafetyUoW:
         return SqlSafetyUoW(self.session_factory)
@@ -49,6 +53,10 @@ class SafetyServices:
 
     def staff(self) -> StaffSafety:
         return StaffSafety(self._uow, self.clock)
+
+    def reported_chat(self) -> ReadReportedChat:
+        assert self.gig_chat, "the composition root wires Chat's answer"
+        return ReadReportedChat(self._uow, self.gig_chat)
 
     def dismiss_signal(self) -> DismissSignal:
         return DismissSignal(self._uow, self.clock)
@@ -118,6 +126,32 @@ class SafetyServices:
                     {"u": user_id},
                 ).scalar_one()
             )
+
+    def evidence_about(
+        self, user_ids: Collection[uuid.UUID]
+    ) -> dict[uuid.UUID, Literal["report", "case"]]:
+        """Who of these can't be erased yet (A3): an open report for harassment, fraud or
+        something unsafe, or a running case about them. A case that has waited 30 days for the
+        other person's answer no longer counts, or silence could keep someone's data forever."""
+        from sqlalchemy import text
+
+        with self.session_factory() as s:
+            rows = s.execute(
+                text(
+                    """
+                    SELECT reported_user_id AS user_id, 'report' AS kind FROM safety.reports
+                    WHERE reported_user_id = ANY(CAST(:ids AS uuid[])) AND status = 'open'
+                      AND reason IN ('harassment', 'fraud', 'unsafe')
+                    UNION
+                    SELECT against_id, 'case' FROM safety.disputes
+                    WHERE against_id = ANY(CAST(:ids AS uuid[])) AND (status = 'open'
+                       OR (status = 'waiting' AND updated_at > :now - interval '30 days'))
+                    ORDER BY kind  -- 'report' comes last, so it wins below
+                    """
+                ),
+                {"ids": [str(u) for u in user_ids], "now": self.clock.now()},
+            ).all()
+        return {r.user_id: r.kind for r in rows}
 
     def erase_user(self, user_id: uuid.UUID) -> None:
         """Blocks (both directions) deleted. Reports, strikes and suspensions stay: they're

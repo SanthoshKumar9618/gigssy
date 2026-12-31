@@ -72,6 +72,9 @@ ADDED_BY_MIGRATIONS = {
     "0029_gig_invites": {"jobs.invites"},
     "0030_goals_availability": {"jobs.goals", "notify.availability"},
     "0031_rating_moderation": {"safety.signal_dismissals"},
+    "0039_legal_holds": {"identity.legal_holds"},
+    "0040_contact_changes": {"identity.contact_changes"},
+    "0041_staff_second_step": {"identity.staff_second_step", "identity.staff_recovery_codes"},
 }  # fmt: skip
 
 

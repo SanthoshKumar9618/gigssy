@@ -16,6 +16,13 @@ export function kindsFor(isClient: boolean): DisputeKind[] {
   return isClient ? ["no_show", "gig_different", "other"] : ["unlock_refund", "not_paid", "no_show", "gig_different", "other"];
 }
 
+/** Questions that aren't about a gig (A2). Anyone may ask them, also while suspended. */
+export const ACCOUNT_KINDS = ["appeal", "id_check", "payment", "account", "app"] as const satisfies readonly DisputeKind[];
+
+/** Where a new case like this one starts. */
+export const newCasePath = (d: Pick<Dispute, "job_id" | "kind">) =>
+  d.job_id ? `/help/new?jobId=${d.job_id}` : `/help/account?kind=${d.kind}`;
+
 export const kindLabel = (kind: DisputeKind): StringKey => `case.kind.${kind}`;
 
 /** Statuses of people the client accepted. "cancelled" also covers people who were never accepted: the server decides. */

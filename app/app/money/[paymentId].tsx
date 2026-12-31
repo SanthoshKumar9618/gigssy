@@ -68,7 +68,7 @@ export default function PaymentScreen() {
       </Card>
       <Button title={t("money.receipt")} variant="secondary" block icon={<Download color={colors.ink} size={18} />} onPress={() => void share()} />
       <View style={styles.help}>
-        <TextLink title={t("money.help")} color="amberInk" onPress={() => router.push((p.job_id ? `/help/new?jobId=${p.job_id}` : "/help") as Href)} />
+        <TextLink title={t("money.help")} color="amberInk" onPress={() => router.push((p.job_id ? `/help/new?jobId=${p.job_id}` : "/help/account?kind=payment") as Href)} />
       </View>
     </Screen>
   );

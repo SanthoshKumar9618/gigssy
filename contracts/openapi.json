@@ -1886,6 +1886,85 @@
         "title": "CategoryUpdateBody",
         "type": "object"
       },
+      "ChangeEmailBody": {
+        "properties": {
+          "code": {
+            "description": "Sent to the NEW email (email/code)",
+            "pattern": "^\\d{6}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "email": {
+            "examples": [
+              "asha@example.com"
+            ],
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "code",
+          "password"
+        ],
+        "title": "ChangeEmailBody",
+        "type": "object"
+      },
+      "ChangePhoneBody": {
+        "properties": {
+          "code": {
+            "description": "Sent to the NEW number (otp/request or otp/widget)",
+            "pattern": "^\\d{6}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "phone_e164": {
+            "examples": [
+              "9876543210"
+            ],
+            "pattern": "^(\\+91)?[6-9]\\d{9}$",
+            "title": "Phone E164",
+            "type": "string"
+          }
+        },
+        "required": [
+          "phone_e164",
+          "code",
+          "password"
+        ],
+        "title": "ChangePhoneBody",
+        "type": "object"
+      },
+      "CodeBody": {
+        "properties": {
+          "code": {
+            "description": "6 digits from the app, or a recovery code",
+            "maxLength": 20,
+            "minLength": 6,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "CodeBody",
+        "type": "object"
+      },
       "CohortOut": {
         "properties": {
           "retention_pct": {
@@ -1983,6 +2062,259 @@
           "withdrawn_at"
         ],
         "title": "ConsentOut",
+        "type": "object"
+      },
+      "ContactAskedOut": {
+        "properties": {
+          "change_id": {
+            "format": "uuid",
+            "title": "Change Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "change_id"
+        ],
+        "title": "ContactAskedOut",
+        "type": "object"
+      },
+      "ContactChangeOut": {
+        "properties": {
+          "change_id": {
+            "format": "uuid",
+            "title": "Change Id",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "decided_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Name"
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note"
+          },
+          "kind": {
+            "enum": [
+              "phone",
+              "email",
+              "phone_removed"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "new": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New"
+          },
+          "old": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "requested_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By Name"
+          },
+          "source": {
+            "description": "proved = removed because somebody else showed the number is theirs",
+            "enum": [
+              "self",
+              "staff",
+              "proved"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "requested",
+              "applied",
+              "rejected"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          },
+          "user_name": {
+            "title": "User Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "change_id",
+          "user_id",
+          "user_name",
+          "kind",
+          "source",
+          "status",
+          "old",
+          "new",
+          "reason",
+          "requested_by",
+          "requested_by_name",
+          "requested_at",
+          "decided_by",
+          "decided_by_name",
+          "decided_at",
+          "decision_note"
+        ],
+        "title": "ContactChangeOut",
+        "type": "object"
+      },
+      "ContactDecisionBody": {
+        "properties": {
+          "approve": {
+            "title": "Approve",
+            "type": "boolean"
+          },
+          "note": {
+            "description": "Kept in the audit log",
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "approve",
+          "note"
+        ],
+        "title": "ContactDecisionBody",
+        "type": "object"
+      },
+      "ContactOut": {
+        "description": "What you sign in with, masked.",
+        "properties": {
+          "email_masked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Masked"
+          },
+          "has_password": {
+            "description": "A change needs the password",
+            "title": "Has Password",
+            "type": "boolean"
+          },
+          "phone_last4": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = the account has no number",
+            "title": "Phone Last4"
+          },
+          "phone_verified": {
+            "title": "Phone Verified",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "phone_last4",
+          "phone_verified",
+          "email_masked",
+          "has_password"
+        ],
+        "title": "ContactOut",
         "type": "object"
       },
       "CreateBoostBody": {
@@ -2417,9 +2749,17 @@
             "title": "About User Id"
           },
           "job_id": {
-            "format": "uuid",
-            "title": "Job Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Leave out for appeal, id_check, payment, account and app; the others need it",
+            "title": "Job Id"
           },
           "kind": {
             "$ref": "#/components/schemas/DisputeKind"
@@ -2432,7 +2772,6 @@
           }
         },
         "required": [
-          "job_id",
           "kind",
           "message"
         ],
@@ -2472,9 +2811,17 @@
             "type": "boolean"
           },
           "job_id": {
-            "format": "uuid",
-            "title": "Job Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = not about a gig",
+            "title": "Job Id"
           },
           "job_title": {
             "anyOf": [
@@ -2551,7 +2898,12 @@
           "not_paid",
           "no_show",
           "gig_different",
-          "other"
+          "other",
+          "appeal",
+          "id_check",
+          "payment",
+          "account",
+          "app"
         ],
         "title": "DisputeKind",
         "type": "string"
@@ -2623,9 +2975,17 @@
             "type": "boolean"
           },
           "job_id": {
-            "format": "uuid",
-            "title": "Job Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null = not about a gig",
+            "title": "Job Id"
           },
           "job_title": {
             "anyOf": [
@@ -4081,6 +4441,176 @@
           "filled"
         ],
         "title": "HiringWeekOut",
+        "type": "object"
+      },
+      "HoldBody": {
+        "properties": {
+          "days": {
+            "maximum": 180.0,
+            "minimum": 1.0,
+            "title": "Days",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Staff only, audited",
+            "maxLength": 300,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "days"
+        ],
+        "title": "HoldBody",
+        "type": "object"
+      },
+      "HoldOut": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "hold_id": {
+            "format": "uuid",
+            "title": "Hold Id",
+            "type": "string"
+          },
+          "placed_at": {
+            "format": "date-time",
+            "title": "Placed At",
+            "type": "string"
+          },
+          "placed_by": {
+            "format": "uuid",
+            "title": "Placed By",
+            "type": "string"
+          },
+          "placed_by_name": {
+            "title": "Placed By Name",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "release_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Note"
+          },
+          "released_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released At"
+          },
+          "released_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released By"
+          },
+          "released_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released By Name"
+          },
+          "until": {
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "hold_id",
+          "reason",
+          "placed_by",
+          "placed_by_name",
+          "placed_at",
+          "until",
+          "released_by",
+          "released_by_name",
+          "released_at",
+          "release_note",
+          "active"
+        ],
+        "title": "HoldOut",
+        "type": "object"
+      },
+      "HoldReleaseBody": {
+        "properties": {
+          "note": {
+            "description": "Kept in the audit log",
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "HoldReleaseBody",
+        "type": "object"
+      },
+      "HoldsOut": {
+        "properties": {
+          "evidence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "report",
+                  "case"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An open serious report or a running case about them also holds the erasure",
+            "title": "Evidence"
+          },
+          "holds": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/HoldOut"
+            },
+            "title": "Holds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "holds",
+          "evidence"
+        ],
+        "title": "HoldsOut",
         "type": "object"
       },
       "HostedStartBody": {
@@ -5886,6 +6416,36 @@
         "title": "MyPaymentOut",
         "type": "object"
       },
+      "NewEmailBody": {
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          },
+          "id_compared": {
+            "const": true,
+            "description": "You compared the person with the approved ID check of this account",
+            "title": "Id Compared",
+            "type": "boolean"
+          },
+          "reason": {
+            "description": "Staff only, audited",
+            "maxLength": 300,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "reason",
+          "id_compared"
+        ],
+        "title": "NewEmailBody",
+        "type": "object"
+      },
       "NoShowBody": {
         "properties": {
           "application_id": {
@@ -7499,6 +8059,23 @@
         "title": "RatingOut",
         "type": "object"
       },
+      "RecoveryCodesOut": {
+        "properties": {
+          "recovery_codes": {
+            "description": "Shown once; each works once",
+            "items": {
+              "type": "string"
+            },
+            "title": "Recovery Codes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "recovery_codes"
+        ],
+        "title": "RecoveryCodesOut",
+        "type": "object"
+      },
       "ReferralOut": {
         "properties": {
           "can_enter_code": {
@@ -7707,6 +8284,22 @@
         "title": "RejectReason",
         "type": "string"
       },
+      "RemovePhoneBody": {
+        "properties": {
+          "reason": {
+            "description": "Staff only, audited",
+            "maxLength": 300,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "RemovePhoneBody",
+        "type": "object"
+      },
       "ReportBody": {
         "properties": {
           "details": {
@@ -7747,6 +8340,66 @@
           "reason"
         ],
         "title": "ReportBody",
+        "type": "object"
+      },
+      "ReportChatMessageOut": {
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "sender": {
+            "description": "deleted = written by an account that was erased since",
+            "enum": [
+              "reporter",
+              "reported",
+              "system",
+              "deleted"
+            ],
+            "title": "Sender",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message_id",
+          "sender",
+          "body",
+          "created_at"
+        ],
+        "title": "ReportChatMessageOut",
+        "type": "object"
+      },
+      "ReportChatOut": {
+        "properties": {
+          "messages": {
+            "description": "Oldest first; empty = no chat",
+            "items": {
+              "$ref": "#/components/schemas/ReportChatMessageOut"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "older_left_out": {
+            "description": "Only the newest 500 are sent",
+            "title": "Older Left Out",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "messages",
+          "older_left_out"
+        ],
+        "title": "ReportChatOut",
         "type": "object"
       },
       "ReportOut": {
@@ -8165,6 +8818,52 @@
         "title": "SavedJobOut",
         "type": "object"
       },
+      "SecondStepOut": {
+        "properties": {
+          "passed": {
+            "description": "This session may open the staff pages",
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "recovery_codes_left": {
+            "title": "Recovery Codes Left",
+            "type": "integer"
+          },
+          "required": {
+            "description": "False only on a developer's computer",
+            "title": "Required",
+            "type": "boolean"
+          },
+          "set_up": {
+            "title": "Set Up",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "required",
+          "set_up",
+          "passed",
+          "recovery_codes_left"
+        ],
+        "title": "SecondStepOut",
+        "type": "object"
+      },
+      "SecondStepResetBody": {
+        "properties": {
+          "reason": {
+            "description": "Kept in the audit log",
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "SecondStepResetBody",
+        "type": "object"
+      },
       "SendMessageBody": {
         "properties": {
           "body": {
@@ -8191,6 +8890,47 @@
           "body"
         ],
         "title": "SendMessageBody",
+        "type": "object"
+      },
+      "SetupBody": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "description": "6 digits from the app, or a recovery code",
+                "maxLength": 20,
+                "minLength": 6,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Needed when one is set up already",
+            "title": "Code"
+          }
+        },
+        "title": "SetupBody",
+        "type": "object"
+      },
+      "SetupOut": {
+        "properties": {
+          "key": {
+            "description": "To type into the authenticator app",
+            "title": "Key",
+            "type": "string"
+          },
+          "link": {
+            "description": "otpauth:// link, for the QR code",
+            "title": "Link",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "link"
+        ],
+        "title": "SetupOut",
         "type": "object"
       },
       "SignUpBody": {
@@ -8539,9 +9279,16 @@
             "type": "string"
           },
           "job_id": {
-            "format": "uuid",
-            "title": "Job Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
           },
           "job_title": {
             "anyOf": [
@@ -8565,12 +9312,20 @@
             "type": "array"
           },
           "opened_as": {
-            "enum": [
-              "client",
-              "worker"
+            "anyOf": [
+              {
+                "enum": [
+                  "client",
+                  "worker"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Opened As",
-            "type": "string"
+            "description": "null = not about a gig",
+            "title": "Opened As"
           },
           "opened_by": {
             "format": "uuid",
@@ -8783,9 +9538,16 @@
             "type": "string"
           },
           "job_id": {
-            "format": "uuid",
-            "title": "Job Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
           },
           "job_title": {
             "anyOf": [
@@ -8802,12 +9564,20 @@
             "$ref": "#/components/schemas/DisputeKind"
           },
           "opened_as": {
-            "enum": [
-              "client",
-              "worker"
+            "anyOf": [
+              {
+                "enum": [
+                  "client",
+                  "worker"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Opened As",
-            "type": "string"
+            "description": "null = not about a gig",
+            "title": "Opened As"
           },
           "opened_by": {
             "format": "uuid",
@@ -8921,6 +9691,19 @@
             "title": "Roles",
             "type": "array"
           },
+          "second_step_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When they set up the authenticator app; null = not yet",
+            "title": "Second Step Since"
+          },
           "since": {
             "description": "When the first of them was given",
             "format": "date-time",
@@ -8944,7 +9727,8 @@
           "status",
           "roles",
           "since",
-          "last_active"
+          "last_active",
+          "second_step_since"
         ],
         "title": "StaffMemberOut",
         "type": "object"
@@ -10453,6 +11237,162 @@
         ]
       }
     },
+    "/admin/v1/contact-changes": {
+      "get": {
+        "description": "Admin only, newest first, contacts in full: audited as ``pii.contact``. 180 days kept.",
+        "operationId": "contact_changes_admin_v1_contact_changes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "requested",
+                    "applied",
+                    "rejected"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ContactChangeOut"
+                  },
+                  "title": "Response Contact Changes Admin V1 Contact Changes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Contact Changes",
+        "tags": [
+          "admin: users"
+        ]
+      }
+    },
+    "/admin/v1/contact-changes/{change_id}/decision": {
+      "post": {
+        "description": "Approving needs a different admin than the one who asked (403 TWO_PERSON_RULE); rejecting\ndoesn't. A new email also takes the lost number and the password off, and signs\nout every device.",
+        "operationId": "decide_contact_change_admin_v1_contact_changes__change_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Change Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContactDecisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Decide Contact Change",
+        "tags": [
+          "admin: users"
+        ]
+      }
+    },
     "/admin/v1/dead-letters": {
       "get": {
         "description": "Events a handler could not process (bad payload, bug). ``only_open`` = not replayed.",
@@ -10582,7 +11522,7 @@
     },
     "/admin/v1/deletion-requests": {
       "get": {
-        "description": "DPDP erasure tracker: which modules finished (``steps``) and which requests are\n``stuck`` (in progress for over an hour: replay the dead letter after fixing the cause).",
+        "description": "DPDP erasure tracker: which modules finished (``steps``) and which requests are\n``stuck`` (in progress for over an hour: replay the dead letter after fixing the cause).\n``held_for`` = why a waiting one doesn't start: ``hold`` (an admin's, until ``hold_until``),\n``report`` or ``case`` (open, about this person).",
         "operationId": "deletion_requests_admin_v1_deletion_requests_get",
         "parameters": [
           {
@@ -10666,7 +11606,7 @@
     },
     "/admin/v1/disputes": {
       "get": {
-        "description": "Cases about gigs. ``open`` = waits for us, longest wait first; ``waiting`` = waits for the\nperson; ``user_id`` = opened by or about them. A name is null once that person is hidden.",
+        "description": "Help cases; ``about`` = only those with a gig, or only those without. ``open`` = waits for\nus, longest wait first; ``waiting`` = waits for the person; ``user_id`` = opened by or about\nthem. A name is null once that person is hidden.",
         "operationId": "disputes_queue_admin_v1_disputes_get",
         "parameters": [
           {
@@ -10699,6 +11639,26 @@
                 }
               ],
               "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "about",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "gig",
+                    "account"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "About"
             }
           },
           {
@@ -11348,6 +12308,58 @@
         "summary": "System Health",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/admin/v1/holds/{hold_id}/release": {
+      "post": {
+        "description": "Admin only, audited. 403 = the admin who placed it; 409 = it has already ended.",
+        "operationId": "release_hold_admin_v1_holds__hold_id__release_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hold_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Hold Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HoldReleaseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Release Hold",
+        "tags": [
+          "admin: users"
         ]
       }
     },
@@ -13147,6 +14159,55 @@
         ]
       }
     },
+    "/admin/v1/reports/{report_id}/chat": {
+      "get": {
+        "description": "Admin only. What the reporter and the reported person wrote to each other on the gig of\nthis report. Writes a ``report.chat_view`` audit row first, on every call. 422 = the report\nnames no gig; 403 = the admin is part of it.",
+        "operationId": "report_chat_admin_v1_reports__report_id__chat_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "report_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Report Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportChatOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Report Chat",
+        "tags": [
+          "admin: safety"
+        ]
+      }
+    },
     "/admin/v1/reports/{report_id}/resolve": {
       "post": {
         "description": "``user_suspended`` true after dismiss or warn = the account is still hidden (BR-20 or an\nearlier suspension); lift it with ``/users/{id}/unsuspend`` if they should be back.",
@@ -13232,6 +14293,213 @@
         "summary": "Platform Rules",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/admin/v1/second-step": {
+      "get": {
+        "operationId": "second_step_status_admin_v1_second_step_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecondStepOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Second Step Status",
+        "tags": [
+          "admin: second step"
+        ]
+      }
+    },
+    "/admin/v1/second-step/recovery-codes": {
+      "post": {
+        "description": "Ten new ones; the old ones stop working. Audited.",
+        "operationId": "new_recovery_codes_admin_v1_second_step_recovery_codes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "New Recovery Codes",
+        "tags": [
+          "admin: second step"
+        ]
+      }
+    },
+    "/admin/v1/second-step/setup": {
+      "post": {
+        "description": "A new key; it counts after ``/setup/confirm``. 422 = ``code`` missing or wrong while an\nauthenticator is set up.",
+        "operationId": "start_second_step_setup_admin_v1_second_step_setup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetupBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Second Step Setup",
+        "tags": [
+          "admin: second step"
+        ]
+      }
+    },
+    "/admin/v1/second-step/setup/confirm": {
+      "post": {
+        "description": "The first code from the app switches it on and passes this session. Audited, and the\nperson is told.",
+        "operationId": "confirm_second_step_setup_admin_v1_second_step_setup_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Confirm Second Step Setup",
+        "tags": [
+          "admin: second step"
+        ]
+      }
+    },
+    "/admin/v1/second-step/verify": {
+      "post": {
+        "description": "422 SECOND_STEP_WRONG_CODE; five of them = 429 SECOND_STEP_LOCKED for 15 minutes.",
+        "operationId": "verify_second_step_admin_v1_second_step_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Verify Second Step",
+        "tags": [
+          "admin: second step"
         ]
       }
     },
@@ -13448,6 +14716,58 @@
           }
         ],
         "summary": "Set Reviewer",
+        "tags": [
+          "admin: users"
+        ]
+      }
+    },
+    "/admin/v1/staff/{user_id}/second-step/reset": {
+      "post": {
+        "description": "Admin only, audited: for a lost phone and lost recovery codes. The person is signed out\neverywhere, told, and sets it up again. 403 = your own; 409 = they have none.",
+        "operationId": "reset_second_step_admin_v1_staff__user_id__second_step_reset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecondStepResetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Second Step",
         "tags": [
           "admin: users"
         ]
@@ -13671,6 +14991,230 @@
           }
         ],
         "summary": "User Detail",
+        "tags": [
+          "admin: users"
+        ]
+      }
+    },
+    "/admin/v1/users/{user_id}/contact/email": {
+      "post": {
+        "description": "For somebody who lost both phone and email. Nothing changes until a second admin approves.\n409 = no approved ID, a staff account, EMAIL_TAKEN, or one is already waiting.",
+        "operationId": "ask_new_email_admin_v1_users__user_id__contact_email_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewEmailBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactAskedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask New Email",
+        "tags": [
+          "admin: users"
+        ]
+      }
+    },
+    "/admin/v1/users/{user_id}/contact/remove-phone": {
+      "post": {
+        "description": "The number belongs to somebody else now. Needs a second admin. 409 = the account has no\nemail (nobody could sign in any more) or no number.",
+        "operationId": "ask_phone_removal_admin_v1_users__user_id__contact_remove_phone_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemovePhoneBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactAskedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask Phone Removal",
+        "tags": [
+          "admin: users"
+        ]
+      }
+    },
+    "/admin/v1/users/{user_id}/holds": {
+      "get": {
+        "description": "Admin only. What keeps this account from being erased, now and before.",
+        "operationId": "user_holds_admin_v1_users__user_id__holds_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "User Holds",
+        "tags": [
+          "admin: users"
+        ]
+      },
+      "post": {
+        "description": "Admin only, audited. The account can still ask for deletion and undo it; the erasure waits.\nThe person isn't told. 409 = already erased or being erased.",
+        "operationId": "place_hold_admin_v1_users__user_id__holds_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HoldBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HoldsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Place Hold",
         "tags": [
           "admin: users"
         ]
@@ -15394,7 +16938,7 @@
         ]
       },
       "post": {
-        "description": "Open a case about a gig: its client, or a worker accepted on it. The same request again\nreturns the same case; 409 ``DISPUTE_OPEN`` = another case about this gig is running.",
+        "description": "Open a case. About a gig: its client, or a worker accepted on it. About the account\n(no ``job_id``): anyone signed in, also while suspended. The same request again returns the\nsame case; 409 ``DISPUTE_OPEN`` = another one about this gig, or of this kind, is running.",
         "operationId": "open_dispute_v1_disputes_post",
         "requestBody": {
           "content": {
@@ -17452,6 +18996,32 @@
         ]
       }
     },
+    "/v1/me/contact": {
+      "get": {
+        "operationId": "my_contact_v1_me_contact_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Contact",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
     "/v1/me/data-export": {
       "get": {
         "description": "DPDP right of access: everything Gigssy holds about you, as JSON, one section per\nmodule. Audited (``data.export``). Assembled by the app's composition root, because no\nsingle module may read the others' data.",
@@ -17746,6 +19316,53 @@
         "summary": "Mark Pay Received",
         "tags": [
           "jobs"
+        ]
+      }
+    },
+    "/v1/me/email": {
+      "post": {
+        "description": "A new email address; the old one is told. Answers like /me/phone, with 409 EMAIL_TAKEN.",
+        "operationId": "change_email_v1_me_email_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeEmailBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Email",
+        "tags": [
+          "identity"
         ]
       }
     },
@@ -18217,6 +19834,53 @@
         "summary": "My Payment",
         "tags": [
           "payments"
+        ]
+      }
+    },
+    "/v1/me/phone": {
+      "post": {
+        "description": "A new mobile number (or proving the one you typed at sign-up). Signs out every device and\nreturns new tokens for this one. 422 WRONG_PASSWORD (5 = LOGIN_LOCKED) or INVALID_OTP,\n409 PASSWORD_MISSING, 409 PHONE_TAKEN: another account proved this number.",
+        "operationId": "change_phone_v1_me_phone_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePhoneBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change Phone",
+        "tags": [
+          "identity"
         ]
       }
     },

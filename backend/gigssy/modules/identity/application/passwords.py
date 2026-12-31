@@ -80,6 +80,9 @@ class SessionRevoker(SessionStore, Protocol):
 
 class EmailCodeSender(Protocol):
     def send(self, email: str, code: str) -> None: ...
+    def send_notice(self, email: str, changed: str) -> bool:
+        """ "Your ``changed`` was changed" (A4). False = no template for it yet."""
+        ...
 
 
 def hash_email(email: str, pepper: bytes) -> bytes:
@@ -103,8 +106,10 @@ def _start_session(
     sessions: SessionStore, tokens: AccessTokenIssuer, user: UserAccount
 ) -> TokenPairDTO:
     refresh_raw = secrets.token_urlsafe(32)
-    sessions.create_session(user.id, new_id(), hash_refresh_token(refresh_raw))
-    return _issue_pair(tokens, user.id, frozenset(r.value for r in user.roles), refresh_raw)
+    session_id = new_id()
+    sessions.create_session(user.id, session_id, hash_refresh_token(refresh_raw))
+    roles = frozenset(r.value for r in user.roles)
+    return _issue_pair(tokens, user.id, roles, refresh_raw, session_id)
 
 
 # ---------------------------------------------------------------- sign up
@@ -366,6 +371,11 @@ class PasswordLogin:
 
 
 # ---------------------------------------------------------------- forgot / reset
+def _reset_by_email(user: UserAccount, channel: OtpChannel) -> bool:
+    """An account whose number was taken off (A4) can only be reached by email."""
+    return channel is OtpChannel.EMAIL or not user.phone_enc
+
+
 @dataclass
 class ForgotPassword:
     """Send a reset code to the account's phone (SMS) or email (EMAIL). Always "accepted",
@@ -382,9 +392,10 @@ class ForgotPassword:
     def __call__(self, identifier: str, request_ip: str | None) -> None:
         with self.uow:
             user = _find_user(self.uow, identifier, self.pepper)
-            if user is None or user.status is AccountStatus.DELETED or not user.phone_enc:
+            if user is None or user.status is AccountStatus.DELETED:
                 return
-            if self.channel is OtpChannel.EMAIL:
+            by_email = _reset_by_email(user, self.channel)
+            if by_email:
                 creds = self.uow.credentials.get(user.id)
                 if creds is None or creds.email_enc is None:
                     return  # an old OTP-only account with no email: nothing to send to
@@ -392,7 +403,7 @@ class ForgotPassword:
                 email = self.email_cipher.decrypt(creds.email_enc)
             else:
                 phone = self.cipher.decrypt(user.phone_enc)
-        if self.channel is OtpChannel.EMAIL:
+        if by_email:
             assert self.request_email_code is not None
             self.request_email_code(email, request_ip)
         else:
@@ -419,12 +430,13 @@ class ResetPassword:
         now = self.clock.now()
         with self.uow:
             user = _find_user(self.uow, identifier, self.pepper)
-            if user is None or not user.phone_enc:
+            if user is None or user.status is AccountStatus.DELETED:
                 raise InvalidOtp("wrong or expired code")
-            phone = self.cipher.decrypt(user.phone_enc)
+            by_email = _reset_by_email(user, self.channel)
+            phone = self.cipher.decrypt(user.phone_enc) if user.phone_enc else None
             creds = self.uow.credentials.get(user.id) or Credentials(user_id=user.id)
             email = self.email_cipher.decrypt(creds.email_enc) if creds.email_enc else None
-            target = creds.email_hash if self.channel is OtpChannel.EMAIL else user.phone_hash
+            target = creds.email_hash if by_email else user.phone_hash
         if target is None:  # email codes, but the account has no email
             raise InvalidOtp("wrong or expired code")
         check_password_policy(new_password, phone, email)
@@ -433,7 +445,7 @@ class ResetPassword:
 
         with self.uow:
             creds = self.uow.credentials.get(user.id) or Credentials(user_id=user.id)
-            if self.channel is OtpChannel.EMAIL and creds.email_verified_at is None:
+            if by_email and creds.email_verified_at is None:
                 creds.email_verified_at = now  # the code reached that inbox
             creds.set_password(password_hash, now)
             self.uow.credentials.save(creds)
