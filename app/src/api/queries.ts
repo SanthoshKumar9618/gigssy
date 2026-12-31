@@ -6,54 +6,15 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useSession } from "../auth/SessionContext";
 import { useChatSocket } from "../realtime/ChatSocketProvider";
 import { api } from "./instance";
+import { queryKeys } from "./queryKeys";
 import { PHONE_WIDGET } from "../config/env";
 
 /**
  * Every server read the app makes, in one place. Screens never call `api.get` for data they
  * display: they use these hooks, so caching, keys and "only when signed in" are the same
- * everywhere. Keys live here so a mutation can't invalidate a typo'd key.
+ * everywhere. Their keys are in ./queryKeys.
  */
-export const queryKeys = {
-  me: ["me"] as const,
-  meta: ["meta"] as const,
-  // ~110 m of rounding: a GPS wobble while walking doesn't throw away the loaded pages.
-  feed: (lat: number, lng: number, only: GigFilters, search: string | null) =>
-    ["feed", lat.toFixed(3), lng.toFixed(3), only.radiusKm, filterQuery(only), search ?? ""] as const,
-  feedAll: ["feed"] as const,
-  publicProfile: (userId: string) => ["users", userId, "public"] as const,
-  userRatings: (userId: string) => ["users", userId, "ratings"] as const,
-  job: (id: string) => ["job", id] as const,
-  pano: (jobId: string) => ["job", jobId, "pano"] as const,
-  pendingRatings: (jobId: string) => ["job", jobId, "ratings", "pending"] as const,
-  applicants: (jobId: string) => ["job", jobId, "applicants"] as const,
-  myApplications: ["me", "applications"] as const,
-  myJobs: ["me", "jobs"] as const,
-  drafts: ["me", "job-drafts"] as const,
-  saved: ["me", "saved-jobs"] as const,
-  favourites: ["me", "favourite-workers"] as const,
-  earnings: ["me", "earnings"] as const,
-  workStats: ["me", "stats", "work"] as const,
-  hiringStats: ["me", "stats", "hiring"] as const,
-  availability: ["me", "availability"] as const,
-  payments: ["me", "payments"] as const,
-  inbox: ["inbox"] as const,
-  notificationPrefs: ["me", "notification-prefs"] as const,
-  conversations: ["conversations"] as const,
-  blocks: ["blocks"] as const,
-  consents: ["me", "consents"] as const,
-  messages: (conversationId: string) => ["conversations", conversationId, "messages"] as const,
-  kyc: ["kyc"] as const,
-  unlock: (orderId: string) => ["unlock", orderId] as const,
-  boostOptions: (jobId: string) => ["job", jobId, "boost-options"] as const,
-  referral: ["me", "referral"] as const,
-  plan: ["me", "plan"] as const,
-  disputes: ["disputes"] as const,
-  dispute: (id: string) => ["disputes", id] as const,
-  workerAreas: (category: string | null, zoom: number, bbox: string) =>
-    ["map", "workers", category ?? "all", zoom, bbox] as const,
-  route: (jobId: string, from: string) => ["map", "route", jobId, from] as const,
-  gigMap: (filter: string, zoom: number, bbox: string) => ["map", "gigs", filter, zoom, bbox] as const,
-};
+export { queryKeys };
 
 function useSignedIn(): boolean {
   return useSession().status === "signedIn";

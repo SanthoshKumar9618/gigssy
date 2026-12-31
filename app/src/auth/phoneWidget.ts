@@ -49,6 +49,24 @@ async function ask(call: Promise<WidgetAnswer | undefined>): Promise<WidgetAnswe
   }
 }
 
+/** The widget token's throttle limit: this internet address asked too often. More tries can't help. */
+function stopIfBlocked(res: WidgetAnswer): void {
+  if (res.type !== "success" && /ip\s*blocked/i.test(String(res.message ?? ""))) {
+    throw new ApiError(429, "OTP_RATE_LIMITED");
+  }
+}
+
+/** Dev only: MSG91's own reason, in the Expo terminal. Never the token, and no phone number. */
+function sayWhy(step: "send" | "resend", res: WidgetAnswer): void {
+  if (!__DEV__) return;
+  const why = res["access-token"]
+    ? "Invisible OTP approved the phone without an SMS; turn it off in the MSG91 panel"
+    : res.type === "success"
+      ? "no request id in the answer"
+      : String(res.message ?? "no reason given").replace(/\d{6,}/g, "***");
+  console.warn(`[gigssy] MSG91 ${step} refused: ${why}`);
+}
+
 /**
  * Phone codes through MSG91's widget. MSG91 texts the code and checks it; the token it then gives
  * is swapped at OUR server, which asks MSG91 whose number it proves. This app never decides that
@@ -68,11 +86,15 @@ export const phoneWidget = {
         pending = { phone: phoneE164, reqId: again.message || p.reqId, sentAt: Date.now() };
         return answer;
       }
+      sayWhy("resend", again);
+      stopIfBlocked(again);
       // Refused (request used up or gone): start a fresh one below.
     }
     const res = await ask(sdk.sendOTP({ identifier: phoneE164.replace("+", "") }));
     // "access-token" here = Invisible OTP is on in the panel: no code would ever arrive.
     if (res.type !== "success" || !res.message || res["access-token"]) {
+      sayWhy("send", res);
+      stopIfBlocked(res);
       throw new ApiError(503, "SMS_UNAVAILABLE");
     }
     pending = { phone: phoneE164, reqId: res.message, sentAt: Date.now() };

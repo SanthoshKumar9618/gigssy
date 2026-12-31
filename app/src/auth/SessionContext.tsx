@@ -10,7 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { Schemas } from "../api/types";
 import { api, onSessionEnded } from "../api/instance";
 import { isApiError } from "../api/errors";
-import { queryKeys } from "../api/queries";
+import { queryKeys } from "../api/queryKeys";
 import { phoneWidget } from "./phoneWidget";
 import { forgetReturn } from "../lib/idReturn";
 import { push } from "../lib/push";

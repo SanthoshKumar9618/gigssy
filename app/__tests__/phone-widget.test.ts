@@ -73,6 +73,16 @@ it("says so when MSG91 refuses to send, is unreachable, or skips the code (Invis
   await expect(phoneWidget.send(PHONE)).rejects.toMatchObject({ code: "NETWORK_ERROR" });
 });
 
+it("when MSG91 blocked this address, says 'too many codes' and doesn't ask a second time", async () => {
+  mockSdk.sendOTP.mockResolvedValueOnce({ type: "error", message: "IPBlocked" });
+  await expect(phoneWidget.send(PHONE)).rejects.toMatchObject({ code: "OTP_RATE_LIMITED" });
+  sent();
+  await phoneWidget.send(PHONE);
+  mockSdk.retryOTP.mockResolvedValueOnce({ type: "error", message: "IPBlocked" });
+  await expect(phoneWidget.send(PHONE)).rejects.toMatchObject({ code: "OTP_RATE_LIMITED" });
+  expect(mockSdk.sendOTP).toHaveBeenCalledTimes(2); // the blocked resend sent nothing more
+});
+
 it("'Send a new code' retries the same request, and the new request id is the one checked", async () => {
   sent();
   await phoneWidget.send(PHONE);
