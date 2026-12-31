@@ -217,6 +217,8 @@ PUBLIC_AT_LEAST = timedelta(minutes=30)
 MAX_INVITES = 20
 
 SLOT_HOLDING = {ApplicationStatus.ACCEPTED, ApplicationStatus.UNLOCKED}
+# A finished gig keeps showing how many people did it.
+FILLS_A_SLOT = SLOT_HOLDING | {ApplicationStatus.COMPLETED}
 
 
 class Urgency(StrEnum):
@@ -343,7 +345,7 @@ class Job:
     # -- queries
     @property
     def filled_slots(self) -> int:
-        return sum(1 for a in self.applications.values() if a.status in SLOT_HOLDING)
+        return sum(1 for a in self.applications.values() if a.status in FILLS_A_SLOT)
 
     def pull_events(self) -> list[DomainEvent]:
         events, self._events = self._events, []

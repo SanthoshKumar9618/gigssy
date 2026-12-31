@@ -683,3 +683,17 @@ def test_a_suspension_lifted_before_the_worker_ran_does_not_stick() -> None:
             _reinstate(client, admin, who)
         _relay(client)
         assert [_status(who) for who in people] == ["active"] * 4
+
+
+def test_suspending_an_unknown_person_is_a_404_and_leaves_nothing() -> None:
+    with _client() as client:
+        admin = _user(client, "Admin Asha", "admin")
+        nobody = uuid.uuid4()
+        r = client.post(
+            f"/admin/v1/users/{nobody}/suspend",
+            json={"reason": "wrong id"},
+            headers=admin["auth"],
+        )
+        assert (r.status_code, r.json()["code"]) == (404, "NOT_FOUND")
+        logged = _sql("select 1 from ops.audit_log where entity_id = $1", nobody)
+        assert not logged

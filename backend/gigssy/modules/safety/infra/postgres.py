@@ -8,9 +8,11 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from gigssy.modules.safety.infra.disputes import SqlDisputes
 from gigssy.shared.audit import SqlAuditLog
+from gigssy.shared.kernel import NotFound
 from gigssy.shared.sql_outbox import SqlOutbox
 
 if TYPE_CHECKING:
@@ -217,23 +219,29 @@ class SqlSafety:
         ends_at: datetime | None,
     ) -> bool:
         """False = an automatic hide is already active for this user (unique index)."""
-        row = self._s.execute(
-            text(
-                """
-                INSERT INTO safety.suspensions (id, user_id, reason, source, created_by, ends_at)
-                VALUES (:id, :u, :reason, :src, :by, :ends)
-                ON CONFLICT DO NOTHING RETURNING id
-                """
-            ),
-            {
-                "id": suspension_id,
-                "u": user_id,
-                "reason": reason,
-                "src": source,
-                "by": created_by,
-                "ends": ends_at,
-            },
-        ).first()
+        try:
+            row = self._s.execute(
+                text(
+                    """
+                    INSERT INTO safety.suspensions
+                        (id, user_id, reason, source, created_by, ends_at)
+                    VALUES (:id, :u, :reason, :src, :by, :ends)
+                    ON CONFLICT DO NOTHING RETURNING id
+                    """
+                ),
+                {
+                    "id": suspension_id,
+                    "u": user_id,
+                    "reason": reason,
+                    "src": source,
+                    "by": created_by,
+                    "ends": ends_at,
+                },
+            ).first()
+        except IntegrityError as exc:
+            if "suspensions_user_id_fkey" in str(exc.orig):
+                raise NotFound("user") from exc
+            raise
         return row is not None
 
     def active_suspensions(self, user_id: uuid.UUID, now: datetime) -> list[SuspensionRow]:

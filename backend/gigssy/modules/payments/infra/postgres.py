@@ -18,13 +18,14 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from gigssy.modules.payments.application.categories import CategoryRow
 from gigssy.modules.payments.application.plan import AccessRow, GrantRow, PlanOption, PlanSettings
 from gigssy.modules.payments.application.pricing import PriceRow
 from gigssy.modules.payments.domain.models import LedgerLine
 from gigssy.shared.audit import SqlAuditLog
-from gigssy.shared.kernel import Money
+from gigssy.shared.kernel import Money, NotFound
 from gigssy.shared.sql_outbox import SqlOutbox
 
 if TYPE_CHECKING:
@@ -965,11 +966,16 @@ class SqlPlan:
         return _access(r) if r else None
 
     def create_access(self, user_id: uuid.UUID, access_until: datetime) -> bool:
-        r = self._one(
-            "INSERT INTO payments.plan_access (user_id, access_until) VALUES (:u, :t) "
-            "ON CONFLICT (user_id) DO NOTHING RETURNING user_id",
-            {"u": user_id, "t": access_until},
-        )
+        try:
+            r = self._one(
+                "INSERT INTO payments.plan_access (user_id, access_until) VALUES (:u, :t) "
+                "ON CONFLICT (user_id) DO NOTHING RETURNING user_id",
+                {"u": user_id, "t": access_until},
+            )
+        except IntegrityError as exc:
+            if "plan_access_user_id_fkey" in str(exc.orig):
+                raise NotFound("user") from exc
+            raise
         return r is not None
 
     def set_access_until(self, user_id: uuid.UUID, until: datetime, at: datetime) -> None:

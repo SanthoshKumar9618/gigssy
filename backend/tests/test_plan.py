@@ -579,6 +579,12 @@ def test_admin_changes_prices_gst_and_free_days() -> None:
         assert _until(worker) == before + timedelta(days=7)
         assert g.json()["grants"][0]["source"] == "admin"
 
+        nobody = f"/admin/v1/users/{uuid.uuid4()}/plan"  # was a 500
+        assert client.get(nobody, headers=admin["auth"]).status_code == 404
+        body = {"days": 7, "reason": "payment problem"}
+        missing = client.post(f"{nobody}/grant", json=body, headers=admin["auth"])
+        assert (missing.status_code, missing.json()["code"]) == (404, "NOT_FOUND")
+
 
 # ---------------------------------------------------------------- reminders
 def test_reminder_goes_out_once_per_access_end() -> None:

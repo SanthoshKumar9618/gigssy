@@ -501,6 +501,19 @@ def test_withdraw_reopens_filled_job_and_complete_passes_db_trigger() -> None:
         assert done.status_code == 200 and done.json()["status"] == "completed"
 
 
+def test_a_completed_gig_is_saved_with_the_people_who_did_it() -> None:
+    lat, lng = _spot()
+    with _client() as client:
+        owner, free = _user(client, "Kavya Client"), _user(client, "Arun Freelancer")
+        job_id = _post(client, owner, lat, lng)
+        app_id = _apply(client, free, job_id).json()["application_id"]
+        client.post(f"/v1/applications/{app_id}/accept", headers=owner["auth"])
+        begin(job_id)
+        assert client.post(f"/v1/jobs/{job_id}/complete", headers=owner["auth"]).is_success
+    job = _sql("select status, filled_slots from jobs.jobs where id = $1", uuid.UUID(job_id))[0]
+    assert (job["status"], job["filled_slots"]) == ("completed", 1)
+
+
 def test_cancel_sets_timestamp_and_emits_event() -> None:
     lat, lng = _spot()
     with _client() as client:

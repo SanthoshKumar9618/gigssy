@@ -113,6 +113,18 @@ def test_accepting_beyond_slots_raises_slots_full():
     assert apps[2].status is ApplicationStatus.PENDING
 
 
+def test_a_finished_gig_keeps_its_number_of_hired_people():
+    """Completing moves the applications on; the count went back to 0 (found 30 Dec 2026)."""
+    uow, job, apply, accept = setup(slots=3)
+    came, missing, _waiting = (apply(ApplyToJobCmd(job.id, uuid.uuid4())) for _ in range(3))
+    for app in (came, missing):
+        accept(AcceptApplicantCmd(job.id, app.id, CLIENT))
+    after_start = job.starts_at + timedelta(hours=1)
+    job.record_no_show(missing.id, CLIENT, after_start)
+    job.complete(CLIENT, after_start)
+    assert job.status is JobStatus.COMPLETED and job.filled_slots == 1  # not the no-show
+
+
 def test_failed_use_case_leaks_no_events():
     uow, job, apply, accept = setup(slots=1)
     app = apply(ApplyToJobCmd(job.id, uuid.uuid4()))
