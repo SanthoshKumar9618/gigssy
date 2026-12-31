@@ -34,6 +34,7 @@ jest.mock("../src/lib/location", () => ({
   useLocationAllowed: () => true,
   useCurrentLocation: () => ({ state: { status: "ready", coords: { lat: 12.97, lng: 77.6 } }, retry: jest.fn() }),
 }));
+jest.mock("../src/api/presence", () => ({ useMyPresence: () => ({ visible: true, save: jest.fn() }) }));
 jest.mock("../src/api/queries", () => ({
   useNotificationPrefs: () => ({ data: undefined }),
   usePlan: () => ({ isPending: false, data: undefined }),

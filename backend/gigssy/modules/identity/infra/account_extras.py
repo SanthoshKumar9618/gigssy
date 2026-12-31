@@ -5,6 +5,7 @@ consents (DPDP), device push tokens, the category list for skills, and staff use
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -205,6 +206,8 @@ class AdminUserRow:
 class AdminUserDetail:
     row: AdminUserRow
     home_city_code: str | None
+    bio: str | None
+    avatar_media_id: uuid.UUID | None
     skills: list[str]
     rating_avg: float | None
     rating_count: int
@@ -241,7 +244,8 @@ _STAFF_SQL = """
 _ADMIN_USER_JOIN = "FROM identity.users u LEFT JOIN identity.credentials c ON c.user_id = u.id"
 _ADMIN_USER_SQL = f"""
     SELECT u.id, u.display_name, u.phone_enc, u.status, u.kyc_status, u.police_status,
-           u.created_at, u.home_city_code, u.rating_avg, u.rating_count, u.jobs_done, c.email_enc,
+           u.created_at, u.home_city_code, u.bio, u.avatar_media_id,
+           u.rating_avg, u.rating_count, u.jobs_done, c.email_enc,
            COALESCE((SELECT array_agg(role ORDER BY role) FROM identity.user_roles r
                      WHERE r.user_id = u.id), '{{}}') AS roles
     {_ADMIN_USER_JOIN}
@@ -294,8 +298,11 @@ class SqlIdentityAdminRead:
         limit: int = 50,
         status: str | None = None,
         offset: int = 0,
+        among: Collection[uuid.UUID] | None = None,
+        not_among: Collection[uuid.UUID] | None = None,
     ) -> list[AdminUserRow]:
-        """Newest account first. ``q`` None = everyone; ``status`` narrows to one account status."""
+        """Newest account first. ``q`` None = everyone; ``status`` narrows to one account status,
+        ``among`` to these people, ``not_among`` to everybody else who still has an account."""
         q = (q or "").strip()
         digits = q.replace(" ", "").replace("-", "")
         where: list[str] = []
@@ -318,6 +325,12 @@ class SqlIdentityAdminRead:
         if status:
             where.append("u.status = :status")
             params["status"] = status
+        if among is not None:
+            where.append("u.id = ANY(:among)")
+            params["among"] = list(among)
+        if not_among is not None:
+            where.append("u.id <> ALL(:not_among) AND u.status <> 'deleted'")
+            params["not_among"] = list(not_among)
         condition = f"WHERE {' AND '.join(where)}" if where else ""
         in_full = "admin" in viewer.roles
         with self.session_factory.begin() as s:
@@ -386,10 +399,51 @@ class SqlIdentityAdminRead:
         return AdminUserDetail(
             row=self._row(r, in_full),
             home_city_code=r["home_city_code"],
+            bio=r["bio"],
+            avatar_media_id=r["avatar_media_id"],
             skills=skills,
             rating_avg=None if r["rating_avg"] is None else float(r["rating_avg"]),
             rating_count=int(r["rating_count"]),
             jobs_done=int(r["jobs_done"]),
             consents=SqlConsents(self.session_factory).active(user_id),
             devices=devices,
+        )
+
+
+# ---------------------------------------------------------------- announcements (A9)
+_AUDIENCE = """
+    FROM identity.users u
+    WHERE u.status = 'active'
+      AND (CAST(:city AS text) IS NULL OR u.home_city_code = :city)
+      AND (CAST(:role AS text) IS NULL OR EXISTS (
+            SELECT 1 FROM identity.user_roles r WHERE r.user_id = u.id AND r.role = :role))
+"""
+
+
+def city_audience(
+    sf: sessionmaker[Session],
+    city: str | None,
+    role: str | None,
+    after: uuid.UUID | None,
+    limit: int,
+) -> list[uuid.UUID]:
+    """In id order, starting behind ``after``: the sender remembers the last one."""
+    with sf() as s:
+        return list(
+            s.execute(
+                text(
+                    f"SELECT u.id {_AUDIENCE} AND (CAST(:after AS uuid) IS NULL OR u.id > :after) "
+                    "ORDER BY u.id LIMIT :n"
+                ),
+                {"city": city, "role": role, "after": after, "n": limit},
+            ).scalars()
+        )
+
+
+def city_audience_size(sf: sessionmaker[Session], city: str | None, role: str | None) -> int:
+    with sf() as s:
+        return int(
+            s.execute(
+                text(f"SELECT count(*) {_AUDIENCE}"), {"city": city, "role": role}
+            ).scalar_one()
         )

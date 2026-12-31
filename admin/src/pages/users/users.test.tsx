@@ -23,19 +23,26 @@ const api = vi.hoisted(() => ({
   held: [] as unknown[],
   changes: [] as unknown[],
   contact: [] as unknown[],
+  profile: {} as object,
+  removed: [] as unknown[],
+  notes: [] as unknown[],
+  wrote: [] as unknown[],
+  presence: (async () => ({ online_now: 0, people: [] })) as (ids: string[]) => Promise<unknown>,
 }));
 vi.mock("../../auth/AuthContext", () => ({
   useAuth: () => ({ state: { status: "authenticated", me: { user_id: "admin-1", roles: api.roles } } }),
 }));
 vi.mock("../../api/client", () => ({
   ApiError: class ApiError extends Error {},
+  storageUrl: (url: string) => url,
   formatPaise: (p: number) => `₹${p / 100}`,
   gigssyWebApi: {
-    listUsers: async (f: { q?: string; status?: string; offset: number }) => {
-      api.searched.push([f.q ?? "", f.status ?? "all", f.offset].join("|"));
+    getPresence: (ids: string[]) => api.presence(ids),
+    listUsers: async (f: { q?: string; status?: string; online?: boolean; offset: number }) => {
+      api.searched.push([f.q ?? "", f.status ?? (f.online === undefined ? "all" : `online=${f.online}`), f.offset].join("|"));
       return f.offset === 0 ? api.found : [];
     },
-    getUserDetail: async (id: string) => ({ ...person, user_id: id, skills: ["event_staff"], consents: [], devices: 1, home_city_code: "BLR", jobs_done: 14, rating_avg: 4.9, rating_count: 12 }),
+    getUserDetail: async (id: string) => ({ ...person, bio: null, avatar_url: null, ...api.profile, user_id: id, skills: ["event_staff"], consents: [], devices: 1, home_city_code: "BLR", jobs_done: 14, rating_avg: 4.9, rating_count: 12 }),
     getUserSuspensions: async () => api.suspensions,
     getUserApplications: async () => [],
     listAdminJobs: async () => ({ items: [], next_cursor: null, status_counts: {} }),
@@ -59,6 +66,17 @@ vi.mock("../../api/client", () => ({
     },
     decideContactChange: async (id: string, approve: boolean, note: string) => {
       api.contact.push([id, approve, note]);
+    },
+    removeProfileParts: async (id: string, body: unknown) => {
+      api.removed.push([id, body]);
+    },
+    listNotes: async () => api.notes,
+    addNote: async (id: string, body: string) => {
+      api.wrote.push(["note", id, body]);
+    },
+    listMessagesTo: async () => [],
+    writeTo: async (id: string, body: unknown) => {
+      api.wrote.push(["message", id, body]);
     },
     suspendUser: async (id: string, body: unknown) => {
       api.suspended.push({ id, body });
@@ -90,6 +108,11 @@ beforeEach(() => {
   api.held = [];
   api.changes = [];
   api.contact = [];
+  api.profile = {};
+  api.removed = [];
+  api.notes = [];
+  api.wrote = [];
+  api.presence = async () => ({ online_now: 0, people: [] });
 });
 afterEach(cleanup);
 
@@ -107,6 +130,123 @@ function open(path: string) {
 }
 const tile = (name: string) => screen.getByText(name).closest(".kpi-tile")!;
 const restrictions = () => within(screen.getByRole("region", { name: "Restrictions" }));
+
+describe("Notes and messages (A9, A10)", () => {
+  it("adds a note and writes a message; the note box is there for a reviewer, the message box is not", async () => {
+    api.notes = [{ note_id: "n1", body: "Calls every week", author_id: "s2", author_name: "Bea", created_at: "2026-12-30T04:00:00Z" }];
+    open(`/admin/users/${ID}`);
+    expect(await screen.findByText("Calls every week")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/New note/), { target: { value: " Speaks Kannada " } });
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Write to them…" }));
+    const form = within(screen.getByRole("form", { name: "Write to this person" }));
+    fireEvent.change(form.getByLabelText("Title"), { target: { value: "Your refund" } });
+    expect((form.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(form.getByLabelText("Message"), { target: { value: "It is on its way to you." } });
+    fireEvent.click(form.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Sent to Asha Rao.")).toBeTruthy();
+    expect(api.wrote).toEqual([
+      ["note", ID, "Speaks Kannada"],
+      ["message", ID, { title: "Your refund", body: "It is on its way to you." }],
+    ]);
+    cleanup();
+    api.roles = ["reviewer"];
+    open(`/admin/users/${ID}`);
+    expect(await screen.findByLabelText(/New note/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Write to them…" })).toBeNull();
+  });
+});
+
+describe("What people see (A7)", () => {
+  const section = () => within(screen.getByRole("region", { name: "What people see" }));
+
+  it("removes only the ticked parts, with a reason", async () => {
+    api.profile = { kyc_status: "none", bio: "Rude words", avatar_url: "https://files.test/a.jpg" };
+    open(`/admin/users/${ID}`);
+    expect(await screen.findByText("Rude words")).toBeTruthy();
+    expect(section().getByRole("img", { name: "Profile photo of Asha Rao" })).toBeTruthy();
+    fireEvent.click(section().getByRole("button", { name: "Remove…" }));
+    const send = section().getByRole("button", { name: "Remove and tell them" }) as HTMLButtonElement;
+    fireEvent.click(section().getByLabelText("Photo"));
+    expect(send.disabled).toBe(true);
+    fireEvent.change(section().getByLabelText(/Why/), { target: { value: "Rude photo" } });
+    fireEvent.click(send);
+    await waitFor(() => expect(api.removed).toEqual([[ID, { parts: ["photo"], reason: "Rude photo" }]]));
+    expect(await section().findByText(/They are told/)).toBeTruthy();
+  });
+
+  it("keeps a name that was checked with an ID, and offers nothing when nothing is there", async () => {
+    api.profile = { bio: "Hello" };
+    open(`/admin/users/${ID}`);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove…" }));
+    expect(section().queryByLabelText("Name")).toBeNull();
+    expect(section().getByText(/checked with an ID/)).toBeTruthy();
+    cleanup();
+    api.profile = {};
+    open(`/admin/users/${ID}`);
+    await screen.findByText("No text about them");
+    expect(screen.queryByRole("button", { name: "Remove…" })).toBeNull();
+  });
+
+  it("is not there for a reviewer", async () => {
+    api.roles = ["reviewer"];
+    open(`/admin/users/${ID}`);
+    await screen.findByRole("region", { name: "Restrictions" });
+    expect(screen.queryByRole("region", { name: "What people see" })).toBeNull();
+  });
+});
+
+describe("Online and offline", () => {
+  const seen = (over: object) => async (ids: string[]) => ({
+    online_now: 7,
+    people: [{ user_id: ids[0], online: false, last_seen_at: new Date(Date.now() - 5 * 60_000).toISOString(), hidden: false, ...over }],
+  });
+
+  it("is green for online, and tells an admin when the person hides it", async () => {
+    api.presence = seen({ online: true, hidden: true });
+    open("/admin/users");
+    expect((await screen.findByText("Online", { selector: ".presence-pill" })).className).toContain("on");
+    expect(screen.getByText("hidden in the app")).toBeTruthy();
+    expect(screen.getByText("7 online now")).toBeTruthy();
+  });
+
+  it("is red for offline, with the last time, on the person's own page too", async () => {
+    api.presence = seen({});
+    open(`/admin/users/${ID}`);
+    expect((await screen.findByText("Offline")).className).toContain("off");
+    expect(screen.getByText("last seen 5 min ago")).toBeTruthy();
+  });
+
+  it("does not guess: never seen, not readable, or not for a reviewer", async () => {
+    open("/admin/users");
+    await screen.findByText("not seen yet");
+    cleanup();
+    api.presence = async () => {
+      throw new Error("down");
+    };
+    open("/admin/users");
+    await screen.findByTitle("Could not be read");
+    expect(screen.queryByText("Offline", { selector: ".presence-pill" })).toBeNull();
+    cleanup();
+    api.roles = ["reviewer"];
+    api.presence = seen({ online: null, last_seen_at: null, hidden: true });
+    open("/admin/users");
+    await screen.findByText("hidden in the app");
+    expect(screen.queryByText("Offline")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Online" })).toBeNull(); // the tab is for admins
+  });
+
+  it("lists only the people who are online, or only the others", async () => {
+    open("/admin/users");
+    await screen.findByText("Asha Rao");
+    fireEvent.click(screen.getByRole("button", { name: "Online" }));
+    await waitFor(() => expect(api.searched).toContain("|online=true|0"));
+    fireEvent.click(await screen.findByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(api.searched.filter((s) => s === "|online=true|0")).toHaveLength(2));
+    fireEvent.click(screen.getByRole("button", { name: "Offline" }));
+    await waitFor(() => expect(api.searched).toContain("|online=false|0"));
+  });
+});
 
 describe("Phone and email changes", () => {
   const change = (n: number, by: string) => ({
@@ -248,12 +388,15 @@ describe("One user", () => {
   });
 
   it("shows a running apply ban and a suspension in force", async () => {
-    api.noShows = async () => [{ strikes_30d: 2, ban_until: "2027-01-10T04:00:00Z" }];
+    api.noShows = async () => [
+      { kind: "client_no_show", strikes_30d: 1, ban_until: null },
+      { kind: "no_show", strikes_30d: 2, ban_until: "2027-01-10T04:00:00Z" },
+    ];
     api.suspensions = [
       { id: "s1", reason: "Three reports", source: "auto", starts_at: "2026-12-20T04:00:00Z", ends_at: null, lifted_at: null },
     ];
     open(`/admin/users/${ID}`);
-    await waitFor(() => expect(tile("No-shows, 30 days").textContent).toMatch(/2$/));
+    await waitFor(() => expect(tile("No-shows, 30 days").textContent).toContain("2 + 1 as client"));
     expect(restrictions().getByText("Can't apply until 10 Jan")).toBeTruthy();
     expect(await restrictions().findByText("suspended now")).toBeTruthy();
     expect(restrictions().queryByText(/No suspensions/)).toBeNull();

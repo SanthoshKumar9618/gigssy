@@ -110,6 +110,43 @@ def mark_read(conversation_id: uuid.UUID, user_id: CurrentUser, chat: Chat) -> N
     chat.queries().mark_read(user_id, conversation_id)
 
 
+# ---------------------------------------------------------------- online / last seen
+class PresenceOut(BaseModel):
+    user_id: uuid.UUID
+    online: bool = Field(description="Has the Gigssy app open now (seen in the last minute)")
+    last_seen_at: datetime
+
+
+class MyPresence(BaseModel):
+    visible: bool = Field(description="Other people see when I'm online and when I was last seen")
+
+
+@router.get("/presence", response_model=list[PresenceOut])
+def presence(
+    user_id: CurrentUser,
+    chat: Chat,
+    user_ids: Annotated[list[uuid.UUID], Query(min_length=1, max_length=100)],
+) -> list[PresenceOut]:
+    """Who of these is online. A person who isn't in the answer hides it, is blocked, or never
+    opened the app: the answer doesn't say which."""
+    return [
+        PresenceOut(user_id=p.user_id, online=p.online, last_seen_at=p.last_seen_at)
+        for p in chat.presence_for(user_id, user_ids)
+    ]
+
+
+@router.get("/me/presence", response_model=MyPresence)
+def my_presence(user_id: CurrentUser, chat: Chat) -> MyPresence:
+    return MyPresence(visible=not chat.presence.is_hidden(user_id))
+
+
+@router.put("/me/presence", response_model=MyPresence)
+def set_my_presence(body: MyPresence, user_id: CurrentUser, chat: Chat) -> MyPresence:
+    """The switch "Show when I'm online". Gigssy's admins still see it."""
+    chat.presence.set_hidden(user_id, not body.visible)
+    return body
+
+
 # ---------------------------------------------------------------- WebSocket
 async def _authenticate(ws: WebSocket) -> uuid.UUID | None:
     try:

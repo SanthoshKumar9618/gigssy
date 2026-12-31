@@ -42,6 +42,7 @@ from gigssy.modules.payments.domain.models import (
     build_sale_ledger,
     is_ledger_balanced,
 )
+from gigssy.shared.audit import AuditEntry
 from gigssy.shared.kernel import (
     Clock,
     Conflict,
@@ -473,6 +474,58 @@ class HandleWebhook:
                 uow.payments.note_webhook_error(ev.gateway, ev.event_id, outcome)
             uow.commit()
             return outcome
+
+
+class GatewayDown(DomainError):
+    """The payment company didn't answer: nothing is known, nothing was changed."""
+
+    code = "GATEWAY_UNAVAILABLE"
+    http_status = 503
+
+
+@dataclass
+class CheckOrder:
+    """Staff ask the payment company about ONE order now (A8), instead of waiting for the
+    15-minute check. Same rule as there (``_grant``), so a webhook or the check arriving at the
+    same moment changes nothing: the payment row is unique. An expired order can be asked too:
+    the check gives up after 24 h, a bank sometimes later. Never expires an order itself."""
+
+    uow_factory: Callable[[], PaymentsUnitOfWork]
+    gateways: GatewayFactory
+    facts: ApplicationFactsLookup
+    clock: Clock
+    jobs: JobFactsLookup | None
+    plan: AccessBook
+
+    def __call__(self, staff_id: uuid.UUID, order_id: uuid.UUID, ip: str | None) -> str:
+        with self.uow_factory() as uow:
+            order = uow.payments.order(order_id)
+        if order is None:
+            raise NotFound("order")
+        if order.user_id == staff_id:
+            raise Forbidden("you can't decide about your own account")
+        if order.status not in {"created", "expired"}:
+            raise Conflict(f"this order is already {order.status.replace('_', ' ')}")
+        if order.gateway_order_id is None:
+            raise Conflict("this order never reached the payment company")
+        try:
+            gateway = self.gateways.get(order.gateway)
+        except KeyError:
+            raise Conflict(f"payments with {order.gateway} are switched off") from None
+        try:
+            captured = gateway.fetch_capture(order.gateway_order_id)  # no lock held meanwhile
+        except GatewayUnavailable:
+            raise GatewayDown("the payment company didn't answer, try again later") from None
+        with self.uow_factory() as uow:
+            outcome = "not_paid"
+            if captured is not None:
+                outcome = _grant(uow, captured, self.facts, self.clock.now(), self.jobs, self.plan)
+            data = {"outcome": outcome, "user_id": str(order.user_id)}
+            uow.audit.append(
+                AuditEntry(staff_id, "staff", "order.check", "order", order_id, data, ip)
+            )
+            uow.commit()
+        return outcome
 
 
 @dataclass

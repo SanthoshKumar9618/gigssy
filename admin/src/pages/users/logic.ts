@@ -1,14 +1,48 @@
 /** Pure helpers for the staff user pages (kept apart so they are unit-tested). */
 
-import type { AccountStatus } from "../../api/types";
+import type { AccountStatus, AdminUserDetail, ProfilePart } from "../../api/types";
 
-export const USER_TABS: Array<{ value: AccountStatus | "all"; label: string; empty: string }> = [
+type UserTab = AccountStatus | "all" | "online" | "offline";
+
+export const USER_TABS: Array<{ value: UserTab; label: string; empty: string }> = [
   { value: "all", label: "All", empty: "No accounts yet." },
+  { value: "online", label: "Online", empty: "Nobody has the app open right now." },
+  { value: "offline", label: "Offline", empty: "Everybody has the app open right now." },
   { value: "active", label: "Active", empty: "No active account." },
   { value: "suspended", label: "Suspended", empty: "Nobody is suspended." },
   { value: "deletion_pending", label: "Deletion pending", empty: "Nobody has asked to delete their account." },
   { value: "deleted", label: "Deleted", empty: "No account has been deleted." },
 ];
+
+/** The server lists people by being online for admins only: some hide it from everybody else. */
+export const userTabs = (isAdmin: boolean) => USER_TABS.filter((t) => isAdmin || (t.value !== "online" && t.value !== "offline"));
+
+/** What a tab asks the server for: an account status, or who has the app open. */
+export function tabFilter(tab: UserTab): { status?: AccountStatus; online?: boolean } {
+  if (tab === "all") return {};
+  return tab === "online" || tab === "offline" ? { online: tab === "online" } : { status: tab };
+}
+
+/** "1 min ago", "3 h ago", "2 d ago", then the date. */
+export function lastSeen(iso: string, now = Date.now()): string {
+  const min = Math.max(1, Math.floor((now - Date.parse(iso)) / 60_000));
+  if (min < 60) return `${min} min ago`;
+  if (min < 1440) return `${Math.floor(min / 60)} h ago`;
+  return min < 7 * 1440 ? `${Math.floor(min / 1440)} d ago` : day(iso);
+}
+
+/** The name everybody has before they type one; the same words as on the server. */
+export const PLACEHOLDER_NAME = "Gigssy User";
+
+/** A7: what staff can take away. A name that was checked with an ID stays. */
+export function removableParts(u: Pick<AdminUserDetail, "status" | "kyc_status" | "display_name" | "bio" | "avatar_url">): ProfilePart[] {
+  if (u.status === "deleted") return [];
+  const parts: ProfilePart[] = [];
+  if (u.avatar_url) parts.push("photo");
+  if (u.display_name !== PLACEHOLDER_NAME && u.kyc_status !== "verified") parts.push("name");
+  if (u.bio) parts.push("bio");
+  return parts;
+}
 
 export type Tone = "amber" | "teal" | "coral" | "ink";
 

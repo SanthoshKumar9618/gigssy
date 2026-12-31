@@ -5488,6 +5488,99 @@ The site speaks four languages without a library: `t("English sentence")` looks 
 - *Why draw the QR code in the browser?* The QR code is the key. An outside QR service would get it. `uqr` has no dependencies.
 - *Why can't production switch it off?* `STAFF_SECOND_STEP=false` is for a developer's computer; staging and production refuse to start with it. Most tests run with it off and `tests/test_second_step.py` with it on.
 
+## 178. Online, offline and last seen (31 Dec 2026)
+
+**What changed.** People see who has the app open (green, "Online") and when the others were last seen (red) in the chat list, the chat header, a person's page, the applicants and the favourites. Settings has the switch "Show when I'm online". The console shows it for everybody in the Users list (tabs Online and Offline, "N online now") and on a person's page. Migration `0042`: one column, `chat.presence.hidden`. Code: `chat/api/router.py` (`/v1/presence`, `/v1/me/presence`), `chat/api/admin_router.py`, `app/src/api/presence.ts`, `admin/src/pages/users/usePresence.ts`.
+
+**Interview points**
+- *Where does "online" come from?* The app keeps one WebSocket open while it is in front and sends a ping every 25 seconds; each ping writes `last_seen_at`. That was already there to decide if a chat message needs a push. Online = seen in the last 60 seconds: two missed pings and some slack.
+- *Why is there no "went offline" event?* A phone that loses the network can't send one. A time that gets old works in every case. The price: a closed app looks online for up to a minute, and pages ask every 30 seconds, so about a minute and a half at worst.
+- *Why is the switch checked on the server?* If the API sent the time and the app hid it, anybody could read it from the network. The server leaves the person out.
+- *Why does the answer not say "hidden"?* Hidden, blocked and "never opened the app" look the same to other people. Otherwise somebody could find out that they were blocked. Your own page shows what others see.
+- *Who sees it anyway?* Admins, with the note "hidden in the app". Reviewers don't. The text at the switch says that admins see it: a privacy setting must not promise more than it does.
+- *Why one request for a whole page?* 50 chats would be 50 requests every 30 seconds. `user_ids` takes up to 100 people and the query is one primary key lookup (`= ANY`).
+- *Why is it not in the console's user list answer?* Each look at that list is written to the audit log because it shows phone numbers. Asking for it every 30 seconds would fill the log. So the badges have their own small endpoint without personal contact data, and the list is refreshed by hand.
+- *Why does Identity not read `chat.presence` for the Online tab?* Modules don't read each other's tables. Identity gets a function `online_now` from the composition root and filters by the ids.
+- *What would you change at a million users?* A write every 25 seconds per open app is much for Postgres. Then presence goes to Redis with keys that expire by themselves, and Postgres gets the last time now and then.
+
+## 179. Putting a gig right: undo "done", hide, client no-show (A6, 31 Dec 2026)
+
+**What changed.** On a gig's page an admin can put a gig that was marked as done by mistake back to in progress (within 48 hours), and hide a gig while checking it, then show it again. When deciding a worker's case, an admin can count that the client did not come; it shows on No-shows. Migration `0043`: two status steps, `jobs.jobs.hidden_at` and `reopened_at`, and strikes of the kind `client_no_show`. Code: `Job.reopen`, `Job.set_hidden`, `StaffCorrectJob`, `StaffDisputes._count_client`, `admin/src/pages/JobDetailPage.tsx`.
+
+**Interview points**
+- *Why not simply set the status in the database?* "Done" is more than a word: the workers' count of finished gigs, the earnings page, the rating window and the inbox all follow it. `Job.reopen` changes the gig and its people together and records `GigReopened`; Identity then counts the finished gigs again from the records instead of taking one away, so a repeated event does no harm.
+- *Why is it refused once somebody rated, or a worker marked the pay as received?* Then somebody confirmed that the work was done. Putting it back would leave a rating without a gig, or wipe the worker's own note. Another case for a person, not for a button.
+- *Why does the application's own step table not have "completed -> unlocked"?* `accept()` and `mark_unlocked()` use that table. With the step in it, a late payment event could have opened a finished application again. The one place that may do it sets the status itself.
+- *What would have closed the gig again 15 minutes later?* The sweep that finishes forgotten gigs a day after their end. `reopened_at` gives it a day from the correction. Look for background jobs whenever you add a way back.
+- *And if everybody on it is then marked as a no-show?* It has already begun, so it can't go back to open and wait; it becomes expired. Before, nothing could rest in "in progress" with nobody on it.
+- *Who can still see a hidden gig?* The client, and people who applied: they have plans that depend on it. For everyone else it answers 404, the same as a gig that doesn't exist. The rule is in one SQL text for the page and saving, and in one for the feed and the map.
+- *Why is the client told that it is hidden, but not why?* The reason is written for staff and can name who reported it. Same rule as for a cancel.
+- *Why does a client no-show need a case and not a button?* Only the two people know who came. A case has the worker's words, the history and an answer to both. The table allows one per gig (a partial unique index), however many workers complain.
+- *What happens to the client?* It is on their record and they are told, with a way to object. The third in 30 days goes to the reports queue. Nothing is blocked automatically: that is a decision for a person.
+- *Which bug did this nearly cause?* The two kinds share a table, and the ban rule counted all rows of a person. A client who also works would have been banned from applying. Every reader of the table now names the kind.
+
+## 180. Removing one photo, name or text (A7, 31 Dec 2026)
+
+**What changed.** On a person's page, "What people see" shows their photo, name and text. An admin can remove one that breaks the rules, with a reason; the person gets an inbox message that opens Edit profile. Everyone else keeps all three. Code: `UserAccount.clear_profile`, `identity/application/moderation.py`, `admin/src/pages/users/PublicProfileSection.tsx`.
+
+**Interview points**
+- *Why not suspend?* A suspension stops the person's work. One bad picture needs a smaller answer.
+- *Why can a name that was checked with an ID not be removed?* It is proven. Staff would replace a true name with nothing.
+- *What happens to the file?* It is deleted after the database commit. The other way round, a failed commit would leave a profile pointing to nothing.
+- *Which bug did the demo data show?* The photo's link is relative in local development, and the console asked its own address for it. `storageUrl()` existed for the ID photos; the new page now uses it too.
+
+## 181. "Ask the bank now" (A8, 31 Dec 2026)
+
+**What changed.** The Orders page has a button for an order that is still unpaid with us: it asks the payment company at once and opens what was bought if the money is there. Code: `CheckOrder` in `payments/application/unlocks.py`.
+
+**Interview points**
+- *Isn't there a job for that?* Yes, every 15 minutes for a day. This is for the person who is on the phone now.
+- *Can a click pay twice?* It uses the same `_grant` as the webhook and the job. That step is safe to repeat: the second one changes nothing.
+- *Bank not reachable?* 503 and nothing changes. "Not paid" and "we don't know" must never look the same.
+
+## 182. Writing to one person, and announcements (A9, 31 Dec 2026)
+
+**What changed.** An admin can write to one person (inbox, and a push) and prepare an announcement to a city and role. A different admin approves; at most two a day; it can be stopped while it runs. Migration `0044`: `notify.announcements`. Code: `notifications/infra/staff_messages.py`, `AnnouncementsPage.tsx`, `MessageSection.tsx`.
+
+**Interview points**
+- *How do you send to 100,000 people without blocking the API?* Approving only changes a status. The worker takes a batch each minute, in the order of the user id, and saves the last id **in the same transaction** as the inbox rows. After a crash it goes on from there.
+- *And if it runs twice?* `UNIQUE (user_id, source_event_id)` with `ON CONFLICT DO NOTHING`: the announcement's id is the event id, so nobody gets it twice.
+- *Why is the push sent after the commit?* A push can't be taken back. A crash in between loses a few buzzes, but the inbox has the message.
+- *Two admins approve two announcements at the same moment: can three go out in a day?* No. An advisory lock makes approvals wait for each other, so the count is right.
+- *Why is the text of a personal message not in the audit log?* The log is never erased, and the text can hold personal data. The title is enough to find it.
+- *How does Notifications know who lives in a city?* It doesn't read Identity's tables. It gets a function from the composition root and calls it.
+
+## 183. Staff notes and one list of what waits (A10, 31 Dec 2026)
+
+**What changed.** Notes on a person for colleagues, and the page "To decide": every waiting item of every queue, longest wait first, with "I'm on it". Migration `0045`: `identity.staff_notes`, `ops.queue_owners`. Code: `identity/infra/notes.py`, `admin/infra/decisions.py`, `DecisionsPage.tsx`.
+
+**Interview points**
+- *Why can a note not be edited?* A colleague may have acted on it. A correction is a new note.
+- *Do notes survive a deletion request?* No, they are personal data and go with the account (`wipe_satellites`).
+- *Two people click "I'm on it" at once?* The primary key is (queue, item). `INSERT ... ON CONFLICT ... RETURNING owner_id` gives the winner to both, and the second gets 409. No read before the write, so no gap.
+- *Why a UNION and not one table of tasks?* Each queue already knows what is open. A copy would have to be kept in step, and would be wrong one day. The list takes 12 ms with 100,000 people.
+
+## 184. Share buttons (31 Dec 2026)
+
+**What changed.** App: share a gig or your own profile through the phone's share window. Console: a share button on each page (WhatsApp, email, copy, and the computer's own window where the browser has one). Code: `app/src/lib/share.ts`, `admin/src/components/ShareButton.tsx`.
+
+**Interview points**
+- *What must never be shared?* The gig's address, phone numbers, emails, ID details. In the console the text typed into the search box is taken out of the link as well: it can be a phone number.
+- *Why is there no button on a hidden or invited-only gig?* Whoever gets the message couldn't find it.
+- *Why only your own profile?* Your name and rating outside the app are yours to give away.
+- *Why no link in the app's message?* The app isn't in the store yet and the website's address isn't live. A link that opens nothing is worse than none. Add it at release.
+
+## 185. Testing security, speed and many chats (31 Dec 2026)
+
+**What changed.** `tests/test_every_endpoint_is_guarded.py` takes the list of endpoints from the app itself and calls each one without a token, and each staff one as a normal user. Load was measured with real sockets against a copy with 100,000 people; the numbers are in `APP_AND_ADMIN_GUIDE.md`, section 7.
+
+**Interview points**
+- *What did the test find?* `GET /v1/users/{id}/public` answered without signing in: name, photo and rating for anybody who has an id. It now needs a token. Nobody had noticed, because the app always sends one.
+- *Why take the list from the app?* A list written by hand is right on the day it is written. A new endpoint is now tested by itself; a public one has to be named, with a reason.
+- *Load test: 3 of 783 messages were "lost". Were they?* No. The test's random ids sometimes had ten digits in a row, and chat masks phone numbers. With ids made of letters, 757 of 757 arrived. Check the measuring tool before the system.
+- *What is the limit?* About 40 messages a second per process next to normal browsing. A message costs ten short queries, because it checks blocks, suspension and unlock each time. More processes help at once; fewer queries would be the next step.
+- *Why did the demo seeder break without anybody noticing?* Two later rules (staff sign-in code, police checks off) stopped it, and its tests only looked at the data, not at a run. It was run in full this time.
+
 ## 10. Troubleshooting: real errors we hit
 
 ### A test fails only when the PC is busy: `canceling statement due to statement timeout` (22 Dec 2026)

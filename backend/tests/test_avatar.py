@@ -157,7 +157,7 @@ def test_avatar_round_trip_through_the_api() -> None:
         r = client.put("/v1/me/avatar", json={"media_id": first}, headers=h)
         assert r.status_code == 200, r.text
         assert first in r.json()["avatar_url"] and "avatars" in r.json()["avatar_url"]
-        public = client.get(f"/v1/users/{me['user_id']}/public").json()
+        public = client.get(f"/v1/users/{me['user_id']}/public", headers=h).json()
         assert first in public["avatar_url"]
 
         second = _upload(client, h)

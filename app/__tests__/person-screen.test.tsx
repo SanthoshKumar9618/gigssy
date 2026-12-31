@@ -1,4 +1,5 @@
 import React from "react";
+import { Share } from "react-native";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import PersonScreen from "../app/people/[userId]";
 import { personHref } from "../src/lib/safety";
@@ -19,6 +20,7 @@ jest.mock("react-native-safe-area-context", () => {
 });
 jest.mock("../src/api/client", () => ({ friendlyMessage: (e: Error) => e.message }));
 let mockFavourites: { user_id: string }[] = [];
+jest.mock("../src/api/presence", () => ({ usePresence: () => new Map() }));
 jest.mock("../src/api/queries", () => ({
   REVIEWS_LIMIT: 50,
   useFavourites: () => ({ data: mockFavourites }),
@@ -116,4 +118,18 @@ it("offers to invite only somebody I rated 5 stars (6.8)", async () => {
   await view.rerender(<PersonScreen />);
   expect(screen.getByRole("button", { name: "Invite to a gig" })).toBeOnTheScreen();
   mockFavourites = [];
+});
+
+it("only your own page can be shared", async () => {
+  const share = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction" } as never);
+  await render(<PersonScreen />);
+  expect(screen.queryByText("Share my profile")).toBeNull();
+  await screen.unmount();
+  mockMine = "u-2";
+  await render(<PersonScreen />);
+  await fireEvent.press(screen.getByText("Share my profile"));
+  expect(share).toHaveBeenCalledWith({
+    message: "I'm Ravi Kumar on Gigssy, Bengaluru.\nGigs done: 14\nRating: 4.5 out of 5\nGigssy: same-day gigs near you.",
+  });
+  share.mockRestore();
 });

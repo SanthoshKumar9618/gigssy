@@ -25,7 +25,7 @@ def _sql(query: str, *args: object) -> Any:
     import asyncpg
 
     async def run() -> Any:
-        conn = await asyncpg.connect(_dsn(), timeout=3)
+        conn = await asyncpg.connect(_dsn(), timeout=15)
         try:
             return await conn.fetch(query, *args)
         finally:

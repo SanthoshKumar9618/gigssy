@@ -83,6 +83,11 @@ def periodic_jobs(c: Container) -> list[PeriodicJob]:
         ),
         PeriodicJob("purged KYC files (retention)", DAY, c.media.purge_expired),
         PeriodicJob("payment reconciliation", 15 * MINUTE, lambda: c.payments.reconcile()()),
+        PeriodicJob(
+            "people told (announcements)",
+            MINUTE,
+            lambda: c.notifications.staff_messages().send_due(),
+        ),
         PeriodicJob("refunds sent to gateway", MINUTE, lambda: c.payments.process_refunds()()),
         PeriodicJob(
             "pending refunds checked", 15 * MINUTE, lambda: c.payments.check_pending_refunds()()

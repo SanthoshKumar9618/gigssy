@@ -13,6 +13,7 @@ import {
   IndianRupee,
   Inbox,
   LockKeyhole,
+  Megaphone,
   RotateCcw,
   Scale,
   ShoppingBag,
@@ -109,6 +110,7 @@ const GROUPS: Array<{ title: string; metrics: Metric[] }> = [
     metrics: [
       { key: "deletions_pending", label: "Deletions waiting or running", icon: Eraser, to: "/admin/deletions" },
       { key: "deletions_stuck", label: "Deletions stuck", hint: "target 0", icon: Eraser, to: "/admin/deletions?show=stuck" },
+      { key: "announcements_waiting", label: "Announcements waiting", icon: Megaphone, to: "/admin/announcements" },
       { key: "contact_changes_waiting", label: "Phone and email changes waiting", icon: ContactRound, to: "/admin/contact-changes" },
       { key: "dead_letters_count", label: "Dead letters", hint: "target 0", icon: Inbox, to: "/admin/dead-letters" },
       { key: "worker_last_seen_seconds", label: "Worker last seen", hint: "every 30 s", icon: Activity, format: formatSeconds },

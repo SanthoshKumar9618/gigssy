@@ -37,6 +37,11 @@ class ReviewsServices:
         with SqlReviewsUoW(self.session_factory) as uow:
             return uow.ratings.five_stars_from(rater_id)
 
+    def rated(self, job_id: uuid.UUID) -> bool:
+        """Did anybody rate somebody on this gig? Jobs asks before a gig is put back (A6)."""
+        with SqlReviewsUoW(self.session_factory) as uow:
+            return uow.ratings.any_for_job(job_id)
+
     # -- DPDP (Phase 4d)
     def erase_user(self, user_id: uuid.UUID) -> None:
         """Ratings stay (other people's averages depend on them, doc 4); the free-text

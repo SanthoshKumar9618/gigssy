@@ -58,7 +58,7 @@ class SqlSavedJobs:
                     SELECT j.id, j.title, j.category_code, j.pay_amount_paise, j.pay_unit,
                            j.area_label, j.status, j.starts_at, v.created_at AS saved_at
                     FROM jobs.saved_jobs v JOIN jobs.jobs j ON j.id = v.job_id
-                    WHERE v.user_id = :u AND NOT {_GONE}
+                    WHERE v.user_id = :u AND NOT {_GONE} AND j.hidden_at IS NULL
                       AND NOT (j.client_id = ANY(CAST(:hidden AS uuid[])))
                     ORDER BY (j.status = 'open') DESC, v.created_at DESC, j.id
                     """
@@ -159,7 +159,8 @@ class RemindSaved:
                     SELECT v.user_id, j.id, j.client_id, j.title, j.starts_at,
                            j.slots - j.filled_slots AS places
                     FROM jobs.saved_jobs v JOIN jobs.jobs j ON j.id = v.job_id
-                    WHERE j.status = 'open' AND j.starts_at > :now AND j.starts_at <= :until
+                    WHERE j.status = 'open' AND j.hidden_at IS NULL
+                      AND j.starts_at > :now AND j.starts_at <= :until
                       AND v.reminded_for IS DISTINCT FROM j.starts_at
                       AND v.created_at < j.starts_at - make_interval(secs => :before)
                       AND NOT EXISTS (SELECT 1 FROM jobs.applications a

@@ -73,6 +73,8 @@ const KPIS: OpsKpiSnapshot = {
   apply_bans_active: 1,
   deletions_pending: 2,
   deletions_stuck: 1,
+  announcements_waiting: 0,
+  oldest_announcement_minutes: 0,
   contact_changes_waiting: 0,
   oldest_contact_change_minutes: 0,
   refunds_waiting: 0,
@@ -176,6 +178,8 @@ describe("KPI page", () => {
 // ---------------------------------------------------------------- no-shows
 const STRIKE: NoShowItem = {
   strike_id: "s-1",
+  kind: "no_show",
+  dispute_id: null,
   user_id: "00000000-0000-0000-0000-0000000000a1",
   user_name: "Kiran P.",
   job_title: "Ushers for a wedding",
@@ -255,12 +259,14 @@ describe("No-shows page", () => {
   });
 
   it("searches by worker, gig or client, and falls back to ids for hidden people", async () => {
-    const hidden = { ...STRIKE, strike_id: "s-2", user_name: null, client_name: null, job_title: "Mall kiosk" };
+    const hidden = { ...STRIKE, strike_id: "s-2", kind: "client_no_show" as const, user_name: null, client_name: null, job_title: "Mall kiosk" };
     serve(() => [STRIKE, hidden]);
     show(<NoShowsPage />, "/admin/no-shows");
     expect((await screen.findByRole("link", { name: "Kiran P." })).getAttribute("href")).toBe(`/admin/users/${STRIKE.user_id}`);
     expect(screen.getByRole("link", { name: "…000000a1" })).toBeTruthy();
-    const box = screen.getByRole("searchbox", { name: "Worker or gig" });
+    expect(screen.getByText("the client")).toBeTruthy();
+    expect(screen.getByText("a worker")).toBeTruthy();
+    const box = screen.getByRole("searchbox", { name: "Person or gig" });
     fireEvent.change(box, { target: { value: " KIOSK " } });
     expect(screen.queryByText("Kiran P.")).toBeNull();
     expect(screen.getByText("1 no-show")).toBeTruthy();

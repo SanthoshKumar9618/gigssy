@@ -10,6 +10,8 @@ import { NAV_GROUPS } from "./navigation";
 import { needsAttention } from "../pages/ops/logic";
 import { SearchBar } from "./SearchBar";
 import { SecondStepGate } from "./SecondStep";
+import { pageName } from "./share";
+import { ShareButton } from "./ShareButton";
 import { StaffLogo } from "./StaffLogo";
 
 function CenteredCard({ children }: { children: ReactNode }) {
@@ -197,6 +199,7 @@ function AdminShell({ name, roles, onLogout }: { name: string; roles: string[]; 
           <span className="live-state" data-state={kpis.isError ? "down" : kpis.isSuccess ? "live" : "loading"} role="status">
             {kpis.isError ? "Can't load live numbers" : kpis.isSuccess ? "Live" : "Loading…"}
           </span>
+          <ShareButton title={pageName(pathname)} iconOnly />
           <Link to="/admin" className="icon-btn alerts-btn" aria-label={alerts} title={alerts}>
             <Bell size={18} aria-hidden />
             {waiting > 0 && <span className="alerts-dot" aria-hidden />}

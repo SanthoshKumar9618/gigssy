@@ -51,7 +51,8 @@ SELECT
      FROM trust.police_checks WHERE status IN ('requested','in_review'))
       AS oldest_police_minutes,
   (SELECT count(*) FROM safety.strikes
-    WHERE voided_at IS NULL AND created_at >= now() - interval '7 days') AS no_shows_7d,
+    WHERE kind = 'no_show' AND voided_at IS NULL
+      AND created_at >= now() - interval '7 days') AS no_shows_7d,
   (SELECT count(DISTINCT user_id) FROM safety.apply_bans
     WHERE lifted_at IS NULL AND until > now()) AS apply_bans_active,
   (SELECT count(*) FROM identity.deletion_requests
@@ -63,6 +64,10 @@ SELECT
       AS contact_changes_waiting,
   (SELECT COALESCE(floor(extract(epoch FROM now() - min(requested_at)) / 60), 0)
      FROM identity.contact_changes WHERE status = 'requested') AS oldest_contact_change_minutes,
+  (SELECT count(*) FROM notify.announcements WHERE status = 'requested')
+      AS announcements_waiting,
+  (SELECT COALESCE(floor(extract(epoch FROM now() - min(requested_at)) / 60), 0)
+     FROM notify.announcements WHERE status = 'requested') AS oldest_announcement_minutes,
   (SELECT count(*) FROM payments.refunds WHERE status IN ('requested','approved'))
       AS refunds_waiting,
   (SELECT COALESCE(floor(extract(epoch FROM now() - min(created_at)) / 60), 0)
@@ -103,6 +108,8 @@ def read_kpis(session_factory: sessionmaker[Session]) -> OpsKpiSnapshot:
         deletions_stuck=int(row["deletions_stuck"]),
         contact_changes_waiting=int(row["contact_changes_waiting"]),
         oldest_contact_change_minutes=int(row["oldest_contact_change_minutes"]),
+        announcements_waiting=int(row["announcements_waiting"]),
+        oldest_announcement_minutes=int(row["oldest_announcement_minutes"]),
         refunds_waiting=int(row["refunds_waiting"]),
         oldest_refund_minutes=int(row["oldest_refund_minutes"]),
         refunds_failed=int(row["refunds_failed"]),

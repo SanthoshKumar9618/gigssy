@@ -152,14 +152,14 @@ class SqlDeletions:
 
     # ------------------------------------------------------------ Identity's own erase step
     def wipe_satellites(self, user_id: uuid.UUID, at: datetime) -> None:
-        """Devices, sessions, login details (email, password) and old contacts gone; active consents
+        """Devices, sessions, login details, old contacts and staff notes gone; active consents
         withdrawn (history kept as proof)."""
         self._s.execute(text("DELETE FROM identity.devices WHERE user_id = :u"), {"u": user_id})
         self._s.execute(text("DELETE FROM identity.credentials WHERE user_id = :u"), {"u": user_id})
         self._s.execute(
             text("DELETE FROM identity.contact_changes WHERE user_id = :u"), {"u": user_id}
         )
-        for table in ("staff_recovery_codes", "staff_second_step"):
+        for table in ("staff_recovery_codes", "staff_second_step", "staff_notes"):
             self._s.execute(
                 text(f"DELETE FROM identity.{table} WHERE user_id = :u"), {"u": user_id}
             )

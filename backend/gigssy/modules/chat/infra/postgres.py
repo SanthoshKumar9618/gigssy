@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -273,11 +274,64 @@ class SqlChatUoW:
         self._committed = True
 
 
+@dataclass(frozen=True)
+class Presence:
+    user_id: uuid.UUID
+    online: bool
+    last_seen_at: datetime
+    hidden: bool  # they switched "Show when I'm online" off
+
+
 @dataclass
 class SqlPresence:
-    """chat.presence: when each user's socket last said hello (heartbeat every 25 s)."""
+    """chat.presence: when each user's socket last said hello (heartbeat every 25 s), and
+    whether other people may see that."""
 
     session_factory: sessionmaker[Session]
+
+    def of(self, user_ids: Sequence[uuid.UUID], online_seconds: int) -> list[Presence]:
+        """The truth, hidden or not: the caller decides who may see it. Nobody without a row."""
+        with self.session_factory() as s:
+            rows = s.execute(
+                text(
+                    "SELECT user_id, last_seen_at, hidden, "
+                    "last_seen_at > now() - make_interval(secs => :sec) AS online "
+                    "FROM chat.presence WHERE user_id = ANY(:ids)"
+                ),
+                {"ids": list(user_ids), "sec": online_seconds},
+            ).mappings()
+            return [Presence(**r) for r in rows]
+
+    def online_now(self, online_seconds: int) -> list[uuid.UUID]:
+        with self.session_factory() as s:
+            return list(
+                s.execute(
+                    text(
+                        "SELECT user_id FROM chat.presence "
+                        "WHERE last_seen_at > now() - make_interval(secs => :sec)"
+                    ),
+                    {"sec": online_seconds},
+                ).scalars()
+            )
+
+    def is_hidden(self, user_id: uuid.UUID) -> bool:
+        with self.session_factory() as s:
+            return bool(
+                s.execute(
+                    text("SELECT hidden FROM chat.presence WHERE user_id = :u"), {"u": user_id}
+                ).scalar()
+            )
+
+    def set_hidden(self, user_id: uuid.UUID, hidden: bool) -> None:
+        """No row yet = they have the app open for the first time, so "seen now" is true."""
+        with self.session_factory.begin() as s:
+            s.execute(
+                text(
+                    "INSERT INTO chat.presence (user_id, hidden) VALUES (:u, :h) "
+                    "ON CONFLICT (user_id) DO UPDATE SET hidden = excluded.hidden"
+                ),
+                {"u": user_id, "h": hidden},
+            )
 
     def touch(self, user_id: uuid.UUID) -> None:
         with self.session_factory.begin() as s:

@@ -50,6 +50,7 @@ class JobFactsDTO:
     starts_at: datetime
     ends_at: datetime
     public_from: datetime | None = None  # 6.8: before this only the invited can find it
+    hidden: bool = False  # by staff (A6)
 
 
 class JobsGateway(Protocol):

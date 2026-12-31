@@ -29,8 +29,12 @@ from gigssy.modules.notifications.application.use_cases import (
     case_decided_handler,
     case_notice_handler,
     case_reply_handler,
+    client_no_show_handler,
     contact_changed_handler,
+    gig_hidden_handler,
     gig_invite_handler,
+    gig_reopened_handler,
+    gig_shown_handler,
     job_cancelled_handler,
     job_changed_handler,
     job_expired_handler,
@@ -39,6 +43,7 @@ from gigssy.modules.notifications.application.use_cases import (
     no_show_voided_handler,
     plan_ending_handler,
     police_decided_handler,
+    profile_removed_handler,
     rate_gig_handler,
     refund_issued_handler,
     saved_gig_soon_handler,
@@ -50,6 +55,7 @@ from gigssy.modules.notifications.application.use_cases import (
 from gigssy.modules.notifications.domain.availability import Availability
 from gigssy.modules.notifications.infra.adapters import ConsolePushChannel, FcmPushChannel
 from gigssy.modules.notifications.infra.postgres import SqlNotifyStore
+from gigssy.modules.notifications.infra.staff_messages import Audience, StaffMessages
 from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
 from gigssy.shared.resilience import CircuitBreaker
 
@@ -73,9 +79,26 @@ class NotificationsServices:
     # Safety's "blocked either way" (composition root): no gig alerts across a block.
     hidden_from: Callable[[uuid.UUID], frozenset[uuid.UUID]] | None = None
 
+    city_audience: Audience | None = None
+    city_audience_size: Callable[[str | None, str | None], int] | None = None
+    is_active_user: Callable[[uuid.UUID], bool | None] | None = None
+
     def __post_init__(self) -> None:
         self.store = SqlNotifyStore(self.session_factory)
         self.push = PushSender(self.channel, CircuitBreaker("push"))
+
+    def staff_messages(self) -> StaffMessages:
+        """A9. Who belongs to a city or role is Identity's answer (composition root)."""
+        assert self.city_audience and self.city_audience_size and self.is_active_user
+        return StaffMessages(
+            self.session_factory,
+            self.store,
+            self.push,
+            self.clock,
+            self.city_audience,
+            self.city_audience_size,
+            self.is_active_user,
+        )
 
     # -- API use cases
     def inbox(self) -> GetInbox:
@@ -159,6 +182,32 @@ class NotificationsServices:
                         event.event_id,
                     )
                 )
+
+    def on_gig_reopened(self, event: DomainEvent) -> None:
+        handler = gig_reopened_handler(self.store, self.push, self.clock)
+        workers = str(event.payload.get("freelancer_ids") or "").split(",")
+        for person in filter(None, [str(event.payload["client_id"]), *workers]):
+            handler(
+                DomainEvent(
+                    event.type,
+                    event.aggregate_id,
+                    {**event.payload, "user_id": person},
+                    event.version,
+                    event.event_id,
+                )
+            )
+
+    def on_gig_hidden(self, event: DomainEvent) -> None:
+        gig_hidden_handler(self.store, self.push, self.clock)(event)
+
+    def on_gig_shown(self, event: DomainEvent) -> None:
+        gig_shown_handler(self.store, self.push, self.clock)(event)
+
+    def on_profile_removed(self, event: DomainEvent) -> None:
+        profile_removed_handler(self.store, self.push, self.clock)(event)
+
+    def on_client_no_show(self, event: DomainEvent) -> None:
+        client_no_show_handler(self.store, self.push, self.clock)(event)
 
     def on_application_withdrawn(self, event: DomainEvent) -> None:
         """Someone who was only waiting may leave quietly; a hired one leaves a gap to fill."""

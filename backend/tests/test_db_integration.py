@@ -75,6 +75,8 @@ ADDED_BY_MIGRATIONS = {
     "0039_legal_holds": {"identity.legal_holds"},
     "0040_contact_changes": {"identity.contact_changes"},
     "0041_staff_second_step": {"identity.staff_second_step", "identity.staff_recovery_codes"},
+    "0044_announcements": {"notify.announcements"},
+    "0045_staff_notes": {"identity.staff_notes", "ops.queue_owners"},
 }  # fmt: skip
 
 
@@ -83,7 +85,7 @@ def _dsn() -> str:
 
 
 async def _fetch(sql: str, *args: object) -> list[asyncpg.Record]:
-    conn = await asyncpg.connect(_dsn(), timeout=3)
+    conn = await asyncpg.connect(_dsn(), timeout=15)
     try:
         return list(await conn.fetch(sql, *args))
     finally:

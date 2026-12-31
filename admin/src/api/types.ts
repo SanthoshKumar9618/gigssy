@@ -51,6 +51,8 @@ export interface OpsKpiSnapshot {
   deletions_pending: number;
   deletions_stuck: number;
   /** A4: new emails and removed numbers waiting for a second admin */
+  announcements_waiting: number;
+  oldest_announcement_minutes: number;
   contact_changes_waiting: number;
   oldest_contact_change_minutes: number;
   // F5.3: money queues
@@ -152,6 +154,10 @@ export interface PriceItem {
 
 /** GET /admin/v1/no-shows (Safety, BR-15) */
 export interface NoShowItem {
+  /** Who did not come (A6). Only a worker's no-shows pause applying. */
+  kind: "no_show" | "client_no_show";
+  /** The help case where staff decided it; only for a client. */
+  dispute_id: string | null;
   strike_id: string;
   user_id: string;
   /** null once the worker is hidden or suspended */
@@ -160,7 +166,8 @@ export interface NoShowItem {
   /** null once the client is hidden or suspended */
   client_name: string | null;
   job_id: string;
-  application_id: string;
+  /** null for a client: the case is the record */
+  application_id: string | null;
   created_at: string;
   voided_at: string | null;
   voided_by: string | null;
@@ -416,6 +423,14 @@ type Schemas = import("./schema").components["schemas"];
 export type AdminUser = Schemas["AdminUserOut"];
 /** GET /admin/v1/users/{id}. */
 export type AdminUserDetail = Schemas["AdminUserDetailOut"];
+export type ProfilePart = "photo" | "name" | "bio";
+/** A9 and A10. */
+export type StaffMessage = Schemas["StaffMessageOut"];
+export type Announcement = Schemas["AnnouncementOut"];
+export type StaffNote = Schemas["NoteOut"];
+export type Decision = Schemas["DecisionOut"];
+export type StaffPresence = Schemas["StaffPresenceOut"];
+export type StaffPresencePage = Schemas["StaffPresencePage"];
 /** Row of GET /admin/v1/applications?freelancer_id=. */
 export type AdminApplication = Schemas["AdminApplicationOut"];
 

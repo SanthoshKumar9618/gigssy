@@ -29,6 +29,8 @@ class OpsKpiSnapshot:
     contact_changes_waiting: int = 0  # A4: a second admin decides
     oldest_contact_change_minutes: int = 0
     # F5.3 daily ops: the money queues
+    announcements_waiting: int = 0  # for a second admin (A9)
+    oldest_announcement_minutes: int = 0
     refunds_waiting: int = 0  # requested or approved, not sent to the gateway yet
     oldest_refund_minutes: int = 0
     refunds_failed: int = 0  # the gateway refused; needs a person

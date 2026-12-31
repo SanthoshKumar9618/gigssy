@@ -1,7 +1,7 @@
 import React from "react";
-import { Alert } from "react-native";
+import { Alert, Share } from "react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { cleanup, act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import JobDetailScreen from "../app/jobs/[id]";
 import { ApiError } from "../src/api/errors";
 import { formatEnd } from "../src/lib/format";
@@ -590,4 +590,39 @@ describe("Invited before everyone else (redesign 6.8)", () => {
     expect(screen.queryByRole("button", { name: "Boost this gig" })).toBeNull();
     expect(screen.queryByText("You're invited")).toBeNull();
   });
+});
+
+it("tells the client, and nobody else, that staff hide the gig (A6)", async () => {
+  mockJob = job({ is_mine: true, hidden: true });
+  await show();
+  expect(screen.getByText(/^Gigssy is checking this gig/)).toBeOnTheScreen();
+  expect(screen.queryByRole("button", { name: "Boost this gig" })).toBeNull();
+  await cleanup();
+  mockJob = job({ is_mine: false, hidden: true });
+  await show();
+  expect(screen.queryByText(/^Gigssy is checking/)).toBeNull();
+});
+
+describe("sharing a gig", () => {
+  it("opens the share sheet with what everyone sees, and no address", async () => {
+    const share = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction" } as never);
+    mockJob = job({ is_mine: true, address: "12, 5th Cross" });
+    await show();
+    await fireEvent.press(screen.getByRole("button", { name: "Share" }));
+    const { message } = share.mock.calls[0][0] as { message: string };
+    expect(message).toContain("Event registration desk");
+    expect(message).toContain("Where: Indiranagar");
+    expect(message).toContain("₹800");
+    expect(message).not.toContain("5th Cross");
+    share.mockRestore();
+  });
+
+  it.each([{ status: "completed" }, { hidden: true, is_mine: true }, { is_mine: true, public_from: "2099-01-01T00:00:00Z" }])(
+    "has no share button for a gig others can't find: %j",
+    async (over) => {
+      mockJob = job(over);
+      await show();
+      expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+    }
+  );
 });

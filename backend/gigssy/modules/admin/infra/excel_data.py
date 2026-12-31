@@ -307,12 +307,14 @@ NO_SHOWS = Sheet(
         "user_id": "(n.user_id = :user_id OR j.client_id = :user_id)",
     },
     columns=[
-        _c("Worker", width=26), _c("Mobile", "phone"), _c("Job", width=34),
+        _c("Who", width=26), _c("Mobile", "phone"), _c("Was the"), _c("Job", width=34),
         _c("Client", width=26), _c("Counts"), _c("Removed because", width=40),
         _c("Recorded", "time"), _c("Removed", "time"), _ID,
     ],
     sql="""
-        SELECT u.display_name, u.phone_enc, j.title, b.display_name,
+        SELECT u.display_name, u.phone_enc,
+               CASE WHEN n.kind = 'no_show' THEN 'worker' ELSE 'client' END,
+               j.title, b.display_name,
                CASE WHEN n.voided_at IS NULL THEN 'yes' ELSE 'no' END, n.void_note,
                n.created_at, n.voided_at, n.id
         FROM safety.strikes n
@@ -392,7 +394,12 @@ _MONTH_NUMBERS: list[tuple[str, str, str]] = [  # (title, kind, rows)
     (
         "No-shows",
         "number",
-        _count("safety.strikes n", "n.created_at", "no_shows", more="n.voided_at IS NULL"),
+        _count(
+            "safety.strikes n",
+            "n.created_at",
+            "no_shows",
+            more="n.kind = 'no_show' AND n.voided_at IS NULL",
+        ),
     ),
     ("New accounts", "number", _count("identity.users u", "u.created_at", "accounts")),
     ("Reports", "number", _count("safety.reports r", "r.created_at", "reports")),

@@ -1,17 +1,22 @@
 import React from "react";
 import { Pressable, StyleSheet, View } from "react-native";
+import type { Presence } from "../api/presence";
 import type { Schemas } from "../api/types";
 import { applicationStatusInfo } from "../lib/applicants";
 import type { NoShowState } from "../lib/finishGig";
 import { formatStart } from "../lib/format";
+import { presenceText } from "../lib/presence";
 import { colors, fonts, spacing } from "../theme/tokens";
 import { Badge, Button, Card, Text, TextLink } from "../ui";
 import { Check, ChevronRight, ShieldCheck } from "../ui/icons";
 import { useT } from "../i18n";
 import { PosterAvatar } from "./PosterAvatar";
+import { PresenceLine } from "./PresenceLine";
 
 interface Props {
   applicant: Schemas["ApplicantOut"];
+  /** Nothing when they hide it. */
+  presence?: Presence;
   /** False when the gig is full or no longer open: Accept is hidden, Decline stays. */
   acceptAllowed: boolean;
   busy: "accept" | "decline" | null;
@@ -32,6 +37,7 @@ interface Props {
 /** One person who applied to the client's gig: photo, badges, note and the decision buttons. */
 export function ApplicantCard({
   applicant: a,
+  presence,
   acceptAllowed,
   busy,
   disabled,
@@ -51,7 +57,7 @@ export function ApplicantCard({
     <Card>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${t("person.open", { name })}${a.id_verified ? `, ${t("job.idVerified")}` : ""}`}
+        accessibilityLabel={`${t("person.open", { name })}${a.id_verified ? `, ${t("job.idVerified")}` : ""}${presence ? `, ${presenceText(presence)}` : ""}`}
         onPress={onOpen}
         style={({ pressed }) => [styles.head, pressed && styles.pressed]}
       >
@@ -67,6 +73,7 @@ export function ApplicantCard({
               </View>
             ) : null}
           </View>
+          <PresenceLine presence={presence} />
           <Text variant="caption" color="inkMuted">
             {a.rating_avg != null ? `★ ${a.rating_avg.toFixed(1)} · ` : t("applicant.noRatings")}
             {a.jobs_done === 1 ? t("applicant.oneGig") : t("profile.gigsDone", { count: a.jobs_done })}

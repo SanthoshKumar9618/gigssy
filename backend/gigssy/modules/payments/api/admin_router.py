@@ -78,6 +78,21 @@ def list_orders(
     return payments.admin_read.orders(status, user_id, limit, offset)
 
 
+class OrderCheckOut(BaseModel):
+    outcome: str = Field(
+        description="not_paid | unlocked | boosted | plan_paid | duplicate (already applied), or "
+        "why the money goes back: amount_mismatch, duplicate_paid, refund_scheduled, ..."
+    )
+
+
+@admin_router.post("/orders/{order_id}/check", response_model=OrderCheckOut)
+def check_order(order_id: uuid.UUID, staff: CurrentStaff, payments: Payments) -> OrderCheckOut:
+    """Admin only, audited (A8): ask the payment company about this order now. Paid = what was
+    bought opens at once. 409 = already paid or closed; 503 = the company didn't answer."""
+    s = _admin(staff)
+    return OrderCheckOut(outcome=payments.check_order()(s.user_id, order_id, s.ip))
+
+
 @admin_router.get("/unlocks")
 def list_unlocks(user_id: uuid.UUID, payments: Payments, limit: Limit = 50) -> list[dict[str, Any]]:
     """User detail page: what this freelancer paid to unlock."""

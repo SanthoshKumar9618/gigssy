@@ -27,6 +27,7 @@ STAND_INS = {
     "KYC_PROVIDER": "mock",
     "STORAGE_BACKEND": "local",
     "SENTRY_DSN": "",
+    "STAFF_SECOND_STEP": "false",  # sign in with the password alone, as only this PC can
 }
 
 

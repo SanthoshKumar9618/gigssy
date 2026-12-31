@@ -182,3 +182,13 @@ it("leads to the favourites once there is one, and offers no boost while only th
   expect(screen.queryByText(/^Only the people/)).toBeNull(); // the half hour is over
   expect(screen.getByText("No applicants yet")).toBeTruthy();
 });
+
+it("says when staff hide a gig, and offers no boost for it (A6)", async () => {
+  mockJobs = loaded([job("a", "Desk staff", "open", { interested: 0, filled_slots: 0, hidden: true })]);
+  const view = await render(<MyGigsScreen />);
+  expect(screen.getByText(/^Gigssy is checking this gig/)).toBeTruthy();
+  expect(screen.queryByText("No applicants yet")).toBeNull();
+  mockJobs = loaded([job("a", "Desk staff", "cancelled", { interested: 0, filled_slots: 0, hidden: true })]);
+  await view.rerender(<MyGigsScreen />);
+  expect(screen.queryByText(/^Gigssy is checking/)).toBeNull(); // over: nothing to check any more
+});

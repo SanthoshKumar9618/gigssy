@@ -32,7 +32,7 @@ def _sql(query: str, *args: object) -> Any:
     import asyncpg
 
     async def run() -> Any:
-        conn = await asyncpg.connect(_dsn(), timeout=3)
+        conn = await asyncpg.connect(_dsn(), timeout=15)
         try:
             return await conn.fetch(query, *args)
         finally:
@@ -157,7 +157,7 @@ def test_ratings_after_completion_update_profiles() -> None:
         assert _rate(client, owner, job_id, worker, 9).status_code == 422
         _relay(client)  # RatingSubmitted -> Identity recomputes
 
-        card = client.get(f"/v1/users/{worker['user_id']}/public").json()
+        card = client.get(f"/v1/users/{worker['user_id']}/public", headers=owner["auth"]).json()
         assert (card["rating_avg"], card["rating_count"], card["jobs_done"]) == (5.0, 1, 1)
         listed = client.get(
             f"/v1/users/{worker['user_id']}/ratings", headers=stranger["auth"]

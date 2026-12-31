@@ -12,6 +12,8 @@ import {
   IdCard,
   Inbox,
   LayoutGrid,
+  ListTodo,
+  Megaphone,
   MessageSquareWarning,
   Plug,
   RotateCcw,
@@ -44,6 +46,7 @@ export const NAV_GROUPS: Array<{ title?: string; items: NavItem[] }> = [
   {
     items: [
       { to: "/admin", label: "Overview", icon: House, end: true },
+      { to: "/admin/decisions", label: "To decide", icon: ListTodo },
       { to: "/admin/metrics", label: "Weekly metrics", icon: ChartColumn },
       { to: "/admin/growth", label: "Growth", icon: TrendingUp },
       { to: "/admin/excel", label: "Excel reports", icon: FileSpreadsheet },
@@ -65,6 +68,7 @@ export const NAV_GROUPS: Array<{ title?: string; items: NavItem[] }> = [
     items: [
       { to: "/admin/users", label: "Users", icon: Users },
       { to: "/admin/contact-changes", label: "Phone and email", icon: ContactRound, count: "contact_changes_waiting" },
+      { to: "/admin/announcements", label: "Announcements", icon: Megaphone, count: "announcements_waiting" },
       { to: "/admin/jobs", label: "Jobs", icon: Briefcase },
       { to: "/admin/categories", label: "Categories", icon: LayoutGrid },
     ],

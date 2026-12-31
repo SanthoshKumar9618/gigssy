@@ -215,6 +215,7 @@ function GigCard({ job }: { job: MyJob }) {
   const when = formatStart(job.starts_at);
   const nobodyYet = job.status === "open" && job.interested === 0;
   const held = job.status === "open" && isHeld(job.public_from) ? heldUntil(job.public_from) : null;
+  const hidden = !!job.hidden && ["open", "filled", "in_progress"].includes(job.status); // by staff (A6)
   return (
     <Card onPress={() => router.push(`/jobs/${job.job_id}`)}>
       <View style={styles.cardTop}>
@@ -226,12 +227,17 @@ function GigCard({ job }: { job: MyJob }) {
       <Text variant="caption" color="inkMuted">
         {job.area_label ? `${when} · ${job.area_label}` : when}
       </Text>
+      {hidden ? (
+        <Text variant="caption" color="amberInk">
+          {t("job.hiddenByStaff")}
+        </Text>
+      ) : null}
       {held ? (
         <Text variant="caption" color="amberInk">
           {t("inv.heldUntil", { time: held })}
         </Text>
       ) : null}
-      {nobodyYet && held ? null : nobodyYet ? (
+      {nobodyYet && (held || hidden) ? null : nobodyYet ? (
         <>
           <Text variant="caption" color="inkMuted">
             {t("home.noApplicants")}

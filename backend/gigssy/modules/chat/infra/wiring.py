@@ -15,7 +15,7 @@ from gigssy.modules.chat.application.chat import (
     SuspendedLookup,
     UnlockLookup,
 )
-from gigssy.modules.chat.infra.postgres import MessageRow, SqlChatUoW, SqlPresence
+from gigssy.modules.chat.infra.postgres import MessageRow, Presence, SqlChatUoW, SqlPresence
 from gigssy.modules.chat.infra.realtime import ChatHub
 from gigssy.shared.kernel import Clock, DomainEvent, SystemClock
 
@@ -53,6 +53,24 @@ class ChatServices:
     def is_online(self, user_id: uuid.UUID) -> bool:
         """For Notifications: push a chat message only if the recipient is offline."""
         return self.presence.seen_within(user_id, OFFLINE_AFTER_SECONDS)
+
+    def presence_for(self, viewer: uuid.UUID, user_ids: list[uuid.UUID]) -> list[Presence]:
+        """What another person may see. Somebody who hides it, somebody blocked either way and
+        somebody who never opened the app are all left out, so the three look the same. The
+        viewer too: their own page shows what others see."""
+        blocked = self.hidden_from(viewer) if self.hidden_from else frozenset()
+        return [
+            p
+            for p in self.presence.of(user_ids, OFFLINE_AFTER_SECONDS)
+            if not p.hidden and p.user_id not in blocked
+        ]
+
+    def presence_for_staff(self, user_ids: list[uuid.UUID]) -> list[Presence]:
+        """Everybody, also those who hide it from other people."""
+        return self.presence.of(user_ids, OFFLINE_AFTER_SECONDS)
+
+    def online_now(self) -> list[uuid.UUID]:
+        return self.presence.online_now(OFFLINE_AFTER_SECONDS)
 
     def between_on_gig(
         self, job_id: uuid.UUID, a: uuid.UUID, b: uuid.UUID, limit: int = 500
@@ -97,7 +115,18 @@ class ChatServices:
                     {"u": user_id},
                 ).mappings()
             ]
-        return {"messages_sent": sent}
+            seen = (
+                s.execute(
+                    text(
+                        "SELECT last_seen_at, NOT hidden AS shown_to_others "
+                        "FROM chat.presence WHERE user_id = :u"
+                    ),
+                    {"u": user_id},
+                )
+                .mappings()
+                .first()
+            )
+        return {"messages_sent": sent, "last_seen": dict(seen) if seen else None}
 
 
 def build_chat(

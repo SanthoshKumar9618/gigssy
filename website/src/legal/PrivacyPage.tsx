@@ -50,6 +50,11 @@ export function PrivacyPage() {
           disputes.
         </li>
         <li>
+          <strong>When you last had the app open</strong>: so we know when to send you an alert, and to show other signed-in
+          people that you are online or when you were last seen. We keep only the latest time. You can stop showing it to
+          other people in the app under Settings; Gigssy&apos;s admins still see it.
+        </li>
+        <li>
           <strong>Payments</strong>: what you paid for and refunds. When you pay, our payment provider Cashfree gets your
           mobile number, the amount, and an order and account number that don&apos;t contain your name. You give your card
           or UPI details to Cashfree, never to Gigssy.

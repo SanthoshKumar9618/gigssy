@@ -22,6 +22,7 @@ jest.mock("react-native-safe-area-context", () => {
 });
 jest.mock("../src/components/PosterAvatar", () => ({ PosterAvatar: () => null }));
 jest.mock("../src/api/instance", () => ({ api: { post: (...a: unknown[]) => mockPost(...a), get: jest.fn() } }));
+jest.mock("../src/api/presence", () => ({ usePresence: () => new Map() }));
 jest.mock("../src/api/queries", () => ({
   queryKeys: { job: (id: string) => ["job", id], applicants: (id: string) => ["job", id, "applicants"], myJobs: ["me", "jobs"] },
   useJob: () => mockJob,

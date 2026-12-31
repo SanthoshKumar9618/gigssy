@@ -398,6 +398,19 @@
             "title": "Filled Slots",
             "type": "integer"
           },
+          "hidden_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hidden by staff since; null = shown (A6)",
+            "title": "Hidden At"
+          },
           "history": {
             "items": {
               "$ref": "#/components/schemas/StatusChangeOut"
@@ -480,6 +493,7 @@
           "ends_at",
           "cancelled_at",
           "completed_at",
+          "hidden_at",
           "applicants",
           "history",
           "staff_actions"
@@ -659,6 +673,29 @@
       },
       "AdminUserDetailOut": {
         "properties": {
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Signed link to the profile photo, one hour",
+            "title": "Avatar Url"
+          },
+          "bio": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bio"
+          },
           "consents": {
             "items": {
               "$ref": "#/components/schemas/AdminConsentOut"
@@ -791,6 +828,8 @@
           "roles",
           "created_at",
           "home_city_code",
+          "bio",
+          "avatar_url",
           "skills",
           "rating_avg",
           "rating_count",
@@ -876,6 +915,239 @@
           "created_at"
         ],
         "title": "AdminUserOut",
+        "type": "object"
+      },
+      "AnnouncementAsked": {
+        "properties": {
+          "announcement_id": {
+            "format": "uuid",
+            "title": "Announcement Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "announcement_id"
+        ],
+        "title": "AnnouncementAsked",
+        "type": "object"
+      },
+      "AnnouncementBody": {
+        "properties": {
+          "body": {
+            "maxLength": 600,
+            "minLength": 10,
+            "title": "Body",
+            "type": "string"
+          },
+          "city_code": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None = every city",
+            "title": "City Code"
+          },
+          "push": {
+            "default": false,
+            "description": "Also buzz the phones, outside people's quiet hours",
+            "title": "Push",
+            "type": "boolean"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "freelancer",
+                  "client"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None = workers and clients",
+            "title": "Role"
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 3,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "body"
+        ],
+        "title": "AnnouncementBody",
+        "type": "object"
+      },
+      "AnnouncementOut": {
+        "properties": {
+          "announcement_id": {
+            "format": "uuid",
+            "title": "Announcement Id",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "city_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City Code"
+          },
+          "city_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City Name"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "decided_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Name"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "people": {
+            "description": "Told so far",
+            "title": "People",
+            "type": "integer"
+          },
+          "push": {
+            "title": "Push",
+            "type": "boolean"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "title": "Requested At",
+            "type": "string"
+          },
+          "requested_by": {
+            "format": "uuid",
+            "title": "Requested By",
+            "type": "string"
+          },
+          "requested_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By Name"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "freelancer",
+                  "client"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "status": {
+            "enum": [
+              "requested",
+              "sending",
+              "sent",
+              "rejected",
+              "stopped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "announcement_id",
+          "title",
+          "body",
+          "city_code",
+          "city_name",
+          "role",
+          "push",
+          "status",
+          "requested_by",
+          "requested_by_name",
+          "requested_at",
+          "decided_by",
+          "decided_by_name",
+          "decided_at",
+          "people",
+          "finished_at"
+        ],
+        "title": "AnnouncementOut",
         "type": "object"
       },
       "ApplicantOut": {
@@ -1032,6 +1304,19 @@
           }
         },
         "title": "ApplyBody",
+        "type": "object"
+      },
+      "AudienceOut": {
+        "properties": {
+          "people": {
+            "title": "People",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "title": "AudienceOut",
         "type": "object"
       },
       "AuditExportOut": {
@@ -1354,7 +1639,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why not: active | pending | not_open | invite_only | starts_too_late | too_short | no_price",
+            "description": "Why not: active | pending | not_open | hidden | invite_only | starts_too_late | too_short | no_price",
             "title": "Reason"
           },
           "tier": {
@@ -2606,6 +2891,151 @@
         "title": "DecidedPoliceItem",
         "type": "object"
       },
+      "DecisionBody": {
+        "properties": {
+          "approve": {
+            "title": "Approve",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "approve"
+        ],
+        "title": "DecisionBody",
+        "type": "object"
+      },
+      "DecisionOut": {
+        "properties": {
+          "about": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kind or reason, or an announcement's title",
+            "title": "About"
+          },
+          "asked_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set = another admin than this one decides",
+            "title": "Asked By"
+          },
+          "asked_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asked By Name"
+          },
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who it is about; null for an announcement",
+            "title": "Person Id"
+          },
+          "person_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Name"
+          },
+          "queue": {
+            "enum": [
+              "kyc",
+              "report",
+              "case",
+              "refund",
+              "refund_failed",
+              "contact",
+              "announcement"
+            ],
+            "title": "Queue",
+            "type": "string"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Waiting since",
+            "title": "Since"
+          }
+        },
+        "required": [
+          "queue",
+          "item_id",
+          "person_id",
+          "person_name",
+          "since",
+          "about",
+          "asked_by",
+          "asked_by_name",
+          "owner_id",
+          "owner_name"
+        ],
+        "title": "DecisionOut",
+        "type": "object"
+      },
       "DeletionOut": {
         "properties": {
           "erase_after": {
@@ -3072,6 +3502,12 @@
       },
       "DisputeResolveBody": {
         "properties": {
+          "client_no_show": {
+            "default": false,
+            "description": "Count it: the client did not come (A6). Only when agreeing with a worker",
+            "title": "Client No Show",
+            "type": "boolean"
+          },
           "message": {
             "description": "Sent to the person who opened the case; kept in the audit log",
             "maxLength": 1000,
@@ -4940,6 +5376,12 @@
             "title": "Has Pano",
             "type": "boolean"
           },
+          "hidden": {
+            "default": false,
+            "description": "Staff are checking it: nobody new finds it (A6)",
+            "title": "Hidden",
+            "type": "boolean"
+          },
           "interested": {
             "title": "Interested",
             "type": "integer"
@@ -6203,6 +6645,12 @@
             "title": "Filled Slots",
             "type": "integer"
           },
+          "hidden": {
+            "default": false,
+            "description": "Staff are checking it: nobody new finds it (A6)",
+            "title": "Hidden",
+            "type": "boolean"
+          },
           "interested": {
             "title": "Interested",
             "type": "integer"
@@ -6416,6 +6864,20 @@
         "title": "MyPaymentOut",
         "type": "object"
       },
+      "MyPresence": {
+        "properties": {
+          "visible": {
+            "description": "Other people see when I'm online and when I was last seen",
+            "title": "Visible",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "visible"
+        ],
+        "title": "MyPresence",
+        "type": "object"
+      },
       "NewEmailBody": {
         "properties": {
           "email": {
@@ -6458,6 +6920,71 @@
           "application_id"
         ],
         "title": "NoShowBody",
+        "type": "object"
+      },
+      "NoteBody": {
+        "properties": {
+          "body": {
+            "maxLength": 1000,
+            "minLength": 3,
+            "title": "Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "NoteBody",
+        "type": "object"
+      },
+      "NoteOut": {
+        "properties": {
+          "author_id": {
+            "format": "uuid",
+            "title": "Author Id",
+            "type": "string"
+          },
+          "author_name": {
+            "title": "Author Name",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "note_id": {
+            "format": "uuid",
+            "title": "Note Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note_id",
+          "body",
+          "author_id",
+          "author_name",
+          "created_at"
+        ],
+        "title": "NoteOut",
+        "type": "object"
+      },
+      "OrderCheckOut": {
+        "properties": {
+          "outcome": {
+            "description": "not_paid | unlocked | boosted | plan_paid | duplicate (already applied), or why the money goes back: amount_mismatch, duplicate_paid, refund_scheduled, ...",
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "title": "OrderCheckOut",
         "type": "object"
       },
       "OtpChannel": {
@@ -7607,6 +8134,32 @@
         "title": "PreferencesOut",
         "type": "object"
       },
+      "PresenceOut": {
+        "properties": {
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "online": {
+            "description": "Has the Gigssy app open now (seen in the last minute)",
+            "title": "Online",
+            "type": "boolean"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "online",
+          "last_seen_at"
+        ],
+        "title": "PresenceOut",
+        "type": "object"
+      },
       "PriceCancelBody": {
         "properties": {
           "category_code": {
@@ -8298,6 +8851,37 @@
           "reason"
         ],
         "title": "RemovePhoneBody",
+        "type": "object"
+      },
+      "RemoveProfileBody": {
+        "properties": {
+          "parts": {
+            "items": {
+              "enum": [
+                "photo",
+                "name",
+                "bio"
+              ],
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Parts",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "reason": {
+            "description": "Kept in the audit log",
+            "maxLength": 300,
+            "minLength": 3,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "parts",
+          "reason"
+        ],
+        "title": "RemoveProfileBody",
         "type": "object"
       },
       "ReportBody": {
@@ -9733,6 +10317,140 @@
         "title": "StaffMemberOut",
         "type": "object"
       },
+      "StaffMessageBody": {
+        "properties": {
+          "body": {
+            "maxLength": 600,
+            "minLength": 10,
+            "title": "Body",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 3,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "body"
+        ],
+        "title": "StaffMessageBody",
+        "type": "object"
+      },
+      "StaffMessageOut": {
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "message_id": {
+            "format": "uuid",
+            "title": "Message Id",
+            "type": "string"
+          },
+          "read_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read At"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message_id",
+          "title",
+          "body",
+          "created_at",
+          "read_at"
+        ],
+        "title": "StaffMessageOut",
+        "type": "object"
+      },
+      "StaffPresenceOut": {
+        "properties": {
+          "hidden": {
+            "description": "The person hides this from other people in the app",
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "online": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for a reviewer when the person hides it",
+            "title": "Online"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "online",
+          "last_seen_at",
+          "hidden"
+        ],
+        "title": "StaffPresenceOut",
+        "type": "object"
+      },
+      "StaffPresencePage": {
+        "properties": {
+          "online_now": {
+            "description": "Everybody with the app open now",
+            "title": "Online Now",
+            "type": "integer"
+          },
+          "people": {
+            "description": "Nobody who never opened the app",
+            "items": {
+              "$ref": "#/components/schemas/StaffPresenceOut"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "online_now",
+          "people"
+        ],
+        "title": "StaffPresencePage",
+        "type": "object"
+      },
       "StartsWhen": {
         "description": "The feed's \"Starts\" filter (6.5). Days are days in India.",
         "enum": [
@@ -10630,6 +11348,287 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/v1/announcements": {
+      "get": {
+        "description": "Admin only, newest first.",
+        "operationId": "list_announcements_admin_v1_announcements_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AnnouncementOut"
+                  },
+                  "title": "Response List Announcements Admin V1 Announcements Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Announcements",
+        "tags": [
+          "admin: messages"
+        ]
+      },
+      "post": {
+        "description": "Step 1 of 2, admin only, audited. Nothing is sent until another admin approves.",
+        "operationId": "ask_announcement_admin_v1_announcements_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnnouncementBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnouncementAsked"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask Announcement",
+        "tags": [
+          "admin: messages"
+        ]
+      }
+    },
+    "/admin/v1/announcements/audience": {
+      "get": {
+        "description": "Admin only. How many active accounts it would reach.",
+        "operationId": "audience_admin_v1_announcements_audience_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "city_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "City Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "freelancer",
+                    "client"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Role"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AudienceOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Audience",
+        "tags": [
+          "admin: messages"
+        ]
+      }
+    },
+    "/admin/v1/announcements/{announcement_id}/decision": {
+      "post": {
+        "description": "Step 2 of 2. Approve: another admin than the writer, at most 2 a day (409). Reject: any\nadmin, the writer too. The worker then sends it, up to 300 people a minute with a push.",
+        "operationId": "decide_announcement_admin_v1_announcements__announcement_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "announcement_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Announcement Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecisionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Decide Announcement",
+        "tags": [
+          "admin: messages"
+        ]
+      }
+    },
+    "/admin/v1/announcements/{announcement_id}/stop": {
+      "post": {
+        "description": "Any admin, while it is being sent: nobody else gets it.",
+        "operationId": "stop_announcement_admin_v1_announcements__announcement_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "announcement_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Announcement Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Stop Announcement",
+        "tags": [
+          "admin: messages"
+        ]
+      }
+    },
     "/admin/v1/applications": {
       "get": {
         "description": "User detail page: what this freelancer applied to (posted jobs: ``/jobs?client_id=``).",
@@ -11515,6 +12514,153 @@
           }
         ],
         "summary": "Replay Dead Letter",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/v1/decisions": {
+      "get": {
+        "description": "Everything that waits for staff, oldest first, at most 200. A reviewer sees ID checks.",
+        "operationId": "needs_a_decision_admin_v1_decisions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DecisionOut"
+                  },
+                  "title": "Response Needs A Decision Admin V1 Decisions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Needs A Decision",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/admin/v1/decisions/{queue}/{item_id}/owner": {
+      "delete": {
+        "description": "Free again, audited. Any of the staff who may decide here: the owner can be on holiday.",
+        "operationId": "give_item_back_admin_v1_decisions__queue___item_id__owner_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "queue",
+            "required": true,
+            "schema": {
+              "enum": [
+                "kyc",
+                "report",
+                "refund",
+                "refund_failed",
+                "contact",
+                "announcement"
+              ],
+              "title": "Queue",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Give Item Back",
+        "tags": [
+          "admin"
+        ]
+      },
+      "put": {
+        "description": "\"I'm on it\", audited. 409 = a colleague has it; 404 = nothing waits under this id.",
+        "operationId": "take_item_admin_v1_decisions__queue___item_id__owner_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "queue",
+            "required": true,
+            "schema": {
+              "enum": [
+                "kyc",
+                "report",
+                "refund",
+                "refund_failed",
+                "contact",
+                "announcement"
+              ],
+              "title": "Queue",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Item Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Take Item",
         "tags": [
           "admin"
         ]
@@ -12588,6 +13734,183 @@
         ]
       }
     },
+    "/admin/v1/jobs/{job_id}/hide": {
+      "post": {
+        "description": "Admins only, audited (A6): nobody new finds the gig. Its client is told, not why.",
+        "operationId": "staff_hide_job_admin_v1_jobs__job_id__hide_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffCancelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminJobDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Staff Hide Job",
+        "tags": [
+          "admin: jobs"
+        ]
+      }
+    },
+    "/admin/v1/jobs/{job_id}/reopen": {
+      "post": {
+        "description": "Admins only, audited (A6): a gig marked as done by mistake is in progress again. 409 = not\ndone, more than 48 hours ago, already rated, or a worker marked the pay as received.",
+        "operationId": "staff_reopen_job_admin_v1_jobs__job_id__reopen_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffCancelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminJobDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Staff Reopen Job",
+        "tags": [
+          "admin: jobs"
+        ]
+      }
+    },
+    "/admin/v1/jobs/{job_id}/show": {
+      "post": {
+        "description": "Admins only, audited (A6): people find the gig again. Its client is told.",
+        "operationId": "staff_show_job_admin_v1_jobs__job_id__show_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffCancelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminJobDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Staff Show Job",
+        "tags": [
+          "admin: jobs"
+        ]
+      }
+    },
     "/admin/v1/kpis": {
       "get": {
         "description": "Live pilot numbers from the database (\"today\" = IST calendar day), plus the\nsafety/privacy queues: open reports, police checks waiting, no-shows (7 days), running\napply bans, deletion requests pending and stuck (in progress over an hour).",
@@ -13293,6 +14616,55 @@
         ]
       }
     },
+    "/admin/v1/orders/{order_id}/check": {
+      "post": {
+        "description": "Admin only, audited (A8): ask the payment company about this order now. Paid = what was\nbought opens at once. 409 = already paid or closed; 503 = the company didn't answer.",
+        "operationId": "check_order_admin_v1_orders__order_id__check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderCheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Check Order",
+        "tags": [
+          "admin: payments"
+        ]
+      }
+    },
     "/admin/v1/plan": {
       "get": {
         "description": "The worker plan's settings and live numbers (any staff member).",
@@ -13605,6 +14977,66 @@
         "summary": "Decide Police Check",
         "tags": [
           "admin: trust"
+        ]
+      }
+    },
+    "/admin/v1/presence": {
+      "get": {
+        "description": "An admin always gets the true answer. A reviewer sees what other people see, plus that the\nperson hides it.",
+        "operationId": "staff_presence_admin_v1_presence_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "user_ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Ids"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffPresencePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Staff Presence",
+        "tags": [
+          "admin: users"
         ]
       }
     },
@@ -14887,6 +16319,24 @@
             }
           },
           {
+            "description": "Has the app open now, or not. Admins only",
+            "in": "query",
+            "name": "online",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Has the app open now, or not. Admins only",
+              "title": "Online"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -15281,6 +16731,212 @@
         ]
       }
     },
+    "/admin/v1/users/{user_id}/messages": {
+      "get": {
+        "description": "Admin only. What staff wrote to this person; read ones go after 90 days.",
+        "operationId": "messages_of_admin_v1_users__user_id__messages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StaffMessageOut"
+                  },
+                  "title": "Response Messages Of Admin V1 Users  User Id  Messages Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Messages Of",
+        "tags": [
+          "admin: messages"
+        ]
+      },
+      "post": {
+        "description": "Admin only, audited (the title). Goes to their inbox at once, with a push if they allow\nit. 409 = the account is erased or being erased.",
+        "operationId": "write_to_person_admin_v1_users__user_id__messages_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StaffMessageBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Write To Person",
+        "tags": [
+          "admin: messages"
+        ]
+      }
+    },
+    "/admin/v1/users/{user_id}/notes": {
+      "get": {
+        "description": "All staff, newest first. The person never sees them; nobody reads notes about themselves.",
+        "operationId": "notes_of_admin_v1_users__user_id__notes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/NoteOut"
+                  },
+                  "title": "Response Notes Of Admin V1 Users  User Id  Notes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Notes Of",
+        "tags": [
+          "admin: users"
+        ]
+      },
+      "post": {
+        "description": "All staff, audited without the text. Notes can't be changed or taken back.",
+        "operationId": "add_note_admin_v1_users__user_id__notes_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add Note",
+        "tags": [
+          "admin: users"
+        ]
+      }
+    },
     "/admin/v1/users/{user_id}/plan": {
       "get": {
         "description": "User detail page: access left, auto-pay, and why each day was given.",
@@ -15386,6 +17042,58 @@
         "summary": "Grant Plan Days",
         "tags": [
           "admin: payments"
+        ]
+      }
+    },
+    "/admin/v1/users/{user_id}/profile/remove": {
+      "post": {
+        "description": "Admin only, audited (A7). The person is told what was removed, not the reason. Without a\nname or photo the app asks for a new one. 409 = already empty, or a name checked with an ID.",
+        "operationId": "remove_profile_parts_admin_v1_users__user_id__profile_remove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveProfileBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Profile Parts",
+        "tags": [
+          "admin: users"
         ]
       }
     },
@@ -19911,6 +21619,77 @@
         ]
       }
     },
+    "/v1/me/presence": {
+      "get": {
+        "operationId": "my_presence_v1_me_presence_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPresence"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Presence",
+        "tags": [
+          "chat"
+        ]
+      },
+      "put": {
+        "description": "The switch \"Show when I'm online\". Gigssy's admins still see it.",
+        "operationId": "set_my_presence_v1_me_presence_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MyPresence"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyPresence"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set My Presence",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/v1/me/referral": {
       "get": {
         "description": "My code (made on first view), how many people it brought, and the days earned.",
@@ -20596,6 +22375,64 @@
         ]
       }
     },
+    "/v1/presence": {
+      "get": {
+        "description": "Who of these is online. A person who isn't in the answer hides it, is blocked, or never\nopened the app: the answer doesn't say which.",
+        "operationId": "presence_v1_presence_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "user_ids",
+            "required": true,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "title": "User Ids",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PresenceOut"
+                  },
+                  "title": "Response Presence V1 Presence Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Presence",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/v1/reports": {
       "post": {
         "description": "Report someone. Reporting the same person again within 24 h returns the same report.\nThe reporter is never told what happens next (no hint that would help someone game it).",
@@ -20761,7 +22598,7 @@
     },
     "/v1/users/{user_id}/public": {
       "get": {
-        "description": "Public card for job tickets: name, badges, rating. Never the phone (BR-06).",
+        "description": "What everyone on Gigssy sees: name, badges, rating. Never the phone (BR-06). Signed in only\n(31 Dec 2026), so nobody outside can collect names and photos.",
         "operationId": "get_public_profile_v1_users__user_id__public_get",
         "parameters": [
           {
@@ -20797,6 +22634,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Get Public Profile",
         "tags": [
           "identity"

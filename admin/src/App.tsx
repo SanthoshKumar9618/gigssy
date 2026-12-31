@@ -7,6 +7,8 @@ import { AdminDashboardPage } from "./pages/AdminDashboardPage";
 import { AdminLoginPage } from "./pages/AdminLoginPage";
 import { KycQueuePage } from "./pages/KycQueuePage";
 import { DeadLettersPage } from "./pages/DeadLettersPage";
+import { AnnouncementsPage } from "./pages/AnnouncementsPage";
+import { DecisionsPage } from "./pages/DecisionsPage";
 import { ContactChangesPage } from "./pages/ContactChangesPage";
 import { DeletionsPage } from "./pages/DeletionsPage";
 import { AuditLogPage } from "./pages/AuditLogPage";
@@ -71,6 +73,8 @@ export function App() {
             <Route path="settings" element={<SettingsPage />} />
             <Route path="signals" element={<SignalsPage />} />
             <Route path="health" element={<SystemHealthPage />} />
+            <Route path="announcements" element={<AnnouncementsPage />} />
+            <Route path="decisions" element={<DecisionsPage />} />
             <Route path="contact-changes" element={<ContactChangesPage />} />
             <Route path="deletions" element={<DeletionsPage />} />
           </Route>

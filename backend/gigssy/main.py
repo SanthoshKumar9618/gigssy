@@ -18,6 +18,7 @@ from gigssy.modules.admin.api.diagnostics_router import router as admin_diagnost
 from gigssy.modules.admin.api.excel_router import router as admin_excel_router
 from gigssy.modules.admin.api.pages_router import router as admin_pages_router
 from gigssy.modules.admin.api.router import router as admin_router
+from gigssy.modules.chat.api.admin_router import admin_router as chat_admin_router
 from gigssy.modules.chat.api.router import router as chat_router
 from gigssy.modules.chat.infra.realtime import PgNotifyBridge
 from gigssy.modules.identity.api.admin_router import admin_router as identity_admin_router
@@ -29,6 +30,7 @@ from gigssy.modules.jobs.api.router import router as jobs_router
 from gigssy.modules.maps.api.admin_router import admin_router as maps_admin_router
 from gigssy.modules.maps.api.router import router as maps_router
 from gigssy.modules.media.api.router import router as media_router
+from gigssy.modules.notifications.api.admin_router import admin_router as messages_admin_router
 from gigssy.modules.notifications.api.router import router as notifications_router
 from gigssy.modules.payments.api.admin_router import admin_router as payments_admin_router
 from gigssy.modules.payments.api.router import router as payments_router
@@ -334,6 +336,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(maps_admin_router)  # /admin/v1/maps/usage
     app.include_router(jobs_admin_router)  # /admin/v1/jobs/*
     app.include_router(identity_admin_router)  # /admin/v1/users (search, detail)
+    app.include_router(messages_admin_router)  # /admin/v1/announcements, users/{id}/messages
+    app.include_router(chat_admin_router)  # /admin/v1/presence (online, last seen)
     app.include_router(second_step_router)  # /admin/v1/second-step (authenticator code)
     app.include_router(payments_admin_router)  # /admin/v1/orders|refunds|webhooks|ledger
     app.include_router(safety_admin_router)  # /admin/v1/reports, users/{id}/suspend

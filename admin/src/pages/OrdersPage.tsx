@@ -1,16 +1,18 @@
 import { Fragment, useState, type FormEvent } from "react";
+import { useMutation } from "@tanstack/react-query";
 import { RefreshCw, ShoppingBag } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
 import { usePagedList } from "../api/usePagedList";
 import { ListTabs } from "../components/ListTabs";
 import { LoadMore } from "../components/LoadMore";
+import { Notice, type NoticeValue } from "../components/Notice";
 import { ExcelLink } from "../components/ExcelLink";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { useAuth } from "../auth/AuthContext";
 import { shortId } from "./kyc/logic";
-import { canRequestRefund, isOrderStatus, isUuid, ORDER_STATUSES, orderKind, orderMatches, orderTone, paidTotalPaise } from "./payments/logic";
+import { canAskBank, canRequestRefund, checkResult, isOrderStatus, isUuid, ORDER_STATUSES, orderKind, orderMatches, orderTone, paidTotalPaise } from "./payments/logic";
 import { RefundForm } from "./payments/RefundForm";
 import { label, when } from "./users/logic";
 
@@ -44,6 +46,18 @@ export function OrdersPage() {
     rowId: (o) => o.order_id,
   });
 
+  const [notice, setNotice] = useState<NoticeValue | null>(null);
+  const ask = useMutation({
+    mutationFn: (orderId: string) => gigssyWebApi.checkOrder(orderId),
+    onSuccess: ({ outcome }) => setNotice(checkResult(outcome)),
+    onError: (err) =>
+      setNotice({
+        tone: "coral",
+        text: err instanceof ApiError && [409, 503].includes(err.status) ? `${err.message}.` : describeError(err),
+      }),
+    onSettled: () => void orders.refetch(),
+  });
+
   function setParam(key: string, value: string | undefined) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
@@ -74,6 +88,8 @@ export function OrdersPage() {
           <RefreshCw size={16} /> Refresh
         </button>
       </div>
+
+      {notice && <Notice value={notice} onClose={() => setNotice(null)} />}
 
       <div className="panel">
         <ListTabs
@@ -129,7 +145,7 @@ export function OrdersPage() {
                   <th className="num">Amount</th>
                   <th>Status</th>
                   <th>Gateway order</th>
-                  {isAdmin && <th aria-label="Refund" />}
+                  {isAdmin && <th aria-label="Actions" />}
                 </tr>
               </thead>
               <tbody>
@@ -156,6 +172,17 @@ export function OrdersPage() {
                       </td>
                       {isAdmin && (
                         <td className="num">
+                          {canAskBank(o) && (
+                            <button
+                              type="button"
+                              className="btn btn-outline"
+                              title="For someone who paid and still waits. Asks the payment company about this order."
+                              disabled={ask.isPending}
+                              onClick={() => ask.mutate(o.order_id)}
+                            >
+                              {ask.isPending && ask.variables === o.order_id ? "Asking…" : "Ask the bank now"}
+                            </button>
+                          )}
                           {canRequestRefund(o) && (
                             <button
                               type="button"

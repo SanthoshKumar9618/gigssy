@@ -106,6 +106,27 @@ export function refundDecidedBy(r: Pick<RefundQueueItem, "source" | "approved_by
 
 const staffRef = (id: string, myId: string | null) => (id === myId ? "you" : `admin …${id.slice(-8)}`);
 
+/** A8: not paid as far as we know. Expired ones too: the automatic check stops after 24 hours. */
+export function canAskBank(o: Pick<AdminOrder, "status" | "gateway_order_id">): boolean {
+  return (o.status === "created" || o.status === "expired") && !!o.gateway_order_id;
+}
+
+/** What the payment company said, in words. */
+export function checkResult(outcome: string): { tone: "teal" | "coral"; text: string } {
+  switch (outcome) {
+    case "not_paid":
+      return { tone: "coral", text: "Not paid: the payment company has no payment for this order. If money left their bank, the bank normally returns it. Ask again later to be sure." };
+    case "unlocked":
+    case "boosted":
+    case "plan_paid":
+      return { tone: "teal", text: "Paid. What they bought is open now." };
+    case "duplicate":
+      return { tone: "teal", text: "Paid, and it was already counted." };
+    default:
+      return { tone: "coral", text: `The payment was found but could not be used (${outcome.replaceAll("_", " ")}). A full refund is on its way; see Refunds.` };
+  }
+}
+
 /** A paid order with money left on its captured payment can get a (partial) refund. */
 export function canRequestRefund(o: Pick<AdminOrder, "status" | "payment_id" | "refundable_paise">): boolean {
   return (o.status === "paid" || o.status === "partially_refunded") && !!o.payment_id && o.refundable_paise > 0;

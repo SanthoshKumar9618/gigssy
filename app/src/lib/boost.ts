@@ -37,6 +37,7 @@ const WHY_NOT: Record<string, StringKey> = {
   too_short: "boost.tooShort",
   no_price: "boost.noPrice",
   invite_only: "boost.inviteOnly",
+  hidden: "boost.hidden",
 };
 
 /** "18:30" today, or "10 Dec, 18:30" (IST): when a running boost ends. */

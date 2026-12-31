@@ -6,6 +6,7 @@ describe("Job & Application state machine parity (doc 5)", () => {
     expect(canGoToJobStatus("filled", "open")).toBe(true);
     expect(canGoToJobStatus("filled", "completed")).toBe(false);
     expect(canGoToJobStatus("cancelled", "completed")).toBe(false);
+    expect(canGoToJobStatus("completed", "in_progress")).toBe(true); // staff put it back (A6)
   });
 
   it("allows legal application transitions along the unlock money path", () => {

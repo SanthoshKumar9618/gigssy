@@ -180,7 +180,7 @@ describe("search bar", () => {
 
   it("offers only what can be found", async () => {
     const labels = (q: string) => searchOptions(q).map((o) => o.label);
-    expect(labels("")).toHaveLength(26);
+    expect(labels("")).toHaveLength(28);
     expect(labels("re").slice(0, 3)).toEqual(["Reports", "Refunds", "Excel reports"]);
     expect(labels("98765")).toEqual([]); // part of a number is never searched
     expect(labels("98765 43210")).toEqual(["Find “98765 43210” in Users"]);

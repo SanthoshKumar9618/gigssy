@@ -225,7 +225,7 @@ def _sql(query: str, *args: object) -> Any:
     import asyncpg
 
     async def run() -> Any:
-        conn = await asyncpg.connect(_dsn(), timeout=3)
+        conn = await asyncpg.connect(_dsn(), timeout=15)
         try:
             return await conn.fetch(query, *args)
         finally:
@@ -370,7 +370,12 @@ def test_full_kyc_journey_badge_goes_in_review_then_verified() -> None:
         _relay(client)  # KycDecided -> Identity badge
         me = client.get("/v1/me", headers=user["auth"]).json()
         assert me["kyc_status"] == "verified"
-        assert client.get(f"/v1/users/{user['user_id']}/public").json()["id_verified"] is True
+        assert (
+            client.get(f"/v1/users/{user['user_id']}/public", headers=user["auth"]).json()[
+                "id_verified"
+            ]
+            is True
+        )
         # ... and the person is told (F1): one inbox item, sent once even if relayed again
         _relay(client)
         items = client.get("/v1/inbox", headers=user["auth"]).json()["items"]

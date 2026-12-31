@@ -4,6 +4,91 @@
  */
 
 export interface paths {
+    "/admin/v1/announcements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Announcements
+         * @description Admin only, newest first.
+         */
+        get: operations["list_announcements_admin_v1_announcements_get"];
+        put?: never;
+        /**
+         * Ask Announcement
+         * @description Step 1 of 2, admin only, audited. Nothing is sent until another admin approves.
+         */
+        post: operations["ask_announcement_admin_v1_announcements_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/announcements/audience": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audience
+         * @description Admin only. How many active accounts it would reach.
+         */
+        get: operations["audience_admin_v1_announcements_audience_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/announcements/{announcement_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Announcement
+         * @description Step 2 of 2. Approve: another admin than the writer, at most 2 a day (409). Reject: any
+         *     admin, the writer too. The worker then sends it, up to 300 people a minute with a push.
+         */
+        post: operations["decide_announcement_admin_v1_announcements__announcement_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/announcements/{announcement_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop Announcement
+         * @description Any admin, while it is being sent: nobody else gets it.
+         */
+        post: operations["stop_announcement_admin_v1_announcements__announcement_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/applications": {
         parameters: {
             query?: never;
@@ -210,6 +295,50 @@ export interface paths {
          */
         post: operations["replay_dead_letter_admin_v1_dead_letters__dead_letter_id__replay_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Needs A Decision
+         * @description Everything that waits for staff, oldest first, at most 200. A reviewer sees ID checks.
+         */
+        get: operations["needs_a_decision_admin_v1_decisions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/decisions/{queue}/{item_id}/owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Take Item
+         * @description "I'm on it", audited. 409 = a colleague has it; 404 = nothing waits under this id.
+         */
+        put: operations["take_item_admin_v1_decisions__queue___item_id__owner_put"];
+        post?: never;
+        /**
+         * Give Item Back
+         * @description Free again, audited. Any of the staff who may decide here: the owner can be on holiday.
+         */
+        delete: operations["give_item_back_admin_v1_decisions__queue___item_id__owner_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -516,6 +645,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/jobs/{job_id}/hide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Staff Hide Job
+         * @description Admins only, audited (A6): nobody new finds the gig. Its client is told, not why.
+         */
+        post: operations["staff_hide_job_admin_v1_jobs__job_id__hide_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/jobs/{job_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Staff Reopen Job
+         * @description Admins only, audited (A6): a gig marked as done by mistake is in progress again. 409 = not
+         *     done, more than 48 hours ago, already rated, or a worker marked the pay as received.
+         */
+        post: operations["staff_reopen_job_admin_v1_jobs__job_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/jobs/{job_id}/show": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Staff Show Job
+         * @description Admins only, audited (A6): people find the gig again. Its client is told.
+         */
+        post: operations["staff_show_job_admin_v1_jobs__job_id__show_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/kpis": {
         parameters: {
             query?: never;
@@ -767,6 +957,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/orders/{order_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Order
+         * @description Admin only, audited (A8): ask the payment company about this order now. Paid = what was
+         *     bought opens at once. 409 = already paid or closed; 503 = the company didn't answer.
+         */
+        post: operations["check_order_admin_v1_orders__order_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/plan": {
         parameters: {
             query?: never;
@@ -865,6 +1076,27 @@ export interface paths {
         put?: never;
         /** Decide Police Check */
         post: operations["decide_police_check_admin_v1_police_checks__check_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Staff Presence
+         * @description An admin always gets the true answer. A reviewer sees what other people see, plus that the
+         *     person hides it.
+         */
+        get: operations["staff_presence_admin_v1_presence_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1454,6 +1686,55 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/users/{user_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Messages Of
+         * @description Admin only. What staff wrote to this person; read ones go after 90 days.
+         */
+        get: operations["messages_of_admin_v1_users__user_id__messages_get"];
+        put?: never;
+        /**
+         * Write To Person
+         * @description Admin only, audited (the title). Goes to their inbox at once, with a push if they allow
+         *     it. 409 = the account is erased or being erased.
+         */
+        post: operations["write_to_person_admin_v1_users__user_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/users/{user_id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Notes Of
+         * @description All staff, newest first. The person never sees them; nobody reads notes about themselves.
+         */
+        get: operations["notes_of_admin_v1_users__user_id__notes_get"];
+        put?: never;
+        /**
+         * Add Note
+         * @description All staff, audited without the text. Notes can't be changed or taken back.
+         */
+        post: operations["add_note_admin_v1_users__user_id__notes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/users/{user_id}/plan": {
         parameters: {
             query?: never;
@@ -1488,6 +1769,27 @@ export interface paths {
          * @description Admin only, audited: give free days (support, a payment problem).
          */
         post: operations["grant_plan_days_admin_v1_users__user_id__plan_grant_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/users/{user_id}/profile/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove Profile Parts
+         * @description Admin only, audited (A7). The person is told what was removed, not the reason. Without a
+         *     name or photo the app asks for a new one. 409 = already empty, or a name checked with an ID.
+         */
+        post: operations["remove_profile_parts_admin_v1_users__user_id__profile_remove_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3127,6 +3429,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Presence */
+        get: operations["my_presence_v1_me_presence_get"];
+        /**
+         * Set My Presence
+         * @description The switch "Show when I'm online". Gigssy's admins still see it.
+         */
+        put: operations["set_my_presence_v1_me_presence_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/referral": {
         parameters: {
             query?: never;
@@ -3451,6 +3774,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/presence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Presence
+         * @description Who of these is online. A person who isn't in the answer hides it, is blocked, or never
+         *     opened the app: the answer doesn't say which.
+         */
+        get: operations["presence_v1_presence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/reports": {
         parameters: {
             query?: never;
@@ -3523,7 +3867,8 @@ export interface paths {
         };
         /**
          * Get Public Profile
-         * @description Public card for job tickets: name, badges, rating. Never the phone (BR-06).
+         * @description What everyone on Gigssy sees: name, badges, rating. Never the phone (BR-06). Signed in only
+         *     (31 Dec 2026), so nobody outside can collect names and photos.
          */
         get: operations["get_public_profile_v1_users__user_id__public_get"];
         put?: never;
@@ -3760,6 +4105,11 @@ export interface components {
             ends_at: string;
             /** Filled Slots */
             filled_slots: number;
+            /**
+             * Hidden At
+             * @description Hidden by staff since; null = shown (A6)
+             */
+            hidden_at: string | null;
             /** History */
             history: components["schemas"]["StatusChangeOut"][];
             /**
@@ -3872,6 +4222,13 @@ export interface components {
         };
         /** AdminUserDetailOut */
         AdminUserDetailOut: {
+            /**
+             * Avatar Url
+             * @description Signed link to the profile photo, one hour
+             */
+            avatar_url: string | null;
+            /** Bio */
+            bio: string | null;
             /** Consents */
             consents: components["schemas"]["AdminConsentOut"][];
             /**
@@ -3959,6 +4316,87 @@ export interface components {
              */
             user_id: string;
         };
+        /** AnnouncementAsked */
+        AnnouncementAsked: {
+            /**
+             * Announcement Id
+             * Format: uuid
+             */
+            announcement_id: string;
+        };
+        /** AnnouncementBody */
+        AnnouncementBody: {
+            /** Body */
+            body: string;
+            /**
+             * City Code
+             * @description None = every city
+             */
+            city_code?: string | null;
+            /**
+             * Push
+             * @description Also buzz the phones, outside people's quiet hours
+             * @default false
+             */
+            push?: boolean;
+            /**
+             * Role
+             * @description None = workers and clients
+             */
+            role?: ("freelancer" | "client") | null;
+            /** Title */
+            title: string;
+        };
+        /** AnnouncementOut */
+        AnnouncementOut: {
+            /**
+             * Announcement Id
+             * Format: uuid
+             */
+            announcement_id: string;
+            /** Body */
+            body: string;
+            /** City Code */
+            city_code: string | null;
+            /** City Name */
+            city_name: string | null;
+            /** Decided At */
+            decided_at: string | null;
+            /** Decided By */
+            decided_by: string | null;
+            /** Decided By Name */
+            decided_by_name: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * People
+             * @description Told so far
+             */
+            people: number;
+            /** Push */
+            push: boolean;
+            /**
+             * Requested At
+             * Format: date-time
+             */
+            requested_at: string;
+            /**
+             * Requested By
+             * Format: uuid
+             */
+            requested_by: string;
+            /** Requested By Name */
+            requested_by_name: string | null;
+            /** Role */
+            role: ("freelancer" | "client") | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "requested" | "sending" | "sent" | "rejected" | "stopped";
+            /** Title */
+            title: string;
+        };
         /** ApplicantOut */
         ApplicantOut: {
             /**
@@ -4032,6 +4470,11 @@ export interface components {
         ApplyBody: {
             /** Note */
             note?: string | null;
+        };
+        /** AudienceOut */
+        AudienceOut: {
+            /** People */
+            people: number;
         };
         /** AuditExportOut */
         AuditExportOut: {
@@ -4163,7 +4606,7 @@ export interface components {
             price_paise: number | null;
             /**
              * Reason
-             * @description Why not: active | pending | not_open | invite_only | starts_too_late | too_short | no_price
+             * @description Why not: active | pending | not_open | hidden | invite_only | starts_too_late | too_short | no_price
              */
             reason: string | null;
             /**
@@ -4664,6 +5107,52 @@ export interface components {
             /** Valid Until */
             valid_until: string | null;
         };
+        /** DecisionBody */
+        DecisionBody: {
+            /** Approve */
+            approve: boolean;
+        };
+        /** DecisionOut */
+        DecisionOut: {
+            /**
+             * About
+             * @description Kind or reason, or an announcement's title
+             */
+            about: string | null;
+            /**
+             * Asked By
+             * @description Set = another admin than this one decides
+             */
+            asked_by: string | null;
+            /** Asked By Name */
+            asked_by_name: string | null;
+            /**
+             * Item Id
+             * Format: uuid
+             */
+            item_id: string;
+            /** Owner Id */
+            owner_id: string | null;
+            /** Owner Name */
+            owner_name: string | null;
+            /**
+             * Person Id
+             * @description Who it is about; null for an announcement
+             */
+            person_id: string | null;
+            /** Person Name */
+            person_name: string | null;
+            /**
+             * Queue
+             * @enum {string}
+             */
+            queue: "kyc" | "report" | "case" | "refund" | "refund_failed" | "contact" | "announcement";
+            /**
+             * Since
+             * @description Waiting since
+             */
+            since: string | null;
+        };
         /** DeletionOut */
         DeletionOut: {
             /**
@@ -4850,6 +5339,12 @@ export interface components {
         };
         /** DisputeResolveBody */
         DisputeResolveBody: {
+            /**
+             * Client No Show
+             * @description Count it: the client did not come (A6). Only when agreeing with a worker
+             * @default false
+             */
+            client_no_show?: boolean;
             /**
              * Message
              * @description Sent to the person who opened the case; kept in the audit log
@@ -5675,6 +6170,12 @@ export interface components {
              * @default false
              */
             has_pano?: boolean;
+            /**
+             * Hidden
+             * @description Staff are checking it: nobody new finds it (A6)
+             * @default false
+             */
+            hidden?: boolean;
             /** Interested */
             interested: number;
             /**
@@ -6221,6 +6722,12 @@ export interface components {
             area_label?: string;
             /** Filled Slots */
             filled_slots: number;
+            /**
+             * Hidden
+             * @description Staff are checking it: nobody new finds it (A6)
+             * @default false
+             */
+            hidden?: boolean;
             /** Interested */
             interested: number;
             /**
@@ -6320,6 +6827,14 @@ export interface components {
              */
             tax_paise: number | null;
         };
+        /** MyPresence */
+        MyPresence: {
+            /**
+             * Visible
+             * @description Other people see when I'm online and when I was last seen
+             */
+            visible: boolean;
+        };
         /** NewEmailBody */
         NewEmailBody: {
             /** Email */
@@ -6343,6 +6858,41 @@ export interface components {
              * Format: uuid
              */
             application_id: string;
+        };
+        /** NoteBody */
+        NoteBody: {
+            /** Body */
+            body: string;
+        };
+        /** NoteOut */
+        NoteOut: {
+            /**
+             * Author Id
+             * Format: uuid
+             */
+            author_id: string;
+            /** Author Name */
+            author_name: string;
+            /** Body */
+            body: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Note Id
+             * Format: uuid
+             */
+            note_id: string;
+        };
+        /** OrderCheckOut */
+        OrderCheckOut: {
+            /**
+             * Outcome
+             * @description not_paid | unlocked | boosted | plan_paid | duplicate (already applied), or why the money goes back: amount_mismatch, duplicate_paid, refund_scheduled, ...
+             */
+            outcome: string;
         };
         /**
          * OtpChannel
@@ -6874,6 +7424,24 @@ export interface components {
              */
             quiet_to?: string | null;
         };
+        /** PresenceOut */
+        PresenceOut: {
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /**
+             * Online
+             * @description Has the Gigssy app open now (seen in the last minute)
+             */
+            online: boolean;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
         /** PriceCancelBody */
         PriceCancelBody: {
             /** Category Code */
@@ -7177,6 +7745,16 @@ export interface components {
             /**
              * Reason
              * @description Staff only, audited
+             */
+            reason: string;
+        };
+        /** RemoveProfileBody */
+        RemoveProfileBody: {
+            /** Parts */
+            parts: ("photo" | "name" | "bio")[];
+            /**
+             * Reason
+             * @description Kept in the audit log
              */
             reason: string;
         };
@@ -7770,6 +8348,65 @@ export interface components {
              */
             user_id: string;
         };
+        /** StaffMessageBody */
+        StaffMessageBody: {
+            /** Body */
+            body: string;
+            /** Title */
+            title: string;
+        };
+        /** StaffMessageOut */
+        StaffMessageOut: {
+            /** Body */
+            body: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Message Id
+             * Format: uuid
+             */
+            message_id: string;
+            /** Read At */
+            read_at: string | null;
+            /** Title */
+            title: string;
+        };
+        /** StaffPresenceOut */
+        StaffPresenceOut: {
+            /**
+             * Hidden
+             * @description The person hides this from other people in the app
+             */
+            hidden: boolean;
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /**
+             * Online
+             * @description Null for a reviewer when the person hides it
+             */
+            online: boolean | null;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
+        /** StaffPresencePage */
+        StaffPresencePage: {
+            /**
+             * Online Now
+             * @description Everybody with the app open now
+             */
+            online_now: number;
+            /**
+             * People
+             * @description Nobody who never opened the app
+             */
+            people: components["schemas"]["StaffPresenceOut"][];
+        };
         /**
          * StartsWhen
          * @description The feed's "Starts" filter (6.5). Days are days in India.
@@ -8205,6 +8842,165 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_announcements_admin_v1_announcements_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_announcement_admin_v1_announcements_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AnnouncementBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnnouncementAsked"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    audience_admin_v1_announcements_audience_get: {
+        parameters: {
+            query?: {
+                city_code?: string | null;
+                role?: ("freelancer" | "client") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AudienceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_announcement_admin_v1_announcements__announcement_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                announcement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_announcement_admin_v1_announcements__announcement_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                announcement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     applications_of_freelancer_admin_v1_applications_get: {
         parameters: {
             query: {
@@ -8561,6 +9357,86 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    needs_a_decision_admin_v1_decisions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DecisionOut"][];
+                };
+            };
+        };
+    };
+    take_item_admin_v1_decisions__queue___item_id__owner_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                queue: "kyc" | "report" | "refund" | "refund_failed" | "contact" | "announcement";
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    give_item_back_admin_v1_decisions__queue___item_id__owner_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                queue: "kyc" | "report" | "refund" | "refund_failed" | "contact" | "announcement";
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -9055,6 +9931,111 @@ export interface operations {
             };
         };
     };
+    staff_hide_job_admin_v1_jobs__job_id__hide_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffCancelBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminJobDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    staff_reopen_job_admin_v1_jobs__job_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffCancelBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminJobDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    staff_show_job_admin_v1_jobs__job_id__show_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffCancelBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminJobDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_kpis_admin_v1_kpis_get: {
         parameters: {
             query?: never;
@@ -9424,6 +10405,37 @@ export interface operations {
             };
         };
     };
+    check_order_admin_v1_orders__order_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                order_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderCheckOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_plan_settings_admin_v1_plan_get: {
         parameters: {
             query?: never;
@@ -9594,6 +10606,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PoliceCheckResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    staff_presence_admin_v1_presence_get: {
+        parameters: {
+            query?: {
+                user_ids?: string[] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffPresencePage"];
                 };
             };
             /** @description Validation Error */
@@ -10356,6 +11399,8 @@ export interface operations {
                 /** @description Full phone, email or name */
                 q?: string | null;
                 status?: ("active" | "suspended" | "deletion_pending" | "deleted") | null;
+                /** @description Has the app open now, or not. Admins only */
+                online?: boolean | null;
                 limit?: number;
                 offset?: number;
             };
@@ -10589,6 +11634,134 @@ export interface operations {
             };
         };
     };
+    messages_of_admin_v1_users__user_id__messages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffMessageOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_to_person_admin_v1_users__user_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffMessageBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    notes_of_admin_v1_users__user_id__notes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_note_admin_v1_users__user_id__notes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_user_plan_admin_v1_users__user_id__plan_get: {
         parameters: {
             query?: never;
@@ -10643,6 +11816,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["UserPlanOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_profile_parts_admin_v1_users__user_id__profile_remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveProfileBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -13531,6 +14737,59 @@ export interface operations {
             };
         };
     };
+    my_presence_v1_me_presence_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyPresence"];
+                };
+            };
+        };
+    };
+    set_my_presence_v1_me_presence_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MyPresence"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyPresence"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     my_referral_v1_me_referral_get: {
         parameters: {
             query?: never;
@@ -14007,6 +15266,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PoliceCheckResponse"];
+                };
+            };
+        };
+    };
+    presence_v1_presence_get: {
+        parameters: {
+            query: {
+                user_ids: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PresenceOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -291,6 +291,10 @@ class DisputeResolveBody(BaseModel):
     other_message: Words | None = Field(
         default=None, description="Also tell the other person, in these words. None = don't"
     )
+    client_no_show: bool = Field(
+        default=False,
+        description="Count it: the client did not come (A6). Only when agreeing with a worker",
+    )
 
 
 @admin_router.get("/disputes", response_model=list[StaffDisputeOut])
@@ -339,7 +343,13 @@ def resolve_dispute(
     and no-show endpoints. 409 = already decided; 403 = the admin is part of the case."""
     s = _admin(staff)
     safety.staff_disputes().resolve(
-        s.user_id, dispute_id, body.outcome, body.message, body.other_message, s.ip
+        s.user_id,
+        dispute_id,
+        body.outcome,
+        body.message,
+        body.other_message,
+        s.ip,
+        body.client_no_show,
     )
     return safety.staff_disputes().get(dispute_id)
 

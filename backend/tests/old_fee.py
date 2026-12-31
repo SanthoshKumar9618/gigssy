@@ -22,7 +22,7 @@ def _sql(query: str, *args: object) -> Any:
 
     async def run() -> Any:
         dsn = get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://")
-        conn = await asyncpg.connect(dsn, timeout=3)
+        conn = await asyncpg.connect(dsn, timeout=15)
         try:
             return await conn.fetch(query, *args)
         finally:

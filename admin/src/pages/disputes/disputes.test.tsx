@@ -111,11 +111,31 @@ describe("Disputes page", () => {
     fireEvent.click(button("Decide and send"));
     await screen.findByText("Words 2");
     expect(api.sent).toEqual([
-      ["resolve", "case-1", { outcome: "upheld", message: "Your fee is refunded.", other_message: null }],
+      ["resolve", "case-1", { outcome: "upheld", message: "Your fee is refunded.", other_message: null, client_no_show: false }],
     ]);
     expect(screen.getByRole("status").textContent).toContain("changes nothing else by itself");
     expect(screen.getByRole("link", { name: "Refund it in Orders" }).getAttribute("href")).toBe("/admin/orders?user=opener-1");
     expect((screen.getByLabelText(/Message to Anjali 2/) as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("counts a client who didn't come, only when agreeing with a worker (A6)", async () => {
+    show();
+    await screen.findByText("Words 1");
+    expect(screen.queryByLabelText(/didn't come/)).toBeNull();
+    fireEvent.click(screen.getByLabelText(/Reject the claim/));
+    expect(screen.queryByLabelText(/didn't come/)).toBeNull();
+    fireEvent.click(screen.getByLabelText(/Agree with the person/));
+    fireEvent.click(screen.getByLabelText(/Arjun 1 \(the client\) didn't come/));
+    type(/Message to Anjali 1/, "You were there, they were not.");
+    fireEvent.click(button("Decide and send"));
+    await waitFor(() => expect(api.sent).toHaveLength(1));
+    expect(api.sent[0]).toMatchObject(["resolve", "case-1", { client_no_show: true }]);
+    cleanup();
+    api.rows = [dispute(3, { opened_as: "client" })];
+    show();
+    await screen.findByText("Words 3");
+    fireEvent.click(screen.getByLabelText(/Agree with the person/));
+    expect(screen.queryByLabelText(/didn't come/)).toBeNull();
   });
 
   it("writes to the other person only when asked to", async () => {
@@ -133,6 +153,7 @@ describe("Disputes page", () => {
       outcome: "rejected",
       message: "The unlock was used.",
       other_message: "Nothing to do for you.",
+      client_no_show: false,
     });
   });
 

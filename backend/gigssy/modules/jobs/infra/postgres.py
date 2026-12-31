@@ -74,6 +74,7 @@ _FINDABLE = f"""j.status = 'open'
   AND j.ends_at > now()
   -- 6.8: only the invited people know about it yet (their notification opens it)
   AND (j.public_from IS NULL OR j.public_from <= now())
+  AND j.hidden_at IS NULL  -- A6: staff are checking it
   AND (CAST(:categories AS text[]) IS NULL OR j.category_code = ANY(CAST(:categories AS text[])))
   -- F4.2: jobs of people blocked either way never show
   AND NOT (j.client_id = ANY(CAST(:hidden AS uuid[])))
@@ -88,8 +89,11 @@ _FINDABLE = f"""j.status = 'open'
 
 
 # May this person open the gig at all? Needs ``jobs.jobs j`` and ``:viewer``.
-VISIBLE_TO_VIEWER = """(j.public_from IS NULL OR j.public_from <= now() OR j.client_id = :viewer
-  OR EXISTS (SELECT 1 FROM jobs.invites i WHERE i.job_id = j.id AND i.worker_id = :viewer))"""
+VISIBLE_TO_VIEWER = """((j.public_from IS NULL OR j.public_from <= now() OR j.client_id = :viewer
+  OR EXISTS (SELECT 1 FROM jobs.invites i WHERE i.job_id = j.id AND i.worker_id = :viewer))
+  -- A6: hidden by staff. Its own people and those who applied still open it.
+  AND (j.hidden_at IS NULL OR j.client_id = :viewer OR EXISTS (
+    SELECT 1 FROM jobs.applications x WHERE x.job_id = j.id AND x.freelancer_id = :viewer)))"""
 
 
 def _findable_params(only: GigFilter, hidden: frozenset[uuid.UUID]) -> dict[str, Any]:
@@ -107,6 +111,7 @@ _JOB_COLUMNS = """
     id, client_id, category_code, city_code, title, description, pay_amount_paise, pay_unit,
     pay_note, starts_at, ends_at, slots, filled_slots, status, urgency, area_label,
     address_enc, pano_media_id, version, cancelled_at, completed_at, public_from, announced,
+    hidden_at, reopened_at,
     ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lng
 """
 # Applications whose holder may see the exact address and pin (BR-06).
@@ -178,7 +183,8 @@ class SqlJobs:
         apps = self._s.execute(
             text(
                 "SELECT id, job_id, freelancer_id, status, note, created_at, decided_at, "
-                "unlocked_at, arrived_at FROM jobs.applications WHERE job_id = :id"
+                "unlocked_at, arrived_at, pay_received_at FROM jobs.applications "
+                "WHERE job_id = :id"
             ),
             {"id": job_id},
         ).mappings()
@@ -211,6 +217,8 @@ class SqlJobs:
             ),
             public_from=row["public_from"],
             announced=row["announced"],
+            hidden_at=row["hidden_at"],
+            reopened_at=row["reopened_at"],
         )
         for a in apps:
             job.applications[a["id"]] = Application(
@@ -221,6 +229,7 @@ class SqlJobs:
                 decided_at=a["decided_at"],
                 unlocked_at=a["unlocked_at"],
                 arrived_at=a["arrived_at"],
+                pay_received=a["pay_received_at"] is not None,
                 note=a["note"],
                 created_at=a["created_at"],
             )
@@ -275,6 +284,8 @@ class SqlJobs:
             "completed_at": job.completed_at,
             "public_from": job.public_from,
             "announced": job.announced,
+            "hidden_at": job.hidden_at,
+            "reopened_at": job.reopened_at,
         }
 
     def _update(self, job: Job) -> None:
@@ -291,6 +302,7 @@ class SqlJobs:
                         slots = :slots, starts_at = :starts_at, ends_at = :ends_at,
                         cancelled_at = :cancelled_at, completed_at = :completed_at,
                         public_from = :public_from, announced = :announced,
+                        hidden_at = :hidden_at, reopened_at = :reopened_at,
                         version = version + 1
                     WHERE id = :id
                     """
@@ -589,8 +601,8 @@ def job_facts(session_factory: sessionmaker[Session], job_id: uuid.UUID) -> JobF
         r = (
             s.execute(
                 text(
-                    "SELECT id, client_id, status, category_code, starts_at, ends_at, public_from "
-                    "FROM jobs.jobs WHERE id = :id"
+                    "SELECT id, client_id, status, category_code, starts_at, ends_at, public_from, "
+                    "hidden_at IS NOT NULL AS hidden FROM jobs.jobs WHERE id = :id"
                 ),
                 {"id": job_id},
             )
@@ -607,6 +619,7 @@ def job_facts(session_factory: sessionmaker[Session], job_id: uuid.UUID) -> JobF
         r["starts_at"],
         r["ends_at"],
         r["public_from"],
+        r["hidden"],
     )
 
 
@@ -639,7 +652,7 @@ def apply_boost(
                       AND (boosted_until IS NULL OR boosted_until < :ends
                            OR (:tier = 'urgent' AND urgency <> 'urgent'))
                     RETURNING id, client_id, title, category_code, city_code, area_label,
-                              starts_at, urgency,
+                              starts_at, urgency, hidden_at,
                               round(ST_Y(location::geometry)::numeric, 3) AS lat,
                               round(ST_X(location::geometry)::numeric, 3) AS lng
                     """
@@ -651,6 +664,8 @@ def apply_boost(
         )
         if row is None:
             return False
+        if row["hidden_at"] is not None:
+            return True  # paid just before staff hid it: the boost runs, but alert nobody (A6)
         from gigssy.shared.kernel import DomainEvent
 
         SqlOutbox(s, aggregate_type="Job").add(
@@ -728,6 +743,7 @@ class SqlForgottenJobFinder:
                         SELECT id FROM jobs.jobs
                         WHERE status IN ('open', 'filled', 'in_progress')
                           AND filled_slots > 0 AND ends_at <= :ended
+                          AND (reopened_at IS NULL OR reopened_at <= :ended)
                         ORDER BY ends_at
                         LIMIT :limit
                         """
@@ -748,7 +764,7 @@ class SqlHeldJobFinder:
             rows = s.execute(
                 text(
                     "SELECT id FROM jobs.jobs WHERE NOT announced AND public_from <= :now "
-                    "ORDER BY public_from LIMIT :limit"
+                    "AND hidden_at IS NULL ORDER BY public_from LIMIT :limit"
                 ),
                 {"now": now, "limit": limit},
             ).scalars()
@@ -869,6 +885,7 @@ class JobDetail:
     my_arrived_at: datetime | None = None
     invited: bool = False  # I was (6.8)
     public_from: datetime | None = None  # still to come: others can't find it yet
+    hidden: bool = False  # by staff (A6)
 
 
 @dataclass(frozen=True)
@@ -886,6 +903,7 @@ class MyJob:
     pending_count: int = 0  # applications still waiting for accept / decline
     unlocked_count: int = 0  # applications whose contact the client paid to unlock
     public_from: datetime | None = None  # still to come: only the invited see it (6.8)
+    hidden: bool = False  # by staff (A6)
 
 
 @dataclass(frozen=True)
@@ -1130,6 +1148,7 @@ class SqlJobsReadModel:
                    CASE WHEN a.status <> 'declined' THEN a.decided_at END AS accepted_at,
                    a.unlocked_at, a.arrived_at,
                    CASE WHEN j.public_from > now() THEN j.public_from END AS public_from,
+                   j.hidden_at IS NOT NULL AS hidden,
                    EXISTS (SELECT 1 FROM jobs.invites i
                            WHERE i.job_id = j.id AND i.worker_id = :viewer) AS invited
             FROM jobs.jobs j
@@ -1192,6 +1211,7 @@ class SqlJobsReadModel:
             my_arrived_at=r["arrived_at"],
             invited=r["invited"],
             public_from=r["public_from"],
+            hidden=r["hidden"],
         )
 
     def my_jobs(self, client_id: uuid.UUID, limit: int = 50) -> list[MyJob]:
@@ -1203,7 +1223,8 @@ class SqlJobsReadModel:
                      WHERE a.job_id = j.id AND a.status = 'pending') AS pending_count,
                    (SELECT count(*) FROM jobs.applications a
                      WHERE a.job_id = j.id AND a.unlocked_at IS NOT NULL) AS unlocked_count,
-                   CASE WHEN j.public_from > now() THEN j.public_from END AS public_from
+                   CASE WHEN j.public_from > now() THEN j.public_from END AS public_from,
+                   j.hidden_at IS NOT NULL AS hidden
             FROM jobs.jobs j WHERE j.client_id = :c ORDER BY j.created_at DESC LIMIT :n
             """,
             {"c": client_id, "n": limit},
@@ -1222,6 +1243,7 @@ class SqlJobsReadModel:
                 int(r["pending_count"]),
                 int(r["unlocked_count"]),
                 r["public_from"],
+                r["hidden"],
             )
             for r in rows
         ]
@@ -1382,6 +1404,7 @@ class AdminJobDetail:
     ends_at: datetime
     cancelled_at: datetime | None
     completed_at: datetime | None
+    hidden_at: datetime | None  # by staff (A6)
     applicants: list[AdminApplicant]
     history: list[StatusChange]
     staff_actions: list[AdminAction]
@@ -1518,7 +1541,7 @@ class SqlJobsAdminReadModel:
         rows = self._q(
             f"""
             SELECT {_ADMIN_ROW_SQL}, j.description, j.pay_amount_paise, j.pay_unit, j.pay_note,
-                   j.ends_at, j.cancelled_at, j.completed_at
+                   j.ends_at, j.cancelled_at, j.completed_at, j.hidden_at
             FROM jobs.jobs j
             LEFT JOIN identity.public_profiles p ON p.id = j.client_id
             WHERE j.id = :id
@@ -1576,6 +1599,7 @@ class SqlJobsAdminReadModel:
             ends_at=r["ends_at"],
             cancelled_at=r["cancelled_at"],
             completed_at=r["completed_at"],
+            hidden_at=r["hidden_at"],
             applicants=applicants,
             history=history,
             staff_actions=actions,

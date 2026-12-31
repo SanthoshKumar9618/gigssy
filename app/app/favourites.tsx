@@ -2,9 +2,11 @@ import React from "react";
 import { type Href, useRouter } from "expo-router";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../src/api/client";
+import { usePresence } from "../src/api/presence";
 import { useFavourites } from "../src/api/queries";
 import { failedToLoad } from "../src/api/queryState";
 import { PosterAvatar } from "../src/components/PosterAvatar";
+import { PresenceLine } from "../src/components/PresenceLine";
 import { RefreshNote } from "../src/components/RefreshNote";
 import { useT } from "../src/i18n";
 import { inviteHref, workedWithYou } from "../src/lib/invites";
@@ -19,6 +21,7 @@ export default function FavouritesScreen() {
   const router = useRouter();
   const { t } = useT();
   const favourites = useFavourites();
+  const presence = usePresence(favourites.data?.map((p) => p.user_id));
   const pull = usePullRefresh(favourites.refetch, favourites.isRefetching);
 
   if (favourites.isPending) return <SkeletonList label={t("common.loading")} />;
@@ -59,6 +62,7 @@ export default function FavouritesScreen() {
                     {p.rating_avg != null ? `★ ${p.rating_avg.toFixed(1)} · ` : ""}
                     {workedWithYou(p.gigs_with_me)}
                   </Text>
+                  <PresenceLine presence={presence.get(p.user_id)} />
                   {p.available_today ? <Badge label={t("avail.freeToday")} tone="teal" /> : null}
                 </View>
               </Pressable>

@@ -94,7 +94,7 @@ class StrikesStore(Protocol):
     def add(
         self, strike_id: uuid.UUID, user_id: uuid.UUID, job_id: uuid.UUID, application_id: uuid.UUID
     ) -> bool: ...
-    def count_since(self, user_id: uuid.UUID, since: datetime) -> int: ...
+    def count_since(self, user_id: uuid.UUID, since: datetime, kind: str = ...) -> int: ...
     def ban(self, ban_id: uuid.UUID, user_id: uuid.UUID, reason: str, until: datetime) -> None: ...
     def active_ban_until(self, user_id: uuid.UUID, now: datetime) -> datetime | None: ...
     def lift_bans(self, user_id: uuid.UUID, at: datetime, by: uuid.UUID) -> int: ...
@@ -630,9 +630,12 @@ class NoShowDisputes:
                 raise Conflict("this no-show was already voided")
             user_id = uuid.UUID(str(strike["user_id"]))
             uow.strikes.void(strike_id, now, staff_id, note)
-            count = uow.strikes.count_since(user_id, now - NO_SHOW_WINDOW)
+            kind = str(strike["kind"])
+            count = uow.strikes.count_since(user_id, now - NO_SHOW_WINDOW, kind)
             ban_lifted = False
-            if count < BAN_AFTER and uow.strikes.active_ban_until(user_id, now) is not None:
+            # Only a worker's no-shows pause applying; a client's never did (A6).
+            may_lift = kind == "no_show" and count < BAN_AFTER
+            if may_lift and uow.strikes.active_ban_until(user_id, now) is not None:
                 ban_lifted = uow.strikes.lift_bans(user_id, now, staff_id) > 0
             uow.outbox.add(
                 [
@@ -655,6 +658,7 @@ class NoShowDisputes:
                     {
                         "note": note,
                         "strike_id": str(strike_id),
+                        "kind": kind,
                         "job_id": str(strike["job_id"]),
                         "ban_lifted": ban_lifted,
                     },

@@ -367,14 +367,28 @@ class SqlStrikes:
         ).first()
         return row is not None
 
-    def count_since(self, user_id: uuid.UUID, since: datetime) -> int:
+    def add_client(
+        self, strike_id: uuid.UUID, user_id: uuid.UUID, job_id: uuid.UUID, dispute_id: uuid.UUID
+    ) -> bool:
+        """A6: the client did not come. False = already counted for this gig."""
+        row = self._s.execute(
+            text(
+                "INSERT INTO safety.strikes (id, user_id, kind, job_id, dispute_id) "
+                "VALUES (:id, :u, 'client_no_show', :j, :d) "
+                "ON CONFLICT (job_id) WHERE kind = 'client_no_show' DO NOTHING RETURNING id"
+            ),
+            {"id": strike_id, "u": user_id, "j": job_id, "d": dispute_id},
+        ).first()
+        return row is not None
+
+    def count_since(self, user_id: uuid.UUID, since: datetime, kind: str = "no_show") -> int:
         return int(
             self._s.execute(
                 text(
                     "SELECT count(*) FROM safety.strikes "
-                    "WHERE user_id = :u AND created_at >= :s AND voided_at IS NULL"
+                    "WHERE user_id = :u AND kind = :k AND created_at >= :s AND voided_at IS NULL"
                 ),
-                {"u": user_id, "s": since},
+                {"u": user_id, "s": since, "k": kind},
             ).scalar_one()
         )
 
@@ -411,7 +425,7 @@ class SqlStrikes:
         row = (
             self._s.execute(
                 text(
-                    "SELECT id, user_id, job_id, voided_at FROM safety.strikes "
+                    "SELECT id, user_id, job_id, kind, voided_at FROM safety.strikes "
                     "WHERE id = :id FOR UPDATE"
                 ),
                 {"id": strike_id},
@@ -446,10 +460,11 @@ class SqlStrikes:
             text(
                 """
                 SELECT s.id AS strike_id, s.user_id, p.display_name AS user_name,
-                       s.job_id, s.application_id, s.created_at,
+                       s.kind, s.job_id, s.application_id, s.dispute_id, s.created_at,
                        s.voided_at, s.voided_by, s.void_note,
                        (SELECT count(*) FROM safety.strikes c
-                         WHERE c.user_id = s.user_id AND c.voided_at IS NULL
+                         WHERE c.user_id = s.user_id AND c.kind = s.kind
+                           AND c.voided_at IS NULL
                            AND c.created_at >= :since) AS strikes_30d,
                        (SELECT max(b.until) FROM safety.apply_bans b
                          WHERE b.user_id = s.user_id AND b.lifted_at IS NULL

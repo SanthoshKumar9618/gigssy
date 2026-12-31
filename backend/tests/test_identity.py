@@ -117,7 +117,7 @@ def _db_has_schema() -> bool:
 
         async def probe() -> bool:
             dsn = get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://")
-            conn = await asyncpg.connect(dsn, timeout=3)
+            conn = await asyncpg.connect(dsn, timeout=15)
             try:
                 return bool(await conn.fetchval("select to_regclass('identity.users') is not null"))
             finally:
@@ -158,7 +158,7 @@ def _row(sql: str, *args: object) -> Any:
 
     async def q() -> Any:
         dsn = get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://")
-        conn = await asyncpg.connect(dsn, timeout=3)
+        conn = await asyncpg.connect(dsn, timeout=15)
         try:
             return await conn.fetchrow(sql, *args)
         finally:
@@ -279,7 +279,10 @@ def test_role_toggle_and_auth_required() -> None:
 def test_public_profile_never_exposes_phone() -> None:
     with _app() as client:
         tokens = _login(client, random_phone(), name="Priya Public")
-        resp = client.get(f"/v1/users/{tokens['user_id']}/public")
+        url = f"/v1/users/{tokens['user_id']}/public"
+        assert client.get(url).status_code == 401  # signed in only
+        auth = {"Authorization": f"Bearer {tokens['access_token']}"}
+        resp = client.get(url, headers=auth)
     assert resp.status_code == 200
     body = resp.json()
     assert body["display_name"] == "Priya Public" and body["id_verified"] is False

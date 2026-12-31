@@ -2,10 +2,12 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
+import type { NoShowItem } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { DownloadExcel } from "../components/DownloadExcel";
 import { initials } from "../components/initials";
 import { Muted, Section } from "../components/Section";
+import { ShareButton } from "../components/ShareButton";
 import { StatusBadge } from "../components/StatusBadge";
 import { applicationTone, jobTone, totalCount } from "./jobs/logic";
 import { banLabel } from "./ops/logic";
@@ -14,7 +16,12 @@ import { UserPlanSection } from "./plan/UserPlanSection";
 import { AccountActions } from "./safety/AccountActions";
 import { ContactSection } from "./users/ContactSection";
 import { HoldSection } from "./users/HoldSection";
+import { MessageSection } from "./users/MessageSection";
+import { NotesSection } from "./users/NotesSection";
+import { PublicProfileSection } from "./users/PublicProfileSection";
+import { PresenceBadge } from "./users/PresenceBadge";
 import { accountTone, badgeTone, day, isActiveSuspension, label, when } from "./users/logic";
+import { usePresence } from "./users/usePresence";
 
 const REPORTS_LIMIT = 100;
 
@@ -60,6 +67,7 @@ function UserDetail({ userId }: { userId: string }) {
     queryFn: () => gigssyWebApi.getUserDetail(userId),
     enabled: !!userId,
   });
+  const presence = usePresence(user.data && user.data.status !== "deleted" ? [userId] : undefined);
   const suspensions = useQuery({
     queryKey: ["admin", "user", userId, "suspensions"],
     queryFn: () => gigssyWebApi.getUserSuspensions(userId),
@@ -112,8 +120,11 @@ function UserDetail({ userId }: { userId: string }) {
 
   const u = user.data;
   const suspended = suspensions.data?.some((s) => isActiveSuspension(s)) ?? false;
-  // Every row carries the same two facts about this worker; no row = no counted no-show.
-  const strikes = noShows.data && (noShows.data[0]?.strikes_30d ?? 0);
+  // Every row of one kind carries the same count; no row = none counted. As a worker and as a
+  // client (A6) are two counts: only the first one pauses applying.
+  const counted = (kind: NoShowItem["kind"]) => noShows.data?.find((n) => n.kind === kind)?.strikes_30d ?? 0;
+  const asClient = counted("client_no_show");
+  const strikes = noShows.data && `${counted("no_show")}${asClient ? ` + ${asClient} as client` : ""}`;
   const banUntil = noShows.data?.find((n) => n.ban_until)?.ban_until;
   const about = encodeURIComponent(userId);
 
@@ -127,6 +138,7 @@ function UserDetail({ userId }: { userId: string }) {
         <div>
           <h1>{u.display_name}</h1>
           <div className="detail-line">
+            {u.status !== "deleted" && <PresenceBadge userId={userId} presence={presence} />}
             <StatusBadge label={label(u.status)} tone={accountTone(u.status)} />
             <StatusBadge label={`KYC ${label(u.kyc_status)}`} tone={badgeTone(u.kyc_status)} />
             <span>
@@ -135,6 +147,7 @@ function UserDetail({ userId }: { userId: string }) {
             {isAdmin && <Link to={`/admin/audit?user=${about}`}>What staff did here</Link>}
           </div>
         </div>
+        <ShareButton title={u.display_name} text={`Gigssy user: ${u.display_name} (${label(u.status)}), ${u.jobs_done} gigs done`} />
         {isAdmin && <DownloadExcel kind="all" filter={{ user_id: userId }} label="Download records" />}
         {isAdmin && suspensions.data && u.status !== "deleted" && (
           <button
@@ -160,7 +173,7 @@ function UserDetail({ userId }: { userId: string }) {
           name={u.rating_count ? `Rating, ${u.rating_count} ${u.rating_count === 1 ? "review" : "reviews"}` : "Rating"}
           value={u.rating_avg != null ? u.rating_avg.toFixed(1) : "None yet"}
         />
-        <Tile name="No-shows, 30 days" value={strikes?.toString()} to={`/admin/no-shows?user=${about}`} />
+        <Tile name="No-shows, 30 days" value={strikes} to={`/admin/no-shows?user=${about}`} />
         <Tile
           name="Open reports about them"
           value={reports.data && (reports.data.length === REPORTS_LIMIT ? `${REPORTS_LIMIT}+` : String(reports.data.length))}
@@ -372,9 +385,17 @@ function UserDetail({ userId }: { userId: string }) {
             )}
           </Section>
 
+          {!(state.status === "authenticated" && state.me.user_id === u.user_id) && <NotesSection userId={userId} erased={u.status === "deleted"} />}
+
+          {isAdmin && u.status !== "deleted" && u.user_id !== state.me.user_id && (
+            <MessageSection userId={userId} name={u.display_name} />
+          )}
+
           {isAdmin && <ContactSection user={u} myId={state.me.user_id} />}
 
           {isAdmin && <HoldSection userId={userId} myId={state.me.user_id} erased={u.status === "deleted"} />}
+
+          {isAdmin && <PublicProfileSection user={u} myId={state.me.user_id} />}
 
           <Section title="Profile">
             <dl className="fact-list">

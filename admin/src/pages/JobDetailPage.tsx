@@ -4,14 +4,25 @@ import { Link, useParams } from "react-router";
 import { ApiError, gigssyWebApi } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { Muted, Section } from "../components/Section";
+import { ShareButton } from "../components/ShareButton";
 import { StatusBadge } from "../components/StatusBadge";
-import { applicationTone, canStaffCancel, cancelReasonProblem, jobTone, payLine } from "./jobs/logic";
+import {
+  applicationTone,
+  canStaffCancel,
+  cancelReasonProblem,
+  type Correction,
+  CORRECTIONS,
+  correctionsFor,
+  jobTone,
+  payLine,
+} from "./jobs/logic";
 import { label, when } from "./users/logic";
 
 function describeError(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.status === 404) return "No job with this id.";
-    if (err.status === 403) return "Only admins can do this.";
+    if (err.status === 403) return `${err.message}.`;
+    if (err.status === 409) return `${err.message}.`;
     return `${err.code}: ${err.message}`;
   }
   return "Can't reach the Gigssy API.";
@@ -25,6 +36,7 @@ export function JobDetailPage() {
 
 function JobDetail({ jobId }: { jobId: string }) {
   const [cancelling, setCancelling] = useState(false); // the cancel form
+  const [correcting, setCorrecting] = useState<Correction | null>(null); // or one of these (A6)
   const auth = useAuth();
   const isAdmin = auth.state.status === "authenticated" && auth.state.me.roles.includes("admin");
   const queryClient = useQueryClient();
@@ -60,6 +72,7 @@ function JobDetail({ jobId }: { jobId: string }) {
   const problem = cancelReasonProblem(reason);
 
   const live = canStaffCancel(j.status);
+  const corrections = isAdmin ? correctionsFor(j) : [];
 
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
@@ -72,6 +85,7 @@ function JobDetail({ jobId }: { jobId: string }) {
             <StatusBadge label={label(j.status)} tone={jobTone(j.status)} />
             <StatusBadge label={label(j.urgency)} tone={j.urgency === "urgent" ? "coral" : "ink"} />
             <StatusBadge label={label(j.category)} />
+            {j.hidden_at && <StatusBadge label="hidden" tone="coral" />}
           </div>
           <h1>{j.title}</h1>
           <div className="detail-line">
@@ -81,17 +95,41 @@ function JobDetail({ jobId }: { jobId: string }) {
             <span className="mono">{j.job_id}</span>
           </div>
         </div>
-        {live && isAdmin && (
-          <button
-            type="button"
-            className="btn btn-danger-outline"
-            aria-expanded={cancelling}
-            onClick={() => setCancelling(!cancelling)}
-          >
-            {cancelling ? "Close" : "Cancel job…"}
-          </button>
-        )}
+        <div style={{ display: "flex", flex: "none", flexWrap: "wrap", gap: "0.5rem" }}>
+          <ShareButton title={j.title} text={`Gigssy gig: ${j.title} (${label(j.status)}), ${j.area_label}, ${when(j.starts_at)}`} />
+          {corrections.map((c) => (
+            <button
+              key={c}
+              type="button"
+              className="btn btn-outline"
+              aria-expanded={correcting === c}
+              onClick={() => {
+                setCancelling(false);
+                setCorrecting(correcting === c ? null : c);
+              }}
+            >
+              {correcting === c ? "Close" : CORRECTIONS[c].open}
+            </button>
+          ))}
+          {live && isAdmin && (
+            <button
+              type="button"
+              className="btn btn-danger-outline"
+              aria-expanded={cancelling}
+              onClick={() => {
+                setCorrecting(null);
+                setCancelling(!cancelling);
+              }}
+            >
+              {cancelling ? "Close" : "Cancel job…"}
+            </button>
+          )}
+        </div>
       </div>
+
+      {correcting && corrections.includes(correcting) && (
+        <CorrectForm key={correcting} jobId={jobId} what={correcting} onDone={() => setCorrecting(null)} />
+      )}
 
       {live && !isAdmin && <Muted>Only admins can cancel jobs. Reviewers moderate KYC.</Muted>}
 
@@ -169,6 +207,12 @@ function JobDetail({ jobId }: { jobId: string }) {
               <dd>{when(j.cancelled_at)}</dd>
             </div>
           )}
+          {j.hidden_at && (
+            <div>
+              <dt>Hidden by staff</dt>
+              <dd>{when(j.hidden_at)}</dd>
+            </div>
+          )}
           {j.completed_at && (
             <div>
               <dt>Completed</dt>
@@ -233,7 +277,7 @@ function JobDetail({ jobId }: { jobId: string }) {
             ) : (
               <ol className="trail">
                 {j.history.map((h, i) => (
-                  <li key={`${h.changed_at}-${i}`} data-current={h.to_status === j.status}>
+                  <li key={`${h.changed_at}-${i}`} data-current={i === j.history.length - 1}>
                     {h.from_status ? `${label(h.from_status)} → ` : "created as "}
                     <strong>{label(h.to_status)}</strong>
                     <small>{when(h.changed_at)}</small>
@@ -261,5 +305,51 @@ function JobDetail({ jobId }: { jobId: string }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** Put back, hide or show (A6): one reason for the audit log, one button. */
+function CorrectForm({ jobId, what, onDone }: { jobId: string; what: Correction; onDone: () => void }) {
+  const queryClient = useQueryClient();
+  const [reason, setReason] = useState("");
+  const [touched, setTouched] = useState(false);
+  const problem = cancelReasonProblem(reason);
+  const words = CORRECTIONS[what];
+  const save = useMutation({
+    mutationFn: () => gigssyWebApi.staffCorrectJob(jobId, what, reason.trim()),
+    onSuccess: (detail) => {
+      queryClient.setQueryData(["admin", "job", jobId], detail);
+      void queryClient.invalidateQueries({ queryKey: ["admin", "jobs"] });
+      onDone();
+    },
+  });
+  return (
+    <Section title={words.title}>
+      <form
+        aria-label={words.title}
+        onSubmit={(e) => {
+          e.preventDefault();
+          setTouched(true);
+          if (!problem && !save.isPending) save.mutate();
+        }}
+        style={{ display: "grid", gap: "0.75rem" }}
+      >
+        <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>{words.what}</p>
+        <label className="field-label">
+          Reason (kept in the audit log)
+          <textarea rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </label>
+        {((touched && problem) || save.isError) && (
+          <small role="alert" style={{ color: "var(--color-coral-ink)" }}>
+            {problem ?? describeError(save.error)}
+          </small>
+        )}
+        <div>
+          <button type="submit" className="btn btn-primary" disabled={save.isPending}>
+            {save.isPending ? "Saving…" : words.confirm}
+          </button>
+        </div>
+      </form>
+    </Section>
   );
 }

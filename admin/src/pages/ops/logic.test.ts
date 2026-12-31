@@ -107,7 +107,7 @@ describe("dashboard attention list", () => {
   it("splits waiting from clear and counts in plain words", () => {
     const { waiting, clear } = needsAttention(kpis({ refunds_waiting: 1, oldest_refund_minutes: 20 }));
     expect(waiting).toMatchObject([{ title: "1 refund waiting", minutes: 20, tone: "amber", to: "/admin/payments" }]);
-    expect(clear).toHaveLength(8);
+    expect(clear).toHaveLength(9);
     expect(clear).not.toContain("Refunds");
   });
 

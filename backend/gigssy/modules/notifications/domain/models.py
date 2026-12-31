@@ -44,6 +44,13 @@ class InboxType:
     KYC_DECIDED = "kyc_decided"
     POLICE_DECIDED = "police_decided"
     PLAN_ENDING = "plan_ending"
+    CLIENT_NO_SHOW = "client_no_show"  # A6, to the client
+    GIG_REOPENED = "gig_reopened"
+    GIG_HIDDEN = "gig_hidden"
+    GIG_SHOWN = "gig_shown"
+    PROFILE_REMOVED = "profile_removed"  # A7
+    STAFF_MESSAGE = "staff_message"  # A9, to one person
+    ANNOUNCEMENT = "announcement"
     CASE_REPLY = "case_reply"
     CASE_DECIDED = "case_decided"
     CASE_NOTICE = "case_notice"  # to the other person on the gig, when staff write to them

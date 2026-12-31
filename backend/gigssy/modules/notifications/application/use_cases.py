@@ -712,6 +712,90 @@ def no_show_voided_handler(store: NotifyStore, push: PushSender, clock: Clock) -
     )
 
 
+_PART_NAMES = {"photo": "photo", "name": "name", "bio": "text about you"}
+
+
+def _removed(p: dict[str, object]) -> str:
+    names = [_PART_NAMES[x] for x in str(p["parts"]).split(",")]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def profile_removed_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Identity ProfilePartsRemoved -> the person (A7)."""
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.PROFILE_REMOVED,
+        title=lambda _p: "Part of your profile was removed",
+        body=lambda p: (
+            f"Gigssy removed your {_removed(p)} because it doesn't follow our Terms of use. "
+            "Please add a new one. If this happens again, your account can be suspended."
+        ),
+    )
+
+
+def client_no_show_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Safety ClientNoShowCounted -> the client (A6)."""
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.CLIENT_NO_SHOW,
+        title=lambda _p: "A no-show was added to your record",
+        body=lambda _p: (
+            "A worker came to your gig and Gigssy found that you didn't. If this is wrong, open "
+            "a help case about the gig."
+        ),
+    )
+
+
+def gig_reopened_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Jobs GigReopened -> the client and everyone who was on it (A6)."""
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.GIG_REOPENED,
+        title=lambda p: f"Not finished yet: {p.get('title') or 'your gig'}",
+        body=lambda _p: (
+            "It was marked as done by mistake, so Gigssy put it back to in progress. Nothing "
+            "else changed."
+        ),
+    )
+
+
+def gig_hidden_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Jobs GigHidden -> its client (A6). Not why: the note is for staff, as with a cancel."""
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="client_id",
+        type_=InboxType.GIG_HIDDEN,
+        title=lambda p: f"Hidden for now: {p.get('title') or 'your gig'}",
+        body=lambda _p: (
+            "Gigssy is checking this gig, so new people can't find it. People who already "
+            "applied still see it. Questions? Contact support."
+        ),
+    )
+
+
+def gig_shown_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="client_id",
+        type_=InboxType.GIG_SHOWN,
+        title=lambda p: f"Visible again: {p.get('title') or 'your gig'}",
+        body=lambda _p: "Gigssy checked this gig. People can find it again.",
+    )
+
+
 def _case_handler(
     type_: str, title: Callable[[dict[str, object]], str]
 ) -> Callable[[NotifyStore, PushSender, Clock], NotifyOneUser]:

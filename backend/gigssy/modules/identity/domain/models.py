@@ -323,6 +323,7 @@ BIO_MAX = 500
 # The name an account gets when it was created by phone OTP without one. While an account
 # still has it (or has no city), the app shows the "name + city" onboarding step first.
 PLACEHOLDER_NAME = "Gigssy User"
+PROFILE_PARTS = frozenset({"photo", "name", "bio"})
 
 
 ADDRESS_LIMITS = {"line": 200, "city": 80, "state": 60}
@@ -466,6 +467,36 @@ class UserAccount:
     def remove_phone(self, random_hash: bytes) -> None:
         """The number is someone else's. The account goes on with its email sign-in."""
         self.phone_hash, self.phone_enc, self.phone_verified = random_hash, b"", False
+
+    def clear_profile(self, parts: set[str]) -> uuid.UUID | None:
+        """Staff remove an offensive photo, name or bio (A7). The account goes on; without a name
+        or a photo the profile is unfinished, so the app asks for a new one at its next start.
+        Returns the photo whose file can be deleted."""
+        if not parts or not parts <= PROFILE_PARTS:
+            raise DomainError("say what to remove: photo, name or bio")
+        if self.status is AccountStatus.DELETED:
+            raise Conflict("this account is already erased")
+        present = {
+            "photo": self.avatar_media_id is not None,
+            "name": self.display_name != PLACEHOLDER_NAME,
+            "bio": self.bio is not None,
+        }
+        if gone := sorted(p for p in parts if not present[p]):
+            raise Conflict(f"already empty: {', '.join(gone)}")
+        if "name" in parts and self.kyc_status is KycBadgeStatus.VERIFIED:
+            raise Conflict("this name was checked with an ID, so it can't be removed")
+        if "name" in parts:
+            self.display_name = PLACEHOLDER_NAME
+        if "bio" in parts:
+            self.bio = None
+        self._events.append(
+            DomainEvent(
+                "ProfilePartsRemoved",
+                self.id,
+                {"user_id": str(self.id), "parts": ",".join(sorted(parts))},
+            )
+        )
+        return self.set_avatar(None) if "photo" in parts else None
 
     def set_avatar(self, media_id: uuid.UUID | None) -> uuid.UUID | None:
         """Profile photo (an ``avatar`` upload the caller owns; checked by the use case).

@@ -38,7 +38,9 @@ import { heldUntil, isHeld } from "../../src/lib/invites";
 import { trackerView } from "../../src/lib/myApplications";
 import { openChat } from "../../src/lib/openChat";
 import { mayHaveCase } from "../../src/lib/disputes";
+import { shareText } from "../../src/lib/links";
 import { personHref, reportHref } from "../../src/lib/safety";
+import { gigText } from "../../src/lib/share";
 import { usePullRefresh } from "../../src/lib/usePullRefresh";
 import { formatRupeesFromPaise, payUnitLabel, formatEnd, formatStart } from "../../src/lib/format";
 import { colors, fonts, heroGradient, radii, shadows, spacing } from "../../src/theme/tokens";
@@ -255,17 +257,19 @@ export default function JobDetailScreen() {
       {/* Stays while the page scrolls: the way back, and the way to report. */}
       <View style={[styles.top, { paddingTop: insets.top + spacing.sm }]}>
         <RoundButton onPress={goBack} />
-        {!j.is_mine ? (
-          <View style={styles.topRight}>
+        <View style={styles.topRight}>
+          {!j.is_mine ? (
             <TextLink
               title={t("job.reportBlock")}
               color="inkMuted"
               onPress={() => router.push(reportHref(j.client_id, j.client_name, j.job_id) as never)}
             />
-            {/* A closed gig can only be taken out of the saved list. */}
-            {j.saved || j.status === "open" ? <SaveButton jobId={j.job_id} saved={j.saved ?? false} /> : null}
-          </View>
-        ) : null}
+          ) : null}
+          {/* Only a gig others can find: open, not hidden by staff, not held for the invited. */}
+          {j.status === "open" && !j.hidden && !held ? <RoundButton kind="share" onPress={() => shareText(gigText(j))} /> : null}
+          {/* A closed gig can only be taken out of the saved list. */}
+          {!j.is_mine && (j.saved || j.status === "open") ? <SaveButton jobId={j.job_id} saved={j.saved ?? false} /> : null}
+        </View>
       </View>
       <OfflineBanner />
       <ScrollView
@@ -309,6 +313,7 @@ export default function JobDetailScreen() {
 
         <View style={styles.body}>
           <RefreshNote query={job} />
+          {j.is_mine && j.hidden && ONGOING.includes(j.status) ? <InviteNote text={t("job.hiddenByStaff")} /> : null}
           {j.is_mine && held ? <InviteNote text={t("inv.heldUntil", { time: held })} /> : null}
           {!j.is_mine && j.invited && !myStatus && j.status === "open" ? (
             <InviteNote title={t("inv.youAre")} text={held ? t("inv.youUntil", { time: held }) : t("inv.youPublic")} />
@@ -420,7 +425,7 @@ export default function JobDetailScreen() {
               {isLive || j.status === "in_progress" ? (
                 <PanoManager jobId={j.job_id} hasPano={!!j.has_pano} onView={() => router.push(`/pano/${j.job_id}`)} />
               ) : null}
-              {j.status === "open" && !held ? <BoostEntry jobId={j.job_id} onOpen={() => router.push(`/boost/${j.job_id}`)} /> : null}
+              {j.status === "open" && !held && !j.hidden ? <BoostEntry jobId={j.job_id} onOpen={() => router.push(`/boost/${j.job_id}`)} /> : null}
               {canMarkDone(j) ? (
                 <>
                   <Button title={t("job.markGigDone")} variant="accent" block onPress={() => setFinishing(true)} />

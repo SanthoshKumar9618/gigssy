@@ -22,6 +22,8 @@ jest.mock("../src/auth/SessionContext", () => ({ useSession: () => ({ status: "s
 jest.mock("../src/lib/links", () => ({ openAppSettings: () => mockOpenSettings(), openLink: jest.fn() }));
 jest.mock("../src/lib/location", () => ({ useLocationAllowed: () => mockLocated }));
 jest.mock("../src/api/client", () => ({ friendlyMessage: (e: Error) => e.message }));
+const mockSavePresence = jest.fn();
+jest.mock("../src/api/presence", () => ({ useMyPresence: () => ({ visible: true, save: mockSavePresence }) }));
 jest.mock("../src/api/queries", () => ({
   usePlan: () => ({ data: undefined }),
   useContact: () => ({ data: mockContact }),
@@ -122,6 +124,14 @@ describe("Settings", () => {
     await rerender(<SettingsScreen />);
     expect(screen.getByText("No mobile number")).toBeTruthy();
     mockContact = { ...mockContact, phone_last4: "4321", phone_verified: true };
+  });
+
+  it("switches off that others see when I'm online", async () => {
+    await render(<SettingsScreen />);
+    const row = screen.getByRole("switch", { name: "Show when I'm online" });
+    expect(row.props.accessibilityState).toEqual({ checked: true });
+    await fireEvent.press(row);
+    expect(mockSavePresence).toHaveBeenCalledWith(false);
   });
 
   it("says how location stands, and opens the phone's settings for it", async () => {

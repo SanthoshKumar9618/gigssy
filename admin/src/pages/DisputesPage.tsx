@@ -17,6 +17,7 @@ import {
   ANSWERS,
   type Answer,
   answerValid,
+  canCountClient,
   DISPUTE_TABS,
   KIND_LABEL,
   nextStep,
@@ -49,6 +50,7 @@ interface AnswerInput {
   answer: Answer;
   message: string;
   otherMessage: string | null;
+  clientNoShow: boolean;
 }
 
 /** Help cases, about a gig (redesign 6.2) or about an account (A2): the list on the left, one case and its answer on the right. */
@@ -107,6 +109,7 @@ export function DisputesPage() {
             outcome: v.answer,
             message: v.message,
             other_message: v.otherMessage,
+            client_no_show: v.clientNoShow,
           }),
     onSuccess: (_, v) => {
       const next = v.answer === "upheld" ? nextStep(v.dispute) : undefined;
@@ -236,8 +239,8 @@ export function DisputesPage() {
                   dispute={current}
                   saving={busy}
                   onAssign={current.assigned_to === me?.user_id ? undefined : () => assign.mutate(current)}
-                  onSubmit={(a, message, otherMessage) =>
-                    answer.mutate({ dispute: current, answer: a, message, otherMessage })
+                  onSubmit={(a, message, otherMessage, clientNoShow) =>
+                    answer.mutate({ dispute: current, answer: a, message, otherMessage, clientNoShow })
                   }
                 />
               )}
@@ -406,18 +409,20 @@ function AnswerForm({
   saving: boolean;
   /** Left out when the case is already this admin's. */
   onAssign?: () => void;
-  onSubmit: (answer: Answer, message: string, otherMessage: string | null) => void;
+  onSubmit: (answer: Answer, message: string, otherMessage: string | null, clientNoShow: boolean) => void;
 }) {
   const [answer, setAnswer] = useState<Answer>("ask");
   const [message, setMessage] = useState("");
   const [tellOther, setTellOther] = useState(false);
   const [otherMessage, setOtherMessage] = useState("");
+  const [clientMissed, setClientMissed] = useState(false);
   const deciding = answer !== "ask";
+  const mayCount = canCountClient(dispute, answer);
   const valid = answerValid(answer, message, tellOther, otherMessage);
 
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (valid && !saving) onSubmit(answer, message.trim(), deciding && tellOther ? otherMessage.trim() : null);
+    if (valid && !saving) onSubmit(answer, message.trim(), deciding && tellOther ? otherMessage.trim() : null, mayCount && clientMissed);
   }
 
   return (
@@ -439,6 +444,12 @@ function AnswerForm({
         Message to {personName(dispute.opened_by_name)}
         <textarea value={message} onChange={(e) => setMessage(e.target.value)} maxLength={MAX} rows={3} required disabled={saving} />
       </label>
+      {mayCount && (
+        <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+          <input type="checkbox" checked={clientMissed} onChange={(e) => setClientMissed(e.target.checked)} disabled={saving} />
+          {personName(dispute.against_name)} (the client) didn&apos;t come: count it as a no-show. They are told.
+        </label>
+      )}
       {deciding && dispute.against_id && (
         <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
           <input type="checkbox" checked={tellOther} onChange={(e) => setTellOther(e.target.checked)} disabled={saving} />

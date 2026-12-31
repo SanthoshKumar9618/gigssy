@@ -2,6 +2,7 @@
 
     python -m gigssy.seed_demo            (first time, after `alembic upgrade head` on it)
     python -m gigssy.seed_demo --reset    (empty it and fill it again; open gigs age every day)
+    python -m gigssy.seed_demo --online   (six people stay online until Ctrl+C)
     python -m gigssy.seed_demo --near 17.3850,78.4867    (gigs around you, not Bengaluru)
 
 Hard rule: it only ever writes to a database named ``gigssy_demo`` on this PC. It takes the
@@ -24,10 +25,11 @@ import logging
 import os
 import secrets
 import sys
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -256,7 +258,7 @@ def _profiles(d: Demo) -> None:
 
 
 def _checks(d: Demo) -> None:
-    """ID and police checks as people send them and Anjali (reviewer) decides them."""
+    """ID checks as people send them and Anjali (reviewer) decides them."""
     for key, p in PEOPLE.items():
         if p.role != "app" or p.kyc == "none":
             continue
@@ -283,23 +285,6 @@ def _checks(d: Demo) -> None:
         else:
             d.sql("UPDATE trust.kyc_submissions SET submitted_at = submitted_at - interval '7 h' "
                   "WHERE id = :i", i=sub)  # fmt: skip
-        if p.police == "none":
-            continue
-        paper = d.upload(key, "police_certificate",
-                         _picture(f"SAMPLE POLICE CERTIFICATE\n{p.name}\nDEMO ONLY", (700, 900), key))  # fmt: skip
-        d.relay.drain()
-        d.call(key, "POST", "/v1/police-checks", {"certificate_media_id": paper})
-        check = d.sql("SELECT id FROM trust.police_checks WHERE user_id = :u", u=d.ids[key])[0]
-        if p.police == "review":
-            continue
-        until = (date.today() + timedelta(days=300)).isoformat()
-        yes = {"clear": True, "valid_until": until}
-        answer = (
-            yes if p.police == "cleared" else {"clear": False, "note": "Certificate has expired."}
-        )
-        d.call("anjali", "POST", f"/admin/v1/police-checks/{check}/decision", answer)
-        d.sql("UPDATE trust.police_checks SET requested_at = requested_at - :d - interval '1 day', "
-              "decided_at = decided_at - :d WHERE id = :i", i=check, d=timedelta(days=p.joined - 2))  # fmt: skip
     d.relay.drain()
 
 
@@ -661,7 +646,7 @@ def _extras(d: Demo, done: Any, live: Any, running: dict[str, str]) -> None:
     d.container.payments.process_refunds()()
 
     d.call("meera", "POST", f"/admin/v1/users/{ident('geeta')}/plan/grant",
-           {"days": 14, "reason": "Police check is taking longer than promised."})  # fmt: skip
+           {"days": 14, "reason": "ID check took longer than promised."})  # fmt: skip
     rating = d.sql("SELECT id FROM reviews.ratings WHERE rater_id = :r AND ratee_id = :e",
                    r=d.ids["ravi"], e=d.ids["sneha"])[0]  # fmt: skip
     d.call("meera", "PUT", f"/admin/v1/ratings/{rating}/moderation",
@@ -671,6 +656,94 @@ def _extras(d: Demo, done: Any, live: Any, running: dict[str, str]) -> None:
     d.api.post("/v1/webhooks/fake", content=b"{}", headers={"X-Razorpay-Signature": "wrong"})
     d.container.payments.plan_reminders()()
     d.relay.drain()
+
+
+def _staff_work(d: Demo, live: Any) -> None:
+    """One example of everything staff can do since Dec 2026 (A2 to A10), done or still waiting."""
+
+    def user(who: str, path: str) -> str:
+        return f"/admin/v1/users/{d.ids[who]}/{path}"
+
+    # A2: questions that are not about a gig. One waits, one is being answered.
+    ask = {"kind": "payment", "message": "I paid for a month yesterday. When does it start?"}
+    d.call("kavya", "POST", "/v1/disputes", ask)
+    ask = {"kind": "account", "message": "How can I change my phone number? I lost the old SIM."}
+    c = d.call("naveen", "POST", "/v1/disputes", ask)["dispute_id"]
+    d.call("meera", "POST", f"/admin/v1/disputes/{c}/assign")
+    d.call("meera", "POST", f"/admin/v1/disputes/{c}/reply",
+           {"message": "Do you still have the email you signed up with?"})  # fmt: skip
+
+    # A3: evidence is kept although the account was reported. A4: waits for a second admin.
+    d.call("meera", "POST", user("bharath", "holds"),
+           {"reason": "Police asked us to keep the records of the missing boxes.", "days": 90})  # fmt: skip
+    d.call("meera", "POST", user("naveen", "contact/remove-phone"),
+           {"reason": "Lost the SIM. Signed up again with the same email, ID compared."})  # fmt: skip
+
+    # A6: a gig taken out of the feed. A7: a text that broke the rules.
+    d.call("karthik", "POST", f"/admin/v1/jobs/{live['Hand out cafe flyers near BDA complex'][0]}/hide",
+           {"reason": "Asks people to pay for the flyers first. Waiting for the client's answer."})  # fmt: skip
+    d.call("rahul", "PATCH", "/v1/me", {"bio": "Pay me 500 on UPI first, then you get the job."})
+    d.call("karthik", "POST", user("rahul", "profile/remove"),
+           {"parts": ["bio"], "reason": "Asks workers for money."})  # fmt: skip
+
+    # A8: an order nobody paid. "Ask the bank now" on the Orders page answers "not paid".
+    d.call("pooja", "POST", "/v1/plan/orders", {"plan": "month"})
+
+    # A9: a message to one person, an announcement that went out, one that waits.
+    d.call("meera", "POST", user("mahesh", "messages"),
+           {"title": "Your unpaid 450 rupees", "body": "We are talking to the client and will write to you in your case by tomorrow evening."})  # fmt: skip
+    sent = d.call("meera", "POST", "/admin/v1/announcements",
+                  {"title": "New Year's Eve: more gigs than usual", "city_code": "BLR", "role": "freelancer", "push": False,
+                   "body": "Many clients in Bengaluru look for event staff and drivers until 2 January. Set yourself free today to be found."})  # fmt: skip
+    d.call("karthik", "POST", f"/admin/v1/announcements/{sent['announcement_id']}/decision", {"approve": True})  # fmt: skip
+    d.container.notifications.staff_messages().send_due()
+    d.call("karthik", "POST", "/admin/v1/announcements",
+           {"title": "Short pause on Sunday night", "city_code": None, "role": None, "push": True,
+            "body": "Gigssy is off from 2:00 to 2:30 am on Sunday for an update. Gigs and chats stay as they are."})  # fmt: skip
+
+    # A10: notes for the next colleague, and two items somebody already has.
+    for by, about, note in (
+        ("anjali", "kiran", "ID photo is dark but readable. Compared the number twice."),
+        ("meera", "rahul", "Third complaint about asking for money. Suspend at the next one."),
+        ("karthik", "rahul", "Called him on 28 Dec, says it was a misunderstanding."),
+        ("meera", "mahesh", "Polite, sends good screenshots. Prefers Hindi."),
+    ):
+        d.call(by, "POST", user(about, "notes"), {"body": note})
+    waiting = {q["queue"]: q for q in reversed(d.call("meera", "GET", "/admin/v1/decisions"))}
+    for by, queue in (("anjali", "kyc"), ("meera", "report")):
+        d.call(by, "PUT", f"/admin/v1/decisions/{queue}/{waiting[queue]['item_id']}/owner")
+    d.relay.drain()
+
+    # Last seen: minutes to days ago. Two people hide it (staff still see it). Green dots need a
+    # running app, or `python -m gigssy.seed_demo --online` in a terminal of its own.
+    for n, key in enumerate(k for k, p in PEOPLE.items() if p.role == "app"):
+        d.sql("INSERT INTO chat.presence (user_id, last_seen_at) VALUES (:u, now() - :d) "
+              "ON CONFLICT (user_id) DO UPDATE SET last_seen_at = excluded.last_seen_at",
+              u=d.ids[key], d=timedelta(minutes=7 * n * n + 3))  # fmt: skip
+    d.sql("UPDATE chat.presence SET hidden = true WHERE user_id = ANY(:u)",
+          u=[d.ids["divya"], d.ids["sneha"]])  # fmt: skip
+
+
+ONLINE = ("priya", "ravi", "divya", "arjun", "kavya", "suresh")
+
+
+def _stay_online(factory: Any) -> None:
+    """Six people "have the app open" until Ctrl+C: what a phone does every 25 seconds."""
+    names = ", ".join(PEOPLE[k].name for k in ONLINE)
+    print(f"Online until you press Ctrl+C: {names}", flush=True)
+    try:
+        while True:
+            with factory.begin() as s:
+                s.execute(
+                    text(
+                        "UPDATE chat.presence SET last_seen_at = now() WHERE user_id IN "
+                        "(SELECT u.id FROM identity.users u WHERE u.display_name = ANY(:n))"
+                    ),
+                    {"n": [PEOPLE[k].name for k in ONLINE]},
+                )
+            time.sleep(20)
+    except KeyboardInterrupt:
+        print("Offline again.")
 
 
 def _empty(factory: Any) -> None:
@@ -688,6 +761,9 @@ def _empty(factory: Any) -> None:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Fill the local gigssy_demo database.")
     ap.add_argument("--reset", action="store_true", help="empty gigssy_demo first")
+    ap.add_argument(
+        "--online", action="store_true", help="keep six people online, change nothing else"
+    )
     ap.add_argument("--near", help="LAT,LNG: put the gigs around this point")
     args = ap.parse_args(argv)
     os.environ.pop("DB_TARGET", None)
@@ -698,10 +774,13 @@ def main(argv: list[str] | None = None) -> None:
         payment_gateway="fake", kyc_provider="mock", storage_backend="local", redis_url="",
         sms_provider="console", push_provider="console", email_provider="console",
         otp_channel="sms", map_geocoding_provider="none", map_routing_provider="none",
-        address_visible_from=None, sentry_dsn="",
+        address_visible_from=None, sentry_dsn="", staff_second_step=False,
     )  # fmt: skip
     engine = create_sync_db_engine(settings.database_url)
     factory = create_sync_session_factory(engine)
+    if args.online:
+        _stay_online(factory)
+        return
     if args.reset:
         _empty(factory)
     with factory() as s:
@@ -744,6 +823,8 @@ def main(argv: list[str] | None = None) -> None:
         live = _open(d, at)
         print(f"  open gigs: {len(live)}", flush=True)
         _extras(d, done, live, _running(d, at, now))
+        _staff_work(d, live)
+        print("  staff work: done", flush=True)
         failed = d.sql("SELECT handler || ': ' || error FROM ops.dead_letters")
         if failed:
             sys.exit(f"{len(failed)} event(s) failed, first: {failed[0]}")

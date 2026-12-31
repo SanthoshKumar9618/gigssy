@@ -32,9 +32,13 @@ export function inboxTarget(item: { type: string; data?: Record<string, unknown>
     case "no_show":
     case "no_show_voided":
       return job ? `/jobs/${job}` : "/applications";
+    case "client_no_show": // "if this is wrong, open a help case"
+      return job ? `/help/new?jobId=${job}` : "/help";
     case "contact_changed":
     case "second_step_changed": // staff only; "Not you?" = password and sign out everywhere
       return "/settings";
+    case "profile_removed":
+      return "/edit-profile";
     case "account_warning":
       return "/(tabs)/profile";
     case "account_suspended":
@@ -123,6 +127,7 @@ export function inboxKind(type: string): InboxKind {
     case "application_accepted":
     case "worker_arrived":
     case "gig_invite":
+    case "gig_shown":
     case "no_show_voided":
       return "good";
     // Also sent for a refusal, so a shield and never a tick.
@@ -132,7 +137,10 @@ export function inboxKind(type: string): InboxKind {
       return "rate";
     case "apply_banned":
     case "no_show":
+    case "client_no_show":
+    case "gig_hidden":
     case "account_warning":
+    case "profile_removed":
     case "account_suspended":
     case "contact_changed":
     case "second_step_changed":

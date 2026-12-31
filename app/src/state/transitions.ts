@@ -23,8 +23,8 @@ export type ApplicationStatus =
 export const JOB_TRANSITIONS: Record<JobStatus, readonly JobStatus[]> = {
   open: ["filled", "cancelled", "expired", "in_progress"],
   filled: ["open", "in_progress", "cancelled"],
-  in_progress: ["completed", "cancelled"],
-  completed: [],
+  in_progress: ["completed", "cancelled", "expired"],
+  completed: ["in_progress"], // only by staff (A6)
   cancelled: [],
   expired: [],
 };

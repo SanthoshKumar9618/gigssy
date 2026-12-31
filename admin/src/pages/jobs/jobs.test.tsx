@@ -15,7 +15,18 @@ const api = vi.hoisted(() => ({
   asked: [] as unknown[],
   status: "open",
   cancelled: [] as unknown[],
+  corrected: [] as unknown[],
+  completed: null as string | null,
+  hidden: null as string | null,
+  refuse: null as Error | null,
 }));
+const Refused = vi.hoisted(
+  () =>
+    class extends Error {
+      status = 409;
+      code = "CONFLICT";
+    }
+);
 vi.mock("../../auth/AuthContext", () => ({
   useAuth: () => ({ state: { status: "authenticated", me: { roles: api.roles } } }),
 }));
@@ -44,13 +55,14 @@ const detail = (status: string) => ({
   pay_note: null,
   ends_at: "2026-12-24T14:00:00Z",
   cancelled_at: null,
-  completed_at: null,
+  completed_at: api.completed,
+  hidden_at: api.hidden,
   applicants: [],
   history: [{ from_status: null, to_status: "open", changed_at: "2026-12-23T04:00:00Z" }],
   staff_actions: [],
 });
 vi.mock("../../api/client", () => ({
-  ApiError: class ApiError extends Error {},
+  ApiError: Refused,
   formatPaise: (p: number) => `₹${p / 100}`,
   gigssyWebApi: {
     listAdminJobs: async (f: { cursor?: string; status?: string }) => {
@@ -62,6 +74,13 @@ vi.mock("../../api/client", () => ({
       };
     },
     getAdminJob: async () => detail(api.status),
+    staffCorrectJob: async (id: string, what: string, reason: string) => {
+      if (api.refuse) throw api.refuse;
+      api.corrected.push([id, what, reason]);
+      if (what === "reopen") [api.status, api.completed] = ["in_progress", null];
+      else api.hidden = what === "hide" ? "2026-12-23T05:00:00Z" : null;
+      return detail(api.status);
+    },
     staffCancelJob: async (id: string, reason: string) => {
       api.cancelled.push({ id, reason });
       return detail("cancelled");
@@ -74,6 +93,10 @@ beforeEach(() => {
   api.asked = [];
   api.status = "open";
   api.cancelled = [];
+  api.corrected = [];
+  api.completed = null;
+  api.hidden = null;
+  api.refuse = null;
 });
 afterEach(() => {
   cleanup();
@@ -131,6 +154,43 @@ describe("One gig", () => {
     expect(screen.queryByRole("button", { name: "Cancel job…" })).toBeNull();
   });
 
+  it("hides a gig and shows it again, each with a reason (A6)", async () => {
+    open("/admin/jobs/job-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Hide…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide gig" }));
+    expect(screen.getByRole("alert").textContent).toMatch(/at least 5/);
+    expect(api.corrected).toEqual([]);
+    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: " Looks fake " } });
+    fireEvent.click(screen.getByRole("button", { name: "Hide gig" }));
+    expect(await screen.findByText("hidden")).toBeTruthy();
+    expect(api.corrected).toEqual([["job-1", "hide", "Looks fake"]]);
+    fireEvent.click(screen.getByRole("button", { name: "Show again…" }));
+    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "It is real" } });
+    fireEvent.click(screen.getByRole("button", { name: "Show gig" }));
+    expect(await screen.findByRole("button", { name: "Hide…" })).toBeTruthy();
+    expect(screen.queryByText("hidden")).toBeNull();
+  });
+
+  it("puts a finished gig back for 48 hours, and says why when it can't (A6)", async () => {
+    api.status = "completed";
+    api.completed = new Date(Date.now() - 47 * 3_600_000).toISOString();
+    api.refuse = new Refused("somebody already rated this gig");
+    open("/admin/jobs/job-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Not done yet…" }));
+    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Pressed by mistake" } });
+    fireEvent.click(screen.getByRole("button", { name: "Put it back" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("somebody already rated this gig.");
+    api.refuse = null;
+    fireEvent.click(screen.getByRole("button", { name: "Put it back" }));
+    await waitFor(() => expect(api.corrected).toEqual([["job-1", "reopen", "Pressed by mistake"]]));
+    cleanup();
+    api.status = "completed";
+    api.completed = new Date(Date.now() - 49 * 3_600_000).toISOString();
+    open("/admin/jobs/job-1");
+    await screen.findByRole("heading", { name: "Gig 1" });
+    expect(screen.queryByRole("button", { name: "Not done yet…" })).toBeNull();
+  });
+
   it("offers no cancel on a finished gig, or to a reviewer", async () => {
     api.status = "completed";
     open("/admin/jobs/job-1");
@@ -142,5 +202,6 @@ describe("One gig", () => {
     open("/admin/jobs/job-1");
     expect(await screen.findByText(/Only admins can cancel jobs/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Cancel job…" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Hide…" })).toBeNull();
   });
 });

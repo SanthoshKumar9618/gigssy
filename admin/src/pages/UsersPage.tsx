@@ -10,7 +10,9 @@ import { ListTabs } from "../components/ListTabs";
 import { PageTitle } from "../components/PageTitle";
 import { StatusBadge } from "../components/StatusBadge";
 import { initials } from "../components/initials";
-import { USER_TABS, accountTone, badgeTone, day, describeQuery, label } from "./users/logic";
+import { PresenceBadge } from "./users/PresenceBadge";
+import { accountTone, badgeTone, day, describeQuery, label, tabFilter, userTabs } from "./users/logic";
+import { usePresence } from "./users/usePresence";
 
 const LIMIT = 50;
 
@@ -32,14 +34,17 @@ export function UsersPage() {
   useEffect(() => setDraft(q), [q]); // Back, or the search bar on top, changed the address
   const check = describeQuery(draft);
   const searchable = q === "" || describeQuery(q).ok;
-  const tab = USER_TABS.find((t) => t.value === params.get("status")) ?? USER_TABS[0];
+  const tabs = userTabs(isAdmin);
+  const tab = tabs.find((t) => t.value === params.get("status")) ?? tabs[0];
+  const { status, online } = tabFilter(tab.value);
 
   const results = useInfiniteQuery({
     queryKey: ["admin", "users", "list", tab.value, q],
     queryFn: ({ pageParam }) =>
       gigssyWebApi.listUsers({
         q: q || undefined,
-        status: tab.value === "all" ? undefined : tab.value,
+        status,
+        online,
         limit: LIMIT,
         offset: pageParam,
       }),
@@ -57,6 +62,7 @@ export function UsersPage() {
 
   // An account made between two pages moves a row to the next one: show it once.
   const rows = [...new Map(results.data?.pages.flat().map((u) => [u.user_id, u])).values()];
+  const presence = usePresence(results.data && rows.map((u) => u.user_id));
 
   return (
     <div style={{ display: "grid", gap: "1.25rem" }}>
@@ -69,7 +75,7 @@ export function UsersPage() {
 
       <div className="panel">
         <ListTabs
-          tabs={USER_TABS}
+          tabs={tabs}
           value={tab.value}
           count={results.data && `${rows.length}${results.hasNextPage ? "+" : ""}`}
           onChange={(next) => show(next, q)}
@@ -96,7 +102,18 @@ export function UsersPage() {
               </button>
             )}
           </form>
-          {isAdmin && <ExcelLink report="users" status={tab.value === "all" ? undefined : tab.value} />}
+          {isAdmin && online === undefined && <ExcelLink report="users" status={status} />}
+          {/* By hand: every look at this list is written to the audit log. The badges follow by themselves. */}
+          {online !== undefined && (
+            <button type="button" className="btn btn-outline" disabled={results.isFetching} onClick={() => void results.refetch()}>
+              {results.isFetching ? "Loading…" : "Refresh"}
+            </button>
+          )}
+          {presence.onlineNow !== undefined && (
+            <span className="presence">
+              <span className="presence-pill on">{presence.onlineNow} online now</span>
+            </span>
+          )}
           {results.data && (
             <span>
               {results.hasNextPage ? `First ${rows.length} users` : `${rows.length} ${rows.length === 1 ? "user" : "users"}`}
@@ -123,6 +140,7 @@ export function UsersPage() {
                   <th>Name</th>
                   <th>Mobile</th>
                   {isAdmin && <th>Email</th>}
+                  <th>App</th>
                   <th>Account</th>
                   <th>KYC</th>
                   <th>Roles</th>
@@ -142,6 +160,7 @@ export function UsersPage() {
                     </td>
                     <td className="mono">{u.phone ?? u.phone_masked}</td>
                     {isAdmin && <td>{u.email ?? "—"}</td>}
+                    <td>{u.status === "deleted" ? "—" : <PresenceBadge userId={u.user_id} presence={presence} />}</td>
                     <td>
                       <StatusBadge label={label(u.status)} tone={accountTone(u.status)} />
                     </td>

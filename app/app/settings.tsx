@@ -2,9 +2,11 @@ import React from "react";
 import Constants from "expo-constants";
 import { useRouter, type Href } from "expo-router";
 import { StyleSheet, View } from "react-native";
+import { useMyPresence } from "../src/api/presence";
 import { useContact, useMeta, useNotificationPrefs } from "../src/api/queries";
 import { LanguageList } from "../src/components/LanguageList";
 import { MenuCard, MenuRow } from "../src/components/MenuRow";
+import { SwitchRow } from "../src/components/SwitchRow";
 import { useT } from "../src/i18n";
 import { openAppSettings, openLink } from "../src/lib/links";
 import { useLocationAllowed } from "../src/lib/location";
@@ -27,6 +29,7 @@ export default function SettingsScreen() {
   const prefs = useNotificationPrefs().data;
   const legal = useMeta().data?.legal;
   const located = useLocationAllowed();
+  const presence = useMyPresence();
   const version = Constants.expoConfig?.version;
 
   return (
@@ -52,6 +55,9 @@ export default function SettingsScreen() {
           onPress={openAppSettings}
         />
       </MenuCard>
+      {presence.visible === undefined ? null : (
+        <SwitchRow title={t("presence.show")} sub={t("presence.showBody")} value={presence.visible} onChange={presence.save} />
+      )}
 
       <Text variant="label" color="inkMuted">
         {t("settings.account")}

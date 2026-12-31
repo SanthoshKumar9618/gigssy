@@ -32,6 +32,7 @@ export const colors = {
   amberInk: "#A3461A", // text on amberSoft
   star: "#F1A93B", // rating stars (the logo's amber)
   teal: "#0F766E", // verified, success; white text on it is 5.5:1
+  online: "#16A34A", // the dot of somebody who has the app open; coral when not. Dots only, 3.3:1
   tealSoft: "#DDF5F0",
   tealInk: "#0B5B55", // 7.0:1 on tealSoft
   coral: "#E11D48", // icons and outlines only; text uses coralInk

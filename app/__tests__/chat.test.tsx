@@ -41,6 +41,8 @@ jest.mock("../src/lib/links", () => ({ openLink: (...a: unknown[]) => mockOpenLi
 jest.mock("../src/api/client", () => ({
   friendlyMessage: (e: Error) => e.message,
 }));
+let mockSeen = new Map<string, { user_id: string; online: boolean; last_seen_at: string }>();
+jest.mock("../src/api/presence", () => ({ usePresence: () => mockSeen }));
 jest.mock("../src/api/queries", () => ({
   queryKeys: { conversations: ["conversations"], messages: (id: string) => ["conversations", id, "messages"] },
   useMe: () => ({ isPending: false, data: { user_id: "me" } }),
@@ -223,5 +225,16 @@ describe("Running late (6.7)", () => {
     mockSay = "Send me 500 rupees";
     await render(<ChatThreadScreen />);
     expect(screen.getByPlaceholderText("Type a message")).toHaveProp("value", "");
+  });
+});
+
+describe("Online and last seen", () => {
+  it("stands under the name in the header, and is gone when the person hides it", async () => {
+    mockSeen = new Map([["u2", { user_id: "u2", online: true, last_seen_at: "2026-12-31T05:00:00Z" }]]);
+    const { rerender } = await render(<ChatThreadScreen />);
+    expect(screen.getByText("Online")).toBeTruthy();
+    mockSeen = new Map();
+    await rerender(<ChatThreadScreen />);
+    expect(screen.queryByText("Online")).toBeNull();
   });
 });

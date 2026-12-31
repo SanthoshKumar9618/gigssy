@@ -23,6 +23,8 @@ const api = vi.hoisted(() => ({
   requested: [] as unknown[],
   decided: [] as unknown[],
   retried: [] as string[],
+  checked: [] as string[],
+  check: (async () => ({ outcome: "unlocked" })) as () => Promise<unknown>,
 }));
 vi.mock("../../auth/AuthContext", () => ({
   useAuth: () => ({
@@ -33,6 +35,10 @@ vi.mock("../../api/client", () => ({
   ApiError: class ApiError extends Error {},
   formatPaise: (p: number) => `₹${p / 100}`,
   gigssyWebApi: {
+    checkOrder: (id: string) => {
+      api.checked.push(id);
+      return api.check();
+    },
     listOrders: async (f: unknown) => {
       api.askedOrders.push(f);
       return api.orders;
@@ -109,6 +115,8 @@ beforeEach(() => {
   api.requested = [];
   api.decided = [];
   api.retried = [];
+  api.checked = [];
+  api.check = async () => ({ outcome: "unlocked" });
 });
 afterEach(() => {
   cleanup();
@@ -123,6 +131,35 @@ function open(page: "orders" | "refunds", query = "") {
   );
 }
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+
+describe("Ask the bank now (A8)", () => {
+  it("asks about the unpaid order only, and says what came back", async () => {
+    open("orders");
+    fireEvent.click(await screen.findByRole("button", { name: "Ask the bank now" }));
+    expect(await screen.findByText(/^Paid\. What they bought is open now/)).toBeTruthy();
+    expect(api.checked).toEqual(["0b9f3c1e-1111-4222-8333-444455550002"]);
+    api.check = async () => ({ outcome: "amount_mismatch" });
+    fireEvent.click(await screen.findByRole("button", { name: "Ask the bank now" }));
+    expect(await screen.findByText(/amount mismatch.*full refund/)).toBeTruthy();
+  });
+
+  it("does not call it unpaid when nobody answered", async () => {
+    api.check = async () => {
+      throw new Error("down");
+    };
+    open("orders");
+    fireEvent.click(await screen.findByRole("button", { name: "Ask the bank now" }));
+    expect(await screen.findByText(/Can't reach the Gigssy API/)).toBeTruthy();
+    expect(screen.queryByText(/Not paid/)).toBeNull();
+  });
+
+  it("is not there for a reviewer", async () => {
+    api.roles = ["reviewer"];
+    open("orders");
+    await screen.findByRole("link", { name: "Asha Rao" });
+    expect(screen.queryByRole("button", { name: "Ask the bank now" })).toBeNull();
+  });
+});
 
 describe("Orders page", () => {
   it("lists orders, falls back to the id for a hidden person, and offers a refund only on paid money", async () => {

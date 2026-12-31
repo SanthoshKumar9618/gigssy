@@ -45,6 +45,7 @@ from gigssy.modules.payments.application.refunds import (
 )
 from gigssy.modules.payments.application.unlocks import (
     ApplicationFactsLookup,
+    CheckOrder,
     CreateUnlock,
     GetUnlock,
     HandleWebhook,
@@ -177,6 +178,11 @@ class PaymentsServices:
     def handle_webhook(self) -> HandleWebhook:
         return HandleWebhook(
             self._uow, self.gateways, self.facts, self.clock, self.jobs, plan=self.plan_book()
+        )
+
+    def check_order(self) -> CheckOrder:
+        return CheckOrder(
+            self._uow, self.gateways, self.facts, self.clock, self.jobs, self.plan_book()
         )
 
     def reconcile(self) -> Reconcile:

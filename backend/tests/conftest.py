@@ -90,7 +90,7 @@ def _refuse_old_schema() -> None:
         import asyncpg
 
         dsn = get_settings().database_url.replace("postgresql+asyncpg://", "postgresql://")
-        conn = await asyncpg.connect(dsn, timeout=3)
+        conn = await asyncpg.connect(dsn, timeout=15)
         try:
             value = await conn.fetchval("SELECT version_num FROM alembic_version LIMIT 1")
         except asyncpg.UndefinedTableError:

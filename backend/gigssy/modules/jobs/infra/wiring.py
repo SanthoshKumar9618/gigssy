@@ -29,6 +29,7 @@ from gigssy.modules.jobs.application.use_cases import (
     PostJob,
     RecordNoShow,
     StaffCancelJob,
+    StaffCorrectJob,
     WithdrawApplication,
     default_apply_rules,
 )
@@ -86,6 +87,7 @@ class JobsServices:
     police_checks: bool = True  # POLICE_CHECKS_ENABLED
     # Reviews' answer (composition root): whom this client rated 5 stars (6.8). None = nobody.
     five_stars: FiveStars | None = None
+    is_rated: Callable[[uuid.UUID], bool] | None = None  # Reviews' answer too (A6)
     # Payments' answer (composition root): does this person have an active plan? None = free.
     may_apply: Callable[[uuid.UUID], bool] | None = None
     # For "your performance" (6.9): Reviews, Safety and Notifications answer.
@@ -234,6 +236,9 @@ class JobsServices:
 
     def staff_cancel(self) -> StaffCancelJob:
         return StaffCancelJob(self._uow())
+
+    def staff_correct(self) -> StaffCorrectJob:
+        return StaffCorrectJob(self._uow(), self.clock, self.is_rated)
 
     def expire_due(self) -> ExpireDueJobs:
         """BR-17 sweep, run by the worker every 5 minutes."""

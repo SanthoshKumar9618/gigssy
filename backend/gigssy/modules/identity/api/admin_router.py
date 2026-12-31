@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from gigssy.modules.identity.application.holds import MAX_HOLD_DAYS
 from gigssy.modules.identity.infra.account_extras import AdminUserRow
@@ -63,6 +63,8 @@ class AdminUserDetailOut(AdminUserOut):
         None, description="The name on the ID (DigiLocker); null for photo checks"
     )
     home_city_code: str | None
+    bio: str | None
+    avatar_url: str | None = Field(description="Signed link to the profile photo, one hour")
     skills: list[str]
     rating_avg: float | None
     rating_count: int
@@ -80,12 +82,25 @@ def search_users(
         Query(min_length=2, max_length=80, description="Full phone, email or name"),
     ] = None,
     status: Literal["active", "suspended", "deletion_pending", "deleted"] | None = None,
+    online: Annotated[
+        bool | None, Query(description="Has the app open now, or not. Admins only")
+    ] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[AdminUserOut]:
     """A phone or email is matched exactly through its hash (never a partial/LIKE match).
     No ``q`` = everyone. For an admin the page is audited as ``pii.contact``."""
-    found = identity.admin_read.search(q, staff, limit, status, offset)
+    among = not_among = None
+    if online is not None:
+        # The list would name people who hide it, and that only an admin may see.
+        if "admin" not in staff.roles:
+            raise Forbidden("only an admin can list who is online")
+        if identity.online_now is None:
+            raise RuntimeError("identity.online_now is not wired")
+        among, not_among = (
+            (identity.online_now(), None) if online else (None, identity.online_now())
+        )
+    found = identity.admin_read.search(q, staff, limit, status, offset, among, not_among)
     return [AdminUserOut.of(r) for r in found]
 
 
@@ -97,6 +112,8 @@ def user_detail(user_id: uuid.UUID, identity: Identity, staff: CurrentStaff) -> 
         **d.row.__dict__,
         verified_name=identity.verified_name(user_id) if identity.verified_name else None,
         home_city_code=d.home_city_code,
+        bio=d.bio,
+        avatar_url=identity.avatar_url(d.avatar_media_id),
         skills=d.skills,
         rating_avg=d.rating_avg,
         rating_count=d.rating_count,
@@ -107,6 +124,22 @@ def user_detail(user_id: uuid.UUID, identity: Identity, staff: CurrentStaff) -> 
         ],
         devices=d.devices,
     )
+
+
+class RemoveProfileBody(BaseModel):
+    parts: set[Literal["photo", "name", "bio"]] = Field(..., min_length=1)
+    reason: str = Field(..., min_length=3, max_length=300, description="Kept in the audit log")
+
+
+@admin_router.post("/users/{user_id}/profile/remove", status_code=204)
+def remove_profile_parts(
+    user_id: uuid.UUID, body: RemoveProfileBody, identity: Identity, staff: CurrentStaff
+) -> None:
+    """Admin only, audited (A7). The person is told what was removed, not the reason. Without a
+    name or photo the app asks for a new one. 409 = already empty, or a name checked with an ID."""
+    if "admin" not in staff.roles:
+        raise Forbidden("only admins can remove parts of a profile")
+    identity.remove_profile_parts()(staff.user_id, user_id, set(body.parts), body.reason, staff.ip)
 
 
 # ---------------------------------------------------------------- staff and roles (6.3)
@@ -252,6 +285,32 @@ def release_hold(
     """Admin only, audited. 403 = the admin who placed it; 409 = it has already ended."""
     s = _hold_admin(staff)
     identity.holds().release(s.user_id, hold_id, body.note, s.ip)
+
+
+# ---------------------------------------------------------------- staff notes (A10)
+class NoteOut(BaseModel):
+    note_id: uuid.UUID
+    body: str
+    author_id: uuid.UUID
+    author_name: str
+    created_at: datetime
+
+
+class NoteBody(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    body: str = Field(..., min_length=3, max_length=1000)
+
+
+@admin_router.get("/users/{user_id}/notes", response_model=list[NoteOut])
+def notes_of(user_id: uuid.UUID, identity: Identity, staff: CurrentStaff) -> object:
+    """All staff, newest first. The person never sees them; nobody reads notes about themselves."""
+    return identity.notes().of(staff.user_id, user_id)
+
+
+@admin_router.post("/users/{user_id}/notes", status_code=204)
+def add_note(user_id: uuid.UUID, body: NoteBody, identity: Identity, staff: CurrentStaff) -> None:
+    """All staff, audited without the text. Notes can't be changed or taken back."""
+    identity.notes().add(staff.user_id, user_id, body.body, staff.ip)
 
 
 # ---------------------------------------------------------------- phone and email (A4)

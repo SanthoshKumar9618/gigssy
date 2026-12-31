@@ -204,7 +204,14 @@ def _job_facts_from_jobs(jobs: JobsServices) -> Callable[[uuid.UUID], JobFacts |
         if f is None:
             return None
         return JobFacts(
-            f.job_id, f.client_id, f.status, f.category, f.starts_at, f.ends_at, f.public_from
+            f.job_id,
+            f.client_id,
+            f.status,
+            f.category,
+            f.starts_at,
+            f.ends_at,
+            f.public_from,
+            f.hidden,
         )
 
     return lookup
@@ -391,6 +398,17 @@ def build_event_bus(
     bus.subscribe("GigCompleted", "identity.jobs_done", stats.on_gig_completed)
     bus.subscribe("GigCompleted", "notifications.rate_gig", notifications.on_gig_completed)
     bus.subscribe("GigCompleted", "payments.referral_reward", payments.on_gig_completed)
+    # A6: staff put a gig right. The workers' "gigs done" is counted again from the records.
+    bus.subscribe("GigReopened", "identity.jobs_done", stats.on_gig_completed)
+    bus.subscribe("GigReopened", "notifications.gig_reopened", notifications.on_gig_reopened)
+    bus.subscribe(
+        "ProfilePartsRemoved", "notifications.profile_removed", notifications.on_profile_removed
+    )
+    bus.subscribe("GigHidden", "notifications.gig_hidden", notifications.on_gig_hidden)
+    bus.subscribe("GigShown", "notifications.gig_shown", notifications.on_gig_shown)
+    bus.subscribe(
+        "ClientNoShowCounted", "notifications.client_no_show", notifications.on_client_no_show
+    )
     bus.subscribe("NoShowRecorded", "safety.no_show_policy", safety.on_no_show_recorded)
     bus.subscribe("NoShowRecorded", "notifications.no_show", notifications.on_no_show_recorded)
     bus.subscribe("ApplyBanned", "notifications.apply_banned", notifications.on_apply_banned)
@@ -560,8 +578,13 @@ def build_container(
     safety.gig_chat = _gig_chat_from_chat(chat)
     notifications.hidden_from = safety.hidden_from  # no new-gig alerts across a block
     notifications.online = chat.is_online
+    identity.online_now = chat.online_now
+    notifications.city_audience = identity.audience
+    notifications.city_audience_size = identity.audience_size
+    notifications.is_active_user = identity.is_active
     reviews = build_reviews(session_factory, jobs.rating_facts)
     jobs.five_stars = reviews.five_stars_from  # favourites who can be invited first (6.8)
+    jobs.is_rated = reviews.rated  # a rated gig can't be put back (A6)
     jobs.ratings_received = reviews.received_by  # "your performance" (6.9)
     jobs.no_show_count = safety.no_show_count
     jobs.free_today = notifications.free_today  # the green dot (6.9)

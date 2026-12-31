@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
 from gigssy.modules.admin.infra.audit_log import AuditFilter, export_audit, read_audit
+from gigssy.modules.admin.infra.decisions import give_back, queues_for, read_decisions, take
 from gigssy.modules.admin.infra.kpis import read_kpis
 from gigssy.modules.admin.infra.metrics import COHORT_WEEKS, read_cohorts, read_weekly
 from gigssy.shared.auth import Caller, CurrentStaff, current_staff
@@ -35,6 +36,58 @@ def get_kpis(request: Request) -> dict[str, object]:
     apply bans, deletion requests pending and stuck (in progress over an hour)."""
     snap = read_kpis(request.app.state.container.identity.session_factory)
     return asdict(snap)
+
+
+# ---------------------------------------------------------------- needs a decision (A10)
+class DecisionOut(BaseModel):
+    queue: Literal["kyc", "report", "case", "refund", "refund_failed", "contact", "announcement"]
+    item_id: uuid.UUID
+    person_id: uuid.UUID | None = Field(description="Who it is about; null for an announcement")
+    person_name: str | None
+    since: dt.datetime | None = Field(description="Waiting since")
+    about: str | None = Field(description="Kind or reason, or an announcement's title")
+    asked_by: uuid.UUID | None = Field(description="Set = another admin than this one decides")
+    asked_by_name: str | None
+    owner_id: uuid.UUID | None
+    owner_name: str | None
+
+
+TakeQueue = Literal["kyc", "report", "refund", "refund_failed", "contact", "announcement"]
+
+
+@router.get("/decisions", response_model=list[DecisionOut])
+def needs_a_decision(request: Request, staff: CurrentStaff) -> list[dict[str, Any]]:
+    """Everything that waits for staff, oldest first, at most 200. A reviewer sees ID checks."""
+    sf = request.app.state.container.identity.session_factory
+    return read_decisions(sf, queues_for(staff.roles))
+
+
+def _may(staff: Caller, queue: str) -> None:
+    if queue not in queues_for(staff.roles):
+        raise Forbidden("only admins decide here")
+
+
+@router.put("/decisions/{queue}/{item_id}/owner", status_code=204)
+def take_item(queue: TakeQueue, item_id: uuid.UUID, request: Request, staff: CurrentStaff) -> None:
+    """ "I'm on it", audited. 409 = a colleague has it; 404 = nothing waits under this id."""
+    _may(staff, queue)
+    take(
+        request.app.state.container.identity.session_factory,
+        staff.user_id,
+        queue,
+        item_id,
+        staff.ip,
+    )
+
+
+@router.delete("/decisions/{queue}/{item_id}/owner", status_code=204)
+def give_item_back(
+    queue: TakeQueue, item_id: uuid.UUID, request: Request, staff: CurrentStaff
+) -> None:
+    """Free again, audited. Any of the staff who may decide here: the owner can be on holiday."""
+    _may(staff, queue)
+    sf = request.app.state.container.identity.session_factory
+    give_back(sf, staff.user_id, queue, item_id, staff.ip)
 
 
 # ---------------------------------------------------------------- weekly metrics (F5.3)

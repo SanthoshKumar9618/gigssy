@@ -31,7 +31,7 @@ def _sql(query: str, *args: object) -> Any:
     import asyncpg
 
     async def run() -> Any:
-        conn = await asyncpg.connect(_dsn(), timeout=3)
+        conn = await asyncpg.connect(_dsn(), timeout=15)
         try:
             return await conn.fetch(query, *args)
         finally:
@@ -136,7 +136,10 @@ def test_three_different_reporters_hide_a_profile_one_person_cannot() -> None:
         assert _report(client, r3, target).status_code == 201
         _relay(client)  # UserSuspended -> Identity status + inbox
         assert _status(target) == "suspended"
-        assert client.get(f"/v1/users/{target['user_id']}/public").status_code == 404
+        assert (
+            client.get(f"/v1/users/{target['user_id']}/public", headers=r1["auth"]).status_code
+            == 404
+        )
         r = _job(client, target)
         assert r.status_code == 403 and r.json()["code"] == "ACCOUNT_SUSPENDED"
         auto = _sql(

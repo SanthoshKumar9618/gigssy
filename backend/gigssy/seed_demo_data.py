@@ -31,7 +31,6 @@ class Person:
     skills: tuple[str, ...] = ()
     role: str = "app"  # app | reviewer | admin
     kyc: str = "verified"  # verified | review | rejected | none
-    police: str = "none"  # cleared | review | rejected | none
     plan: tuple[str, int] | None = None  # (plan, bought days ago)
 
     @property
@@ -62,16 +61,16 @@ PEOPLE: dict[str, Person] = {
     "suresh": Person("Suresh Babu", "+919000032671", "Jayanagar", 78, "Ex-hotel staff. Weddings, ushering and catering.", ("event_staff", "catering", "retail_staff"), plan=("year", 50)),
     "ananya": Person("Ananya Reddy", "+919000032794", "Jayanagar", 74, "Animal lover, walks dogs mornings and evenings.", ("dog_walking", "other"), plan=("half_year", 46)),
     "irfan": Person("Mohammed Irfan", "+919000032826", "HSR Layout", 70, "Barista and cafe helper, also does stage crew.", ("retail_staff", "event_staff", "decoration"), plan=("half_year", 42)),
-    "manju": Person("Manjunath Swamy", "+919000032943", "Bellandur", 68, "Driver for 9 years, clean record, knows every shortcut.", ("driving", "delivery"), police="cleared", plan=("year", 40)),
-    "shalini": Person("Shalini Rao", "+919000032157", "Jayanagar", 64, "MSc Maths. Teaches classes 6 to 12, CBSE and ICSE.", ("tuition", "senior_tech"), police="cleared", plan=("half_year", 36)),
-    "ganesh": Person("Ganesh Murthy", "+919000032268", "Whitefield", 62, "Electrician and plumber, own tools.", ("handyman",), police="cleared", plan=("half_year", 34)),
-    "kamala": Person("Kamala Devi", "+919000032379", "Indiranagar", 58, "South and North Indian home cooking, also deep cleaning.", ("home_cook", "house_cleaning"), police="cleared", plan=("half_year", 30)),
-    "basava": Person("Basavaraj Patil", "+919000032481", "Whitefield", 54, "Ex-serviceman, night and event security.", ("security_guard",), police="cleared", plan=("half_year", 26)),
-    "joseph": Person("Joseph Fernandes", "+919000032592", "Whitefield", 50, "Certified lifeguard and swimming coach.", ("lifeguard",), police="cleared", plan=("month", 20)),
+    "manju": Person("Manjunath Swamy", "+919000032943", "Bellandur", 68, "Driver for 9 years, clean record, knows every shortcut.", ("driving", "delivery"), plan=("year", 40)),
+    "shalini": Person("Shalini Rao", "+919000032157", "Jayanagar", 64, "MSc Maths. Teaches classes 6 to 12, CBSE and ICSE.", ("tuition", "senior_tech"), plan=("half_year", 36)),
+    "ganesh": Person("Ganesh Murthy", "+919000032268", "Whitefield", 62, "Electrician and plumber, own tools.", ("handyman",), plan=("half_year", 34)),
+    "kamala": Person("Kamala Devi", "+919000032379", "Indiranagar", 58, "South and North Indian home cooking, also deep cleaning.", ("home_cook", "house_cleaning"), plan=("half_year", 30)),
+    "basava": Person("Basavaraj Patil", "+919000032481", "Whitefield", 54, "Ex-serviceman, night and event security.", ("security_guard",), plan=("half_year", 26)),
+    "joseph": Person("Joseph Fernandes", "+919000032592", "Whitefield", 50, "Certified lifeguard and swimming coach.", ("lifeguard",), plan=("month", 20)),
     "nandini": Person("Nandini Prasad", "+919000032613", "MG Road", 46, "Photographer: products, birthdays and small weddings.", ("photo_video", "decoration"), plan=("half_year", 16)),
     "mahesh": Person("Mahesh Yadav", "+919000032724", "Bellandur", 44, "Strong and careful. Shifting, loading, packing.", ("movers_helper", "warehouse"), plan=("month", 14)),
     "harish": Person("Harish Naik", "+919000032835", "Malleshwaram", 40, "Gardens, terrace plants and drip lines.", ("gardening", "other"), plan=("month", 10)),
-    "asha": Person("Asha Prabhu", "+919000032946", "Malleshwaram", 33, "Patient with seniors: phones, UPI, video calls.", ("senior_tech", "office_help"), police="cleared", plan=("month", 3)),
+    "asha": Person("Asha Prabhu", "+919000032946", "Malleshwaram", 33, "Patient with seniors: phones, UPI, video calls.", ("senior_tech", "office_help"), plan=("month", 3)),
     "pooja": Person("Pooja Joshi", "+919000032051", "Indiranagar", 28, "Promoter for brand activations and sampling.", ("promoter", "event_staff", "retail_staff")),
     "kavya": Person("Kavya Shetty", "+919000032162", "Indiranagar", 20, "Design student, free most evenings and weekends.", ("event_staff", "decoration"), plan=("month", 0)),
     "prakash": Person("Prakash Jain", "+919000032273", "Koramangala", 29, "Looking for weekend work.", ("event_staff", "delivery")),
@@ -82,8 +81,8 @@ PEOPLE: dict[str, Person] = {
     "kiran": Person("Kiran Achar", "+919000032617", "Jayanagar", 1, "College student.", ("delivery",), kyc="review"),
     "zoya": Person("Zoya Ahmed", "+919000032728", "Indiranagar", 2, "Makeup and event help.", ("event_staff",), kyc="review"),
     "tejas": Person("Tejas Kamath", "+919000032839", "HSR Layout", 1, "Swimmer and driver.", ("driving",), kyc="review"),
-    "geeta": Person("Geeta Menon", "+919000032940", "Whitefield", 15, "Cooks Kerala food.", ("home_cook",), police="review"),
-    "imran": Person("Imran Sheikh", "+919000032058", "Bellandur", 18, "Cab driver.", ("driving",), police="rejected"),
+    "geeta": Person("Geeta Menon", "+919000032940", "Whitefield", 15, "Cooks Kerala food.", ("home_cook",)),
+    "imran": Person("Imran Sheikh", "+919000032058", "Bellandur", 18, "Cab driver.", ("driving",)),
     "neha": Person("Neha Gupta", "+919000032169", "Koramangala", 0, kyc="none"),
 }  # fmt: skip
 

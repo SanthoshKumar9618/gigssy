@@ -155,8 +155,8 @@ _JOB_TRANSITIONS: dict[JobStatus, set[JobStatus]] = {
         JobStatus.IN_PROGRESS,
     },
     JobStatus.FILLED: {JobStatus.OPEN, JobStatus.IN_PROGRESS, JobStatus.CANCELLED},
-    JobStatus.IN_PROGRESS: {JobStatus.COMPLETED, JobStatus.CANCELLED},
-    JobStatus.COMPLETED: set(),
+    JobStatus.IN_PROGRESS: {JobStatus.COMPLETED, JobStatus.CANCELLED, JobStatus.EXPIRED},
+    JobStatus.COMPLETED: {JobStatus.IN_PROGRESS},  # only by staff: Job.reopen
     JobStatus.CANCELLED: set(),
     JobStatus.EXPIRED: set(),
 }  # mirrors the jobs.enforce_job_transition() trigger in doc 4
@@ -206,6 +206,8 @@ _APP_TRANSITIONS: dict[ApplicationStatus, set[ApplicationStatus]] = {
 # A gig nobody marks as done is closed by itself this long after its end. Until then the client
 # can still say who didn't come.
 AUTO_DONE_AFTER = timedelta(hours=24)
+# Staff can put a gig marked as done by mistake back this long (A6), as long as people can rate.
+REOPEN_WITHIN = timedelta(hours=48)
 
 # "I've arrived" (6.7) opens this long before the start and closes when the gig ends.
 ARRIVE_BEFORE = timedelta(hours=2)
@@ -289,6 +291,7 @@ class Application:
     decided_at: datetime | None = None
     unlocked_at: datetime | None = None
     arrived_at: datetime | None = None  # the worker's own word, not a position (6.7)
+    pay_received: bool = False  # the worker's own word too; read only here
     note: str | None = None
     created_at: datetime | None = None
 
@@ -327,6 +330,8 @@ class Job:
     invited: frozenset[uuid.UUID] = frozenset()  # told first (6.8)
     public_from: datetime | None = None  # until then only the invited can find it; None = public
     announced: bool = True  # "new gig near you" went out (or was never held back)
+    hidden_at: datetime | None = None  # staff are checking it (A6): nobody new finds it
+    reopened_at: datetime | None = None  # staff put it back after "done" (A6)
     _events: list[DomainEvent] = field(default_factory=list, repr=False)
     # Every status step taken since load, in order. The DB trigger allows only single-step
     # moves (open -> in_progress -> completed), so the repository replays each step.
@@ -355,7 +360,11 @@ class Job:
         return self.public_from is None or now >= self.public_from
 
     def can_be_seen_by(self, user_id: uuid.UUID, now: datetime) -> bool:
-        return self.is_public(now) or user_id == self.client_id or user_id in self.invited
+        if user_id == self.client_id:
+            return True
+        if self.hidden_at and all(a.freelancer_id != user_id for a in self.applications.values()):
+            return False
+        return self.is_public(now) or user_id in self.invited
 
     def can_edit(self, now: datetime) -> bool:
         """Until someone is accepted. After that the person counts on what they agreed to, and
@@ -378,7 +387,7 @@ class Job:
     def announce(self, now: datetime) -> bool:
         """Run by the worker once the invited people had their time. A gig that closed or filled
         up meanwhile needs no alert. False = not due (any more), nothing changed."""
-        if self.announced or not self.is_public(now):
+        if self.announced or self.hidden_at or not self.is_public(now):
             return False
         self.announced = True
         if self.status is JobStatus.OPEN and now < self.ends_at:
@@ -544,6 +553,7 @@ class Job:
         )
         if held_slot and self.status is JobStatus.FILLED:
             self._move(JobStatus.OPEN)  # free the slot again
+        self._close_if_nobody_left()
 
     def _worked(self, now: datetime) -> bool:
         """People were hired and the gig's time is over."""
@@ -631,6 +641,44 @@ class Job:
         # the DB rule "filled => every slot taken", caught by the Phase 4b test.
         if self.status is JobStatus.FILLED and self.filled_slots < self.slots:
             self._move(JobStatus.OPEN)
+        self._close_if_nobody_left()
+
+    def _close_if_nobody_left(self) -> None:
+        """A gig staff put back has begun, so it can't go back to "open" and wait for others."""
+        if self.status is JobStatus.IN_PROGRESS and self.filled_slots == 0:
+            self._move(JobStatus.EXPIRED)
+
+    # -- staff (A6)
+    def reopen(self, now: datetime) -> None:
+        """Marked as done by mistake: the people on it are on it again. Applications that were
+        still waiting stay closed: those people were told."""
+        if self.status is not JobStatus.COMPLETED or self.completed_at is None:
+            raise Conflict("only a gig that is done can be put back")
+        if now - self.completed_at > REOPEN_WITHIN:
+            raise Conflict("a gig can be put back only within 48 hours after it was done")
+        if any(a.pay_received for a in self.applications.values()):
+            raise Conflict("a worker already marked the pay as received")
+        self._move(JobStatus.IN_PROGRESS)
+        self.completed_at, self.reopened_at = None, now
+        people: list[str] = []
+        for app in self.applications.values():
+            if app.status is ApplicationStatus.COMPLETED:
+                # Not an ordinary step, so not in _APP_TRANSITIONS: accept() and
+                # mark_unlocked() must keep refusing a finished application.
+                app.status = (
+                    ApplicationStatus.UNLOCKED if app.unlocked_at else ApplicationStatus.ACCEPTED
+                )
+                people.append(str(app.freelancer_id))
+        self._record("GigReopened", {"freelancer_ids": ",".join(people)})
+
+    def set_hidden(self, hidden: bool, now: datetime) -> None:
+        """The people on the gig and those who applied still see it; nobody new does."""
+        if self.status not in {JobStatus.OPEN, JobStatus.FILLED, JobStatus.IN_PROGRESS}:
+            raise Conflict("this gig is closed already")
+        if hidden == (self.hidden_at is not None):
+            raise Conflict("this gig is hidden already" if hidden else "this gig is not hidden")
+        self.hidden_at = now if hidden else None
+        self._record("GigHidden" if hidden else "GigShown", {})
 
     def complete(self, by_user: uuid.UUID, now: datetime | None = None) -> None:
         if by_user != self.client_id:
@@ -643,7 +691,8 @@ class Job:
     def auto_complete(self, now: datetime) -> bool:
         """Run by the sweep for a gig nobody marked as done. False = not due (any more)."""
         live = self.status in {JobStatus.OPEN, JobStatus.FILLED, JobStatus.IN_PROGRESS}
-        if not live or self.filled_slots == 0 or now < self.ends_at + AUTO_DONE_AFTER:
+        over = max(self.ends_at, self.reopened_at or self.ends_at)
+        if not live or self.filled_slots == 0 or now < over + AUTO_DONE_AFTER:
             return False
         self._complete(now)
         return True

@@ -49,6 +49,9 @@ export function answerValid(answer: Answer, message: string, tellOther: boolean,
   return answer === "ask" || !tellOther || otherMessage.trim().length > 0;
 }
 
+/** Only a worker's case about a gig can show that the client didn't come (A6; the server checks it too). */
+export const canCountClient = (d: StaffDispute, answer: Answer) => answer === "upheld" && d.opened_as === "worker" && d.against_id !== null;
+
 export const personName = (name: string | null) => name ?? "Hidden user";
 /** Only for a case about a gig. */
 export const otherRole = (d: StaffDispute) => (d.opened_as === "worker" ? "client" : "worker");

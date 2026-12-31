@@ -27,6 +27,7 @@ jest.mock("../src/api/instance", () => ({ api: { post: (...a: unknown[]) => mock
 let mockFavourites: unknown;
 let mockJob: unknown;
 let mockApplicants: unknown;
+jest.mock("../src/api/presence", () => ({ usePresence: () => new Map() }));
 jest.mock("../src/api/queries", () => ({
   queryKeys: { job: (id: string) => ["job", id], applicants: (id: string) => ["job", id, "applicants"], myJobs: ["me", "jobs"] },
   useFavourites: () => mockFavourites,

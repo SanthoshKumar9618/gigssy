@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 from gigssy.modules.identity.application.contact import ChangeMyContact, StaffContactChanges
 from gigssy.modules.identity.application.deletion import AccountDeletion, EvidenceLookup
 from gigssy.modules.identity.application.holds import LegalHolds
+from gigssy.modules.identity.application.moderation import RemoveProfileParts
 from gigssy.modules.identity.application.passwords import (
     EmailCodeSender,
     ForgotPassword,
@@ -58,6 +59,7 @@ from gigssy.modules.identity.application.use_cases import (
     VerifyOtp,
 )
 from gigssy.modules.identity.domain.models import (
+    AccountStatus,
     OtpChannel,
     PhoneNeeded,
     mask_email,
@@ -69,6 +71,8 @@ from gigssy.modules.identity.infra.account_extras import (
     SqlIdentityAdminRead,
     SqlKnownCategories,
     SqlLiveCities,
+    city_audience,
+    city_audience_size,
 )
 from gigssy.modules.identity.infra.adapters import (
     AesGcmAddressCipher,
@@ -85,6 +89,7 @@ from gigssy.modules.identity.infra.adapters import (
     Msg91WidgetVerifier,
 )
 from gigssy.modules.identity.infra.contact import ContactChangesRead
+from gigssy.modules.identity.infra.notes import StaffNotes
 from gigssy.modules.identity.infra.postgres import (
     SqlIdentityUoW,
     SqlSessionStore,
@@ -135,6 +140,8 @@ class IdentityServices:
     suspended_by_staff: Callable[[uuid.UUID], bool] | None = None
     # Notifications' answer: who of these said "available today" (6.9).
     free_today: Callable[[list[uuid.UUID]], set[uuid.UUID]] | None = None
+    # Chat's answer: who has the app open now (the console's "Online" and "Offline" lists).
+    online_now: Callable[[], list[uuid.UUID]] | None = None
     # Trust's answer: the name on the ID that verified this person (console only).
     verified_name: Callable[[uuid.UUID], str | None] | None = None
 
@@ -291,6 +298,10 @@ class IdentityServices:
         assert self.avatar_files is not None, "composition wires identity.avatar_files"
         return SetAvatar(self._uow(), self.avatar_files)
 
+    def remove_profile_parts(self) -> RemoveProfileParts:
+        assert self.avatar_files is not None, "composition wires identity.avatar_files"
+        return RemoveProfileParts(self._uow(), self.avatar_files)
+
     def avatar_url(self, media_id: uuid.UUID | None) -> str | None:
         """A signed link to the profile photo, or None (no photo, file gone, not wired)."""
         if media_id is None or self.avatar_files is None:
@@ -327,6 +338,27 @@ class IdentityServices:
     def deletion(self) -> AccountDeletion:
         """DPDP erasure: request / cancel / start due / erase identity / steps / export."""
         return AccountDeletion(self._uow(), self.clock, self.is_suspended, self.evidence_about)
+
+    # -- announcements (A9): who is in a city, or has a role
+    def audience(
+        self, city: str | None, role: str | None, after: uuid.UUID | None, limit: int
+    ) -> list[uuid.UUID]:
+        return city_audience(self.session_factory, city, role, after, limit)
+
+    def audience_size(self, city: str | None, role: str | None) -> int:
+        return city_audience_size(self.session_factory, city, role)
+
+    def is_active(self, user_id: uuid.UUID) -> bool | None:
+        """Can still get a message; None = no such account."""
+        with self._uow() as uow:
+            try:
+                status = uow.users.get(user_id).status
+            except NotFound:
+                return None
+        return status in (AccountStatus.ACTIVE, AccountStatus.SUSPENDED)
+
+    def notes(self) -> StaffNotes:
+        return StaffNotes(self.session_factory, self.clock)
 
     def holds(self) -> LegalHolds:
         return LegalHolds(self._uow(), self.clock)

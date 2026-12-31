@@ -14,7 +14,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
-from gigssy.modules.jobs.application.use_cases import StaffCancelCmd
+from gigssy.modules.jobs.application.use_cases import StaffCancelCmd, StaffGigCmd
 from gigssy.modules.jobs.domain.models import JobStatus
 from gigssy.modules.jobs.infra.postgres import AdminJobDetail, AdminJobRow
 from gigssy.modules.jobs.infra.wiring import JobsServices
@@ -94,6 +94,7 @@ class AdminJobDetailOut(AdminJobOut):
     ends_at: datetime
     cancelled_at: datetime | None
     completed_at: datetime | None
+    hidden_at: datetime | None = Field(description="Hidden by staff since; null = shown (A6)")
     applicants: list[AdminApplicantOut]
     history: list[StatusChangeOut]
     staff_actions: list[StaffActionOut]
@@ -109,6 +110,7 @@ class AdminJobDetailOut(AdminJobOut):
             ends_at=d.ends_at,
             cancelled_at=d.cancelled_at,
             completed_at=d.completed_at,
+            hidden_at=d.hidden_at,
             applicants=[AdminApplicantOut(**a.__dict__) for a in d.applicants],
             history=[StatusChangeOut(**h.__dict__) for h in d.history],
             staff_actions=[StaffActionOut(**x.__dict__) for x in d.staff_actions],
@@ -149,6 +151,40 @@ def staff_cancel_job(
     if "admin" not in staff.roles:
         raise Forbidden("only admins can cancel jobs")
     jobs.staff_cancel()(StaffCancelCmd(job_id, staff.user_id, body.reason, staff.ip))
+    return AdminJobDetailOut.from_detail(jobs.admin_read.job_detail(job_id))
+
+
+def _gig_cmd(job_id: uuid.UUID, body: StaffCancelBody, staff: CurrentStaff) -> StaffGigCmd:
+    if "admin" not in staff.roles:
+        raise Forbidden("only admins can change a gig")
+    return StaffGigCmd(job_id, staff.user_id, body.reason, staff.ip)
+
+
+@admin_router.post("/jobs/{job_id}/reopen", response_model=AdminJobDetailOut)
+def staff_reopen_job(
+    job_id: uuid.UUID, body: StaffCancelBody, staff: CurrentStaff, jobs: Jobs
+) -> AdminJobDetailOut:
+    """Admins only, audited (A6): a gig marked as done by mistake is in progress again. 409 = not
+    done, more than 48 hours ago, already rated, or a worker marked the pay as received."""
+    jobs.staff_correct().reopen(_gig_cmd(job_id, body, staff))
+    return AdminJobDetailOut.from_detail(jobs.admin_read.job_detail(job_id))
+
+
+@admin_router.post("/jobs/{job_id}/hide", response_model=AdminJobDetailOut)
+def staff_hide_job(
+    job_id: uuid.UUID, body: StaffCancelBody, staff: CurrentStaff, jobs: Jobs
+) -> AdminJobDetailOut:
+    """Admins only, audited (A6): nobody new finds the gig. Its client is told, not why."""
+    jobs.staff_correct().hide(_gig_cmd(job_id, body, staff))
+    return AdminJobDetailOut.from_detail(jobs.admin_read.job_detail(job_id))
+
+
+@admin_router.post("/jobs/{job_id}/show", response_model=AdminJobDetailOut)
+def staff_show_job(
+    job_id: uuid.UUID, body: StaffCancelBody, staff: CurrentStaff, jobs: Jobs
+) -> AdminJobDetailOut:
+    """Admins only, audited (A6): people find the gig again. Its client is told."""
+    jobs.staff_correct().show(_gig_cmd(job_id, body, staff))
     return AdminJobDetailOut.from_detail(jobs.admin_read.job_detail(job_id))
 
 

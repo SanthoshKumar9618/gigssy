@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { friendlyMessage } from "../../src/api/client";
 import { isApiError } from "../../src/api/errors";
 import { api } from "../../src/api/instance";
+import { usePresence } from "../../src/api/presence";
 import { queryKeys, useConversations, useJob, useMe, useMessages } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import type { Schemas } from "../../src/api/types";
@@ -23,9 +24,11 @@ import { clock, formatStart } from "../../src/lib/format";
 import { openLink } from "../../src/lib/links";
 import { mapsUrl } from "../../src/lib/maps";
 import { dayLabel } from "../../src/lib/notifications";
+import { presenceText } from "../../src/lib/presence";
 import { makeUuid } from "../../src/lib/uuid";
 import { personHref, reportHref } from "../../src/lib/safety";
 import { PosterAvatar } from "../../src/components/PosterAvatar";
+import { PresenceLine } from "../../src/components/PresenceLine";
 import { RoundButton } from "../../src/components/RoundButton";
 import { MapIcon, SendHorizontal } from "../../src/ui/icons";
 import { useChatSocket } from "../../src/realtime/ChatSocketProvider";
@@ -44,6 +47,7 @@ export default function ChatThreadScreen() {
   const messages = useMessages(conversationId);
   const chats = useConversations();
   const chat = chats.data?.find((c) => c.conversation_id === conversationId);
+  const seen = usePresence(chat && [chat.other_user_id]).get(chat?.other_user_id ?? "");
   // The gig's title, time and address. The chat works without them, so a failure stays silent.
   const job = useJob(chat?.job_id).data;
   const insets = useSafeAreaInsets();
@@ -132,7 +136,7 @@ export default function ChatThreadScreen() {
           <>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={t("person.open", { name })}
+              accessibilityLabel={[t("person.open", { name }), seen && presenceText(seen)].filter(Boolean).join(", ")}
               onPress={() => router.push(personHref(chat.other_user_id, chat.job_id) as never)}
               style={({ pressed }) => [styles.person, pressed && styles.pressed]}
             >
@@ -141,6 +145,7 @@ export default function ChatThreadScreen() {
                 <Text variant="bodyStrong" accessibilityRole="header" numberOfLines={1} style={styles.name}>
                   {name}
                 </Text>
+                <PresenceLine presence={seen} />
                 <Text variant="caption" color="inkMuted" numberOfLines={2}>
                   {job ? `${role} · ${job.title} · ${formatStart(job.starts_at)}` : role}
                 </Text>

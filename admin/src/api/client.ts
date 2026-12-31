@@ -1,6 +1,10 @@
 import { tokenStore as defaultTokenStore, type TokenStore } from "../auth/session";
 import type {
   AdminApplication,
+  Announcement,
+  Decision,
+  StaffMessage,
+  StaffNote,
   AdminCategory,
   CategoryCreate,
   CategoryUpdate,
@@ -30,6 +34,7 @@ import type {
   AdminUser,
   AdminUserDetail,
   AccountStatus,
+  StaffPresencePage,
   DecidedKyc,
   DecidedKycStatus,
   KycDecision,
@@ -39,6 +44,7 @@ import type {
   KycSubmissionDetail,
   Me,
   NoShowItem,
+  ProfilePart,
   PlanSettings,
   PlanSettingsChange,
   PriceItem,
@@ -349,6 +355,10 @@ export function createApiClient(
       }),
 
     // ---------------------------------------------------------------- orders & webhooks (F3.5)
+    /** A8: ask the payment company about one order now. 503 = it didn't answer. */
+    checkOrder: (orderId: string) =>
+      request<{ outcome: string }>(`/admin/v1/orders/${encodeURIComponent(orderId)}/check`, { method: "POST" }),
+
     listOrders: (f: { status?: string; userId?: string; limit?: number; offset?: number } = {}) => {
       const q = new URLSearchParams({ limit: String(f.limit ?? 200), offset: String(f.offset ?? 0) });
       if (f.status) q.set("status", f.status);
@@ -374,6 +384,48 @@ export function createApiClient(
     getReportChat: (reportId: string) => request<ReportChat>(`/admin/v1/reports/${encodeURIComponent(reportId)}/chat`),
 
     // ---------------------------------------------------------------- legal holds (A3), admins only
+    // ---------------------------------------------------------------- messages, notes, decisions (A9, A10)
+    listMessagesTo: (userId: string) => request<StaffMessage[]>(`/admin/v1/users/${encodeURIComponent(userId)}/messages`),
+
+    writeTo: (userId: string, b: { title: string; body: string }) =>
+      request<void>(`/admin/v1/users/${encodeURIComponent(userId)}/messages`, { method: "POST", body: JSON.stringify(b) }),
+
+    listAnnouncements: (f: { limit?: number; offset?: number } = {}) =>
+      request<Announcement[]>(`/admin/v1/announcements?limit=${f.limit ?? 50}&offset=${f.offset ?? 0}`),
+
+    getAudience: (f: { city?: string; role?: string }) => {
+      const q = new URLSearchParams();
+      if (f.city) q.set("city_code", f.city);
+      if (f.role) q.set("role", f.role);
+      return request<{ people: number }>(`/admin/v1/announcements/audience?${q}`);
+    },
+
+    askAnnouncement: (b: { title: string; body: string; city_code: string | null; role: string | null; push: boolean }) =>
+      request<{ announcement_id: string }>(`/admin/v1/announcements`, { method: "POST", body: JSON.stringify(b) }),
+
+    decideAnnouncement: (id: string, approve: boolean) =>
+      request<void>(`/admin/v1/announcements/${encodeURIComponent(id)}/decision`, { method: "POST", body: JSON.stringify({ approve }) }),
+
+    stopAnnouncement: (id: string) => request<void>(`/admin/v1/announcements/${encodeURIComponent(id)}/stop`, { method: "POST" }),
+
+    listNotes: (userId: string) => request<StaffNote[]>(`/admin/v1/users/${encodeURIComponent(userId)}/notes`),
+
+    addNote: (userId: string, body: string) =>
+      request<void>(`/admin/v1/users/${encodeURIComponent(userId)}/notes`, { method: "POST", body: JSON.stringify({ body }) }),
+
+    listDecisions: () => request<Decision[]>(`/admin/v1/decisions`),
+
+    /** 409 = a colleague has it. */
+    takeDecision: (queue: string, itemId: string) =>
+      request<void>(`/admin/v1/decisions/${queue}/${encodeURIComponent(itemId)}/owner`, { method: "PUT" }),
+
+    giveBackDecision: (queue: string, itemId: string) =>
+      request<void>(`/admin/v1/decisions/${queue}/${encodeURIComponent(itemId)}/owner`, { method: "DELETE" }),
+
+    /** A7. 409 = already empty, or a name that was checked with an ID. */
+    removeProfileParts: (userId: string, b: { parts: ProfilePart[]; reason: string }) =>
+      request<void>(`/admin/v1/users/${encodeURIComponent(userId)}/profile/remove`, { method: "POST", body: JSON.stringify(b) }),
+
     getHolds: (userId: string) => request<UserHolds>(`/admin/v1/users/${encodeURIComponent(userId)}/holds`),
 
     placeHold: (userId: string, b: { reason: string; days: number }) =>
@@ -423,10 +475,17 @@ export function createApiClient(
       request<AdminUser[]>(`/admin/v1/users?q=${encodeURIComponent(q)}&limit=${limit}`),
 
     /** Everyone, newest account first; `q` and `status` narrow it. */
-    listUsers: (f: { q?: string; status?: AccountStatus; limit: number; offset: number }) => {
+    /** Who has the app open now, and when the others were last seen. At most 100 people at once. */
+    getPresence: (userIds: string[]) => {
+      const p = new URLSearchParams(userIds.map((id) => ["user_ids", id]));
+      return request<StaffPresencePage>(`/admin/v1/presence?${p}`);
+    },
+
+    listUsers: (f: { q?: string; status?: AccountStatus; online?: boolean; limit: number; offset: number }) => {
       const p = new URLSearchParams({ limit: String(f.limit), offset: String(f.offset) });
       if (f.q) p.set("q", f.q);
       if (f.status) p.set("status", f.status);
+      if (f.online !== undefined) p.set("online", String(f.online));
       return request<AdminUser[]>(`/admin/v1/users?${p}`);
     },
 
@@ -457,6 +516,13 @@ export function createApiClient(
     /** Admins only (403 for reviewers). Audited as `job.cancel`; returns the updated detail. */
     staffCancelJob: (jobId: string, reason: string) =>
       request<AdminJobDetail>(`/admin/v1/jobs/${encodeURIComponent(jobId)}/cancel`, {
+        method: "POST",
+        body: JSON.stringify({ reason }),
+      }),
+
+    /** Admins only, audited (A6). 409 when the gig's state doesn't allow it; the message says why. */
+    staffCorrectJob: (jobId: string, what: "reopen" | "hide" | "show", reason: string) =>
+      request<AdminJobDetail>(`/admin/v1/jobs/${encodeURIComponent(jobId)}/${what}`, {
         method: "POST",
         body: JSON.stringify({ reason }),
       }),

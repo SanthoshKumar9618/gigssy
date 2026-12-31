@@ -63,8 +63,9 @@ export function NoShowsPage() {
     <div style={{ display: "grid", gap: "1.25rem" }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
         <PageTitle icon={UserX} title="No-shows">
-          Marked by clients. Two counted no-shows in 30 days pause applying for 7 days; three go to the reports queue (BR-15). If a
-          worker disputes one and you agree, void it: it stops counting and a ban it caused ends.
+          Workers: marked by clients. Two counted no-shows in 30 days pause applying for 7 days; three go to the reports queue
+          (BR-15). Clients: counted by an admin when deciding a worker&apos;s case; the third in 30 days goes to the reports queue. If one is
+          wrong, void it: it stops counting and a ban it caused ends.
         </PageTitle>
         <button type="button" className="btn btn-outline" onClick={() => void list.refetch()} disabled={list.isFetching}>
           <RefreshCw size={16} /> Refresh
@@ -110,8 +111,8 @@ export function NoShowsPage() {
           <div className="panel-bar">
             <input
               type="search"
-              aria-label="Worker or gig"
-              placeholder="Worker or gig"
+              aria-label="Person or gig"
+              placeholder="Person or gig"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -136,7 +137,7 @@ export function NoShowsPage() {
               <thead>
                 <tr>
                   <th>Marked</th>
-                  <th>Worker</th>
+                  <th>Who didn&apos;t come</th>
                   <th>Gig</th>
                   <th className="num">Counted in 30 days</th>
                   <th>Apply ban</th>
@@ -151,6 +152,7 @@ export function NoShowsPage() {
                       <Link to={`/admin/users/${r.user_id}`} title={r.user_id}>
                         {r.user_name ?? `…${shortId(r.user_id)}`}
                       </Link>
+                      <div className="split-row-sub">{r.kind === "client_no_show" ? "the client" : "a worker"}</div>
                     </td>
                     <td>
                       <Link to={`/admin/jobs/${r.job_id}`}>{r.job_title ?? "Open the gig"}</Link>
@@ -218,11 +220,10 @@ function VoidForm({
     >
       <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Void the no-show of {when(item.created_at)}</h2>
       <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>
-        Do it only after checking (the chat, a call with the client). The gig still shows "no-show"; only the
-        penalty is withdrawn.
+        Do it only after checking (the chat, a call with the other person). The record stays; it only stops counting.
       </p>
       <label className="field-label">
-        Why? (audit log; the worker doesn't see it)
+        Why? (audit log; they don't see it)
         <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} />
       </label>
       <div style={{ display: "flex", gap: "0.75rem" }}>

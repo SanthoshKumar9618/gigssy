@@ -25,8 +25,10 @@ from gigssy.shared.audit import AuditEntry, AuditWriter
 from gigssy.shared.idempotency import InMemoryRequestKeys, RequestKeys, request_hash
 from gigssy.shared.kernel import (
     Clock,
+    Conflict,
     DomainError,
     DomainEvent,
+    Forbidden,
     GeoPoint,
     Money,
     NotFound,
@@ -583,6 +585,64 @@ class StaffCancelJob:
             )
             self.uow.commit()
             return job
+
+
+@dataclass(frozen=True)
+class StaffGigCmd:
+    job_id: uuid.UUID
+    staff_id: uuid.UUID
+    reason: str
+    ip: str | None = None
+
+
+@dataclass
+class StaffCorrectJob:
+    """A6: put a gig back that was marked as done by mistake, or hide it while staff check it.
+    The change, its event and its audit row are one transaction, like a staff cancel."""
+
+    uow: AuditedUnitOfWork
+    clock: Clock
+    # Reviews' answer (composition root): did anybody rate somebody on this gig?
+    rated: Callable[[uuid.UUID], bool] | None = None
+
+    def reopen(self, cmd: StaffGigCmd) -> None:
+        # Asked before the lock: it uses its own connection (see ApplyToJob). A rating that
+        # lands in between stays with the gig and does no harm.
+        if self.rated is not None and self.rated(cmd.job_id):
+            raise Conflict("somebody already rated this gig")
+        self._change(cmd, "job.reopen", lambda job, now: job.reopen(now))
+
+    def hide(self, cmd: StaffGigCmd) -> None:
+        self._change(cmd, "job.hide", lambda job, now: job.set_hidden(True, now))
+
+    def show(self, cmd: StaffGigCmd) -> None:
+        self._change(cmd, "job.show", lambda job, now: job.set_hidden(False, now))
+
+    def _change(
+        self, cmd: StaffGigCmd, action: str, change: Callable[[Job, datetime], None]
+    ) -> None:
+        if not cmd.reason.strip():
+            raise DomainError("a reason is required")
+        with self.uow:
+            job = self.uow.jobs.get_for_update(cmd.job_id)
+            on_it = {a.freelancer_id for a in job.applications.values()}
+            if cmd.staff_id == job.client_id or cmd.staff_id in on_it:
+                raise Forbidden("you are part of this gig; another admin has to do this")
+            change(job, self.clock.now())
+            self.uow.jobs.save(job)
+            self.uow.outbox.add(job.pull_events())
+            self.uow.audit.append(
+                AuditEntry(
+                    actor_id=cmd.staff_id,
+                    actor_kind="staff",
+                    action=action,
+                    entity_type="job",
+                    entity_id=job.id,
+                    data={"reason": cmd.reason.strip()},
+                    ip=cmd.ip,
+                )
+            )
+            self.uow.commit()
 
 
 class DueJobFinder(Protocol):

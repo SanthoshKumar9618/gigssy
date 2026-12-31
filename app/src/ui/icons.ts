@@ -63,6 +63,7 @@ export { default as Plus } from "lucide-react-native/icons/plus";
 export { default as RefreshCw } from "lucide-react-native/icons/refresh-cw";
 export { default as ScanFace } from "lucide-react-native/icons/scan-face";
 export { default as RotateCcw } from "lucide-react-native/icons/rotate-ccw";
+export { default as Share2 } from "lucide-react-native/icons/share-2";
 export { default as Search } from "lucide-react-native/icons/search";
 export { default as SendHorizontal } from "lucide-react-native/icons/send-horizontal";
 export { default as Shield } from "lucide-react-native/icons/shield";

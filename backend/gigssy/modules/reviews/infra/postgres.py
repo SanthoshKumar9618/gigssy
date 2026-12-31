@@ -125,6 +125,14 @@ class SqlRatings:
             {"id": rating_id, "d": decision, "by": by, "at": at},
         )
 
+    def any_for_job(self, job_id: uuid.UUID) -> bool:
+        return bool(
+            self._s.execute(
+                text("SELECT EXISTS (SELECT 1 FROM reviews.ratings WHERE job_id = :j)"),
+                {"j": job_id},
+            ).scalar_one()
+        )
+
     def mine_for_job(self, job_id: uuid.UUID, rater_id: uuid.UUID) -> list[uuid.UUID]:
         return list(
             self._s.execute(

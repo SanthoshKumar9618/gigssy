@@ -10,7 +10,8 @@
 * The case is private to the person who opened it. The other person only hears about it if
   staff write to them when deciding.
 * Deciding moves no money and removes no no-show: refunds keep their own two-admin approval and
-  no-shows their own void. The decision is the answer; those tools carry it out.
+  no-shows their own void. The decision is the answer; those tools carry it out. One thing it can
+  do itself (A6): count that the client didn't come, since only such a case can show it.
 """
 
 from __future__ import annotations
@@ -39,6 +40,8 @@ if TYPE_CHECKING:
 DAY = timedelta(hours=24)
 MAX_CASES_PER_DAY = 5
 MAX_MESSAGES_PER_DAY = 30  # per case, from the person
+CLIENT_NO_SHOW_WINDOW = timedelta(days=30)
+REVIEW_CLIENT_AFTER = 3  # so many in the window: into the reports queue, for a person to decide
 WORKER_ONLY = {"unlock_refund", "not_paid"}  # only a worker pays an unlock or waits for pay
 ERASED = "[deleted with the account]"
 
@@ -113,6 +116,10 @@ class DisputesUnitOfWork(Protocol):
     @property
     def disputes(self) -> DisputesStore: ...
     @property
+    def strikes(self) -> Any: ...
+    @property
+    def safety(self) -> Any: ...
+    @property
     def outbox(self) -> Any: ...
     @property
     def audit(self) -> AuditWriter: ...
@@ -122,6 +129,7 @@ class DisputesUnitOfWork(Protocol):
 
 
 UowFactory = Callable[[], DisputesUnitOfWork]
+Events = list[DomainEvent]
 Rows = list[dict[str, Any]]  # a name of its own: MyDisputes has a method called list
 
 
@@ -316,6 +324,7 @@ class StaffDisputes:
         body: str,
         other_body: str | None,
         ip: str | None,
+        client_no_show: bool = False,
     ) -> None:
         if outcome not in {"upheld", "rejected"}:
             raise DomainError("outcome must be upheld or rejected")
@@ -324,6 +333,8 @@ class StaffDisputes:
             d = self._running(uow, staff_id, dispute_id)
             if other_body and d["against_id"] is None:
                 raise DomainError("this case names no other person to write to")
+            if client_no_show and (outcome != "upheld" or d["opened_as"] != "worker"):
+                raise DomainError("only when you agree with a worker's case about a gig")
             uow.disputes.add_message(new_id(), dispute_id, "staff", staff_id, body, now)
             uow.disputes.resolve(dispute_id, outcome, staff_id, now)
             events = [_event("DisputeDecided", d, body=body)]
@@ -339,17 +350,44 @@ class StaffDisputes:
                         },
                     )
                 )
+            if client_no_show:
+                events += self._count_client(uow, d, now)
             uow.outbox.add(events)
             uow.audit.append(
                 self._entry(
                     staff_id,
                     "resolve",
                     dispute_id,
-                    {"outcome": outcome, "note": body, "told_other_person": other_body},
+                    {
+                        "outcome": outcome,
+                        "note": body,
+                        "told_other_person": other_body,
+                        "client_no_show": client_no_show,
+                    },
                     ip,
                 )
             )
             uow.commit()
+
+    @staticmethod
+    def _count_client(uow: DisputesUnitOfWork, d: dict[str, Any], now: datetime) -> Events:
+        """Once per gig, however many of its workers complain. Nothing is blocked by itself: the
+        third in 30 days asks staff to look at the client."""
+        client, job = d["against_id"], d["job_id"]
+        if not uow.strikes.add_client(new_id(), client, job, d["dispute_id"]):
+            return []
+        count = uow.strikes.count_since(client, now - CLIENT_NO_SHOW_WINDOW, "client_no_show")
+        if count >= REVIEW_CLIENT_AFTER:
+            uow.safety.insert_report(
+                new_id(),
+                d["opened_by"],
+                client,
+                job,
+                "no_show",
+                f"Client no-show number {count} in 30 days, needs review",
+            )
+        payload = {"user_id": str(client), "job_id": str(job)}
+        return [DomainEvent("ClientNoShowCounted", d["dispute_id"], payload)]
 
     @staticmethod
     def _running(

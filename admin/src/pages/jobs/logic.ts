@@ -28,6 +28,39 @@ export function canStaffCancel(status: string): boolean {
   return status === "open" || status === "filled" || status === "in_progress";
 }
 
+/** What staff can put right without cancelling (A6). The server decides; this only picks the buttons. */
+export type Correction = "reopen" | "hide" | "show";
+export const CORRECTIONS: Record<Correction, { open: string; title: string; what: string; confirm: string }> = {
+  reopen: {
+    open: "Not done yet…",
+    title: "Put this gig back to in progress",
+    what: "For a gig marked as done by mistake. The people on it are on it again and everyone is told. Only within 48 hours, and only while nobody rated and no worker marked the pay as received.",
+    confirm: "Put it back",
+  },
+  hide: {
+    open: "Hide…",
+    title: "Hide this gig",
+    what: "Nobody new can find it or apply while you check it. The client is told, but not why. People who applied still see it.",
+    confirm: "Hide gig",
+  },
+  show: {
+    open: "Show again…",
+    title: "Show this gig again",
+    what: "People can find it and apply again. The client is told.",
+    confirm: "Show gig",
+  },
+};
+
+const REOPEN_MS = 48 * 3_600_000;
+export function correctionsFor(
+  job: { status: string; completed_at: string | null; hidden_at: string | null },
+  now = Date.now(),
+): Correction[] {
+  if (canStaffCancel(job.status)) return [job.hidden_at ? "show" : "hide"];
+  const done = job.status === "completed" && job.completed_at !== null;
+  return done && now - Date.parse(job.completed_at!) <= REOPEN_MS ? ["reopen"] : [];
+}
+
 /** Server rule: reason 5..300 characters. Returns a message, or null when it's fine. */
 export function cancelReasonProblem(reason: string): string | null {
   const r = reason.trim();

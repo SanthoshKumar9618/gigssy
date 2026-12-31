@@ -52,6 +52,7 @@ class JobFacts:
     starts_at: datetime
     ends_at: datetime
     public_from: datetime | None = None  # 6.8: before this only invited people can find it
+    hidden: bool = False  # by staff (A6)
 
 
 JobFactsLookup = Callable[[uuid.UUID], "JobFacts | None"]
@@ -60,6 +61,8 @@ JobFactsLookup = Callable[[uuid.UUID], "JobFacts | None"]
 def boost_window(tier: str, job: JobFacts, now: datetime) -> tuple[datetime, datetime] | None:
     """When a boost bought ``now`` would run, or None if this job can't have it (pure rule)."""
     if job.status != "open" or job.ends_at <= now:
+        return None
+    if job.hidden:
         return None
     if job.public_from is not None and now < job.public_from:
         return None  # nobody else can find it: the money would buy nothing yet
@@ -280,6 +283,8 @@ class BoostOptions:
                     reason = "pending"
                 elif job.status != "open" or job.ends_at <= now:
                     reason = "not_open"
+                elif job.hidden:
+                    reason = "hidden"
                 elif job.public_from is not None and now < job.public_from:
                     reason = "invite_only"
                 elif tier == "urgent" and job.starts_at - now > URGENT_WINDOW:

@@ -2,13 +2,16 @@ import React, { useEffect, useState } from "react";
 import { useNavigation, useRouter } from "expo-router";
 import { FlatList, RefreshControl, StyleSheet, TextInput, View } from "react-native";
 import { friendlyMessage } from "../../src/api/client";
+import { usePresence } from "../../src/api/presence";
 import { useConversations } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { RefreshNote } from "../../src/components/RefreshNote";
 import { PosterAvatar } from "../../src/components/PosterAvatar";
+import { PresenceLine } from "../../src/components/PresenceLine";
 import { RoundButton } from "../../src/components/RoundButton";
 import { searchChats } from "../../src/lib/chatOutbox";
 import { shortWhen } from "../../src/lib/notifications";
+import { presenceText } from "../../src/lib/presence";
 import { usePullRefresh } from "../../src/lib/usePullRefresh";
 import { colors, fonts, radii, shadows, spacing, touch, type } from "../../src/theme/tokens";
 import { Card, EmptyState, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
@@ -19,6 +22,7 @@ export default function ChatListScreen() {
   const router = useRouter();
   const { t } = useT();
   const chats = useConversations();
+  const presence = usePresence(chats.data?.map((c) => c.other_user_id));
   const pull = usePullRefresh(chats.refetch, chats.isRefetching);
   const navigation = useNavigation();
   const [search, setSearch] = useState<string | null>(null); // null = the box is closed
@@ -88,11 +92,12 @@ export default function ChatListScreen() {
           // U5: one tight row: who · when, their role, the last line; unread as an amber count.
           const name = item.other_name ?? t("chats.someone");
           const unread = item.unread > 0;
+          const seen = presence.get(item.other_user_id);
           return (
             <Card
               style={styles.card}
               onPress={() => router.push(`/chat/${item.conversation_id}`)}
-              accessibilityLabel={unread ? `${name}, ${t("chats.new", { count: item.unread })}` : name}
+              accessibilityLabel={[name, seen && presenceText(seen), unread && t("chats.new", { count: item.unread })].filter(Boolean).join(", ")}
             >
               <View style={styles.head}>
                 <PosterAvatar userId={item.other_user_id} name={name} size={50} />
@@ -107,6 +112,7 @@ export default function ChatListScreen() {
                       </Text>
                     ) : null}
                   </View>
+                  <PresenceLine presence={seen} />
                   <Text variant="caption" color="inkMuted">
                     {item.my_role === "client" ? t("chats.workerOnYourGig") : t("chats.client")}
                   </Text>

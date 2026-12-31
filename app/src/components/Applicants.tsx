@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 import { Alert } from "react-native";
 import { friendlyMessage, isApiError } from "../api/client";
 import { api } from "../api/instance";
+import { usePresence } from "../api/presence";
 import { queryKeys, useApplicants } from "../api/queries";
 import { failedToLoad } from "../api/queryState";
 import { useT } from "../i18n";
@@ -75,6 +76,8 @@ export function Applicants({ job }: { job: JobSlots }) {
     ]);
   }
 
+  const presence = usePresence(applicants.data && sortApplicants(applicants.data).map((a) => a.freelancer_id));
+
   if (applicants.isPending) return <LoadingState label={t("job.loadingApplicants")} />;
   if (failedToLoad(applicants)) {
     return <ErrorState message={friendlyMessage(applicants.error)} onRetry={() => void applicants.refetch()} />;
@@ -93,6 +96,7 @@ export function Applicants({ job }: { job: JobSlots }) {
         <ApplicantCard
           key={a.application_id}
           applicant={a}
+          presence={presence.get(a.freelancer_id)}
           acceptAllowed={acceptAllowed}
           busy={
             decide.isPending && decide.variables?.applicationId === a.application_id

@@ -262,8 +262,8 @@ class BoostOptionOut(BaseModel):
     price_paise: int | None = Field(description="None = no price set for this category yet")
     available: bool = Field(description="Can be bought now (a pending order is resumed)")
     reason: str | None = Field(
-        description="Why not: active | pending | not_open | invite_only | starts_too_late | "
-        "too_short | no_price"
+        description="Why not: active | pending | not_open | hidden | invite_only | "
+        "starts_too_late | too_short | no_price"
     )
     active_until: datetime | None
     pending_order_id: uuid.UUID | None

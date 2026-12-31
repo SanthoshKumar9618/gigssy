@@ -638,8 +638,11 @@ def export_my_data(user_id: CurrentUser, request: Request) -> dict[str, object]:
 
 # ---------------------------------------------------------------- public
 @router.get("/users/{user_id}/public", response_model=PublicProfileResponse)
-def get_public_profile(user_id: uuid.UUID, identity: Identity) -> PublicProfileResponse:
-    """Public card for job tickets: name, badges, rating. Never the phone (BR-06)."""
+def get_public_profile(
+    user_id: uuid.UUID, identity: Identity, _caller: CurrentUser
+) -> PublicProfileResponse:
+    """What everyone on Gigssy sees: name, badges, rating. Never the phone (BR-06). Signed in only
+    (31 Dec 2026), so nobody outside can collect names and photos."""
     with identity.session_factory() as session:
         p = identity.gateway(session).public_profile(user_id)
     return PublicProfileResponse(

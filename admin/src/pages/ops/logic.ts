@@ -18,6 +18,7 @@ export function kpiTone(key: keyof OpsKpiSnapshot, value: number | null | undefi
     case "oldest_dispute_minutes":
     case "oldest_report_minutes": // safety first: look within a day
       return value > 1440 ? "coral" : value > 240 ? "amber" : "teal";
+    case "oldest_announcement_minutes":
     case "oldest_contact_change_minutes": // somebody can't get into their account
     case "oldest_refund_minutes": // money owed back: within hours
       return value > 1440 ? "coral" : value > 240 ? "amber" : "teal";
@@ -31,6 +32,7 @@ export function kpiTone(key: keyof OpsKpiSnapshot, value: number | null | undefi
     case "kyc_queue_depth":
     case "apply_bans_active":
     case "refunds_waiting":
+    case "announcements_waiting":
     case "contact_changes_waiting":
       return value > 0 ? "amber" : "teal";
     default:
@@ -88,6 +90,7 @@ const QUEUES: Queue[] = [
   { key: "kyc_queue_depth", name: "KYC", one: "ID to review", many: "IDs to review", detail: "KYC review · target under 2 h", to: "/admin/kyc", age: "oldest_kyc_minutes" },
   { key: "refunds_waiting", name: "Refunds", one: "refund waiting", many: "refunds waiting", detail: "Refunds · a second admin approves", to: "/admin/payments", age: "oldest_refund_minutes" },
   { key: "contact_changes_waiting", name: "Phone and email", one: "contact change waiting", many: "contact changes waiting", detail: "Phone and email · a second admin approves", to: "/admin/contact-changes", age: "oldest_contact_change_minutes" },
+  { key: "announcements_waiting", name: "Announcements", one: "announcement waiting", many: "announcements waiting", detail: "Announcements · a second admin approves", to: "/admin/announcements", age: "oldest_announcement_minutes" },
   { key: "refunds_failed", name: "Failed refunds", one: "refund failed", many: "refunds failed", detail: "Refunds · the payment gateway refused", to: "/admin/payments" },
   { key: "stuck_unlocks", name: "Paid, not unlocked", one: "payment without its unlock", many: "payments without their unlock", detail: "Orders · paid over 10 minutes ago", to: "/admin/orders" },
   { key: "deletions_stuck", name: "Stuck deletions", one: "account deletion stuck", many: "account deletions stuck", detail: "Deletions · legal deadline (DPDP)", to: "/admin/deletions?show=stuck" },

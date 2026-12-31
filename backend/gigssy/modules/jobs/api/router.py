@@ -237,6 +237,7 @@ class JobDetailOut(BaseModel):
     public_from: datetime | None = Field(
         default=None, description="In the future: only the invited can see it until then"
     )
+    hidden: bool = Field(False, description="Staff are checking it: nobody new finds it (A6)")
 
 
 class PanoBody(BaseModel):
@@ -306,6 +307,7 @@ class MyJobOut(BaseModel):
     pending: int = Field(0, description="Applications waiting for accept / decline")
     unlocked: int = Field(0, description="Applicants whose contact was unlocked")
     public_from: datetime | None = Field(None, description="Only the invited see it before (6.8)")
+    hidden: bool = Field(False, description="Staff are checking it: nobody new finds it (A6)")
 
 
 class MyApplicationOut(BaseModel):
@@ -398,6 +400,7 @@ def _detail(d: JobDetail, viewer: uuid.UUID, now: datetime, saved: bool) -> JobD
         my_arrived_at=d.my_arrived_at,
         invited=d.invited,
         public_from=d.public_from,
+        hidden=d.hidden,
     )
 
 
@@ -433,6 +436,7 @@ def _my_job(m: MyJob) -> MyJobOut:
         pending=m.pending_count,
         unlocked=m.unlocked_count,
         public_from=m.public_from,
+        hidden=m.hidden,
     )
 
 

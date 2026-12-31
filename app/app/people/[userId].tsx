@@ -2,13 +2,17 @@ import React from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../../src/api/client";
+import { usePresence } from "../../src/api/presence";
 import { REVIEWS_LIMIT, useFavourites, useMe, useMeta, usePublicProfile, useUserRatings, type Review } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
+import { PresenceLine } from "../../src/components/PresenceLine";
 import { StatTile } from "../../src/components/StatTile";
 import { useT } from "../../src/i18n";
 import { formatDay } from "../../src/lib/format";
 import { inviteHref } from "../../src/lib/invites";
+import { shareText } from "../../src/lib/links";
 import { reportHref } from "../../src/lib/safety";
+import { myProfileText } from "../../src/lib/share";
 import { istDateKey } from "../../src/lib/time";
 import { colors, fonts, radii, spacing } from "../../src/theme/tokens";
 import { Avatar, Badge, Button, Card, ErrorState, LoadingState, Screen, Text, TextLink } from "../../src/ui";
@@ -25,6 +29,7 @@ export default function PersonScreen() {
   const me = useMe().data;
   const cities = useMeta().data?.cities;
   const profile = usePublicProfile(userId);
+  const seen = usePresence([userId]).get(userId);
   const favourite = useFavourites().data?.some((f) => f.user_id === userId);
 
   if (profile.isPending) return <LoadingState label={t("common.loading")} />;
@@ -48,6 +53,7 @@ export default function PersonScreen() {
               {city}
             </Text>
           ) : null}
+          <PresenceLine presence={seen} />
           <View style={styles.badges}>
             {p.available_today ? <Badge label={t("avail.freeToday")} tone="teal" /> : null}
             {p.id_verified ? <Badge label={t("job.idVerified")} tone="teal" /> : null}
@@ -62,6 +68,10 @@ export default function PersonScreen() {
       </View>
 
       {favourite ? <Button title={t("fav.inviteToGig")} block onPress={() => router.push(inviteHref([userId]) as never)} /> : null}
+
+      {me?.user_id === userId ? (
+        <Button title={t("share.myProfile")} variant="secondary" block onPress={() => shareText(myProfileText(p, city))} />
+      ) : null}
 
       <Reviews userId={userId} />
 

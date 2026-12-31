@@ -29,7 +29,7 @@ def _sql(query: str, *args: object) -> Any:
     import asyncpg
 
     async def run() -> Any:
-        conn = await asyncpg.connect(_dsn(), timeout=3)
+        conn = await asyncpg.connect(_dsn(), timeout=15)
         try:
             return await conn.fetch(query, *args)
         finally:
@@ -98,7 +98,9 @@ def test_request_is_idempotent_and_can_be_undone() -> None:
         assert first["request_id"] == again["request_id"]
         erase_after = datetime.fromisoformat(first["erase_after"])
         assert timedelta(days=6, hours=23) < erase_after - datetime.now(UTC) <= timedelta(days=7)
-        assert client.get(f"/v1/users/{me['user_id']}/public").status_code == 404  # hidden
+        assert (
+            client.get(f"/v1/users/{me['user_id']}/public", headers=me["auth"]).status_code == 404
+        )  # hidden
         refreshed = client.post("/v1/auth/refresh", json={"refresh_token": me["refresh_token"]})
         assert refreshed.status_code == 200  # can still open the app to cancel
 

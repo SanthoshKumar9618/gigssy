@@ -32,6 +32,8 @@ export const queryKeys = {
   notificationPrefs: ["me", "notification-prefs"] as const,
   conversations: ["conversations"] as const,
   blocks: ["blocks"] as const,
+  presence: (userIds: string[]) => ["presence", ...userIds] as const,
+  myPresence: ["me", "presence"] as const,
   consents: ["me", "consents"] as const,
   messages: (conversationId: string) => ["conversations", conversationId, "messages"] as const,
   kyc: ["kyc"] as const,
