@@ -52,7 +52,8 @@
       "package": "com.gigssy.app",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#16213D"
+        "monochromeImage": "./assets/images/monochrome-icon.png",
+        "backgroundColor": "#003B99"
       },
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO",
@@ -69,7 +70,8 @@
       [
         "expo-notifications",
         {
-          "color": "#16213D",
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#003B99",
           "defaultChannel": "default"
         }
       ],
@@ -79,7 +81,7 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#16213D"
+          "backgroundColor": "#003B99"
         }
       ],
       [

@@ -120,7 +120,7 @@ describe("Logo", () => {
   it("is announced once as 'Gigssy' and shows the tagline", async () => {
     await render(<Logo />);
     expect(screen.getByRole("image", { name: "Gigssy" })).toBeOnTheScreen();
-    expect(screen.getByText("Local gigs · Verified people")).toBeOnTheScreen();
+    expect(screen.getByText("Post your work, Find your gig.")).toBeOnTheScreen();
   });
 });
 

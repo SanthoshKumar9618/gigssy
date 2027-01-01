@@ -50,10 +50,14 @@ describe("icons and splash", () => {
     expect(png(appJson.icon)).toEqual({ width: 1024, height: 1024, alpha: false });
     expect(png(appJson.ios.icon)).toEqual({ width: 1024, height: 1024, alpha: false });
   });
-  it("Android adaptive icon is 1024x1024 on the brand navy", () => {
+  it("Android adaptive icon is 1024x1024 on the logo blue, with a one-colour version", () => {
     const fg = png(appJson.android.adaptiveIcon.foregroundImage);
     expect([fg.width, fg.height]).toEqual([1024, 1024]);
-    expect(appJson.android.adaptiveIcon.backgroundColor).toBe("#16213D");
+    expect(appJson.android.adaptiveIcon.backgroundColor).toBe("#003B99");
+    expect(plugin("expo-splash-screen").backgroundColor).toBe("#003B99");
+    // Android tints these two, so they must be see-through around the ticket.
+    expect(png(appJson.android.adaptiveIcon.monochromeImage)).toEqual({ width: 1024, height: 1024, alpha: true });
+    expect(png(String(plugin("expo-notifications").icon))).toEqual({ width: 96, height: 96, alpha: true });
   });
   it("splash image is square and big enough for the 200 pt logo", () => {
     const opts = plugin("expo-splash-screen");

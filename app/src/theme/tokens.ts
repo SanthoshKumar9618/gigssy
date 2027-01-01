@@ -1,6 +1,6 @@
 /**
  * Gigssy mobile design tokens (doc 10): Ink, Paper, Amber, Teal, Coral.
- * Ink (navy) and Amber are taken from the logo ("Gigssy logo.pdf", 3 Dec 2026).
+ * `brand` and `brandOrange` are the logo's colours (final logo, 1 Jan 2027); use them only with the logo.
  *
  * Screens never hard-code a colour, size or font: they use these names, so a brand change
  * is one edit here. Components in src/ui/ are the only place that turns tokens into styles.
@@ -10,13 +10,15 @@ import type { TextStyle } from "react-native";
 export const colors = {
   // Visual system v3 (design canvas, applied 17 Dec 2026): warm page, white cards, no big dark
   // areas, one vivid terracotta for the action that moves a gig forward (22 Dec 2026; it was a
-  // soft peach before). Only the logo keeps its own navy and amber. Contrast is checked in __tests__/visual-system.test.tsx (WCAG AA, 4.5:1).
+  // soft peach before). Only the logo has its own blue and orange. Contrast is checked in __tests__/visual-system.test.tsx (WCAG AA, 4.5:1).
   navy: "#0E1630", // shadows, and the place dot on the route map
-  ink: "#16213D", // logo navy: text, splash and app icon background
+  brand: "#003B99", // logo blue: also the splash and app icon background (app.json)
+  brandOrange: "#FD930C", // logo orange: the tagline on dark
+  ink: "#16213D", // text
   inkMuted: "#5A5F6E", // secondary text
   inkFaint: "#636878", // placeholders, quiet icons, input outlines
   paper: "#FAF7F0", // page background; cards sit on it in white
-  cream: "#F7F4EB", // logo ticket body
+  cream: "#F7F4EB", // warm off-white
   surface: "#FFFFFF",
   surfaceMuted: "#F1EEE8", // pressed rows, skeleton shapes, empty meters
   neutralSoft: "#EEF0F5", // a status that is over or says nothing special (Declined, Closed)
@@ -30,7 +32,7 @@ export const colors = {
   amberDeep: "#C2521D", // thin lines that must show on white: progress, meters, selected outline
   amberSoft: "#FCEBE1",
   amberInk: "#A3461A", // text on amberSoft
-  star: "#F1A93B", // rating stars (the logo's amber)
+  star: "#F1A93B", // rating stars
   teal: "#0F766E", // verified, success; white text on it is 5.5:1
   online: "#16A34A", // the dot of somebody who has the app open; coral when not. Dots only, 3.3:1
   tealSoft: "#DDF5F0",

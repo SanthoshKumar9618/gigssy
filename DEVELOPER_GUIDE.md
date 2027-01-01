@@ -1253,7 +1253,7 @@ curl.exe http://192.168.1.226:8081/status
 
 Start only **one** uvicorn. A second one can't get port 8080 and just confuses the logs.
 
-**The logo.** `Gigssy logo.pdf` holds one 3600×1920 picture (not vectors). `app/scripts/brand_assets.py` cuts the app images from it, without redrawing:
+**The logo (replaced on 1 Jan 2027, see section 188; this is the old one).** `Gigssy logo.pdf` holds one 3600×1920 picture (not vectors). `app/scripts/brand_assets.py` cuts the app images from it, without redrawing:
 
 | File | Used for |
 |---|---|
@@ -5580,6 +5580,40 @@ The site speaks four languages without a library: `t("English sentence")` looks 
 - *Load test: 3 of 783 messages were "lost". Were they?* No. The test's random ids sometimes had ten digits in a row, and chat masks phone numbers. With ids made of letters, 757 of 757 arrived. Check the measuring tool before the system.
 - *What is the limit?* About 40 messages a second per process next to normal browsing. A message costs ten short queries, because it checks blocks, suspension and unlock each time. More processes help at once; fewer queries would be the next step.
 - *Why did the demo seeder break without anybody noticing?* Two later rules (staff sign-in code, police checks off) stopped it, and its tests only looked at the data, not at a run. It was run in full this time.
+
+## 186. Plans and GST page: clearer layout (1 Jan 2027)
+
+**What changed.** The three plans are cards: price, price per month, then GST, Cashfree's fee and what is left. GST and free days are in their own box, the live numbers use the same tiles as the Overview, and "Change prices or GST" is at the top of the page. No number is calculated differently. Code: `admin/src/pages/PlanPage.tsx`, `perMonth` in `plan/logic.ts`, `.plan-*` in `staff.css`.
+
+**Interview points**
+- *Why did the old text touch the edge of the card?* `staff.css` takes the padding away from a card that starts with a table and gives the other lines a margin instead. This page set `margin: 0` inline, and an inline style wins over a stylesheet. Use classes, so the shared rule can work.
+- *How is "16% cheaper" worked out?* Price × 30 ÷ days of each plan, compared with the 1-month plan. Plans of 182 and 365 days can only be compared per day.
+
+## 187. Overview page: colour, charts, each queue once (1 Jan 2027)
+
+**What changed.** On top, five coloured tiles with the day's numbers. Then "Needs attention" (most urgent first, the wait on each row), with "All clear" and "Good to know" beside it. Below, two charts of the last 12 weeks, for admins only. The large tiles that repeated each queue are gone: a queue is now either waiting or clear, and both lead to its page. Code: `AdminDashboardPage.tsx`, `ops/ActivityCharts.tsx`, `needsAttention` in `ops/logic.ts`.
+
+**Interview points**
+- *Why was the first try not good enough?* It only made the boxes smaller. The same queues were still there twice, and the day's numbers were in the middle. Better order and no repeats helped more than smaller boxes.
+- *The charts read twelve weeks of data. Does that slow the page?* The tiles and the queues come from their own fast request and show first. The charts have their own request, kept for 5 minutes and shared with the Weekly metrics page through the same query key.
+- *Why does a reviewer not get an error there?* The API refuses them the weekly numbers, so the page doesn't ask. The check on the server stays; hiding the chart is only politeness.
+
+## 188. The final logo everywhere (1 Jan 2027)
+
+The owner's picture is kept as `brand/gigssy-logo-final.webp`. `app/scripts/brand_assets.py` builds every file from it in one run (app, admin, website), so the three can't drift apart:
+
+```powershell
+cd D:\Gigssy_Architecture_Bundle\gigssy_bundle; backend\.venv\Scripts\python app\scripts\brand_assets.py
+```
+
+- The ticket icon is drawn from its outlines (also saved as `brand/logo-mark.svg` and `brand/ticket.svg`), so it is sharp at 32 px and at 1024 px. The lettering is cut from the picture.
+- Logo colours: blue `#003B99`, orange `#FD930C`, cream `#FFFCEE`. Only the logo, app icon, splash, notification colour and browser bar use them; buttons and text keep the old theme.
+- Tagline: "Post your work, Find your gig." (app sign-in page, website footer). It stays in English, as part of the logo.
+- New for Android: `monochrome-icon.png` (themed icons) and `notification-icon.png` (status bar). Android uses only the see-through part of these, so a full-colour icon would show as a white square.
+
+**Interview points:**
+- *Why does the Android icon have a smaller ticket than the iPhone one?* Each launcher cuts its own shape. Only the middle circle (66 of 108 dp) is always visible, so the ticket takes 50% of the width.
+- *Can a new app icon go out as an over-the-air update?* No. Icon, splash and notification icon are inside the installed app, so they need a new build. Images used inside screens can go over the air, but only to builds with the same native code.
 
 ## 10. Troubleshooting: real errors we hit
 

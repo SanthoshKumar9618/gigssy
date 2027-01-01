@@ -1,156 +1,205 @@
-r"""Rebuild the app's brand images from the designer's logo PDF.
+r"""Build every Gigssy logo file (app, admin, website) from the final logo of 1 Jan 2027.
 
-    python -m venv .brandenv; .brandenv\Scripts\pip install pymupdf pillow
-    .brandenv\Scripts\python scripts/brand_assets.py "C:\path	o\Gigssy logo.pdf" assets/images
+    cd D:\Gigssy_Architecture_Bundle\gigssy_bundle
+    backend\.venv\Scripts\python app\scripts\brand_assets.py
 
-Writes icon.png, adaptive-icon.png, splash-icon.png, logo-mark.png, wordmark.png.
-The PDF (3 Dec 2026) holds one 3600x1920 picture; the pixel boxes below (ICON, TICKET,
-the lockup card) are measured on that sheet. A new sheet with a different layout needs new
-boxes; a vector (SVG) logo from the designer would make this script unnecessary.
-Note: the committed wordmark.png was trimmed once more by hand (8 px less padding).
+The ticket icon is drawn here from its outlines, so it is sharp at every size (and written as
+SVG to brand/). The "Gigssy" lettering is cut from brand/gigssy-logo-final.webp. Needs Pillow only.
 """
-import sys
-from collections import deque
 
-import pymupdf
-from PIL import Image
+import re
+from pathlib import Path
 
-pdf, out = sys.argv[1], sys.argv[2]
-doc = pymupdf.open(pdf)
-xref = doc[0].get_images(full=True)[0][0]
-pix = pymupdf.Pixmap(doc, xref)
-if pix.alpha or pix.n > 3:
-    pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-# ---- step 1: icons, splash, first-pass wordmark ------------------------------------------
-NAVY = (0x16, 0x21, 0x3D)
-ICON = (468, 496, 1246, 1272)          # navy app-icon square in the sheet
-TICKET = (615, 723, 1101, 1045)        # ticket inside it
-tcx, tcy = (TICKET[0] + TICKET[2]) / 2, (TICKET[1] + TICKET[3]) / 2
-tw = TICKET[2] - TICKET[0]
+ROOT = Path(__file__).resolve().parents[2]
+BRAND = ROOT / "brand"
+APP = ROOT / "app/assets/images"
+ADMIN = ROOT / "admin"
+SITE = ROOT / "website"
 
-def ticket_square(side):
-    """A square crop centred on the ticket; its edges are pure navy (inside the icon)."""
-    h = side / 2
-    return im.crop((round(tcx - h), round(tcy - h), round(tcx + h), round(tcy + h)))
+BLUE, ORANGE, CREAM = "#003B99", "#FD930C", "#FFFCEE"
 
-def on_navy(size, ticket_frac):
-    """Navy square canvas with the ticket at `ticket_frac` of the width (seamless paste)."""
-    inner = ticket_square(606)                      # 606 px stays inside the rounded icon
-    scale = (size * ticket_frac) / tw
-    inner = inner.resize((round(606 * scale),) * 2, Image.LANCZOS)
-    canvas = Image.new("RGB", (size, size), NAVY)
-    canvas.paste(inner, ((size - inner.width) // 2, (size - inner.height) // 2))
-    return canvas
+# Outlines traced from the owner's picture. Every "A" is a quarter circle.
+TICKET = (
+    "M407 411 H1084 V1148 H407 A130 130 0 0 1 277 1018 V900 Q277 876 300 867 "
+    "C337 852 361 820 361 780 C361 740 337 707 300 692 Q277 683 277 660 V541 A130 130 0 0 1 407 411 Z"
+)
+STUB = (
+    "M1084 411 H1202 A130 130 0 0 1 1332 541 V660 Q1332 685 1309 692 C1270 703 1244 740 1244 780 "
+    "C1244 820 1270 856 1309 868 Q1332 875 1332 900 V1018 A130 130 0 0 1 1202 1148 H1084 Z"
+)
+G_BLUE = (
+    "M590 497 H915 A55 55 0 0 1 970 552 V580 A55 55 0 0 1 915 635 H657 A55 55 0 0 0 602 690 V834 "
+    "A55 55 0 0 0 657 889 H757 A27 27 0 0 1 784 916 V1016 Q784 1028 772 1028 H590 A115 115 0 0 1 475 913 "
+    "V808 Q475 791 490 784 C503 777 512 765 512 748 C512 731 503 718 490 711 Q475 704 475 687 V612 "
+    "A115 115 0 0 1 590 497 Z"
+)
+G_ORANGE = (
+    "M765 703 H912 A60 60 0 0 1 972 763 V925 A103 103 0 0 1 869 1028 H835 Q817 1028 817 1010 V865 "
+    "A25 25 0 0 0 792 840 H765 A42 42 0 0 1 723 798 V745 A42 42 0 0 1 765 703 Z"
+)
+CENTRE = (804.5, 779.5)  # middle of the ticket
+TICKET_W = 1055
+SIDE = 1487  # the blue square around it
+CORNER = 350 / SIDE
+SS = 4  # draw this much larger, then shrink: smooth edges
 
-# iOS / store icon: full square, the OS rounds the corners. Same proportion as the design.
-on_navy(1024, 0.625).save(f"{out}/icon.png")
-# Android adaptive icon foreground: launchers crop to a circle/squircle using the middle
-# ~66%, so the ticket is smaller to stay inside that safe zone.
-on_navy(1024, 0.50).save(f"{out}/adaptive-icon.png")
-# Splash: the ticket on navy, shown at 200 dp on a navy background.
-on_navy(768, 0.80).save(f"{out}/splash-icon.png")
 
-# In-app logo mark: the rounded navy icon with transparent corners (white turned to alpha).
-mark = im.crop(ICON).convert("RGBA")
-px = mark.load()
-navy_avg = sum(NAVY) / 3
-for y in range(mark.height):
-    for x in range(mark.width):
-        r, g, b, _ = px[x, y]
-        avg = (r + g + b) / 3
-        near_edge = min(x, y, mark.width - 1 - x, mark.height - 1 - y) < mark.width * 0.3
-        if near_edge and avg > navy_avg + 8 and abs(r - g) < 12 and abs(g - b) < 12 and avg > 200 - 0:
-            # white card background (or its blend with navy at the rounded edge)
-            a = max(0.0, min(1.0, (255 - avg) / (255 - navy_avg)))
-            px[x, y] = (*NAVY, round(a * 255))
-mark.resize((288, 288), Image.LANCZOS).save(f"{out}/logo-mark.png")
+def outline(path: str) -> list[tuple[float, float]]:
+    """SVG path -> points."""
+    pts: list[tuple[float, float]] = []
+    x = y = 0.0
 
-# Wordmark "Gigssy" from the light lockup: navy text on white -> navy text on transparent.
-card = (1766, 380, 2984, 714)
-reg = im.crop(card)
-w, h = reg.size
-rp = reg.load()
-dark_cols = [x for x in range(w) if any(sum(rp[x, y]) < 400 for y in range(0, h, 2))]
-# the icon is the first dark run; the wordmark starts after the first gap > 20 px
-runs, start, prev = [], dark_cols[0], dark_cols[0]
-for x in dark_cols[1:]:
-    if x - prev > 20:
-        runs.append((start, prev)); start = x
-    prev = x
-runs.append((start, prev))
-wx0, wx1 = runs[1][0], runs[-1][1]
-rows = [y for y in range(h) if any(sum(rp[x, y]) < 400 for x in range(wx0, wx1 + 1, 2))]
-# the tagline is the last run of rows after a vertical gap
-runs_y, s, p = [], rows[0], rows[0]
-for y in rows[1:]:
-    if y - p > 12:
-        runs_y.append((s, p)); s = y
-    p = y
-runs_y.append((s, p))
-wy0, wy1 = runs_y[0][0], runs_y[-2][1] if len(runs_y) > 1 else runs_y[0][1]
-word = reg.crop((wx0 - 6, wy0 - 6, wx1 + 7, wy1 + 7)).convert("RGBA")
-wp = word.load()
-for y in range(word.height):
-    for x in range(word.width):
-        r, g, b, _ = wp[x, y]
-        a = max(0.0, min(1.0, (255 - (r + g + b) / 3) / (255 - navy_avg)))
-        wp[x, y] = (*NAVY, round(a * 255))
-word.save(f"{out}/wordmark.png")
-print("icon runs", runs, "wordmark rows", runs_y, "wordmark size", word.size)
-for n in ("icon", "adaptive-icon", "splash-icon", "logo-mark", "wordmark"):
-    i = Image.open(f"{out}/{n}.png"); print(n, i.size, i.mode)
+    def curve(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float) -> None:
+        for i in range(1, 41):
+            t = i / 40
+            a, b, c, d = (1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t**3
+            pts.append((a * x + b * x1 + c * x2 + d * x3, a * y + b * y1 + c * y2 + d * y3))
 
-# ---- step 2: logo mark with transparent corners, clean wordmark -------------------------
-NAVY = (0x16, 0x21, 0x3D); navy_avg = sum(NAVY) / 3
-ICON = (468, 496, 1246, 1272)
+    for cmd, args in re.findall(r"([MHVCQAZ])([^MHVCQAZ]*)", path):
+        n = [float(v) for v in args.split()]
+        if cmd == "M":
+            x, y = n
+            pts.append((x, y))
+        elif cmd == "H":
+            x = n[0]
+            pts.append((x, y))
+        elif cmd == "V":
+            y = n[0]
+            pts.append((x, y))
+        elif cmd == "C":
+            curve(*n)
+            x, y = n[4:]
+        elif cmd == "Q":
+            qx, qy, ex, ey = n
+            curve(
+                x + (qx - x) * 2 / 3,
+                y + (qy - y) * 2 / 3,
+                ex + (qx - ex) * 2 / 3,
+                ey + (qy - ey) * 2 / 3,
+                ex,
+                ey,
+            )
+            x, y = ex, ey
+        elif cmd == "A":
+            sweep, ex, ey = n[4:]
+            cx, cy = ex, y  # the corner this quarter circle rounds off
+            turn = (cx - x) * (ey - cy) - (cy - y) * (ex - cx)
+            if (turn > 0) != (sweep == 1):
+                cx, cy = x, ey
+            k = 0.5523
+            curve(
+                x + (cx - x) * k, y + (cy - y) * k, ex + (cx - ex) * k, ey + (cy - ey) * k, ex, ey
+            )
+            x, y = ex, ey
+    return pts
 
-# --- logo mark: only the white OUTSIDE the rounded square becomes transparent ----------
-pad = 6
-crop = im.crop((ICON[0] - pad, ICON[1] - pad, ICON[2] + pad, ICON[3] + pad))
-W, H = crop.size
-p = crop.load()
-def light(c): return sum(c) / 3 > 200 and max(c) - min(c) < 14   # white card bg
-outside = [[False] * W for _ in range(H)]
-q = deque([(0, 0), (W - 1, 0), (0, H - 1), (W - 1, H - 1)])
-for x, y in q: outside[y][x] = True
-while q:
-    x, y = q.popleft()
-    for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
-        if 0 <= nx < W and 0 <= ny < H and not outside[ny][nx] and light(p[nx, ny]):
-            outside[ny][nx] = True; q.append((nx, ny))
-mark = crop.convert("RGBA"); mp = mark.load()
-for y in range(H):
-    for x in range(W):
-        if outside[y][x]:
-            mp[x, y] = (*NAVY, 0)
-        elif any(0 <= x + dx < W and 0 <= y + dy < H and outside[y + dy][x + dx]
-                 for dx in (-2, -1, 0, 1, 2) for dy in (-2, -1, 0, 1, 2)):
-            # anti-aliased rim: navy blended with white -> navy with partial alpha
-            r, g, b, _ = mp[x, y]
-            a = max(0.0, min(1.0, (255 - (r + g + b) / 3) / (255 - navy_avg)))
-            mp[x, y] = (*NAVY, round(a * 255))
-mark = mark.crop(mark.getchannel("A").point(lambda v: 255 if v > 0 else 0).getbbox())
-mark.resize((288, 288), Image.LANCZOS).save(f"{out}/logo-mark.png")
 
-# --- wordmark: drop faint pixels (card border, paper tint), trim -----------------------
-w = Image.open(f"{out}/wordmark.png"); wp = w.load()
-for y in range(w.height):
-    for x in range(w.width):
-        r, g, b, a = wp[x, y]
-        if a < 40: wp[x, y] = (r, g, b, 0)
-bb = w.getchannel("A").point(lambda v: 255 if v > 120 else 0).getbbox()
-# the stray border is a thin full-height column at the far right: cut the bbox before it
-cols = [x for x in range(bb[0], bb[2]) if sum(1 for y in range(w.height) if wp[x, y][3] > 120) > 0]
-runs, s, prev = [], cols[0], cols[0]
-for x in cols[1:]:
-    if x - prev > 15: runs.append((s, prev)); s = x
-    prev = x
-runs.append((s, prev))
-x1 = runs[0][1] if len(runs) > 1 and runs[-1][1] - runs[-1][0] < 12 else bb[2]
-if len(runs) > 1 and runs[-1][1] - runs[-1][0] < 12:
-    x1 = max(r[1] for r in runs[:-1])
-w = w.crop((max(bb[0] - 4, 0), max(bb[1] - 4, 0), x1 + 5, min(bb[3] + 4, w.height)))
-w.save(f"{out}/wordmark.png")
-print("runs", runs, "wordmark", w.size, "mark", mark.size)
+def shape(path: str, size: int, share: float) -> Image.Image:
+    """Mask of one outline on a size x size square, the ticket taking `share` of the width."""
+    big = size * SS
+    s = big * share / TICKET_W
+    m = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(m).polygon(
+        [((x - CENTRE[0]) * s + big / 2, (y - CENTRE[1]) * s + big / 2) for x, y in outline(path)],
+        fill=255,
+    )
+    return m
+
+
+def ticket(size: int, share: float, background: str | None, rounded: bool = False) -> Image.Image:
+    big = size * SS
+    im = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    if background:
+        ImageDraw.Draw(im).rounded_rectangle(
+            (0, 0, big - 1, big - 1), CORNER * big if rounded else 0, fill=background
+        )
+    for path, colour in ((TICKET, CREAM), (STUB, ORANGE), (G_BLUE, BLUE), (G_ORANGE, ORANGE)):
+        im.paste(colour, (0, 0), shape(path, size, share))
+    im = im.resize((size, size), Image.Resampling.LANCZOS)
+    return im if rounded or not background else im.convert("RGB")
+
+
+def one_colour(size: int, share: float) -> Image.Image:
+    """White ticket with the G cut out: Android tints it (status bar, themed icons)."""
+    mask = ImageChops.lighter(shape(TICKET, size, share), shape(STUB, size, share))
+    for path in (G_BLUE, G_ORANGE):
+        mask = ImageChops.subtract(mask, shape(path, size, share))
+    big = size * SS
+    tear = big / 2 + (1084 - CENTRE[0]) * big * share / TICKET_W
+    half = big * share * 0.014
+    ImageDraw.Draw(mask).rectangle((tear - half, 0, tear + half, big), fill=0)
+    im = Image.new("RGBA", (size, size), (255, 255, 255, 0))
+    im.putalpha(mask.resize((size, size), Image.Resampling.LANCZOS))
+    return im
+
+
+def wordmark() -> Image.Image:
+    """The lettering: blue on transparent, edges cleaned."""
+    r = (
+        Image.open(BRAND / "gigssy-logo-final.webp")
+        .convert("RGB")
+        .crop((930, 222, 1385, 372))
+        .getchannel("R")
+    )
+    r = r.resize((r.width * 6, r.height * 6), Image.Resampling.LANCZOS).filter(
+        ImageFilter.GaussianBlur(4)
+    )
+    alpha = r.point(lambda v: max(0, min(255, round((128 - v) * 4 + 128))))
+    alpha = alpha.crop(alpha.getbbox())
+    alpha = alpha.resize((900, round(900 * alpha.height / alpha.width)), Image.Resampling.LANCZOS)
+    im = Image.new("RGBA", alpha.size, BLUE)
+    im.putalpha(alpha)
+    return im
+
+
+def svg(square: bool) -> str:
+    x0, y0 = CENTRE[0] - SIDE / 2, CENTRE[1] - SIDE / 2
+    box = f"{x0} {y0} {SIDE} {SIDE}" if square else "277 411 1055 737"
+    parts = (
+        [f'<rect x="{x0}" y="{y0}" width="{SIDE}" height="{SIDE}" rx="350" fill="{BLUE}"/>']
+        if square
+        else []
+    )
+    for path, colour in ((TICKET, CREAM), (STUB, ORANGE), (G_BLUE, BLUE), (G_ORANGE, ORANGE)):
+        parts.append(f'<path fill="{colour}" d="{path}"/>')
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{box}">\n  '
+        + "\n  ".join(parts)
+        + "\n</svg>\n"
+    )
+
+
+def main() -> None:
+    share = TICKET_W / SIDE
+    mark, word = ticket(288, share, BLUE, rounded=True), wordmark()
+
+    ticket(1024, share, BLUE).save(APP / "icon.png")
+    ticket(1024, 0.50, BLUE).save(APP / "adaptive-icon.png")  # inside Android's safe circle
+    one_colour(1024, 0.50).save(APP / "monochrome-icon.png")
+    one_colour(96, 0.96).save(APP / "notification-icon.png")
+    ticket(768, 0.80, BLUE).save(APP / "splash-icon.png")
+    for folder in (APP, ADMIN / "src/assets", SITE / "src/assets"):
+        mark.save(folder / "logo-mark.png")
+        word.save(folder / "wordmark.png", optimize=True)
+    for folder in (ADMIN / "public", SITE / "public"):
+        ticket(96, share, BLUE, rounded=True).save(folder / "favicon.png")
+        ticket(180, share, BLUE).save(folder / "apple-touch-icon.png")
+
+    # The picture shown when somebody shares the website: only its logo row is replaced.
+    card = Image.open(SITE / "public/share.png").convert("RGB")
+    card.paste(card.getpixel((20, 20)), (60, 50, 700, 160))
+    small = ticket(92, share, BLUE, rounded=True)
+    card.paste(small, (72, 60), small)
+    name = word.resize((178, round(178 * word.height / word.width)), Image.Resampling.LANCZOS)
+    card.paste(name, (184, 60 + (92 - name.height) // 2 + 4), name)
+    card.save(SITE / "public/share.png", optimize=True)
+
+    (BRAND / "logo-mark.svg").write_text(svg(True), encoding="utf-8", newline="\n")
+    (BRAND / "ticket.svg").write_text(svg(False), encoding="utf-8", newline="\n")
+    print("wordmark", word.size)
+
+
+if __name__ == "__main__":
+    main()

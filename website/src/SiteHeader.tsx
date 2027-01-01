@@ -27,7 +27,7 @@ export function SiteHeader() {
       <div className="ps-wrap ps-header-row">
         <Link to="/" className="ps-logo" aria-label="Gigssy home">
           <img src={MARK} alt="" width={40} height={40} />
-          <img src={WORDMARK} alt="" width={78} height={25} />
+          <img src={WORDMARK} alt="" width={85} height={27} />
         </Link>
         <select
           className="ps-language"

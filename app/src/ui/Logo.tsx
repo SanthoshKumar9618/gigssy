@@ -1,18 +1,18 @@
 import React from "react";
 import { Image, StyleSheet, View } from "react-native";
-// Generated from the designer's "Gigssy logo.pdf" (see DEVELOPER_GUIDE section 29).
+// Made by scripts/brand_assets.py from the final logo (see DEVELOPER_GUIDE section 188).
 import MARK from "../../assets/images/logo-mark.png";
 import WORDMARK from "../../assets/images/wordmark.png";
 import { colors, fonts, spacing } from "../theme/tokens";
 import { Text } from "./Text";
 
-const WORDMARK_RATIO = 648 / 218; // width / height of wordmark.png
+const WORDMARK_RATIO = 900 / 287; // width / height of wordmark.png
 
 export interface LogoProps {
   /** Height of the icon in dp; the wordmark scales with it. */
   size?: number;
   tagline?: boolean;
-  /** On the navy brand colour: wordmark and tagline turn light. */
+  /** On a dark background: white wordmark, orange tagline. */
   onDark?: boolean;
 }
 
@@ -34,8 +34,8 @@ export function Logo({ size = 56, tagline = true, onDark = false }: LogoProps) {
           resizeMode="contain"
         />
         {tagline ? (
-          <Text variant="label" color={onDark ? "star" : "amberInk"} style={styles.tagline}>
-            Local gigs · Verified people
+          <Text variant="caption" color={onDark ? "brandOrange" : "brand"} style={styles.tagline}>
+            Post your work, Find your gig.
           </Text>
         ) : null}
       </View>
@@ -46,5 +46,5 @@ export function Logo({ size = 56, tagline = true, onDark = false }: LogoProps) {
 const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center" },
   text: { gap: spacing.xs },
-  tagline: { fontFamily: fonts.mono, letterSpacing: 1.2 },
+  tagline: { fontFamily: fonts.sansSemi },
 });

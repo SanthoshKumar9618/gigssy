@@ -167,7 +167,11 @@ describe("maps in release builds (M8)", () => {
 describe("push (F2.6) build config", () => {
   it("expo-notifications plugin uses the brand colour and the app's 'default' channel", () => {
     const entry = appJson.plugins.find((p: unknown) => Array.isArray(p) && p[0] === "expo-notifications");
-    expect(entry?.[1]).toEqual({ color: "#16213D", defaultChannel: "default" });
+    expect(entry?.[1]).toEqual({
+      icon: "./assets/images/notification-icon.png",
+      color: "#003B99",
+      defaultChannel: "default",
+    });
   });
 
   it("google-services.json is optional and never committed", () => {

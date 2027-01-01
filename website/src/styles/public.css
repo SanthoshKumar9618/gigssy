@@ -1070,6 +1070,28 @@
   padding-bottom: 2rem;
 }
 
+.public-site .ps-footer-logo {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  margin-bottom: 1rem;
+}
+
+.public-site .ps-footer-logo > div {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.public-site .ps-footer-logo div img {
+  filter: brightness(0) invert(1); /* the blue lettering in white, as in the logo for dark backgrounds */
+}
+
+.public-site .ps-footer-logo span {
+  color: #fd930c; /* logo orange */
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
 .public-site .ps-footer nav {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));

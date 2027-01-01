@@ -98,16 +98,16 @@ gig addresses): say Yes. Purchases: Yes (worker plans, gig boosts). Expected: Pl
 "Teen"/"12+" because of user interaction. Gigssy is meant for adults (18+): **owner to
 decide** how to enforce that. Today nothing checks age (KYC checks identity, not date of birth).
 
-## 7. Icons and splash (checked 9 Dec 2026)
+## 7. Icons and splash (new logo, 1 Jan 2027)
 
 | Asset | Size | Check |
 |---|---|---|
-| `assets/images/icon.png` | 1024 x 1024, RGB | No transparency (App Store rule) ✅. Logo uses 63% of the width |
-| `assets/images/adaptive-icon.png` | 1024 x 1024 on `#16213D` | Logo within 50% of the width: inside Android's 66% safe circle, so no launcher crops it ✅ |
-| `assets/images/splash-icon.png` | 768 x 768 | Shown 200 pt wide on navy: sharp at @3x ✅ |
+| `assets/images/icon.png` | 1024 x 1024, RGB | No transparency (App Store rule) ✅. Logo uses 71% of the width |
+| `assets/images/adaptive-icon.png` | 1024 x 1024 on `#003B99` | Logo within 50% of the width: inside Android's 66% safe circle, so no launcher crops it ✅ |
+| `assets/images/splash-icon.png` | 768 x 768 | Shown 200 pt wide on logo blue: sharp at @3x ✅ |
 
 Still to look at on a real build: the icon on a light and a dark home screen, and the splash
-on a small phone. Android 13 "themed icons" need a one-colour `monochromeImage`; optional, not added.
+on a small phone. Android 13 "themed icons" use `monochrome-icon.png`; the status bar uses `notification-icon.png`.
 
 ## 8. Screenshots (taken from the preview build, real staging data: no mock-ups)
 
