@@ -21,12 +21,15 @@ vi.mock("../../auth/AuthContext", () => ({
 type Route = (url: string, init?: RequestInit) => unknown;
 let calls: Array<{ url: string; method: string; body: unknown }> = [];
 
+/** What the charts on the Overview ask for; no weeks = "nothing yet". */
+const WEEKS = { generated_at: "2027-01-01T06:00:00Z", weeks: [], freelancer_cohorts: [], client_cohorts: [] };
+
 function serve(route: Route) {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null });
-      const out = route(url, init);
+      const out = url.includes("/metrics/weekly") ? WEEKS : route(url, init);
       if (out instanceof Response) return out;
       return new Response(JSON.stringify(out), { status: 200, headers: { "Content-Type": "application/json" } });
     })
@@ -86,46 +89,65 @@ const KPIS: OpsKpiSnapshot = {
 };
 
 describe("KPI page", () => {
-  it("shows every queue, links to it and flags what misses its target", async () => {
+  const box = () => screen.findByRole("region", { name: "Needs attention" });
+  const clear = () => screen.getByRole("region", { name: "All clear" });
+
+  it("shows each queue once: waiting with its page and age, or as clear", async () => {
     serve(() => KPIS);
     show(<AdminDashboardPage />);
-    const stuck = await screen.findByRole("link", { name: "Deletions stuck (target 0): 1" });
+    const waiting = await box();
+    const stuck = within(waiting).getByRole("link", { name: "Review 1 account deletion stuck" });
     expect(stuck.getAttribute("href")).toBe("/admin/deletions?show=stuck");
-    expect(stuck.style.borderColor).toBe("var(--color-coral)");
-    const kyc = screen.getByRole("link", { name: "Oldest KYC wait (target < 2 h): 2 h" });
-    expect(kyc.style.borderColor).toBe("var(--color-coral)"); // 150 min > 2 h
-    expect(screen.getByRole("link", { name: "Dead letters (target 0): 0" }).style.borderColor).toBe(
-      "transparent"
-    );
+    const kyc = within(waiting).getByText("3 IDs to review").closest("li")!;
+    expect(kyc.textContent).toContain("2 h"); // 150 min
+    expect(kyc.querySelector(".wait-pill.coral")).toBeTruthy(); // over its 2 h target
+    expect(within(clear()).getByRole("link", { name: "Dead letters" }).getAttribute("href")).toBe("/admin/dead-letters");
+    expect(within(waiting).queryByText(/background event/)).toBeNull();
     expect(screen.queryByText(/police/i)).toBeNull();
   });
 
   it("F5.3: the money queues link to refunds and orders; a failed refund is red", async () => {
     serve(() => KPIS);
     show(<AdminDashboardPage />);
-    const failed = await screen.findByRole("link", { name: "Refunds failed (target 0): 1" });
+    const failed = within(await box()).getByRole("link", { name: "Review 1 refund failed" });
     expect(failed.getAttribute("href")).toBe("/admin/payments");
-    expect(failed.style.borderColor).toBe("var(--color-coral)");
-    expect(screen.getByRole("link", { name: "Oldest refund waiting: none waiting" })).toBeTruthy();
-    const stuck = screen.getByRole("link", { name: "Paid, not unlocked > 10 min (target 0): 0" });
-    expect(stuck.getAttribute("href")).toBe("/admin/orders");
+    expect(failed.className).toContain("btn-primary");
+    expect(within(clear()).getByRole("link", { name: "Refunds" }).getAttribute("href")).toBe("/admin/payments");
+    expect(within(clear()).getByRole("link", { name: "Paid, not unlocked" }).getAttribute("href")).toBe("/admin/orders");
   });
 
-  it("says 'none waiting' instead of an age for an empty queue", async () => {
-    serve(() => ({ ...KPIS, kyc_queue_depth: 0, oldest_kyc_minutes: 0 }));
+  it("keeps the numbers that are not a queue", async () => {
+    serve(() => KPIS);
     show(<AdminDashboardPage />);
-    expect(await screen.findByRole("link", { name: "Oldest KYC wait (target < 2 h): none waiting" })).toBeTruthy();
-    expect(screen.queryByText("Can't load KPIs")).toBeNull();
-    expect(calls.map((c) => new URL(c.url).pathname).sort()).toEqual(["/admin/v1/kpis", "/admin/v1/maps/usage"]);
+    expect(await screen.findByRole("link", { name: "No-shows (7 days): 5" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "People who can't apply now: 1" }).dataset.tone).toBe("amber");
+    expect(screen.getByRole("link", { name: "Deletions waiting or running: 2" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open jobs: 12" }).getAttribute("href")).toBe("/admin/jobs?status=open");
+    expect(screen.getByRole("link", { name: "Paid for plans today (since midnight): ₹76" })).toBeTruthy();
+    expect(screen.getByText("25%")).toBeTruthy();
+  });
+
+  it("asks for the weekly charts only for an admin: the API refuses a reviewer", async () => {
+    const paths = () => calls.map((c) => new URL(c.url).pathname).sort();
+    serve(() => KPIS);
+    show(<AdminDashboardPage />);
+    await waitFor(() => expect(paths()).toEqual(["/admin/v1/kpis", "/admin/v1/maps/usage", "/admin/v1/metrics/weekly"]));
+    cleanup();
+    calls = [];
+    auth.roles = ["reviewer"];
+    show(<AdminDashboardPage />);
+    await box();
+    expect(paths()).toEqual(["/admin/v1/kpis", "/admin/v1/maps/usage"]);
   });
 
   it("shows dashes, not zeros, when the numbers can't load", async () => {
     serve(() => problem(500, "INTERNAL", "boom"));
     show(<AdminDashboardPage />);
     expect(await screen.findByText("Can't load KPIs")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open reports: —" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open jobs: —" })).toBeTruthy();
     // never claim "all clear" without numbers
     expect(screen.queryByRole("region", { name: "Needs attention" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "All clear" })).toBeNull();
   });
 
   it("puts what needs a person first, late ones on top, and lists the clear queues", async () => {
@@ -138,7 +160,6 @@ describe("KPI page", () => {
       "Review 1 account deletion stuck",
       "Review 2 open reports",
     ]);
-    expect(within(box).getByText("Dead letters")).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toMatch(/^Good (morning|afternoon|evening), Test$/);
   });
 
@@ -150,19 +171,15 @@ describe("KPI page", () => {
     expect(first.textContent).toMatch(/background worker is not running/);
     expect(first.textContent).toMatch(/No running worker/);
     expect(within(first).queryByRole("link")).toBeNull();
-    const seen = screen.getByText("Worker last seen").closest(".kpi-tile") as HTMLElement;
-    expect(seen.textContent).toMatch(/not running/);
-    expect(seen.style.borderColor).toBe("var(--color-coral)");
-    const waiting = screen.getByText("Oldest event waiting for the worker").closest(".kpi-tile") as HTMLElement;
-    expect(waiting.textContent).toMatch(/7 min/);
-    expect(waiting.style.borderColor).toBe("var(--color-coral)");
+    expect(screen.getByRole("link", { name: "Worker last seen (every 30 s): not running" }).dataset.tone).toBe("coral");
+    expect(screen.getByRole("link", { name: "Oldest event for the worker: 7 min" }).dataset.tone).toBe("coral");
   });
 
   it("S3: a running worker is listed as clear", async () => {
     serve(() => KPIS);
     show(<AdminDashboardPage />);
-    const box = await screen.findByRole("region", { name: "Needs attention" });
-    expect(within(box).getByText("Worker")).toBeTruthy();
+    await box();
+    expect(within(clear()).getByText("Worker")).toBeTruthy();
     expect(screen.getByText("12 s ago")).toBeTruthy();
     expect(screen.getByText("nothing waiting")).toBeTruthy();
   });

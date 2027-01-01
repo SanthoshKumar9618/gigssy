@@ -1314,7 +1314,7 @@ html:has(.admin-shell) {
     position: relative; /* holds the hidden words, so they can't stretch the scroll area */
   }
 
-  [data-collapsed="true"] .nav-count {
+  [data-collapsed="true"] .admin-nav .nav-count {
     position: absolute;
     top: 2px;
     right: 2px;
@@ -1379,6 +1379,9 @@ html:has(.admin-shell) {
 }
 
 .attention-list {
+  display: grid;
+  gap: 1px; /* the lines between the rows */
+  background: var(--color-row-line);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1388,31 +1391,15 @@ html:has(.admin-shell) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 16px;
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--color-row-line);
+  gap: 12px 14px;
+  padding: 12px 20px;
+  background: var(--color-surface);
 }
 
 .attention-text {
   flex: 1 1 200px;
   display: grid;
   gap: 2px;
-}
-
-.attention-wait {
-  min-width: 80px;
-  text-align: right;
-}
-
-.all-clear {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 14px 20px;
-  background: #fbfcfe;
-  font-size: 0.8125rem;
-  font-weight: 600;
 }
 
 .clear-pill {
@@ -1910,9 +1897,8 @@ a.kpi-tile:hover {
 }
 
 @media (max-width: 480px) {
-  .attention-wait {
-    margin-left: 64px; /* under the text, past the icon */
-    text-align: left;
+  .wait-pill {
+    margin-left: 50px; /* under the text, past the icon */
   }
 
   .attention-row .btn {
@@ -2089,4 +2075,283 @@ a.kpi-tile:hover {
 .excel-filters {
   justify-content: flex-start;
   gap: 16px;
+}
+
+/* ------------------------------------------------------------------ plans and GST */
+.plan-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 16px;
+}
+
+.plan-card {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+}
+
+.plan-card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--color-ink-muted);
+  font-size: 0.8125rem;
+}
+
+.plan-card-head h2 {
+  margin: 0;
+  color: var(--color-ink);
+  font-size: 1.05rem;
+}
+
+.plan-price {
+  margin: 4px 0 0;
+  font-family: var(--font-display);
+  font-size: 2.25rem;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.plan-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.plan-saves {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--color-teal-soft);
+  color: var(--color-teal-ink);
+  font-size: 0.75rem;
+}
+
+.plan-card dl {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border);
+  font-size: 0.875rem;
+}
+
+.plan-card dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plan-card dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-card .plan-keep dt,
+.plan-card .plan-keep dd {
+  color: var(--color-teal-ink);
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+/* ------------------------------------------------------------------ overview */
+.today-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 14px;
+}
+
+.today-tile {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: 2px;
+  padding: 18px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+
+.today-tile.violet {
+  background: #f1edff;
+}
+
+.today-tile.blue {
+  background: #e6f0ff;
+}
+
+.today-tile.teal {
+  background: #dff5f0;
+}
+
+.today-tile.gold {
+  background: #fdf3cf;
+}
+
+.today-tile.gold .icon-tile {
+  color: #7a5200;
+}
+
+.today-tile.amber {
+  background: #fdeadf;
+}
+
+.today-tile .icon-tile {
+  background: var(--color-surface);
+}
+
+a.today-tile:hover {
+  box-shadow: 0 2px 4px rgba(14, 22, 48, 0.08), 0 10px 24px rgba(14, 22, 48, 0.1);
+}
+
+@media (max-width: 480px) {
+  .today-tile:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+.today-value {
+  margin-top: 12px;
+  color: var(--color-ink);
+  font-family: var(--font-display);
+  font-size: 2.125rem;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.today-label {
+  color: var(--color-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.overview-cols {
+  display: grid;
+  align-items: start;
+  gap: 16px;
+}
+
+.overview-side {
+  display: grid;
+  gap: 16px;
+}
+
+@media (min-width: 1000px) {
+  .overview-cols {
+    grid-template-columns: minmax(0, 1.75fr) minmax(280px, 1fr);
+  }
+
+  .overview-side:only-child {
+    grid-column: 1 / -1;
+  }
+}
+
+.overview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.875rem;
+}
+
+.overview-head h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.wait-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--color-amber-soft);
+  color: var(--color-amber-ink);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.wait-pill.coral {
+  background: var(--color-coral-soft);
+  color: var(--color-coral-ink);
+}
+
+.clear-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 20px 18px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.queue-card {
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.queue-card h2 {
+  margin: 0;
+  padding: 14px 20px 10px;
+  font-size: 1rem;
+}
+
+.queue-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 8px 16px 8px 20px;
+  border-top: 1px solid var(--color-row-line);
+  font-size: 0.875rem;
+}
+
+.queue-line:hover {
+  background: var(--color-paper);
+}
+
+.queue-line > svg {
+  flex: none;
+  color: var(--color-ink-muted);
+}
+
+.queue-line > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.queue-line small {
+  margin-left: 8px;
+  color: var(--color-ink-muted);
+  font-size: 0.75rem;
+}
+
+.queue-line strong {
+  padding: 2px 10px;
+  border-radius: 999px;
+  color: var(--color-ink);
+  white-space: nowrap;
+}
+
+.queue-line[data-tone="amber"] strong {
+  background: var(--color-amber-soft);
+  color: var(--color-amber-ink);
+}
+
+.queue-line[data-tone="coral"] strong {
+  background: var(--color-coral-soft);
+  color: var(--color-coral-ink);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

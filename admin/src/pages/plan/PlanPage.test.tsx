@@ -71,17 +71,18 @@ afterEach(() => {
 describe("PlanPage", () => {
   it("shows the three prices, the GST inside them, what is kept, and the live numbers", async () => {
     show();
-    const month = (await screen.findByText("1 month")).closest("tr")!;
-    expect([...month.cells].map((c) => c.textContent)).toEqual(["1 month (30 days)", "₹59", "₹9", "₹48.85"]);
-    const year = screen.getByText("1 year").closest("tr")!;
-    expect([...year.cells].map((c) => c.textContent)).toEqual(["1 year (365 days)", "₹529", "₹80.69", "₹437.99"]);
-    expect(screen.getByText(/not set/)).toBeTruthy();
+    const card = (name: string) => screen.getByRole("region", { name }).textContent;
+    await screen.findByText("1 month");
+    expect(card("1 month")).toBe("1 month30 days₹59GST includedGST− ₹9Cashfree's fee− ₹1.15You keep₹48.85");
+    expect(card("6 months")).toContain("about ₹49 a month16% cheaper");
+    expect(card("1 year")).toContain("₹529GST included · about ₹43 a month26% cheaperGST− ₹80.69Cashfree's fee− ₹10.32You keep₹437.99");
+    expect(screen.getByText("Not set")).toBeTruthy();
     expect(screen.getByText("₹231.28")).toBeTruthy();
   });
 
   it("an admin changes one price: only that and the reason are sent", async () => {
     show();
-    fireEvent.click(await screen.findByText("Change prices or GST…"));
+    fireEvent.click(await screen.findByText("Change prices or GST"));
     fireEvent.change(screen.getByLabelText(/1 month, in rupees/), { target: { value: "69" } });
     expect(screen.getByText("You keep about ₹57.12")).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/Why\?/), { target: { value: "pilot price" } });
@@ -95,7 +96,7 @@ describe("PlanPage", () => {
 
   it("won't save a wrong GST number", async () => {
     show();
-    fireEvent.click(await screen.findByText("Change prices or GST…"));
+    fireEvent.click(await screen.findByText("Change prices or GST"));
     fireEvent.change(screen.getByLabelText(/GST number/), { target: { value: "12345" } });
     fireEvent.click(screen.getByText("Save changes"));
     expect((await screen.findByRole("alert")).textContent).toMatch(/isn't a GST number/);
@@ -106,6 +107,6 @@ describe("PlanPage", () => {
     auth.roles = ["reviewer"];
     show();
     expect(await screen.findByText(/Only admins can change them/)).toBeTruthy();
-    expect(screen.queryByText("Change prices or GST…")).toBeNull();
+    expect(screen.queryByText("Change prices or GST")).toBeNull();
   });
 });

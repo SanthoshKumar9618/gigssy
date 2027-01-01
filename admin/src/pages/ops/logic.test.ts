@@ -55,7 +55,7 @@ describe("KPI targets", () => {
     const kpis = { open_reports: 0 } as unknown as OpsKpiSnapshot;
     const { waiting, clear } = needsAttention(kpis);
     expect(waiting).toEqual([]);
-    expect(clear).not.toContain("Worker");
+    expect(clear.map((c) => c.name)).not.toContain("Worker");
   });
 });
 
@@ -108,7 +108,7 @@ describe("dashboard attention list", () => {
     const { waiting, clear } = needsAttention(kpis({ refunds_waiting: 1, oldest_refund_minutes: 20 }));
     expect(waiting).toMatchObject([{ title: "1 refund waiting", minutes: 20, tone: "amber", to: "/admin/payments" }]);
     expect(clear).toHaveLength(9);
-    expect(clear).not.toContain("Refunds");
+    expect(clear.map((c) => c.name)).not.toContain("Refunds");
   });
 
   it("puts late queues before longer but still on-time waits", () => {

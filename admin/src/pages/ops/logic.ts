@@ -78,6 +78,12 @@ export interface AttentionItem {
   tone: "amber" | "coral";
 }
 
+/** A queue with nothing in it, and its page. */
+export interface ClearQueue {
+  name: string;
+  to: string;
+}
+
 type Queue = Pick<AttentionItem, "key" | "name" | "detail" | "to"> & {
   one: string;
   many: string;
@@ -98,9 +104,9 @@ const QUEUES: Queue[] = [
 ];
 
 /** Splits the queues into what needs a person (red first, then longest wait) and what is clear. */
-export function needsAttention(kpis: OpsKpiSnapshot): { waiting: AttentionItem[]; clear: string[] } {
+export function needsAttention(kpis: OpsKpiSnapshot): { waiting: AttentionItem[]; clear: ClearQueue[] } {
   const waiting: AttentionItem[] = [];
-  const clear: string[] = [];
+  const clear: ClearQueue[] = [];
   // Undefined = an older API without the field: say nothing rather than guess.
   let worker: AttentionItem | null = null;
   if (kpis.worker_last_seen_seconds !== undefined) {
@@ -115,13 +121,13 @@ export function needsAttention(kpis: OpsKpiSnapshot): { waiting: AttentionItem[]
         tone: "coral",
       };
     } else {
-      clear.push("Worker");
+      clear.push({ name: "Worker", to: "/admin/health" });
     }
   }
   for (const { one, many, age, ...q } of QUEUES) {
     const count = kpis[q.key] ?? 0;
     if (!count) {
-      clear.push(q.name);
+      clear.push({ name: q.name, to: q.to ?? "/admin" });
       continue;
     }
     const minutes = age ? (kpis[age] ?? undefined) : undefined;

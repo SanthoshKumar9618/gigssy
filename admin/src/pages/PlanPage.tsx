@@ -1,12 +1,13 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarCheck, RefreshCw } from "lucide-react";
+import { CalendarCheck, Pencil, RefreshCw } from "lucide-react";
 import { ApiError, formatPaise, gigssyWebApi } from "../api/client";
 import type { PlanSettings } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { Notice, type NoticeValue } from "../components/Notice";
 import { PageTitle } from "../components/PageTitle";
-import { PLAN_NAME, type PlanCode, type PlanForm, formFrom, percentToBps, planChange, planFormProblem, pricesLine, youKeep } from "./plan/logic";
+import { Section } from "../components/Section";
+import { PLAN_NAME, CASHFREE_FEE_BPS, type PlanCode, type PlanForm, formFrom, percentToBps, planChange, perMonth, planFormProblem, pricesLine, youKeep } from "./plan/logic";
 import { rupeesToPaise } from "./payments/logic";
 import { when } from "./users/logic";
 
@@ -21,12 +22,12 @@ function describeError(err: unknown): string {
 }
 
 const STAT_LABELS: [key: string, label: string, money?: boolean][] = [
-  ["with_access", "Workers with access now"],
-  ["paying", "On a paid plan now"],
+  ["with_access", "Workers who can apply"],
+  ["paying", "On a paid plan"],
   ["autopay_active", "Auto-pay on"],
-  ["autopay_halted", "Auto-pay halted (payment failing)"],
-  ["paid_30d", "Plans paid, last 30 days"],
-  ["revenue_30d_paise", "Plan revenue, last 30 days (GST incl.)", true],
+  ["autopay_halted", "Auto-pay stopped, payment failing"],
+  ["revenue_30d_paise", "Plan sales, last 30 days", true],
+  ["paid_30d", "Plans sold, last 30 days"],
   ["referral_grants_30d", "Referral rewards, last 30 days"],
 ];
 
@@ -50,9 +51,16 @@ export function PlanPage() {
           first, and a referral gives both people more when the new person&apos;s ID is approved. Changes apply to new
           payments; a running auto-pay keeps the amount it was set up with.
         </PageTitle>
-        <button type="button" className="btn btn-outline" onClick={() => void plan.refetch()} disabled={plan.isFetching}>
-          <RefreshCw size={16} /> Refresh
-        </button>
+        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+          {isAdmin && s && !editing && (
+            <button type="button" className="btn btn-teal" onClick={() => setEditing(true)}>
+              <Pencil size={16} /> Change prices or GST
+            </button>
+          )}
+          <button type="button" className="btn btn-outline" onClick={() => void plan.refetch()} disabled={plan.isFetching}>
+            <RefreshCw size={16} /> Refresh
+          </button>
+        </div>
       </div>
 
       {notice && <Notice value={notice} onClose={() => setNotice(null)} />}
@@ -67,50 +75,6 @@ export function PlanPage() {
         </p>
       ) : (
         <>
-          <div className="card" style={{ display: "grid", gap: "0.5rem" }}>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Plan</th>
-                  <th>Price (GST included)</th>
-                  <th>GST in it</th>
-                  <th>You keep</th>
-                </tr>
-              </thead>
-              <tbody>
-                {s.options.map((o) => (
-                  <tr key={o.code}>
-                    <td>
-                      {PLAN_NAME[o.code]} <span style={{ color: "var(--color-ink-muted)" }}>({o.period_days} days)</span>
-                    </td>
-                    <td className="mono">{formatPaise(o.price_paise)}</td>
-                    <td className="mono">{formatPaise(o.gst_paise)}</td>
-                    <td className="mono">{formatPaise(youKeep(o.price_paise, s.gst_bps))}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p style={{ margin: 0, color: "var(--color-ink-muted)", fontSize: "0.85rem" }}>
-              You keep: after GST and Cashfree&apos;s fee, about 1.95%. Your settlement report has the exact fee.
-            </p>
-            <p style={{ margin: 0 }}>
-              GST <strong>{s.gst_bps / 100}%</strong> · GST number:{" "}
-              <strong className="mono">{s.gstin ?? "not set (receipts don't show one)"}</strong>
-            </p>
-            <p style={{ margin: 0 }}>
-              Free days for a new account: <strong>{s.welcome_days}</strong> · per referral (each person): <strong>{s.referral_days}</strong>
-            </p>
-            {s.updated_at && <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>Last changed {when(s.updated_at)}</p>}
-            {!isAdmin && <p style={{ margin: 0, color: "var(--color-ink-muted)" }}>You can read the plans. Only admins can change them.</p>}
-            {isAdmin && !editing && (
-              <div>
-                <button type="button" className="btn btn-teal" onClick={() => setEditing(true)}>
-                  Change prices or GST…
-                </button>
-              </div>
-            )}
-          </div>
-
           {isAdmin && editing && (
             <ChangeForm
               current={s}
@@ -124,22 +88,101 @@ export function PlanPage() {
             />
           )}
 
-          <div className="card">
-            <h2 style={{ marginTop: 0, fontSize: "1.1rem" }}>Right now</h2>
-            <dl style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: "0.75rem", margin: 0 }}>
-              {STAT_LABELS.map(([key, label, money]) => (
-                <div key={key}>
-                  <dt style={{ color: "var(--color-ink-muted)", fontSize: "0.85rem" }}>{label}</dt>
-                  <dd style={{ margin: 0, fontSize: "1.3rem" }} className="mono">
-                    {money ? formatPaise(s.stats[key] ?? 0) : (s.stats[key] ?? 0)}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+          {!isAdmin && <p className="muted-line">You can read the plans. Only admins can change them.</p>}
+
+          <div className="plan-cards">
+            {s.options.map((o) => (
+              <PlanCard key={o.code} option={o} options={s.options} gstBps={s.gst_bps} />
+            ))}
           </div>
+          <p className="muted-line">
+            Cashfree&apos;s fee is an estimate, about {CASHFREE_FEE_BPS / 100}%. Your settlement report has the exact fee.
+          </p>
+
+          <Section title="GST and free days" aside={s.updated_at ? `last changed ${when(s.updated_at)}` : undefined}>
+            <dl className="facts">
+              <div>
+                <dt>GST</dt>
+                <dd>
+                  {s.gst_bps / 100}%<small>inside every price</small>
+                </dd>
+              </div>
+              <div>
+                <dt>GST number</dt>
+                <dd>
+                  {s.gstin ? <span className="mono">{s.gstin}</span> : "Not set"}
+                  <small>{s.gstin ? "shown on receipts" : "receipts don't show one"}</small>
+                </dd>
+              </div>
+              <div>
+                <dt>New account</dt>
+                <dd>
+                  {s.welcome_days} free days<small>before the first payment</small>
+                </dd>
+              </div>
+              <div>
+                <dt>Referral</dt>
+                <dd>
+                  {s.referral_days} free days<small>for each of the two people</small>
+                </dd>
+              </div>
+            </dl>
+          </Section>
+
+          <section aria-label="Right now" style={{ display: "grid", gap: "0.75rem" }}>
+            <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Right now</h2>
+            <dl className="kpi-grid" style={{ margin: 0 }}>
+              {STAT_LABELS.map(([key, label, money]) => {
+                const value = s.stats[key] ?? 0;
+                const failing = key === "autopay_halted" && value > 0;
+                return (
+                  <div key={key} className="kpi-tile" style={failing ? { borderColor: "var(--color-coral)" } : undefined}>
+                    <dt className="kpi-tile-head">{label}</dt>
+                    <dd className="kpi-value" style={{ margin: 0, color: failing ? "var(--color-coral-ink)" : undefined }}>
+                      {money ? formatPaise(value) : value}
+                    </dd>
+                    {money && <dd className="kpi-hint" style={{ margin: 0 }}>GST included</dd>}
+                  </div>
+                );
+              })}
+            </dl>
+          </section>
         </>
       )}
     </div>
+  );
+}
+
+/** One plan: its price, what it comes to per month, and where the money goes. */
+function PlanCard({ option: o, options, gstBps }: { option: PlanSettings["options"][number]; options: PlanSettings["options"]; gstBps: number }) {
+  const { monthly, saves } = perMonth(o, options);
+  const keep = youKeep(o.price_paise, gstBps);
+  return (
+    <section className="card plan-card" aria-label={PLAN_NAME[o.code]}>
+      <div className="plan-card-head">
+        <h2>{PLAN_NAME[o.code]}</h2>
+        <span>{o.period_days} days</span>
+      </div>
+      <p className="plan-price">{formatPaise(o.price_paise)}</p>
+      <p className="muted-line plan-line">
+        <span>GST included{o.code !== "month" && ` · about ${formatPaise(monthly)} a month`}</span>
+        {saves > 0 && <strong className="plan-saves">{saves}% cheaper</strong>}
+      </p>
+      <dl>
+        <div>
+          <dt>GST</dt>
+          <dd>− {formatPaise(o.gst_paise)}</dd>
+        </div>
+        <div>
+          <dt>Cashfree&apos;s fee</dt>
+          <dd>− {formatPaise(o.price_paise - o.gst_paise - keep)}</dd>
+        </div>
+        <div className="plan-keep">
+          <dt>You keep</dt>
+          <dd>{formatPaise(keep)}</dd>
+        </div>
+      </dl>
+    </section>
   );
 }
 
@@ -182,28 +225,28 @@ function ChangeForm({
   }
 
   const field = (label: string, key: keyof PlanForm, hint: string, mode: "decimal" | "text" = "decimal") => (
-    <label style={{ display: "grid", gap: "0.3rem" }}>
+    <label className="field-label">
       {label}
-      <input inputMode={mode} value={form[key]} onChange={(e) => set({ [key]: e.target.value })} style={{ padding: "0.5rem" }} />
-      <span style={{ color: "var(--color-ink-muted)", fontSize: "0.85rem" }}>{hint}</span>
+      <input inputMode={mode} value={form[key]} onChange={(e) => set({ [key]: e.target.value })} />
+      <span style={{ fontWeight: 400 }}>{hint}</span>
     </label>
   );
 
   return (
     <form onSubmit={submit} aria-label="Change plans and GST" className="card" style={{ display: "grid", gap: "0.75rem", borderColor: "var(--color-teal)" }}>
       <h2 style={{ margin: 0, fontSize: "1.1rem" }}>Change prices, GST or free days</h2>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: "0.75rem" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", alignItems: "start", gap: "0.75rem" }}>
         {field("1 month, in rupees", "month", keeps("month"))}
         {field("6 months, in rupees", "half_year", keeps("half_year"))}
         {field("1 year, in rupees", "year", keeps("year"))}
         {field("GST %", "gstPercent", "Inside the price; 0 to 28")}
         {field("GST number", "gstin", "Shown on receipts; empty = none", "text")}
         {field("Free days for a new account", "welcomeDays", "0 to 366")}
-        {field("Free days per referral (each person)", "referralDays", "0 to 366")}
+        {field("Free days per referral", "referralDays", "For each of the two people; 0 to 366")}
       </div>
-      <label style={{ display: "grid", gap: "0.3rem" }}>
+      <label className="field-label">
         Why? (audit log)
-        <input value={form.reason} onChange={(e) => set({ reason: e.target.value })} maxLength={300} style={{ padding: "0.5rem" }} />
+        <input value={form.reason} onChange={(e) => set({ reason: e.target.value })} maxLength={300} />
       </label>
       {problem && touched ? (
         <p role="alert" style={{ margin: 0, color: "var(--color-coral)" }}>

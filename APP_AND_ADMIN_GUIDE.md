@@ -104,7 +104,7 @@ and the link opens only for staff who sign in.
 
 | Page | What and why | How to use it |
 |---|---|---|
-| **Overview** | "What needs me now?" | Start here. The list on top has every queue with something waiting, late ones first. Numbers refresh each minute |
+| **Overview** | "What needs me now?" | On top, the numbers of today. "Needs attention" has every queue with something waiting, late ones first; "All clear" has the empty ones. Admins also see charts of the last 12 weeks. Numbers refresh each minute |
 | **To decide** | All waiting items of all queues in one list, longest wait first | **I'm on it** tells colleagues that you have it. **Open** goes to the page where you decide. What you asked for yourself says "Another admin decides" |
 | **Weekly metrics** | Health of the marketplace per week | Pick the range, look at charts or a table, download CSV |
 | **Growth** | Who joins, comes back and what is in demand, per month | Read only |

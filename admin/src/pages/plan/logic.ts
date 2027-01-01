@@ -56,6 +56,19 @@ export function youKeep(pricePaise: number, gstBps: number): number {
   return pricePaise - gstInside(pricePaise, gstBps) - Math.round((pricePaise * CASHFREE_FEE_BPS) / 10_000);
 }
 
+/** A plan's price for 30 days, in whole rupees, and how much cheaper that is than the 1-month plan. */
+export function perMonth(
+  option: PlanSettings["options"][number],
+  options: PlanSettings["options"],
+): { monthly: number; saves: number } {
+  const of30 = (o: typeof option) => (o.price_paise * 30) / o.period_days;
+  const month = options.find((o) => o.code === "month");
+  return {
+    monthly: Math.round(of30(option) / 100) * 100,
+    saves: month ? Math.max(0, Math.round(100 * (1 - of30(option) / of30(month)))) : 0,
+  };
+}
+
 /** "18" -> 1800, "12.5" -> 1250; null if not a percentage with at most 2 decimals. */
 export function percentToBps(input: string): number | null {
   const t = input.trim();
