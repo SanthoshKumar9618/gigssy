@@ -334,6 +334,7 @@ def test_production_refuses_console_push_and_local_storage() -> None:
         phone_pepper="p" * 40,
         pii_key_b64="cHJvZC1rZXktMzItYnl0ZXMtISEhISEhISEhISEhISE=",
         sms_provider="msg91",
+        email_provider="msg91",  # password resets always go by email
         payment_gateway="razorpay",
         razorpay_key_id="rzp_live_abc123",
         razorpay_key_secret="k" * 24,
@@ -366,6 +367,7 @@ def test_production_refuses_wildcard_or_http_cors_origins() -> None:
         phone_pepper="p" * 40,
         pii_key_b64="cHJvZC1rZXktMzItYnl0ZXMtISEhISEhISEhISEhISE=",
         sms_provider="msg91",
+        email_provider="msg91",  # password resets always go by email
         push_provider="fcm",
         staff_second_step=True,
         storage_backend="gcs",

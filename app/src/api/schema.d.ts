@@ -2179,8 +2179,8 @@ export interface paths {
         put?: never;
         /**
          * Forgot Password
-         * @description Send a reset code to the account's email (email codes) or phone (SMS codes). Always
-         *     202, so it can't reveal whether an account exists. Same limits as other codes (429).
+         * @description Email a reset code to the account's address; never an SMS. Always 202, so it can't
+         *     reveal whether an account exists. Same limits as other codes (429).
          */
         post: operations["forgot_password_v1_auth_password_forgot_post"];
         delete?: never;
@@ -5794,8 +5794,8 @@ export interface components {
         ForgotPasswordResponse: {
             /**
              * Channel
-             * @description Where the code goes if the account exists: 'sms' or 'email'
-             * @default sms
+             * @description Where the code goes if the account exists: always 'email'
+             * @default email
              */
             channel?: string;
             /**

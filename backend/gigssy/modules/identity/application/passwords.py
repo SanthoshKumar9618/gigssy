@@ -2,14 +2,14 @@
 
 One-time codes go where ``OTP_CHANNEL`` says (owner, 12 Dec 2026):
 
-* ``sms``: the phone is the account's anchor. Sign-up proves it with a texted code, and
-  "forgot password" texts a code to that phone.
+* ``sms``: the phone is the account's anchor. Sign-up proves it with a texted code.
 * ``email`` (until the SMS DLT registration is approved): sign-up proves the EMAIL with a
   code sent by MSG91 Email; the mobile number is stored but not checked
-  (``phone_verified = False``) and can't be taken by a second account. "Forgot password"
-  and code sign-in use the account's email.
+  (``phone_verified = False``) and can't be taken by a second account. Code sign-in uses the
+  account's email.
 
-A reset code is an ordinary code for the account's phone or email. That is safe because such
+"Forgot password" always uses the account's email, with either setting (1 Jan 2027).
+A reset code is an ordinary code for that email. That is safe because such
 a code already lets you sign in: a reset code grants nothing extra.
 """
 
@@ -26,8 +26,6 @@ from gigssy.modules.identity.application.use_cases import (
     AccessTokenIssuer,
     IdentityUnitOfWork,
     PhoneCipher,
-    RequestOtp,
-    RequestOtpCmd,
     SessionStore,
     TokenPairDTO,
     _issue_pair,
@@ -371,43 +369,28 @@ class PasswordLogin:
 
 
 # ---------------------------------------------------------------- forgot / reset
-def _reset_by_email(user: UserAccount, channel: OtpChannel) -> bool:
-    """An account whose number was taken off (A4) can only be reached by email."""
-    return channel is OtpChannel.EMAIL or not user.phone_enc
-
-
 @dataclass
 class ForgotPassword:
-    """Send a reset code to the account's phone (SMS) or email (EMAIL). Always "accepted",
-    whether or not the account exists, so this can't be used to find out who is on Gigssy."""
+    """Email a reset code to the account's address, whatever OTP_CHANNEL says: no SMS is ever
+    sent for a reset (owner, 1 Jan 2027). Always "accepted", whether or not the account exists,
+    so this can't be used to find out who is on Gigssy. The app asks for the email only; an
+    older app may still send a phone number, and the code then goes to that account's email."""
 
     uow: PasswordUnitOfWork
     pepper: bytes
-    cipher: PhoneCipher
-    request_otp: RequestOtp
-    channel: OtpChannel = OtpChannel.SMS
-    request_email_code: RequestEmailCode | None = None
-    email_cipher: PhoneCipher | None = None
+    request_email_code: RequestEmailCode
+    email_cipher: PhoneCipher
 
     def __call__(self, identifier: str, request_ip: str | None) -> None:
         with self.uow:
             user = _find_user(self.uow, identifier, self.pepper)
             if user is None or user.status is AccountStatus.DELETED:
                 return
-            by_email = _reset_by_email(user, self.channel)
-            if by_email:
-                creds = self.uow.credentials.get(user.id)
-                if creds is None or creds.email_enc is None:
-                    return  # an old OTP-only account with no email: nothing to send to
-                assert self.email_cipher is not None
-                email = self.email_cipher.decrypt(creds.email_enc)
-            else:
-                phone = self.cipher.decrypt(user.phone_enc)
-        if by_email:
-            assert self.request_email_code is not None
-            self.request_email_code(email, request_ip)
-        else:
-            self.request_otp(RequestOtpCmd(phone, request_ip=request_ip))
+            creds = self.uow.credentials.get(user.id)
+            if creds is None or creds.email_enc is None:
+                return  # an old OTP-only account with no email: nothing to send to
+            email = self.email_cipher.decrypt(creds.email_enc)
+        self.request_email_code(email, request_ip)
 
 
 @dataclass
@@ -424,7 +407,6 @@ class ResetPassword:
     hasher: PasswordHasher
     cipher: PhoneCipher
     email_cipher: PhoneCipher
-    channel: OtpChannel = OtpChannel.SMS
 
     def __call__(self, identifier: str, code: str, new_password: str) -> TokenPairDTO:
         now = self.clock.now()
@@ -432,12 +414,11 @@ class ResetPassword:
             user = _find_user(self.uow, identifier, self.pepper)
             if user is None or user.status is AccountStatus.DELETED:
                 raise InvalidOtp("wrong or expired code")
-            by_email = _reset_by_email(user, self.channel)
             phone = self.cipher.decrypt(user.phone_enc) if user.phone_enc else None
             creds = self.uow.credentials.get(user.id) or Credentials(user_id=user.id)
             email = self.email_cipher.decrypt(creds.email_enc) if creds.email_enc else None
-            target = creds.email_hash if by_email else user.phone_hash
-        if target is None:  # email codes, but the account has no email
+            target = creds.email_hash
+        if target is None:  # the account has no email
             raise InvalidOtp("wrong or expired code")
         check_password_policy(new_password, phone, email)
         password_hash = self.hasher.hash(new_password)
@@ -445,7 +426,7 @@ class ResetPassword:
 
         with self.uow:
             creds = self.uow.credentials.get(user.id) or Credentials(user_id=user.id)
-            if by_email and creds.email_verified_at is None:
+            if creds.email_verified_at is None:
                 creds.email_verified_at = now  # the code reached that inbox
             creds.set_password(password_hash, now)
             self.uow.credentials.save(creds)

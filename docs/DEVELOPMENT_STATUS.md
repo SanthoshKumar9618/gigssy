@@ -8,13 +8,24 @@ of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
 
-- **Final logo in the app, admin and website (1 Jan 2027, guide 188, no migration, not committed).**
+- **Keyboard no longer covers the box being typed in (1 Jan 2027, guide 190, no migration).**
+  Android only, all forms, gig chat and help case: `app/src/ui/Keyboard.tsx`. App 1,034 tests passed, types, lint and Android bundle clean.
+  **Not checked:** on a real phone. Owner: sign-up, tap Password then Confirm password; the box must stay above the keyboard. Also send a chat message.
+- **Live server still runs `e281529` (seen 1 Jan 2027, 18:54).** `c059297` is on `main` and `master` with green checks, but Railway started no deploy. Deploying it also runs migrations 0042-0045.
+
+- **Password reset by email only; new sign-in, sign-up, reset and 18+ terms pages (1 Jan 2027, guide 189, no migration).**
+  The reset code never goes by SMS (owner's decision: no DLT yet). Sign-up fields unchanged. One layout for all of them: `app/src/components/AuthPage.tsx`.
+  Checks: app 1,034 passed, tsc and lint clean; backend: types and lint clean, every test passed, run in two parts (last part: 807 passed, 8 skipped). Met: two tests in `test_b5_adapters.py` failed because production now needs a real email sender and their settings had none; added there. Looked at all eight screens as pictures drawn from the real screen code.
+  **Not checked:** on a phone or emulator (under 1 GB of memory free on the PC); the keyboard over the longer forms; the new Hindi, Kannada and Telugu lines (two each, native reader).
+  **Before release:** `EMAIL_PROVIDER` on the server must be `msg91`, or the new version refuses to start; an account without an email can't reset its password itself; it must write to support.
+
+- **Final logo in the app, admin and website (1 Jan 2027, guide 188, no migration, pushed as `c059297`, on `main` and `master`, all four GitHub checks passed).**
   New ticket icon, lettering and tagline "Post your work, Find your gig." All files come from `app/scripts/brand_assets.py` + `brand/`. App: icon, splash, sign-in, headers, and new one-colour icons for Android. Admin: logo and its first browser-tab icon. Website: header, footer, tab icon, share picture.
   Decided (owner, 1 Jan): only the logo, icons, splash and browser bar use the new blue and orange; buttons and text keep the old colours.
   Checks: app 1,029, admin 323, website 47 passed; tsc, lint, Android export clean; website and admin sign-in page seen in the browser.
   **Not checked:** the app on a phone. The new app icon and splash need a new build (Expo Go shows its own icon). `Gigssy_Admin_Guide.pdf` has the new logo on its cover (its pictures never showed a logo).
 
-- **Console: clearer Plans and GST page and Overview (1 Jan 2027, guide 186, 187, no migration, console only, not committed).**
+- **Console: clearer Plans and GST page and Overview (1 Jan 2027, guide 186, 187, no migration, console only, pushed as `7aa7b47`).**
   Plans as cards (price, GST, fee, what is left), change button at the top. Overview (second try, the owner did not like the first): five coloured tiles, "Needs attention" with "All clear" and "Good to know" beside it, two charts of 12 weeks (admins only); each queue shown once. No number is calculated differently. Checks: admin 323 passed, tsc and lint clean; seen in the browser at computer and phone width on a copy of the demo database.
   **Guide for the admins (12:15): `Gigssy_Admin_Guide.pdf`** in the main folder, 16 pages: why each page is there, how to use it, how to read each graph, and a checklist (Clear / Too much / Not good per page, six questions). Made from demo screenshots. Git ignores `*.pdf`, so it is only on this PC. **Next:** the admins fill in the checklist; change the console from their answers.
 

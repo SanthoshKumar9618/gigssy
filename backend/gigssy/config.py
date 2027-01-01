@@ -321,10 +321,9 @@ class Settings:
         ]
         if self.pii_key_b64 == _DEV_PII_KEY or not _is_aes256_key(self.pii_key_b64):
             problems.append("PII_KEY (base64 of 32 random bytes)")
-        # Only the channel that really sends codes must be a real provider.
         if self.otp_channel == "sms" and self.sms_provider == "console":
             problems.append("SMS_PROVIDER=console")
-        if self.otp_channel == "email" and self.email_provider == "console":
+        if self.email_provider == "console":  # password resets always go by email
             problems.append("EMAIL_PROVIDER=console")
         if self.push_provider == "console":
             problems.append("PUSH_PROVIDER=console")

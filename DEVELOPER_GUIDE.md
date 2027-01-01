@@ -5615,6 +5615,29 @@ cd D:\Gigssy_Architecture_Bundle\gigssy_bundle; backend\.venv\Scripts\python app
 - *Why does the Android icon have a smaller ticket than the iPhone one?* Each launcher cuts its own shape. Only the middle circle (66 of 108 dp) is always visible, so the ticket takes 50% of the width.
 - *Can a new app icon go out as an over-the-air update?* No. Icon, splash and notification icon are inside the installed app, so they need a new build. Images used inside screens can go over the air, but only to builds with the same native code.
 
+## 189. Password reset by email only, and one layout for the sign-in pages (1 Jan 2027)
+
+**Reset.** The code always goes to the account's email, whatever `OTP_CHANNEL` says; no SMS is sent (DLT is not approved). The app asks for the email only. `POST /v1/auth/password/forgot` still accepts a phone number from an older app, and then emails that account. Sign-up and sign-in keep mobile and email. Because resets need it, a server other than local now refuses to start with `EMAIL_PROVIDER=console`.
+
+**Layout.** `app/src/components/AuthPage.tsx` is the one layout for sign in, code, sign up, forgot password and the 18+ terms page: peach top with the logo's ticket, one white sheet, fields with an icon (`TextField` `Icon`). The floating card and the sentences that repeated the title are gone.
+
+**Interview points:**
+- *Is a reset by email less safe than by SMS?* A code to that email already signs the person in, so a reset gives nothing new. SMS has its own risk (SIM swap). The reset signs out every other device.
+- *Why does the page say "If an account matches"?* The answer is the same for every email, so nobody can find out who uses Gigssy.
+- *Who can't reset now?* An account without an email, or a person who lost their email. They write to support; staff change the email with two admins (section 176).
+
+## 190. Keyboard avoidance: the box you type in stays visible (1 Jan 2027)
+
+**Problem.** On Android the keyboard covered the lower boxes (password on sign-up). The industry names are *keyboard overlap* for the problem and *keyboard avoidance* for the fix.
+
+**Cause.** The app draws edge to edge, so Android no longer shrinks the page when the keyboard opens. `automaticallyAdjustKeyboardInsets` works on iPhone only, and our `KeyboardAvoidingView` was switched off on Android.
+
+**Fix.** `app/src/ui/Keyboard.tsx`. `KeyboardScroll` (used by `Screen scroll` and `AuthPage`, so every form has it) measures how much the keyboard covers, gives that space up and scrolls the focused box up with its hint. `KeyboardSpace` does the first part for pages with a fixed box at the bottom (gig chat, help case). `Sheet` already had its own. No new package, so no new build is needed.
+
+**Interview points:**
+- *Why measure, and not just add the keyboard's height?* A page may end above a button bar, and an older Android may already have shrunk it. Measuring the real overlap never counts twice.
+- *Why in `Screen`, and not on the sign-up page?* One fix in the shared part covers every form, and new pages get it for free.
+
 ## 10. Troubleshooting: real errors we hit
 
 ### A test fails only when the PC is busy: `canceling statement due to statement timeout` (22 Dec 2026)

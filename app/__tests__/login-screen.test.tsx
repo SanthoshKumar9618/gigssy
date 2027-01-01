@@ -45,7 +45,7 @@ describe("Sign-in screen, code form", () => {
     expect(screen.getByLabelText("Mobile number")).toBeOnTheScreen();
     expect(screen.getByText("+91", { includeHiddenElements: true })).toBeOnTheScreen();
     expect(screen.queryByLabelText("Password")).toBeNull();
-    for (const name of ["Send OTP", "Use password or email instead", "Create an account"]) {
+    for (const name of ["Send OTP", "Use password or email instead"]) {
       expect(screen.getByRole("button", { name })).toBeOnTheScreen();
     }
   });
@@ -136,8 +136,15 @@ describe("Sign-in screen, password first", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Forgot password?" }));
     expect(mockPush).toHaveBeenCalledWith({
       pathname: "/(auth)/forgot-password",
-      params: { identifier: "asha@example.com" },
+      params: { email: "asha@example.com" },
     });
+  });
+
+  it("doesn't carry a mobile number over: a reset goes by email only", async () => {
+    await render(<LoginScreen />);
+    await fireEvent.changeText(screen.getByLabelText("Mobile number or email"), "98765 43210");
+    await fireEvent.press(screen.getByRole("button", { name: "Forgot password?" }));
+    expect(mockPush).toHaveBeenCalledWith({ pathname: "/(auth)/forgot-password", params: { email: "" } });
   });
 });
 

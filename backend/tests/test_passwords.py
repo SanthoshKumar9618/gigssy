@@ -14,6 +14,7 @@ import pytest
 from gigssy.modules.identity.application.passwords import (
     ForgotPassword,
     PasswordLogin,
+    RequestEmailCode,
     ResetPassword,
     SignUp,
     SignUpCmd,
@@ -36,6 +37,7 @@ from gigssy.modules.identity.infra.adapters import (
     AesGcmEmailCipher,
     AesGcmPhoneCipher,
     Argon2Passwords,
+    ConsoleEmailCodeSender,
     ConsoleOtpSender,
     InMemoryIdentityUoW,
     InMemorySessionStore,
@@ -66,6 +68,8 @@ class World:
         self.tokens = JwtAccessTokens(SECRET_A, self.clock)
         self.hasher = Argon2Passwords(1, 1024, 1)
         self.request_otp = RequestOtp(self.uow, self.sender, self.clock, PEPPER)
+        self.mail = ConsoleEmailCodeSender(echo=False)
+        self.request_email = RequestEmailCode(self.uow, self.mail, self.clock, PEPPER)
 
     def code_for(self, phone: str) -> str:
         self.request_otp(RequestOtpCmd(phone))
@@ -87,7 +91,7 @@ class World:
         )
 
     def forgot(self, identifier: str) -> None:
-        ForgotPassword(self.uow, PEPPER, self.cipher, self.request_otp)(identifier, None)
+        ForgotPassword(self.uow, PEPPER, self.request_email, self.email_cipher)(identifier, None)
 
     def reset(self, identifier: str, code: str, pw: str) -> Any:
         return ResetPassword(
@@ -234,13 +238,15 @@ def test_five_wrong_passwords_lock_for_15_minutes() -> None:
 
 
 # ================================================================ forgot / reset (unit)
-def test_forgot_by_email_texts_the_accounts_phone_and_reset_signs_out_others() -> None:
+def test_forgot_emails_the_account_never_texts_and_reset_signs_out_others() -> None:
     w = World()
     w.sign_up(email="asha@example.com")
     old_session = w.login(PHONE, GOOD)
+    texts = len(w.sender.sent)
     w.forgot("asha@example.com")
-    phone, code = w.sender.sent[-1]
-    assert phone == PHONE
+    email, code = w.mail.sent[-1]
+    assert email == "asha@example.com"
+    assert len(w.sender.sent) == texts  # no SMS, although codes go by SMS here
     fresh = w.reset("asha@example.com", code, "Brand#New2Phrase")
     with pytest.raises(InvalidCredentials):
         w.login(PHONE, GOOD)
@@ -254,7 +260,7 @@ def test_forgot_for_unknown_account_sends_nothing() -> None:
     w = World()
     w.forgot("nobody@example.com")
     w.forgot("+919800000000")
-    assert w.sender.sent == []
+    assert w.sender.sent == [] and w.mail.sent == []
 
 
 def test_reset_clears_a_lock() -> None:
@@ -264,7 +270,7 @@ def test_reset_clears_a_lock() -> None:
         with pytest.raises(InvalidCredentials):
             w.login(PHONE, "wrong password")
     w.forgot(PHONE)
-    w.reset(PHONE, w.sender.sent[-1][1], "Brand#New2Phrase")
+    w.reset(PHONE, w.mail.sent[-1][1], "Brand#New2Phrase")
     assert w.login(PHONE, "Brand#New2Phrase").access_token
 
 
@@ -329,12 +335,12 @@ def test_api_sign_up_login_forgot_reset() -> None:
             "/v1/auth/password/forgot", json={"identifier": "nobody-at-all@example.com"}
         )
         assert unknown.status_code == 202
-        sent_before = len(client.app.state.identity.sender.sent)
-        assert (
-            client.post("/v1/auth/password/forgot", json={"identifier": email}).status_code == 202
-        )
-        assert len(client.app.state.identity.sender.sent) == sent_before + 1
-        code = client.app.state.identity.sender.sent[-1][1]
+        texts = len(client.app.state.identity.sender.sent)
+        forgot = client.post("/v1/auth/password/forgot", json={"identifier": email})
+        assert forgot.status_code == 202 and forgot.json()["channel"] == "email"
+        assert len(client.app.state.identity.sender.sent) == texts  # never an SMS
+        sent_to, code = client.app.state.identity.email_sender.sent[-1]
+        assert sent_to == email
         reset = client.post(
             "/v1/auth/password/reset",
             json={"identifier": email, "code": code, "new_password": "Brand#New2Phrase"},

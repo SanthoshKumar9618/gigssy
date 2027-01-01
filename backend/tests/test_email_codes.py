@@ -114,15 +114,12 @@ class World:
         )
 
     def forgot(self, identifier: str) -> None:
-        ForgotPassword(
-            self.uow, PEPPER, self.cipher, self.request_otp, OtpChannel.EMAIL,
-            self.request_email, self.email_cipher,
-        )(identifier, None)  # fmt: skip
+        ForgotPassword(self.uow, PEPPER, self.request_email, self.email_cipher)(identifier, None)
 
     def reset(self, identifier: str, code: str, pw: str) -> Any:
         return ResetPassword(
             self.uow, self.sessions, self.clock, PEPPER, self.tokens, self.hasher,
-            self.cipher, self.email_cipher, OtpChannel.EMAIL,
+            self.cipher, self.email_cipher,
         )(identifier, code, pw)  # fmt: skip
 
     def user(self, phone: str = PHONE) -> Any:

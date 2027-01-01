@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type Href, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { friendlyMessage } from "../../src/api/client";
 import { api } from "../../src/api/instance";
@@ -14,7 +14,7 @@ import { clock } from "../../src/lib/format";
 import { dayLabel, shortWhen } from "../../src/lib/notifications";
 import { makeUuid } from "../../src/lib/uuid";
 import { colors, radii, shadows, spacing, touch, type } from "../../src/theme/tokens";
-import { Badge, BottomBar, Button, Card, ErrorState, LoadingState, OfflineBanner, Text } from "../../src/ui";
+import { Badge, BottomBar, Button, Card, ErrorState, KeyboardSpace, LoadingState, OfflineBanner, Text } from "../../src/ui";
 import { SendHorizontal } from "../../src/ui/icons";
 
 const STEPS = ["case.stepOpened", "case.stepReview", "case.stepDecided"] as const;
@@ -69,7 +69,7 @@ export default function CaseScreen() {
   const text = draft.trim();
 
   return (
-    <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardSpace style={styles.page} inset={insets.bottom}>
       <OfflineBanner />
       <ScrollView
         ref={scroll}
@@ -176,7 +176,7 @@ export default function CaseScreen() {
           </View>
         </View>
       )}
-    </KeyboardAvoidingView>
+    </KeyboardSpace>
   );
 }
 

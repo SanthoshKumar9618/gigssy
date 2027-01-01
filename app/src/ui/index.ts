@@ -6,6 +6,7 @@ export { Card } from "./Card";
 export { Checkbox } from "./Checkbox";
 export { Chip } from "./Chip";
 export { HeroGradient } from "./HeroGradient";
+export { KeyboardScroll, KeyboardSpace } from "./Keyboard";
 export { Logo } from "./Logo";
 export { OfflineBanner } from "./OfflineBanner";
 export { PasswordField } from "./PasswordField";

@@ -7,11 +7,12 @@ import { RESEND_AFTER_S } from "../src/components/CodeBoxes";
 const mockReplace = jest.fn();
 const mockForgot = jest.fn();
 const mockReset = jest.fn();
+let mockParams: { email?: string };
 
 jest.mock("expo-router", () => ({
   Redirect: () => null,
   useRouter: () => ({ replace: mockReplace, back: jest.fn() }),
-  useLocalSearchParams: () => ({ identifier: "asha@example.com" }), // typed on the sign-in screen
+  useLocalSearchParams: () => mockParams, // typed on the sign-in screen
 }));
 jest.mock("react-native-safe-area-context", () => {
   const { View } = jest.requireActual("react-native");
@@ -21,7 +22,6 @@ jest.mock("../src/auth/SessionContext", () => ({
   useSession: () => ({ status: "signedOut", forgotPassword: mockForgot, resetPassword: mockReset }),
 }));
 jest.mock("../src/api/queries", () => ({
-  useCodeChannel: () => "email",
   useMeta: () => ({ data: { support: { email: "help@example.com", phone: null } } }),
 }));
 
@@ -30,6 +30,7 @@ const NEW = "Brand#New2Phrase";
 beforeEach(() => {
   jest.clearAllMocks();
   mockForgot.mockResolvedValue("email");
+  mockParams = { email: "asha@example.com" };
 });
 
 async function openResetStep() {
@@ -56,9 +57,9 @@ describe("Forgot password (17 Dec 2026)", () => {
     expect(mockReplace).toHaveBeenCalledWith("/(tabs)/feed");
   });
 
-  it("says where to write for somebody who lost both", async () => {
+  it("says where to write for somebody who can't open their email", async () => {
     await render(<ForgotPasswordScreen />);
-    expect(screen.getByText(/Lost your phone and your email/)).toBeOnTheScreen();
+    expect(screen.getByText(/Can't open your email/)).toBeOnTheScreen();
     expect(screen.getByText("help@example.com")).toBeOnTheScreen();
   });
 
@@ -79,7 +80,19 @@ describe("Forgot password (17 Dec 2026)", () => {
 
   it("a mistyped email can be corrected", async () => {
     await openResetStep();
-    await fireEvent.press(screen.getByRole("button", { name: "Change details" }));
-    expect(screen.getByLabelText("Mobile number or email")).toHaveProp("value", "asha@example.com");
+    await fireEvent.press(screen.getByRole("button", { name: "Change email" }));
+    expect(screen.getByLabelText("Email")).toHaveProp("value", "asha@example.com");
+  });
+
+  it("takes an email only: a mobile number is refused and nothing is sent", async () => {
+    mockParams = {};
+    await render(<ForgotPasswordScreen />);
+    expect(screen.queryByLabelText(/Mobile/)).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Send code" }));
+    expect(screen.getByText("Enter your email address.")).toBeOnTheScreen();
+    await fireEvent.changeText(screen.getByLabelText("Email"), "98765 43210");
+    await fireEvent.press(screen.getByRole("button", { name: "Send code" }));
+    expect(screen.getByText(/doesn't look right/)).toBeOnTheScreen();
+    expect(mockForgot).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { StyleSheet, TextInput, View, type TextInputProps } from "react-native";
 import { colors, radii, spacing, touch, type } from "../theme/tokens";
+import type { Lock } from "./icons";
 import { Text } from "./Text";
 
 export interface TextFieldProps extends TextInputProps {
@@ -12,6 +13,8 @@ export interface TextFieldProps extends TextInputProps {
   right?: React.ReactNode;
   /** Fixed text inside the left edge, e.g. "+91" before a mobile number (U4). */
   prefix?: string;
+  /** Icon inside the left edge. Gives the taller, soft-filled box of the sign-in pages. */
+  Icon?: typeof Lock;
 }
 
 export function TextField({
@@ -20,6 +23,7 @@ export function TextField({
   hint,
   right,
   prefix,
+  Icon,
   style,
   onFocus,
   onBlur,
@@ -30,7 +34,7 @@ export function TextField({
   const borderColor = error ? colors.coralInk : focused ? colors.teal : colors.borderStrong;
   return (
     <View style={styles.wrap}>
-      <Text variant="label" color="inkMuted">
+      <Text variant={Icon ? "bodyStrong" : "label"} color={Icon ? "ink" : "inkMuted"}>
         {label}
       </Text>
       <View>
@@ -41,10 +45,12 @@ export function TextField({
         placeholderTextColor={colors.inkFaint}
         style={[
           styles.input,
+          Icon ? styles.soft : null,
           { borderColor },
           focused || error ? styles.inputStrong : null,
           right ? styles.withRight : null,
-          prefix ? styles.withPrefix : null,
+          Icon ? styles.withIcon : null,
+          prefix ? (Icon ? styles.withIconAndPrefix : styles.withPrefix) : null,
           style,
         ]}
         onFocus={(e) => {
@@ -57,8 +63,13 @@ export function TextField({
         }}
         {...rest}
       />
+      {Icon ? (
+        <View style={styles.icon} pointerEvents="none">
+          <Icon size={20} color={error ? colors.coralInk : focused ? colors.teal : colors.inkMuted} />
+        </View>
+      ) : null}
       {prefix ? (
-        <View style={styles.prefix} pointerEvents="none" importantForAccessibility="no-hide-descendants">
+        <View style={[styles.prefix, Icon ? styles.prefixAfterIcon : null]} pointerEvents="none" importantForAccessibility="no-hide-descendants">
           <Text variant="bodyStrong" color="inkMuted">
             {prefix}
           </Text>
@@ -79,6 +90,8 @@ export function TextField({
   );
 }
 
+const ICON_SPACE = spacing.md + 2 + 20 + spacing.sm + 2; // edge, icon, gap
+
 const styles = StyleSheet.create({
   wrap: { gap: spacing.xs },
   input: {
@@ -93,6 +106,11 @@ const styles = StyleSheet.create({
   // Thicker edge while focused or wrong; padding shrinks by the same 0.5 px so text doesn't jump.
   inputStrong: { borderWidth: 2, paddingHorizontal: spacing.md - 0.5 },
   withRight: { paddingRight: touch.minHeight + spacing.xs },
+  soft: { minHeight: touch.minHeight + 8, borderRadius: radii.button, backgroundColor: colors.paper },
+  withIcon: { paddingLeft: ICON_SPACE },
+  withIconAndPrefix: { paddingLeft: ICON_SPACE + 46 },
+  icon: { position: "absolute", left: spacing.md + 2, top: 0, bottom: 0, justifyContent: "center" },
+  prefixAfterIcon: { left: ICON_SPACE },
   withPrefix: { paddingLeft: spacing.md + 44 },
   prefix: {
     position: "absolute",

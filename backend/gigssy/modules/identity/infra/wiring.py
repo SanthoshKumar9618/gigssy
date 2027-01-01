@@ -197,14 +197,13 @@ class IdentityServices:
 
     def forgot_password(self) -> ForgotPassword:
         return ForgotPassword(
-            self._uow(), self.pepper, self.cipher, self.request_otp(), self.otp_channel,
-            self.request_email_code(), self.email_cipher,
-        )  # fmt: skip
+            self._uow(), self.pepper, self.request_email_code(), self.email_cipher
+        )
 
     def reset_password(self) -> ResetPassword:
         return ResetPassword(
             self._uow(), self.sessions, self.clock, self.pepper, self.tokens, self.hasher,
-            self.cipher, self.email_cipher, self.otp_channel,
+            self.cipher, self.email_cipher,
         )  # fmt: skip
 
     def change_my_contact(self) -> ChangeMyContact:

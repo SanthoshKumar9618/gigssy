@@ -176,7 +176,7 @@ class ForgotPasswordResponse(BaseModel):
     status: str = "accepted"
     expires_in_seconds: int = 300
     channel: str = Field(
-        "sms", description="Where the code goes if the account exists: 'sms' or 'email'"
+        "email", description="Where the code goes if the account exists: always 'email'"
     )
 
 
@@ -455,10 +455,10 @@ def password_login(body: PasswordLoginBody, identity: Identity) -> TokenResponse
 def forgot_password(
     body: ForgotPasswordBody, request: Request, identity: Identity
 ) -> ForgotPasswordResponse:
-    """Send a reset code to the account's email (email codes) or phone (SMS codes). Always
-    202, so it can't reveal whether an account exists. Same limits as other codes (429)."""
+    """Email a reset code to the account's address; never an SMS. Always 202, so it can't
+    reveal whether an account exists. Same limits as other codes (429)."""
     identity.forgot_password()(body.identifier, client_ip(request))
-    return ForgotPasswordResponse(channel=identity.otp_channel.value)
+    return ForgotPasswordResponse(channel="email")
 
 
 @router.post("/auth/password/reset", response_model=TokenResponse)

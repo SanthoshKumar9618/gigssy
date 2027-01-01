@@ -5,11 +5,11 @@ import { friendlyMessage, isApiError } from "../../src/api/client";
 import { useCodeChannel } from "../../src/api/queries";
 import { useSession } from "../../src/auth/SessionContext";
 import { CODE_LENGTH, CodeBoxes, RESEND_AFTER_S, ResendLink } from "../../src/components/CodeBoxes";
-import { PageIntro } from "../../src/components/PageIntro";
+import { AuthPage } from "../../src/components/AuthPage";
 import { toEmail } from "../../src/lib/identifier";
 import { toIndianE164 } from "../../src/lib/phone";
 import { colors, spacing } from "../../src/theme/tokens";
-import { BottomBar, Button, Screen, Text, TextField, TextLink } from "../../src/ui";
+import { Button, Text, TextField, TextLink } from "../../src/ui";
 import { ArrowRight, Mail, MessageCircle, Smartphone } from "../../src/ui/icons";
 import { useT } from "../../src/i18n";
 
@@ -99,14 +99,14 @@ export default function OtpLoginScreen() {
 
   if (step === "phone") {
     return (
-      <Screen scroll>
-        <PageIntro
-          Icon={byEmail ? Mail : Smartphone}
-          title={t("auth.otpTitle")}
-          body={t(byEmail ? "auth.otpIntroEmail" : "auth.otpIntro")}
-        />
+      <AuthPage
+        title={t("auth.otpTitle")}
+        body={t(byEmail ? "auth.otpIntroEmail" : "auth.otpIntro")}
+        onBack={() => router.back()}
+      >
         {byEmail ? (
           <TextField
+            Icon={Mail}
             label={t("auth.email")}
             value={email}
             onChangeText={setEmail}
@@ -122,6 +122,7 @@ export default function OtpLoginScreen() {
           />
         ) : (
           <TextField
+            Icon={Smartphone}
             label={t("auth.mobile")}
             prefix="+91"
             value={phone}
@@ -136,18 +137,16 @@ export default function OtpLoginScreen() {
           />
         )}
         <Button title={t("auth.sendOtp")} variant="accent" block loading={busy} onPress={() => void sendOtp()} />
-      </Screen>
+      </AuthPage>
     );
   }
 
   return (
-    <View style={styles.fill}>
-      <Screen scroll edges={[]}>
-        <PageIntro
-          Icon={byEmail ? Mail : Smartphone}
-          title={t("auth.codeTitle")}
-          body={byEmail ? t("auth.sentToEmail", { email: sentTo }) : t("auth.sentTo", { last4: sentTo })}
-        />
+    <AuthPage
+      title={t("auth.codeTitle")}
+      body={byEmail ? t("auth.sentToEmail", { email: sentTo }) : t("auth.sentTo", { last4: sentTo })}
+      onBack={changeNumber}
+    >
         <CodeBoxes
           value={otp}
           onChange={(c) => {
@@ -179,8 +178,6 @@ export default function OtpLoginScreen() {
           <ResendLink wait={wait} busy={busy} onPress={() => void sendOtp()} />
           <TextLink title={t(byEmail ? "auth.changeEmail" : "auth.changeNumber")} disabled={busy} onPress={changeNumber} />
         </View>
-      </Screen>
-      <BottomBar>
         <Button
           title={t("auth.verify")}
           variant="accent"
@@ -190,13 +187,11 @@ export default function OtpLoginScreen() {
           iconAfter={<ArrowRight color={otp.length === CODE_LENGTH ? colors.onPrimary : colors.inkMuted} size={18} />}
           onPress={() => void confirmOtp()}
         />
-      </BottomBar>
-    </View>
+    </AuthPage>
   );
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1, backgroundColor: colors.paper },
   flex: { flex: 1 },
   hint: { flexDirection: "row", alignItems: "center", gap: spacing.xs + 2 },
   links: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: spacing.md },

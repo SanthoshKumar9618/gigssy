@@ -93,9 +93,9 @@ function AppStack() {
       <Stack.Screen name="language" options={{ headerShown: false }} />
       {/* These pages carry their own large title. */}
       <Stack.Screen name="(auth)/login" options={{ headerShown: false }} />
-      <Stack.Screen name="(auth)/otp-login" options={{ title: "" }} />
-      <Stack.Screen name="(auth)/signup" options={{ title: "" }} />
-      <Stack.Screen name="(auth)/forgot-password" options={{ title: "" }} />
+      <Stack.Screen name="(auth)/otp-login" options={{ headerShown: false }} />
+      <Stack.Screen name="(auth)/signup" options={{ headerShown: false }} />
+      <Stack.Screen name="(auth)/forgot-password" options={{ headerShown: false }} />
       <Stack.Screen name="(auth)/kyc" options={{ title: t("hdr.kyc") }} />
       <Stack.Screen name="why-id" options={{ title: t("hdr.kyc") }} />
       <Stack.Screen name="kyc/done" options={{ headerShown: false, animation: "none" }} />

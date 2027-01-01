@@ -1,7 +1,8 @@
 import React from "react";
-import { ScrollView, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { SafeAreaView, type Edge } from "react-native-safe-area-context";
 import { colors, spacing } from "../theme/tokens";
+import { KeyboardScroll } from "./Keyboard";
 import { OfflineBanner } from "./OfflineBanner";
 
 export interface ScreenProps {
@@ -20,13 +21,7 @@ export function Screen({ children, scroll = false, edges = ["bottom"], style }: 
     <SafeAreaView edges={edges} style={styles.safe}>
       <OfflineBanner />
       {scroll ? (
-        <ScrollView
-          contentContainerStyle={[styles.content, style]}
-          keyboardShouldPersistTaps="handled"
-          automaticallyAdjustKeyboardInsets // iPhone: the field being typed in stays above the keyboard
-        >
-          {children}
-        </ScrollView>
+        <KeyboardScroll contentContainerStyle={[styles.content, style]}>{children}</KeyboardScroll>
       ) : (
         <View style={[styles.content, styles.fill, style]}>{children}</View>
       )}

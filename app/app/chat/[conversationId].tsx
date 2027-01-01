@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
+import { FlatList, Platform, Pressable, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { friendlyMessage } from "../../src/api/client";
 import { isApiError } from "../../src/api/errors";
@@ -33,7 +33,7 @@ import { RoundButton } from "../../src/components/RoundButton";
 import { MapIcon, SendHorizontal } from "../../src/ui/icons";
 import { useChatSocket } from "../../src/realtime/ChatSocketProvider";
 import { colors, fonts, radii, shadows, spacing, touch, type } from "../../src/theme/tokens";
-import { Button, Card, ErrorState, HeroGradient, LoadingState, OfflineBanner, Sheet, Text } from "../../src/ui";
+import { Button, Card, ErrorState, HeroGradient, KeyboardSpace, LoadingState, OfflineBanner, Sheet, Text } from "../../src/ui";
 import { useT } from "../../src/i18n";
 
 type Message = Schemas["MessageOut"];
@@ -205,7 +205,7 @@ export default function ChatThreadScreen() {
   const masked = hasMaskedContact(messages.data ?? []);
 
   return (
-    <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardSpace style={styles.page} inset={insets.bottom}>
       {header}
       <OfflineBanner />
       {socketState !== "open" || masked ? (
@@ -355,7 +355,7 @@ export default function ChatThreadScreen() {
           <Text variant="heading">{t("chat.options")}</Text>
         </Sheet>
       ) : null}
-    </KeyboardAvoidingView>
+    </KeyboardSpace>
   );
 }
 

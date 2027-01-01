@@ -47,10 +47,9 @@ async function fillDetails(phone = "98765 43210", confirm = GOOD) {
 }
 
 describe("Sign-up while codes go by email (12 Dec 2026)", () => {
-  it("says the code goes to the email and the number isn't checked yet", async () => {
+  it("says the code goes to the email", async () => {
     await render(<SignUpScreen />);
     expect(screen.getByText(/email a code to confirm your email/)).toBeOnTheScreen();
-    expect(screen.getByText(/We don't check it by SMS yet/)).toBeOnTheScreen();
   });
 
   it("emails the code, then creates the account with the code, phone and email", async () => {

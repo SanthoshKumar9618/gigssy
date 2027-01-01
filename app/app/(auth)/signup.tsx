@@ -5,12 +5,12 @@ import { friendlyMessage, isApiError } from "../../src/api/client";
 import { useCodeChannel, useSignUpCodesToBoth } from "../../src/api/queries";
 import { useSession } from "../../src/auth/SessionContext";
 import { CODE_LENGTH, CodeBoxes, RESEND_AFTER_S, ResendLink } from "../../src/components/CodeBoxes";
-import { PageIntro } from "../../src/components/PageIntro";
+import { AuthPage } from "../../src/components/AuthPage";
 import { passwordError, toEmail } from "../../src/lib/identifier";
 import { toIndianE164 } from "../../src/lib/phone";
 import { colors, spacing } from "../../src/theme/tokens";
-import { Badge, BottomBar, Button, PasswordField, Screen, Text, TextField, TextLink } from "../../src/ui";
-import { ArrowRight, Mail, Smartphone } from "../../src/ui/icons";
+import { Badge, Button, PasswordField, Text, TextField, TextLink } from "../../src/ui";
+import { ArrowRight, CircleUser, Lock, Mail, Smartphone } from "../../src/ui/icons";
 import { useT } from "../../src/i18n";
 
 type Errors = Partial<
@@ -143,12 +143,17 @@ export default function SignUpScreen() {
     }
   }
 
+  function changeDetails() {
+    setStep("details");
+    setCode("");
+    setErrors({});
+    setExists(false);
+  }
+
   if (step === "code") {
     return (
-      <View style={styles.page}>
-        <Screen scroll edges={[]}>
-          <PageIntro
-            Icon={sent.last4 ? Smartphone : Mail}
+      <AuthPage
+            onBack={changeDetails}
             title={t(sent.last4 && sent.email ? "auth.enterCode" : sent.last4 ? "auth.confirmNumber" : "auth.confirmEmail")}
             body={
               sent.last4 && sent.email
@@ -157,7 +162,7 @@ export default function SignUpScreen() {
                   ? t("auth.sentTo", { last4: sent.last4 })
                   : `${t("auth.sentToEmail", { email: sent.email ?? "" })} ${t("auth.emailFill")}`
             }
-          />
+      >
           <CodeBoxes value={code} onChange={setCode} label="OTP" error={!!errors.code} editable={!busy} />
           {(errors.code ?? errors.form) ? (
             <Text variant="caption" color="coralInk" role="alert">
@@ -169,16 +174,9 @@ export default function SignUpScreen() {
             <TextLink
               title={t("auth.changeDetails")}
               disabled={busy}
-              onPress={() => {
-                setStep("details");
-                setCode("");
-                setErrors({});
-                setExists(false);
-              }}
+              onPress={changeDetails}
             />
           </View>
-        </Screen>
-        <BottomBar>
           {exists ? (
             <Button title={t("auth.goToSignIn")} block onPress={() => router.replace("/(auth)/login")} />
           ) : (
@@ -190,17 +188,19 @@ export default function SignUpScreen() {
               onPress={() => void create()}
             />
           )}
-        </BottomBar>
-      </View>
+      </AuthPage>
     );
   }
 
   return (
-    <View style={styles.page}>
-      <Screen scroll edges={[]}>
-        <Badge label={t("auth.step", { n: 1, total: 3 })} tone="amber" />
-        <PageIntro title={t("auth.signupTitle")} body={t(toBoth ? "auth.signupIntroBoth" : byEmail ? "auth.signupIntroEmail" : "auth.signupIntro")} />
+    <AuthPage
+      title={t("auth.signupTitle")}
+      body={t(toBoth ? "auth.signupIntroBoth" : byEmail ? "auth.signupIntroEmail" : "auth.signupIntro")}
+      onBack={() => router.back()}
+      right={<Badge label={t("auth.step", { n: 1, total: 3 })} tone="amber" />}
+    >
         <TextField
+          Icon={CircleUser}
           label={t("auth.yourName")}
           value={name}
           onChangeText={setName}
@@ -211,6 +211,7 @@ export default function SignUpScreen() {
           error={errors.name}
         />
         <TextField
+          Icon={Smartphone}
           label={t("auth.mobile")}
           prefix="+91"
           value={phone}
@@ -221,9 +222,9 @@ export default function SignUpScreen() {
           placeholder="98765 43210"
           editable={!busy}
           error={errors.phone}
-          hint={byEmail ? t("auth.phoneHintUnchecked") : undefined}
         />
         <TextField
+          Icon={Mail}
           label={t("auth.email")}
           value={email}
           onChangeText={setEmail}
@@ -235,9 +236,9 @@ export default function SignUpScreen() {
           placeholder="you@example.com"
           editable={!busy}
           error={errors.email}
-          hint={t(byEmail || toBoth ? "auth.emailHintCode" : "auth.emailHint")}
         />
         <PasswordField
+          Icon={Lock}
           label={t("auth.password")}
           value={password}
           onChangeText={setPassword}
@@ -248,6 +249,7 @@ export default function SignUpScreen() {
           hint={t("auth.passwordHint")}
         />
         <PasswordField
+          Icon={Lock}
           label={t("auth.confirmPassword")}
           value={confirm}
           onChangeText={setConfirm}
@@ -257,8 +259,6 @@ export default function SignUpScreen() {
           error={errors.confirm}
           onSubmitEditing={() => void sendCode()}
         />
-      </Screen>
-      <BottomBar>
         <Button
           title={t("auth.sendCode")}
           block
@@ -273,12 +273,10 @@ export default function SignUpScreen() {
           disabled={busy}
           onPress={() => router.replace("/(auth)/login")}
         />
-      </BottomBar>
-    </View>
+    </AuthPage>
   );
 }
 
 const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: colors.paper },
   links: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", columnGap: spacing.md },
 });
