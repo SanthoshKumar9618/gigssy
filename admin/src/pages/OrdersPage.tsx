@@ -145,7 +145,7 @@ export function OrdersPage() {
                   <th className="num">Amount</th>
                   <th>Status</th>
                   <th>Gateway order</th>
-                  {isAdmin && <th aria-label="Actions" />}
+                  <th aria-label="Actions" />
                 </tr>
               </thead>
               <tbody>
@@ -170,9 +170,14 @@ export function OrdersPage() {
                         {o.gateway_order_id ?? "—"}
                         <div className="split-row-sub">{o.gateway}</div>
                       </td>
-                      {isAdmin && (
-                        <td className="num">
-                          {canAskBank(o) && (
+                      <td className="num">
+                        <span style={{ display: "inline-flex", gap: "0.5rem" }}>
+                          {o.payment_id && (
+                            <Link className="btn btn-outline" to={`/admin/orders/${o.payment_id}/receipt`}>
+                              Receipt
+                            </Link>
+                          )}
+                          {isAdmin && canAskBank(o) && (
                             <button
                               type="button"
                               className="btn btn-outline"
@@ -183,7 +188,7 @@ export function OrdersPage() {
                               {ask.isPending && ask.variables === o.order_id ? "Asking…" : "Ask the bank now"}
                             </button>
                           )}
-                          {canRequestRefund(o) && (
+                          {isAdmin && canRequestRefund(o) && (
                             <button
                               type="button"
                               className="btn btn-outline"
@@ -193,8 +198,8 @@ export function OrdersPage() {
                               Refund…
                             </button>
                           )}
-                        </td>
-                      )}
+                        </span>
+                      </td>
                     </tr>
                     {isAdmin && refunding === o.order_id && (
                       <tr>

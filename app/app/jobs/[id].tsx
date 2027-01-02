@@ -33,6 +33,7 @@ import { slotsSummary } from "../../src/lib/applicants";
 import { type ApplyBlock, applyPrecheck, applyRefusal, closedJobBlock, planBlock } from "../../src/lib/applyGate";
 import { TIER_COPY, activeBoosts, formatUntil } from "../../src/lib/boost";
 import { canCancelGig, canMarkDone } from "../../src/lib/finishGig";
+import { canPostAgain, postAgainHref } from "../../src/lib/drafts";
 import { hasGigDay } from "../../src/lib/gigDay";
 import { heldUntil, isHeld } from "../../src/lib/invites";
 import { trackerView } from "../../src/lib/myApplications";
@@ -44,7 +45,7 @@ import { gigText } from "../../src/lib/share";
 import { usePullRefresh } from "../../src/lib/usePullRefresh";
 import { formatRupeesFromPaise, payUnitLabel, formatEnd, formatStart } from "../../src/lib/format";
 import { colors, fonts, heroGradient, radii, shadows, spacing } from "../../src/theme/tokens";
-import { ArrowRight, ChevronRight, Clock, Lock, MapPin, Users } from "../../src/ui/icons";
+import { ArrowRight, ChevronRight, Clock, Lock, MapPin, RotateCcw, Users } from "../../src/ui/icons";
 import { Badge, BottomBar, Button, Card, ErrorState, HeroGradient, LoadingState, OfflineBanner, Text, TextLink } from "../../src/ui";
 import { useT } from "../../src/i18n";
 import { jobStatusInfo } from "../../src/lib/postJob";
@@ -433,6 +434,15 @@ export default function JobDetailScreen() {
                     {t("job.autoDone")}
                   </Text>
                 </>
+              ) : null}
+              {canPostAgain(j) ? (
+                <Button
+                  title={t("posts.again")}
+                  variant={toRate > 0 ? "secondary" : "accent"}
+                  block
+                  icon={<RotateCcw color={toRate > 0 ? colors.ink : colors.onPrimary} size={18} />}
+                  onPress={() => router.push(postAgainHref(j.job_id) as never)}
+                />
               ) : null}
               {j.can_edit ? (
                 <Button title={t("hdr.editGig")} variant="secondary" block onPress={() => router.push(`/jobs/edit/${j.job_id}` as never)} />

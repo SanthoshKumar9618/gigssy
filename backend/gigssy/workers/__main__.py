@@ -77,6 +77,7 @@ def periodic_jobs(c: Container) -> list[PeriodicJob]:
             "forgotten gigs marked done", 15 * MINUTE, lambda: c.jobs.complete_forgotten()()
         ),
         PeriodicJob("gigs opened to everyone", MINUTE, lambda: c.jobs.announce_due()()),
+        PeriodicJob("hired people reminded", 5 * MINUTE, c.jobs.remind_hired),
         PeriodicJob("saved gig reminders queued", 5 * MINUTE, c.jobs.remind_saved),
         PeriodicJob(
             "created partitions", DAY, lambda: c.partitions.ensure(datetime.now(UTC).date())
@@ -88,6 +89,7 @@ def periodic_jobs(c: Container) -> list[PeriodicJob]:
             MINUTE,
             lambda: c.notifications.staff_messages().send_due(),
         ),
+        PeriodicJob("own reminders sent", MINUTE, lambda: c.notifications.reminders().send_due()),
         PeriodicJob("refunds sent to gateway", MINUTE, lambda: c.payments.process_refunds()()),
         PeriodicJob(
             "pending refunds checked", 15 * MINUTE, lambda: c.payments.check_pending_refunds()()

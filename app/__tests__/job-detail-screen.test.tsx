@@ -626,3 +626,18 @@ describe("sharing a gig", () => {
     }
   );
 });
+
+it("Post again: on my own gig once it is over, never for the worker", async () => {
+  mockJob = job({ is_mine: true, status: "expired" });
+  await show();
+  await fireEvent.press(screen.getByRole("button", { name: "Post again" }));
+  expect(mockPush).toHaveBeenCalledWith("/jobs/new?again=job-1");
+  await screen.unmount();
+  mockJob = job({ is_mine: true, status: "open" });
+  await show();
+  expect(screen.queryByRole("button", { name: "Post again" })).toBeNull();
+  await screen.unmount();
+  mockJob = job({ status: "completed" });
+  await show();
+  expect(screen.queryByRole("button", { name: "Post again" })).toBeNull();
+});

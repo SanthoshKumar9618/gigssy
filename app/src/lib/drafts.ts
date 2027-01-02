@@ -1,6 +1,6 @@
 import type { Schemas } from "../api/types";
 import type { Coords } from "./location";
-import { emptyPostJob, parseCount, type PostJobErrors, type PostJobForm, startIso, validatePostJob } from "./postJob";
+import { emptyPostJob, parseCount, type PayUnit, type PostJobErrors, type PostJobForm, startIso, validatePostJob } from "./postJob";
 import { istDateKey } from "./time";
 
 export type Draft = Schemas["DraftOut"];
@@ -82,6 +82,32 @@ export function formFromJob(j: Job, now: Date = new Date()): PostJobForm {
     dayOffset: daysFromToday(istDateKey(0, starts), now),
     startTime: ist.slice(11, 16),
     hours: String((Date.parse(j.ends_at) - starts.getTime()) / 3_600_000),
+  };
+}
+
+// ---------------------------------------------------------------- posting a gig again
+
+const ENDED = ["completed", "expired", "cancelled"];
+
+/** Over, and not hidden by staff: a gig that broke the rules isn't offered again. */
+export const canPostAgain = (j: { status: string; hidden?: boolean | null }): boolean => ENDED.includes(j.status) && !j.hidden;
+
+export const postAgainHref = (jobId: string): string => `/jobs/new?again=${jobId}`;
+
+/**
+ * A new form filled in from an old gig, all but the day and time: those are always asked. The gig
+ * keeps its address as one text, so it goes where the pin's address goes, and moving the pin
+ * replaces it.
+ */
+export function formFromOldGig(j: Job): PostJobForm {
+  return {
+    ...formFromJob(j),
+    payUnit: j.pay_unit as PayUnit,
+    payNote: j.pay_note ?? "",
+    dayOffset: 0,
+    startTime: "",
+    areaLabel: j.area_label,
+    mapAddress: j.address ?? "",
   };
 }
 

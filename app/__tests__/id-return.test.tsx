@@ -32,11 +32,11 @@ function Gig() {
   return <Text>{`gig:${useLocalSearchParams<{ id: string }>().id}`}</Text>;
 }
 function NewGig() {
-  const { draft } = useLocalSearchParams<{ draft?: string }>();
+  const { draft, category } = useLocalSearchParams<{ draft?: string; category?: string }>();
   const [words, setWords] = useState("");
   return (
     <>
-      <Text>{`new:${draft ?? "blank"}`}</Text>
+      <Text>{`new:${draft ?? category ?? "blank"}`}</Text>
       <TextInput accessibilityLabel="words" value={words} onChangeText={setWords} />
     </>
   );
@@ -71,10 +71,14 @@ beforeEach(() => {
 describe("the saved gig", () => {
   it("is kept a week, and only for pages a check starts from", async () => {
     const day = 24 * 60 * 60 * 1000;
+    for (const from of ["/jobs/new", "/jobs/new?draft=d-1", "/jobs/new?invite=a-1,b-2", "/jobs/new?invite=a-1%2Cb-2", "/jobs/new?again=g-1", "/jobs/new?category=house_cleaning"]) {
+      await rememberReturn(from);
+      expect(await savedReturn()).toBe(from);
+    }
     await rememberReturn("/jobs/abc-1", 0);
     expect(await savedReturn(6 * day)).toBe("/jobs/abc-1");
     expect(await savedReturn(8 * day)).toBeNull();
-    for (const bad of ["https://evil.example/jobs/1", "/settings", "/jobs/1/../../settings", "//evil.example"]) {
+    for (const bad of ["https://evil.example/jobs/1", "/settings", "/jobs/1/../../settings", "/jobs/new?category=a&next=/settings", "//evil.example"]) {
       await rememberReturn(bad);
       expect(await savedReturn()).toBeNull();
     }
@@ -109,6 +113,16 @@ describe("after the check", () => {
     await go("/kyc");
     await press("Continue with your gig");
     expect(screen.getByLabelText("words")).toHaveDisplayValue("Stage crew");
+  });
+
+  it("comes back to the category a tile on My gigs picked", async () => {
+    await open("/feed");
+    await go("/jobs/new?category=home_cook");
+    await rememberReturn("/jobs/new?category=home_cook");
+    mockStatus = { status: "approved" };
+    await go("/kyc");
+    await press("Continue with your gig");
+    expect(screen.getByText("new:home_cook")).toBeOnTheScreen();
   });
 
   it("opens the saved draft after the phone closed the app, with home behind it", async () => {

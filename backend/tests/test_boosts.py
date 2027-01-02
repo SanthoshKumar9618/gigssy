@@ -113,7 +113,9 @@ def test_paid_urgent_boost_stamps_the_job_and_realerts_nearby() -> None:
         _relay(client)  # JobBoosted -> Jobs -> JobPromoted -> Notifications
         assert _feed_item(client, near, lat, lng, job_id)["urgency"] == "urgent"
         titles = [i["title"] for i in _inbox(client, near)["items"]]
-        assert any(t.startswith("URGENT") for t in titles)
+        assert any(t.startswith("Urgent gig near you") for t in titles)
+        told = [i["type"] for i in _inbox(client, owner)["items"]]
+        assert told.count("gig_boosted") == 1  # the client, also if the app was closed
 
         lines = _sql(
             "select account, direction, amount_paise from payments.ledger_entries "
@@ -202,6 +204,26 @@ def test_job_cancelled_while_paying_gets_a_refund_not_a_boost() -> None:
             uuid.UUID(order["order_id"]),
         )
         assert [(x["amount_paise"], x["status"]) for x in refunds] == [(2900, "approved")]
+
+
+@needs_0011
+def test_a_boost_whose_webhook_was_lost_starts_by_itself() -> None:
+    """Our server (or the bank's message) was down while the client paid."""
+    lat, lng = _spot()
+    with _client() as client:
+        owner = _user(client, "Lost Lata")
+        job_id = _job(client, owner, lat, lng, timedelta(hours=6))
+        order = _buy(client, owner, job_id, "urgent").json()
+        body, sig = _gateway(client).capture(order["gateway_order_id"], 4900)  # never delivered
+        _sql(
+            "update payments.orders set created_at = now() - interval '20 minutes' where id = $1",
+            uuid.UUID(order["order_id"]),
+        )
+        assert client.app.state.payments.reconcile()()["boosted"] >= 1
+        url = f"/v1/boosts/{order['order_id']}"
+        assert client.get(url, headers=owner["auth"]).json()["active"] is True
+        # The message arrives after all: nothing is counted twice.
+        assert _webhook(client, body, sig).json()["status"] == "duplicate"
 
 
 @needs_0011

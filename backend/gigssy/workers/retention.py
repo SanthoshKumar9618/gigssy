@@ -86,6 +86,13 @@ RULES: tuple[Rule, ...] = (
         "id",
         "read_at IS NOT NULL AND created_at < now() - interval '90 days'",
     ),
+    # Own reminders: the calendar keeps showing them for a year.
+    Rule(
+        "old reminders",
+        "notify.reminders",
+        "id",
+        "at < now() - interval '365 days'",
+    ),
     # A4: long enough for "that wasn't me"; the audit log keeps who and when, without addresses.
     Rule(
         "old contact changes",

@@ -8,7 +8,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import asdict
 from datetime import date, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import AwareDatetime, BaseModel, Field
@@ -650,6 +650,39 @@ def unmark_pay_received(application_id: uuid.UUID, user_id: CurrentUser, jobs: J
     jobs.earnings.set_received(user_id, application_id, received=False)
 
 
+# ---------------------------------------------------------------- calendar
+class CalendarGigOut(BaseModel):
+    kind: Literal["work", "posted", "saved"]
+    job_id: uuid.UUID
+    title: str
+    category: str
+    area_label: str
+    job_status: str
+    application_status: str | None = Field(description="Mine, for kind = work")
+    starts_at: datetime = Field(description="The gig stands on this day in India")
+    ends_at: datetime
+    pay_paise: int = Field(description="Agreed pay for the whole gig (hourly pay x its hours)")
+
+
+class CalendarOut(BaseModel):
+    month: str = Field(description="YYYY-MM, a month in India")
+    first_month: str | None = Field(description="Month of my first gig, if any")
+    items: list[CalendarGigOut] = Field(description="Earliest first")
+
+
+@router.get("/me/calendar", response_model=CalendarOut)
+def my_calendar(
+    user_id: CurrentUser,
+    jobs: Jobs,
+    month: Annotated[
+        str | None, Query(pattern=MONTH_PATTERN, description="YYYY-MM; leave out for this month")
+    ] = None,
+) -> CalendarOut:
+    """Gigs I work on, posted or saved that start in this month. Only for me. An application that
+    was declined or withdrawn is left out; so is a saved gig that closed."""
+    return CalendarOut(**asdict(jobs.calendar_month(user_id, month)))
+
+
 # ---------------------------------------------------------------- your performance, goal (6.9)
 class WorkWeekOut(BaseModel):
     starts_on: date = Field(description="A Monday")
@@ -795,8 +828,16 @@ def record_no_show(
 
 
 @router.get("/me/jobs", response_model=list[MyJobOut])
-def my_posted_jobs(user_id: CurrentUser, jobs: Jobs) -> list[MyJobOut]:
-    return [_my_job(m) for m in jobs.read.my_jobs(user_id)]
+def my_posted_jobs(
+    user_id: CurrentUser,
+    jobs: Jobs,
+    limit: Annotated[int, Query(ge=1, le=50)] = 50,
+    after: Annotated[
+        uuid.UUID | None, Query(description="job_id of the last gig of the page before")
+    ] = None,
+) -> list[MyJobOut]:
+    """Gigs still going on first, then the newest. Fewer than ``limit`` = the last page."""
+    return [_my_job(m) for m in jobs.read.my_jobs(user_id, limit, after)]
 
 
 # ---------------------------------------------------------------- freelancer side

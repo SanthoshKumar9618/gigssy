@@ -978,6 +978,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/v1/payments/{payment_id}/receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Payment Receipt
+         * @description The same receipt the person sees in the app, for the console to print or save as PDF.
+         */
+        get: operations["payment_receipt_admin_v1_payments__payment_id__receipt_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/plan": {
         parameters: {
             query?: never;
@@ -2999,6 +3019,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Calendar
+         * @description Gigs I work on, posted or saved that start in this month. Only for me. An application that
+         *     was declined or withdrawn is left out; so is a saved gig that closed.
+         */
+        get: operations["my_calendar_v1_me_calendar_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/consents": {
         parameters: {
             query?: never;
@@ -3297,7 +3338,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** My Posted Jobs */
+        /**
+         * My Posted Jobs
+         * @description Gigs still going on first, then the newest. Fewer than ``limit`` = the last page.
+         */
         get: operations["my_posted_jobs_v1_me_jobs_get"];
         put?: never;
         post?: never;
@@ -3473,6 +3517,48 @@ export interface paths {
          */
         post: operations["enter_referral_code_v1_me_referral_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Reminders */
+        get: operations["my_reminders_v1_me_reminders_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/reminders/{reminder_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Reminder
+         * @description New, or changed. The app makes the id, so a retry saves the same one. ``422 REMINDER_PAST``
+         *     when I would have been told before now; ``409 REMINDERS_FULL`` at 100 that are still to come.
+         */
+        put: operations["save_reminder_v1_me_reminders__reminder_id__put"];
+        post?: never;
+        /**
+         * Delete Reminder
+         * @description Again = no change.
+         */
+        delete: operations["delete_reminder_v1_me_reminders__reminder_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4751,6 +4837,66 @@ export interface components {
              * @enum {string}
              */
             plan: "month" | "half_year" | "year";
+        };
+        /** CalendarGigOut */
+        CalendarGigOut: {
+            /**
+             * Application Status
+             * @description Mine, for kind = work
+             */
+            application_status: string | null;
+            /** Area Label */
+            area_label: string;
+            /** Category */
+            category: string;
+            /**
+             * Ends At
+             * Format: date-time
+             */
+            ends_at: string;
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /** Job Status */
+            job_status: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "work" | "posted" | "saved";
+            /**
+             * Pay Paise
+             * @description Agreed pay for the whole gig (hourly pay x its hours)
+             */
+            pay_paise: number;
+            /**
+             * Starts At
+             * Format: date-time
+             * @description The gig stands on this day in India
+             */
+            starts_at: string;
+            /** Title */
+            title: string;
+        };
+        /** CalendarOut */
+        CalendarOut: {
+            /**
+             * First Month
+             * @description Month of my first gig, if any
+             */
+            first_month: string | null;
+            /**
+             * Items
+             * @description Earliest first
+             */
+            items: components["schemas"]["CalendarGigOut"][];
+            /**
+             * Month
+             * @description YYYY-MM, a month in India
+             */
+            month: string;
         };
         /** CancelBody */
         CancelBody: {
@@ -6823,7 +6969,7 @@ export interface components {
             refunds: components["schemas"]["RefundLineOut"][];
             /**
              * Tax Paise
-             * @description GST inside the amount, where it is known (plan)
+             * @description GST inside the amount
              */
             tax_paise: number | null;
         };
@@ -7740,6 +7886,62 @@ export interface components {
          * @enum {string}
          */
         RejectReason: "blurry" | "mismatch_face" | "mismatch_name" | "expired_id" | "tampered" | "other" | "liveness_failed" | "document_not_verified" | "under_age";
+        /** ReminderBody */
+        ReminderBody: {
+            /**
+             * At
+             * Format: date-time
+             * @description What it is about; the calendar shows it on this day
+             */
+            at: string;
+            /**
+             * Minutes Before
+             * @description Told this much earlier
+             * @default 0
+             * @enum {integer}
+             */
+            minutes_before?: 0 | 60 | 1440;
+            /**
+             * Text
+             * @example Buy cleaning materials
+             */
+            text: string;
+        };
+        /** ReminderOut */
+        ReminderOut: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Minutes Before */
+            minutes_before: number;
+            /**
+             * Reminder Id
+             * Format: uuid
+             */
+            reminder_id: string;
+            /** Text */
+            text: string;
+        };
+        /** RemindersOut */
+        RemindersOut: {
+            /**
+             * First Month
+             * @description Month of my first reminder, if any
+             */
+            first_month: string | null;
+            /**
+             * Items
+             * @description Earliest first
+             */
+            items: components["schemas"]["ReminderOut"][];
+            /**
+             * Month
+             * @description YYYY-MM, a month in India
+             */
+            month: string;
+        };
         /** RemovePhoneBody */
         RemovePhoneBody: {
             /**
@@ -8406,6 +8608,51 @@ export interface components {
              * @description Nobody who never opened the app
              */
             people: components["schemas"]["StaffPresenceOut"][];
+        };
+        /** StaffReceiptOut */
+        StaffReceiptOut: {
+            /** Amount Paise */
+            amount_paise: number;
+            /** Gig Title */
+            gig_title: string | null;
+            /**
+             * Gstin
+             * @description Gigssy's GST number, once the admin entered it
+             */
+            gstin: string | null;
+            /** Job Id */
+            job_id: string | null;
+            /** Kind */
+            kind: string;
+            /**
+             * Paid At
+             * Format: date-time
+             */
+            paid_at: string;
+            /**
+             * Payment Id
+             * Format: uuid
+             */
+            payment_id: string;
+            /**
+             * Reference
+             * @description The gateway's order id
+             */
+            reference: string | null;
+            /** Refunds */
+            refunds: components["schemas"]["RefundLineOut"][];
+            /**
+             * Tax Paise
+             * @description GST inside the amount
+             */
+            tax_paise: number | null;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** User Name */
+            user_name: string | null;
         };
         /**
          * StartsWhen
@@ -10423,6 +10670,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrderCheckOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    payment_receipt_admin_v1_payments__payment_id__receipt_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffReceiptOut"];
                 };
             };
             /** @description Validation Error */
@@ -14013,6 +14291,38 @@ export interface operations {
             };
         };
     };
+    my_calendar_v1_me_calendar_get: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM; leave out for this month */
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_consents_v1_me_consents_get: {
         parameters: {
             query?: never;
@@ -14517,7 +14827,11 @@ export interface operations {
     };
     my_posted_jobs_v1_me_jobs_get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                /** @description job_id of the last gig of the page before */
+                after?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -14531,6 +14845,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyJobOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -14831,6 +15154,100 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ReferralOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_reminders_v1_me_reminders_get: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM; leave out for this month */
+                month?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemindersOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_reminder_v1_me_reminders__reminder_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reminder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReminderBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_reminder_v1_me_reminders__reminder_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reminder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

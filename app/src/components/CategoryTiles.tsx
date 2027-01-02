@@ -8,8 +8,8 @@ import { Search } from "../ui/icons";
 import { CategoryIcon } from "./CategoryIcon";
 import { CategorySelect } from "./CategorySelect";
 
-/** The design's five; a category that is closed on the server gives its place to the next one. */
-const FIRST = ["event_staff", "delivery", "tuition", "driving", "dog_walking"];
+/** Jobs people need at home, chosen by the owner (2 Jan 2027); a category that is closed on the server gives its place to the next one. */
+const FIRST = ["house_cleaning", "home_cook", "handyman", "movers_helper", "delivery"];
 const TILES = 6;
 
 function firstTiles(categories: Category[]): Category[] {
@@ -24,15 +24,37 @@ interface Props {
   selected: string | null;
   onPick: (code: string) => void;
   error?: string;
+  /** Show the full list at once: the person came by "All categories". */
+  startOpen?: boolean;
+}
+
+/** The five common categories and "All categories". Post a gig and My gigs show the same ones. */
+export function CategoryGrid({ categories, selected, listOpen, onPick, onAll }: { categories: Category[]; selected?: string | null; listOpen?: boolean; onPick: (code: string) => void; onAll: () => void }) {
+  const { t } = useT();
+  const tiles = firstTiles(categories);
+  return (
+    <View style={styles.grid}>
+      {tiles.map((c) => (
+        <Tile key={c.code} label={c.name} on={c.code === selected} onPress={() => onPick(c.code)}>
+          <CategoryIcon code={c.code} size="lg" />
+        </Tile>
+      ))}
+      {tiles.length < categories.length ? (
+        <Tile label={t("cat.all")} expanded={listOpen} onPress={onAll}>
+          <View style={styles.all}>
+            <Search color={colors.ink} size={22} />
+          </View>
+        </Tile>
+      ) : null}
+    </View>
+  );
 }
 
 /** Post a gig, step 1: common categories as tiles; "All categories" opens the searchable list. */
-export function CategoryTiles({ categories, selected, onPick, error }: Props) {
-  const { t } = useT();
-  const [listOpen, setListOpen] = useState(false);
-  const tiles = firstTiles(categories);
+export function CategoryTiles({ categories, selected, onPick, error, startOpen = false }: Props) {
+  const [listOpen, setListOpen] = useState(startOpen);
   // A category without a tile stays readable in the box under the tiles.
-  const outside = !!selected && !tiles.some((c) => c.code === selected);
+  const outside = !!selected && !firstTiles(categories).some((c) => c.code === selected);
   const pick = (code: string) => {
     setListOpen(false);
     onPick(code);
@@ -40,20 +62,7 @@ export function CategoryTiles({ categories, selected, onPick, error }: Props) {
 
   return (
     <View style={styles.wrap}>
-      <View style={styles.grid}>
-        {tiles.map((c) => (
-          <Tile key={c.code} label={c.name} on={c.code === selected} onPress={() => pick(c.code)}>
-            <CategoryIcon code={c.code} size="lg" />
-          </Tile>
-        ))}
-        {tiles.length < categories.length ? (
-          <Tile label={t("cat.all")} expanded={listOpen} onPress={() => setListOpen((v) => !v)}>
-            <View style={styles.all}>
-              <Search color={colors.ink} size={22} />
-            </View>
-          </Tile>
-        ) : null}
-      </View>
+      <CategoryGrid categories={categories} selected={selected} listOpen={listOpen} onPick={pick} onAll={() => setListOpen((v) => !v)} />
       {listOpen || outside ? (
         <CategorySelect
           key={listOpen ? "open" : "closed"}

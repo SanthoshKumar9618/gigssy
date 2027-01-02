@@ -25,18 +25,21 @@ export function TimeField({
   onChange,
   suggested,
   error,
+  label: name,
 }: {
   value: string;
   onChange: (value: string) => void;
   /** Where the sheet starts when nothing is chosen yet. */
   suggested: string;
   error?: string;
+  /** "Start time" when left out. */
+  label?: string;
 }) {
   const { t } = useT();
   const insets = useSafeAreaInsets();
   const [draft, setDraft] = useState<string | null>(null); // not null = the sheet is open
   const cur = timeTo12h(draft ?? suggested)!;
-  const label = t("newJob.startTime");
+  const label = name ?? t("newJob.startTime");
 
   return (
     <View style={styles.wrap}>

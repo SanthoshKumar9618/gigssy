@@ -652,7 +652,7 @@ def apply_boost(
                       AND (boosted_until IS NULL OR boosted_until < :ends
                            OR (:tier = 'urgent' AND urgency <> 'urgent'))
                     RETURNING id, client_id, title, category_code, city_code, area_label,
-                              starts_at, urgency, hidden_at,
+                              starts_at, urgency, hidden_at, pay_amount_paise, pay_unit,
                               round(ST_Y(location::geometry)::numeric, 3) AS lat,
                               round(ST_X(location::geometry)::numeric, 3) AS lng
                     """
@@ -681,6 +681,8 @@ def apply_boost(
                         "city": row["city_code"],
                         "area_label": row["area_label"],
                         "starts_at": row["starts_at"].isoformat(),
+                        "pay_paise": row["pay_amount_paise"],
+                        "pay_unit": row["pay_unit"],
                         "urgency": row["urgency"],
                         "tier": tier,
                         "lat": float(row["lat"]),
@@ -1214,7 +1216,10 @@ class SqlJobsReadModel:
             hidden=r["hidden"],
         )
 
-    def my_jobs(self, client_id: uuid.UUID, limit: int = 50) -> list[MyJob]:
+    def my_jobs(
+        self, client_id: uuid.UUID, limit: int = 50, after: uuid.UUID | None = None
+    ) -> list[MyJob]:
+        """Gigs still going on first, then the newest. ``after``: last gig of the page before."""
         rows = self._q(
             """
             SELECT j.id, j.title, j.status, j.urgency, j.slots, j.filled_slots,
@@ -1225,9 +1230,16 @@ class SqlJobsReadModel:
                      WHERE a.job_id = j.id AND a.unlocked_at IS NOT NULL) AS unlocked_count,
                    CASE WHEN j.public_from > now() THEN j.public_from END AS public_from,
                    j.hidden_at IS NOT NULL AS hidden
-            FROM jobs.jobs j WHERE j.client_id = :c ORDER BY j.created_at DESC LIMIT :n
+            FROM jobs.jobs j WHERE j.client_id = :c
+              AND (CAST(:after AS uuid) IS NULL
+                   OR (j.status IN ('open', 'filled', 'in_progress'), j.created_at, j.id) < (
+                     SELECT x.status IN ('open', 'filled', 'in_progress'), x.created_at, x.id
+                     FROM jobs.jobs x WHERE x.id = CAST(:after AS uuid) AND x.client_id = :c))
+            ORDER BY j.status IN ('open', 'filled', 'in_progress') DESC, j.created_at DESC,
+                     j.id DESC
+            LIMIT :n
             """,
-            {"c": client_id, "n": limit},
+            {"c": client_id, "n": limit, "after": after},
         )
         return [
             MyJob(

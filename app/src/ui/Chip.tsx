@@ -11,10 +11,12 @@ export interface ChipProps {
   accessibilityLabel?: string;
   /** Optional leading picture, e.g. a category tile (Visual system v2). */
   icon?: React.ReactNode;
+  /** No capital on every word: a detail is a short sentence, and "iPhone" keeps its small i. */
+  asWritten?: boolean;
 }
 
 /** A filter toggle. A real 48 dp: Android cuts hitSlop off at the parent's edge. */
-export function Chip({ label, selected = false, onPress, accessibilityLabel, icon }: ChipProps) {
+export function Chip({ label, selected = false, onPress, accessibilityLabel, icon, asWritten = false }: ChipProps) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -24,7 +26,7 @@ export function Chip({ label, selected = false, onPress, accessibilityLabel, ico
       style={[styles.chip, icon ? styles.withIcon : null, selected && styles.selected]}
     >
       {icon}
-      <Text variant="caption" color={selected ? "onPrimary" : "ink"} style={styles.text}>
+      <Text variant="caption" color={selected ? "onPrimary" : "ink"} style={asWritten ? undefined : styles.text}>
         {label}
       </Text>
     </Pressable>

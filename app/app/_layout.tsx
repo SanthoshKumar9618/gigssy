@@ -123,6 +123,8 @@ function AppStack() {
       <Stack.Screen name="availability" options={{ title: t("avail.title") }} />
       <Stack.Screen name="favourites" options={{ title: t("fav.title") }} />
       <Stack.Screen name="compare/[jobId]" options={{ title: t("cmp.title") }} />
+      <Stack.Screen name="calendar" options={{ title: t("cal.title") }} />
+      <Stack.Screen name="reminder" options={({ route }) => ({ title: t((route.params as { id?: string } | undefined)?.id ? "rem.edit" : "rem.add") })} />
       <Stack.Screen name="saved" options={{ title: t("saved.title") }} />
       <Stack.Screen name="blocked" options={{ title: t("hdr.blocked") }} />
       <Stack.Screen name="privacy" options={{ title: t("hdr.privacy") }} />

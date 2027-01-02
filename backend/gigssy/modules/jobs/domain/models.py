@@ -402,6 +402,8 @@ class Job:
                 "city": self.city_code,
                 "area_label": self.area_label,
                 "starts_at": self.starts_at.isoformat(),
+                "pay_paise": self.pay.paise,
+                "pay_unit": self.pay_unit.value,
                 "urgency": self.urgency.value,
                 # Doc 6: rounded to 3 decimals (~100 m), never the exact pin.
                 "lat": round(self.location.lat, 3) if self.location else None,
@@ -498,6 +500,13 @@ class Job:
         )
         if self.filled_slots == self.slots:
             self._move(JobStatus.FILLED)
+            waiting = [
+                str(a.freelancer_id)
+                for a in self.applications.values()
+                if a.status is ApplicationStatus.PENDING
+            ]
+            if waiting:  # they stay in line: a place opens again when somebody withdraws
+                self._record("JobFilled", {"freelancer_ids": ",".join(waiting)})
         return app
 
     def decline(self, application_id: uuid.UUID, by_user: uuid.UUID, now: datetime) -> Application:
@@ -506,6 +515,10 @@ class Job:
         app = self._app(application_id)
         app._move(ApplicationStatus.DECLINED)
         app.decided_at = now
+        self._record(
+            "ApplicationDeclined",
+            {"application_id": str(app.id), "freelancer_id": str(app.freelancer_id)},
+        )
         return app
 
     def mark_unlocked(self, application_id: uuid.UUID, now: datetime | None = None) -> None:

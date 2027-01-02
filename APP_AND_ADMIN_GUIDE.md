@@ -137,7 +137,7 @@ and the link opens only for staff who sign in.
 
 | Page | What and why | How to use it |
 |---|---|---|
-| **Orders** | Every checkout | **Ask the bank now** when somebody paid and still waits. **Refund** asks for money back |
+| **Orders** | Every checkout | **Ask the bank now** when somebody paid and still waits. **Receipt** opens a paid order as a page to print or save as PDF. **Refund** asks for money back |
 | **Refunds** | Refunds waiting for a second admin, and what happened to them | Approve or reject. The worker sends the money back, up to 5 tries |
 | **Prices** | Boost prices | Change now or on a date up to 90 days ahead. Old orders keep their price |
 | **Boosts** | Boosts sold and what they brought | Alerts and applications while the boost ran |

@@ -306,6 +306,11 @@ class LedgerLine:
             raise DomainError("ledger amount must be positive")
 
 
+def gst_in_sale(total_paise: int) -> int:
+    """The 18 % GST inside a price, for orders that don't store it (boosts, old unlock fees)."""
+    return total_paise - round(total_paise * 100 / 118)
+
+
 def build_sale_ledger(
     txn_id: uuid.UUID,
     order_id: uuid.UUID,
@@ -320,7 +325,7 @@ def build_sale_ledger(
     plan, at the admin's rate). Without it the price is GST-inclusive at 18% (boosts and old
     contact fees), and the GST is worked back out of the total."""
     if tax_paise is None:
-        tax_paise = total_paise - round(total_paise * 100 / 118)
+        tax_paise = gst_in_sale(total_paise)
     if not 0 <= tax_paise < total_paise:
         raise DomainError("GST must be less than the amount paid")
     net_revenue = total_paise - tax_paise

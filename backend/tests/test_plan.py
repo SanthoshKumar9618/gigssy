@@ -201,6 +201,9 @@ def test_without_a_plan_applying_is_refused_and_nothing_is_saved() -> None:
 
         assert _pay(client, _buy(client, worker).json()) == "plan_paid"
         assert _apply(client, worker, job_id).status_code == 201
+        client.app.state.container.relay.drain()
+        items = client.get("/v1/inbox", headers=worker["auth"]).json()["items"]
+        assert [i["type"] for i in items].count("plan_paid") == 1
 
 
 def test_the_gig_itself_answers_before_the_plan() -> None:
@@ -526,6 +529,10 @@ def test_autopay_first_charge_waits_for_the_free_days_then_adds_months() -> None
             (5900, 900, "paid")
         ]
         assert _ledger(str(orders[0]["id"]))["gst_payable"] == 900
+        client.app.state.container.relay.drain()
+        items = client.get("/v1/inbox", headers=worker["auth"]).json()["items"]
+        told = [i["title"] for i in items if i["type"] == "plan_paid"]
+        assert told == ["Your plan is renewed"]  # once, though the bank told us twice
 
         off = client.delete("/v1/plan/autopay", headers=worker["auth"])
         assert off.status_code == 200 and off.json()["autopay_status"] == "cancelled"

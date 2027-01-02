@@ -1,11 +1,13 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
+import { ApiError } from "../src/api/errors";
 import MyGigsScreen from "../app/(tabs)/post";
 
 const mockPush = jest.fn();
 const mockSide = jest.fn();
 const mockMapReady = jest.fn(() => false);
 let mockJobs: Record<string, unknown>;
+let mockMeta: { data?: { categories: { code: string; name: string }[] } } = {};
 let mockFavourites: Record<string, unknown> = { data: undefined, refetch: jest.fn() };
 let mockDrafts: Record<string, unknown> = { isPending: true, isError: false, data: undefined };
 
@@ -17,7 +19,7 @@ jest.mock("react-native-safe-area-context", () => {
 jest.mock("../src/lib/mapKit", () => ({ mapReady: () => mockMapReady() }));
 jest.mock("../src/api/client", () => ({ friendlyMessage: (e: Error) => e.message }));
 jest.mock("../src/api/queries", () => ({
-  useMe: () => ({ isLoading: false, refetch: jest.fn(), data: { kyc_status: "verified" } }), useMyJobs: () => mockJobs, useDrafts: () => mockDrafts, useFavourites: () => mockFavourites, useInbox: () => ({ data: { items: [] } }) }));
+  useMe: () => ({ isLoading: false, refetch: jest.fn(), data: { kyc_status: "verified" } }), useMyGigPages: () => mockJobs, useMeta: () => mockMeta, useDrafts: () => mockDrafts, useFavourites: () => mockFavourites, useInbox: () => ({ data: { items: [] } }) }));
 jest.mock("../src/state/RoleContext", () => ({
   useSide: (side: string) => mockSide(side),
   useRoleMode: () => ({ mode: "client", setMode: jest.fn() }),
@@ -39,7 +41,7 @@ const job = (job_id: string, title: string, status: string, over: Record<string,
 });
 
 function loaded(data: unknown[]) {
-  return { isPending: false, isError: false, isRefetching: false, isFetching: false, data, refetch: jest.fn() };
+  return { isPending: false, isError: false, isRefetching: false, isFetching: false, hasNextPage: false, data: Object.assign([...data], { pages: [data] }), refetch: jest.fn() };
 }
 
 beforeEach(() => mockPush.mockReset());
@@ -47,7 +49,6 @@ beforeEach(() => mockPush.mockReset());
 it("has the logo header, one Post a new gig button and no filters before the first gig", async () => {
   mockJobs = loaded([]);
   await render(<MyGigsScreen />);
-  expect(screen.getByText("My gigs")).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Post a new gig" })).toHaveLength(1);
   await fireEvent.press(screen.getByRole("button", { name: "Post a new gig" }));
   expect(mockPush).toHaveBeenCalledWith("/jobs/new");
@@ -128,10 +129,10 @@ describe("U2: needs your decision", () => {
     expect(mockPush).toHaveBeenCalledWith("/boost/a");
   });
 
-  it("counts the gigs in the chosen filter", async () => {
+  it("counts the active gigs on their button", async () => {
     mockJobs = loaded([job("a", "Desk staff", "open"), job("b", "Stage crew", "open")]);
     await render(<MyGigsScreen />);
-    expect(screen.getByText("2 gigs")).toBeTruthy();
+    expect(screen.getByText("Active · 2")).toBeTruthy();
   });
 });
 
@@ -150,6 +151,48 @@ it("shows the real error with a retry", async () => {
   mockJobs = { isPending: false, isError: true, isFetching: false, error: new Error("Network down"), refetch: jest.fn() };
   await render(<MyGigsScreen />);
   expect(screen.getByText("Network down")).toBeTruthy();
+});
+
+describe("What do you need? (2 Jan 2027)", () => {
+  const CATEGORIES = [
+    ["event_staff", "Event staff"], ["delivery", "Delivery"], ["tuition", "Tuition"], ["house_cleaning", "House cleaning"],
+    ["home_cook", "Home cook"], ["movers_helper", "Movers helper"], ["handyman", "Handyman"], ["other", "Other"],
+  ].map(([code, name]) => ({ code, name }));
+  const tiles = () => screen.getAllByRole("button").map((b) => b.props.accessibilityLabel as string).filter((n) => n === "All categories" || CATEGORIES.some((c) => c.name === n));
+  beforeEach(() => {
+    mockMeta = { data: { categories: CATEGORIES } };
+  });
+  afterEach(() => {
+    mockMeta = {};
+  });
+
+  it("shows the five and All categories, and each opens the form on it", async () => {
+    mockJobs = loaded([]);
+    await render(<MyGigsScreen />);
+    expect(screen.getByText("What do you need?")).toBeTruthy();
+    expect(tiles()).toEqual(["House cleaning", "Home cook", "Handyman", "Movers helper", "Delivery", "All categories"]);
+    await fireEvent.press(screen.getByRole("button", { name: "Home cook" }));
+    expect(mockPush).toHaveBeenLastCalledWith("/jobs/new?category=home_cook");
+    await fireEvent.press(screen.getByRole("button", { name: "All categories" }));
+    expect(mockPush).toHaveBeenLastCalledWith("/jobs/new?category=all");
+  });
+
+  it("stands under the applicants who are waiting", async () => {
+    mockJobs = loaded([job("a", "Desk staff", "open", { pending: 1 })]);
+    await render(<MyGigsScreen />);
+    const inOrder = screen.getAllByText(/^(Needs your decision|What do you need\?|Active · 1)$/).map((e) => e.props.children);
+    expect(inOrder).toEqual(["Needs your decision", "What do you need?", "Active · 1"]);
+  });
+
+  it("gives the place of a closed category to the next one, and stays away without the list", async () => {
+    mockJobs = loaded([]);
+    mockMeta = { data: { categories: CATEGORIES.filter((c) => c.code !== "handyman") } };
+    const view = await render(<MyGigsScreen />);
+    expect(tiles()).toEqual(["House cleaning", "Home cook", "Movers helper", "Delivery", "Event staff", "All categories"]);
+    mockMeta = {};
+    await view.rerender(<MyGigsScreen />);
+    expect(screen.queryByText("What do you need?")).toBeNull();
+  });
 });
 
 describe("M4: the door to the worker map", () => {
@@ -191,4 +234,62 @@ it("says when staff hide a gig, and offers no boost for it (A6)", async () => {
   mockJobs = loaded([job("a", "Desk staff", "cancelled", { interested: 0, filled_slots: 0, hidden: true })]);
   await view.rerender(<MyGigsScreen />);
   expect(screen.queryByText(/^Gigssy is checking/)).toBeNull(); // over: nothing to check any more
+});
+
+it("leads to the calendar, also before the first gig", async () => {
+  mockJobs = loaded([]);
+  await render(<MyGigsScreen />);
+  await fireEvent.press(screen.getByRole("button", { name: "Calendar" }));
+  expect(mockPush).toHaveBeenCalledWith("/calendar");
+});
+
+it("offers Post again on gigs that are over, not on live ones or one hidden by staff", async () => {
+  mockJobs = loaded([
+    job("a", "Live gig", "open"),
+    job("b", "Nobody came", "expired"),
+    job("c", "Kitchen clean", "completed"),
+    job("d", "Called off", "cancelled"),
+    job("e", "Broke the rules", "completed", { hidden: true }),
+  ]);
+  await render(<MyGigsScreen />);
+  await fireEvent.press(screen.getByText("All"));
+  expect(screen.getAllByRole("button", { name: /^Post again/ })).toHaveLength(3);
+  await fireEvent.press(screen.getByRole("button", { name: "Post again: Nobody came" }));
+  expect(mockPush).toHaveBeenCalledTimes(1);
+  expect(mockPush).toHaveBeenCalledWith("/jobs/new?again=b");
+});
+
+describe("a page at a time", () => {
+  const pages = (list: unknown[][], over: Record<string, unknown> = {}) => ({ ...loaded([]), data: { pages: list }, hasNextPage: true, fetchNextPage: jest.fn(), ...over });
+
+  it("shows every page once, and loads the next on request", async () => {
+    const both = job("b", "Stage crew", "completed");
+    mockJobs = pages([[job("a", "Desk staff", "open"), both], [both, job("c", "Old move", "expired")]]);
+    await render(<MyGigsScreen />);
+    expect(screen.getByText("Active · 1")).toBeTruthy(); // a past gig was loaded, so no more live ones
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    await fireEvent.press(screen.getByText("Past"));
+    expect(screen.getAllByText("Stage crew")).toHaveLength(1);
+    expect(screen.getByText("Old move")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Load more" }));
+    expect(mockJobs.fetchNextPage).toHaveBeenCalled();
+  });
+
+  it("doesn't count or say 'none' before it knows", async () => {
+    mockJobs = pages([[job("a", "Desk staff", "open")]]);
+    await render(<MyGigsScreen />);
+    expect(screen.getByText("Active")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Past"));
+    expect(screen.queryByText("No past gigs")).toBeNull();
+    expect(screen.getByRole("button", { name: "Load more" })).toBeTruthy();
+  });
+
+  it("keeps the list and offers another try when the next page fails", async () => {
+    mockJobs = pages([[job("a", "Desk staff", "open")]], { isFetchNextPageError: true, isError: true, error: new ApiError(0, "NETWORK_ERROR", "No internet") });
+    await render(<MyGigsScreen />);
+    expect(screen.getByText("Desk staff")).toBeTruthy();
+    expect(screen.getByText(/No internet/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(mockJobs.fetchNextPage).toHaveBeenCalled();
+  });
 });

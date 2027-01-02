@@ -1,3 +1,4 @@
+import { isDay } from "./reminders";
 import { parseHhMm } from "./time";
 import { translate as tr } from "../i18n";
 
@@ -43,12 +44,35 @@ export function inboxTarget(item: { type: string; data?: Record<string, unknown>
       return "/(tabs)/profile";
     case "account_suspended":
       return "/suspended";
+    case "gig_soon":
+      return job ? `/gig-day/${job}` : "/applications";
+    case "gig_soon_client":
+      return job ? `/applicants/${job}` : null;
+    case "application_declined": // "see other gigs near you"
+      return "/(tabs)/feed";
+    case "rating_received":
+    case "account_open":
+      return "/(tabs)/profile";
+    case "plan_paid":
+    case "free_days":
+      return "/plan";
+    case "reminder":
+      return isDay(d.day) ? `/calendar?day=${d.day}` : "/calendar";
     case "case_reply":
     case "case_decided":
       return str("dispute_id") ? `/help/${str("dispute_id")}` : "/help";
     default:
       return job ? `/jobs/${job}` : null;
   }
+}
+
+/**
+ * Where a tap on a push opens: the same page as its inbox item, else the inbox. The data comes from
+ * outside the app, so anything that doesn't look like an id or a day is left out.
+ */
+export function pushTarget(raw: Record<string, unknown>): string {
+  const data = Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === "string" && /^[\w-]{1,64}$/.test(v)));
+  return inboxTarget({ type: typeof data.type === "string" ? data.type : "", data }) ?? "/inbox";
 }
 
 /** Is this place one of the bottom tabs? */
@@ -129,11 +153,16 @@ export function inboxKind(type: string): InboxKind {
     case "gig_invite":
     case "gig_shown":
     case "no_show_voided":
+    case "gig_boosted":
+    case "plan_paid":
+    case "free_days":
+    case "account_open":
       return "good";
     // Also sent for a refusal, so a shield and never a tick.
     case "kyc_decided":
       return "id";
     case "rate_gig":
+    case "rating_received":
       return "rate";
     case "apply_banned":
     case "no_show":

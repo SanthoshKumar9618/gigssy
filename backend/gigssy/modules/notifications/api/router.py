@@ -6,18 +6,22 @@ Thin routers (doc 2): validate shape, call one use case, map to a response.
 from __future__ import annotations
 
 import uuid
+from dataclasses import asdict
 from datetime import date, datetime, time
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, model_validator
 
 from gigssy.modules.notifications import InboxItemDTO
 from gigssy.modules.notifications.domain.availability import SLOTS, Availability
 from gigssy.modules.notifications.domain.models import IST, NotificationPreferences
+from gigssy.modules.notifications.infra.reminders import Reminder
 from gigssy.modules.notifications.infra.wiring import NotificationsServices
 from gigssy.shared.auth import CurrentUser
 from gigssy.shared.kernel import GeoPoint
+from gigssy.shared.months import MONTH_PATTERN
+from gigssy.shared.months import month as month_window
 
 router = APIRouter(tags=["notifications"])
 
@@ -199,3 +203,52 @@ def set_availability(
     )
     svc.store.save_availability(a)
     return _availability_out(a, now)
+
+
+# ---------------------------------------------------------------- own reminders (calendar)
+class ReminderBody(BaseModel):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] = (
+        Field(examples=["Buy cleaning materials"])
+    )
+    at: AwareDatetime = Field(description="What it is about; the calendar shows it on this day")
+    minutes_before: Literal[0, 60, 1440] = Field(default=0, description="Told this much earlier")
+
+
+class ReminderOut(BaseModel):
+    reminder_id: uuid.UUID
+    text: str
+    at: datetime
+    minutes_before: int
+
+
+class RemindersOut(BaseModel):
+    month: str = Field(description="YYYY-MM, a month in India")
+    first_month: str | None = Field(description="Month of my first reminder, if any")
+    items: list[ReminderOut] = Field(description="Earliest first")
+
+
+@router.get("/me/reminders", response_model=RemindersOut)
+def my_reminders(
+    user_id: CurrentUser,
+    svc: Notifications,
+    month: Annotated[
+        str | None, Query(pattern=MONTH_PATTERN, description="YYYY-MM; leave out for this month")
+    ] = None,
+) -> RemindersOut:
+    found = svc.reminders().of(user_id, month_window(month, svc.clock.now()))
+    return RemindersOut(**asdict(found))
+
+
+@router.put("/me/reminders/{reminder_id}", status_code=204)
+def save_reminder(
+    reminder_id: uuid.UUID, body: ReminderBody, user_id: CurrentUser, svc: Notifications
+) -> None:
+    """New, or changed. The app makes the id, so a retry saves the same one. ``422 REMINDER_PAST``
+    when I would have been told before now; ``409 REMINDERS_FULL`` at 100 that are still to come."""
+    svc.reminders().save(user_id, Reminder(reminder_id, body.text, body.at, body.minutes_before))
+
+
+@router.delete("/me/reminders/{reminder_id}", status_code=204)
+def delete_reminder(reminder_id: uuid.UUID, user_id: CurrentUser, svc: Notifications) -> None:
+    """Again = no change."""
+    svc.reminders().delete(user_id, reminder_id)

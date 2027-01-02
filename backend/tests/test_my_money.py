@@ -13,6 +13,7 @@ from typing import Any
 from gigssy.shared.months import month, month_of
 from tests.gig_time import begin
 from tests.old_fee import pay_old_fee
+from tests.test_disputes import _staff
 from tests.test_ratings_noshows import (  # noqa: F401
     _client,
     _hire_and_unlock,
@@ -141,6 +142,13 @@ def test_a_payment_and_its_refund() -> None:
         assert (detail["job_id"], detail["refunds"]) == (job, [])
         assert detail["reference"]
         assert client.get(one, headers=owner["auth"]).status_code == 404
+        assert detail["tax_paise"] == 442  # 18 % inside 29 rupees, as the ledger booked it
+        booked = _sql(
+            "select e.amount_paise from payments.ledger_entries e join payments.payments p "
+            "on p.order_id = e.order_id where p.id = $1 and e.account = 'gst_payable'",
+            uuid.UUID(line["payment_id"]),
+        )
+        assert [b["amount_paise"] for b in booked] == [442]
         assert _money(client, owner)["items"] == []
 
         client.post(f"/v1/jobs/{job}/cancel", json={}, headers=owner["auth"])
@@ -153,6 +161,20 @@ def test_a_payment_and_its_refund() -> None:
         assert (back["status"], back["reason"]) == ("refunded", "client_cancelled")
         [refund] = client.get(one, headers=worker["auth"]).json()["refunds"]
         assert refund["status"] == "refunded" and refund["refunded_at"]
+
+
+def test_staff_open_the_same_receipt_with_the_payers_name() -> None:
+    with _client() as client:
+        _, worker, _, _ = _paid_unlock(client)
+        [line] = _money(client, worker)["items"]
+        mine = client.get(f"/v1/me/payments/{line['payment_id']}", headers=worker["auth"]).json()
+        url = f"/admin/v1/payments/{line['payment_id']}/receipt"
+        r = client.get(url, headers=_staff(client, "reviewer")["auth"])
+        assert r.status_code == 200, r.text
+        assert r.json() == {**mine, "user_id": worker["user_id"], "user_name": "Arun"}
+        assert client.get(url, headers=worker["auth"]).status_code == 403
+        none = f"/admin/v1/payments/{uuid.uuid4()}/receipt"
+        assert client.get(none, headers=_staff(client)["auth"]).status_code == 404
 
 
 def test_refunds_not_decided_or_rejected_are_not_promised() -> None:

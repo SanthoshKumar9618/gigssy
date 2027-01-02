@@ -160,10 +160,16 @@ def test_a_hidden_gig_is_found_by_nobody_new() -> None:
             return [r["job_id"] for r in rows]
 
         def feed(who: dict[str, Any]) -> list[str]:
-            where = {"lat": -20.5, "lng": 65.5, "radius_km": 2, "limit": 50}
-            page = client.get("/v1/jobs", params=where, headers=who["auth"])
-            assert page.status_code == 200, page.text
-            return [j["job_id"] for j in page.json()["items"]]
+            # Every page: earlier runs on the same day leave their gigs at this spot.
+            where: dict[str, Any] = {"lat": -20.5, "lng": 65.5, "radius_km": 2, "limit": 50}
+            found: list[str] = []
+            while True:
+                page = client.get("/v1/jobs", params=where, headers=who["auth"])
+                assert page.status_code == 200, page.text
+                found += [j["job_id"] for j in page.json()["items"]]
+                if not page.json()["next_cursor"]:
+                    return found
+                where["cursor"] = page.json()["next_cursor"]
 
         def page(who: dict[str, Any]) -> int:
             return int(client.get(f"/v1/jobs/{job}", headers=who["auth"]).status_code)

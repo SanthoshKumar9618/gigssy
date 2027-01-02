@@ -518,8 +518,25 @@ def grant_plan_order(
     book.extend(
         uow, settings, order.user_id, int(order.period_days), "purchase", now, order_id=order.id
     )
+    _tell_plan_paid(uow, book.ensure(uow, settings, order.user_id, now), autopay=False)
     logger.info("plan_purchased", extra={"order_id": str(order.id), "payment_id": str(payment_id)})
     return "plan_paid"
+
+
+def _tell_plan_paid(uow: Any, row: AccessRow, *, autopay: bool) -> None:
+    uow.outbox.add(
+        [
+            DomainEvent(
+                "PlanPaid",
+                row.user_id,
+                {
+                    "user_id": str(row.user_id),
+                    "access_until": row.access_until.isoformat(),
+                    "autopay": str(autopay).lower(),
+                },
+            )
+        ]
+    )
 
 
 def take_back_plan_days(
@@ -697,6 +714,7 @@ def _autopay_charged(
     if row.autopay_status != "active":
         uow.plan.set_autopay(row.user_id, now, autopay_status="active", autopay_url=None)
     book.extend(uow, uow.plan.settings(), row.user_id, period, "autopay", now, order_id=order_id)
+    _tell_plan_paid(uow, book.ensure(uow, uow.plan.settings(), row.user_id, now), autopay=True)
     return "plan_paid"
 
 

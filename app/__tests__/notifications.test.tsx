@@ -1,7 +1,7 @@
 import React from "react";
 import { fireEvent, render, screen } from "@testing-library/react-native";
 import NotificationSettingsScreen from "../app/notification-settings";
-import { alertsSummary, dayLabel, hhmm, inboxKind, inboxSections, inboxTarget, parseQuietHours, shortWhen } from "../src/lib/notifications";
+import { alertsSummary, dayLabel, hhmm, inboxKind, inboxSections, inboxTarget, parseQuietHours, pushTarget, shortWhen } from "../src/lib/notifications";
 
 const mockMutate = jest.fn();
 let mockPrefs: Record<string, unknown>;
@@ -34,6 +34,24 @@ it("names the day of a chat message", () => {
   const now = new Date("2026-12-11T09:30:00Z");
   expect(dayLabel("2026-12-11T05:00:00Z", now)).toBe("Today");
   expect(dayLabel("2026-12-10T05:00:00Z", now)).toBe("Yesterday");
+});
+
+describe("a tap on a push", () => {
+  it("opens the page it is about, else the inbox", () => {
+    expect(pushTarget({ type: "chat_message", conversation_id: "c1" })).toBe("/chat/c1");
+    expect(pushTarget({ type: "gig_soon", job_id: "j1", "google.sent_time": 1 })).toBe("/gig-day/j1");
+    expect(pushTarget({ type: "gig_soon_client", job_id: "j1" })).toBe("/applicants/j1");
+    expect(pushTarget({ type: "reminder", day: "2027-01-20" })).toBe("/calendar?day=2027-01-20");
+    expect(pushTarget({ type: "plan_paid" })).toBe("/plan");
+    expect(pushTarget({ type: "application_declined", job_id: "j1" })).toBe("/(tabs)/feed");
+    expect(pushTarget({ type: "refund_issued" })).toBe("/inbox");
+    expect(pushTarget({})).toBe("/inbox"); // an older server sends no data
+  });
+
+  it("never builds an address from something that isn't an id", () => {
+    expect(pushTarget({ type: "job_nearby", job_id: "../settings?x=1" })).toBe("/inbox");
+    expect(pushTarget({ type: "gig_boosted", job_id: { a: 1 } })).toBe("/inbox");
+  });
 });
 
 describe("inboxTarget", () => {

@@ -9,7 +9,7 @@ inserts nothing, so nothing is pushed twice.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -20,8 +20,10 @@ from gigssy.modules.notifications.domain.models import (
     IST,
     InboxType,
     NotificationPreferences,
+    clock_text,
     fanout_radius_cap_km,
     ist_day_start,
+    when_text,
 )
 from gigssy.shared.kernel import Clock, DomainEvent, GeoPoint, new_id
 from gigssy.shared.observability import get_logger
@@ -87,7 +89,9 @@ AudienceFilter = Callable[[list[uuid.UUID], str], set[uuid.UUID]]
 class PushChannel(Protocol):
     name: str
 
-    def send(self, user_id: uuid.UUID, title: str, body: str) -> None: ...
+    def send(
+        self, user_id: uuid.UUID, title: str, body: str, data: Mapping[str, str] | None = None
+    ) -> None: ...
 
 
 @dataclass
@@ -98,9 +102,12 @@ class PushSender:
     channel: PushChannel
     breaker: CircuitBreaker
 
-    def try_send(self, user_id: uuid.UUID, title: str, body: str) -> bool:
+    def try_send(
+        self, user_id: uuid.UUID, title: str, body: str, data: Mapping[str, str] | None = None
+    ) -> bool:
+        """``data``: the type and the ids, so a tap opens the right page. Never words or names."""
         try:
-            self.breaker.call(lambda: self.channel.send(user_id, title, body))
+            self.breaker.call(lambda: self.channel.send(user_id, title, body, data))
             return True
         except (TransientError, CircuitOpen) as exc:
             logger.warning(
@@ -168,6 +175,30 @@ def _uuid(value: object) -> uuid.UUID | None:
         return None
 
 
+def _at(value: object) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+
+def _rupees(paise: object) -> str:
+    n = int(str(paise or 0))
+    return f"₹{n // 100:,}" if n % 100 == 0 else f"₹{n / 100:,.2f}"
+
+
+def _gig_line(p: dict[str, object]) -> str:
+    """ "₹800 · Sat 2 Jan, 4:00 pm · HSR Layout": what people decide by, without opening it."""
+    per = {"hour": " an hour", "day": " a day"}.get(str(p.get("pay_unit")), "")
+    starts = _at(p.get("starts_at"))
+    parts = [
+        f"{_rupees(p['pay_paise'])}{per}" if p.get("pay_paise") else "",
+        when_text(starts) if starts else "",
+        str(p.get("area_label") or "Nearby"),
+    ]
+    return " · ".join(filter(None, parts))
+
+
 @dataclass
 class NotifyNearbyFreelancers:
     """JobPosted -> inbox row for every nearby, interested freelancer; push up to BR-19's cap.
@@ -219,7 +250,7 @@ class NotifyNearbyFreelancers:
             return
 
         title = f"{self.title_prefix}: {p.get('title') or category}"
-        body = f"{p.get('area_label', 'Nearby')} - starts {str(p.get('starts_at', ''))[:16]}"
+        body = _gig_line(p)
         data = {"job_id": str(p.get("job_id", "")), "category": category}
         new = self.store.add_items(
             [
@@ -237,7 +268,9 @@ class NotifyNearbyFreelancers:
             allowed = prefs[item.user_id].can_send_job_push(
                 local_time, sent_today.get(item.user_id, 0)
             )
-            if allowed and self.push.try_send(item.user_id, item.title, item.body):
+            if allowed and self.push.try_send(
+                item.user_id, item.title, item.body, {"type": item.type, **item.data}
+            ):
                 pushed.append(item.id)
         self.store.mark_pushed(pushed, now)
         logger.info(
@@ -291,7 +324,7 @@ class NotifyOneUser:
             return  # already delivered
         prefs = self.store.prefs_for([user_id]).get(user_id) or NotificationPreferences(user_id)
         if prefs.can_send_transactional_push() and self.push.try_send(
-            user_id, item.title, item.body
+            user_id, item.title, item.body, {"type": item.type, **item.data}
         ):
             self.store.mark_pushed([item.id], self.clock.now())
 
@@ -319,6 +352,147 @@ def application_accepted_handler(
         type_=InboxType.APPLICATION_ACCEPTED,
         title=lambda p: f"You're accepted: {p.get('title') or 'gig'}",
         body=lambda _p: "Unlock the client's contact to confirm the details.",
+    )
+
+
+def application_declined_handler(
+    store: NotifyStore, push: PushSender, clock: Clock
+) -> NotifyOneUser:
+    """Jobs ApplicationDeclined -> the worker, so nobody keeps the time free for nothing."""
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="freelancer_id",
+        type_=InboxType.APPLICATION_DECLINED,
+        title=lambda p: f"Not chosen this time: {p.get('title') or 'gig'}",
+        body=lambda _p: "The client won't need you for this gig. See other gigs near you.",
+    )
+
+
+def gig_full_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Jobs JobFilled -> people still waiting. They are not declined: a place can open again."""
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.GIG_FULL,
+        title=lambda p: f"Gig is full: {p.get('title') or 'gig'}",
+        body=lambda _p: (
+            "All places are taken. If one opens again, the client can still choose you."
+        ),
+    )
+
+
+def gig_soon_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Jobs GigSoon -> each hired worker, 2 hours before the start."""
+
+    def body(p: dict[str, object]) -> str:
+        starts = _at(p.get("starts_at"))
+        at = f"at {clock_text(starts)}" if starts else "soon"
+        return f"It starts {at} in {p.get('area_label') or 'your area'}. Tap for the details."
+
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.GIG_SOON,
+        title=lambda p: f"Your gig starts soon: {p.get('title') or 'gig'}",
+        body=body,
+    )
+
+
+def gig_soon_client_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """The same moment, to the client."""
+
+    def body(p: dict[str, object]) -> str:
+        starts = _at(p.get("starts_at"))
+        who = "1 worker is" if p.get("workers") == "1" else f"{p.get('workers')} workers are"
+        return f"{who} booked for {clock_text(starts) if starts else 'it'}. Tap to see who."
+
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.GIG_SOON_CLIENT,
+        title=lambda p: f"Starting soon: {p.get('title') or 'your gig'}",
+        body=body,
+    )
+
+
+def gig_boosted_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Jobs JobPromoted -> the client: the payment arrived and the boost is running."""
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="client_id",
+        type_=InboxType.GIG_BOOSTED,
+        title=lambda p: f"Boost is on: {p.get('title') or 'your gig'}",
+        body=lambda _p: "Your payment arrived. More workers near you see this gig now.",
+    )
+
+
+def plan_paid_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Payments PlanPaid -> the worker: a purchase (also when they closed the app while paying)
+    or a month taken by autopay."""
+
+    def body(p: dict[str, object]) -> str:
+        until = _at(p.get("access_until"))
+        end = f" until {until.astimezone(IST):%d %b %Y}".replace(" 0", " ") if until else ""
+        what = "Autopay went through" if p.get("autopay") == "true" else "Your payment arrived"
+        return f"{what}. You can apply to gigs{end}."
+
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.PLAN_PAID,
+        title=lambda p: "Your plan is renewed" if p.get("autopay") == "true" else "Your plan is on",
+        body=body,
+    )
+
+
+def free_days_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Payments ReferralRewarded -> both people of the referral."""
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.FREE_DAYS,
+        title=lambda p: f"You got {p.get('days')} free days",
+        body=lambda _p: "A thank-you for the invite. They are added to your plan already.",
+    )
+
+
+def rating_received_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Reviews RatingSubmitted -> the person rated. No stars here: lock screens are public."""
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="ratee_id",
+        type_=InboxType.RATING_RECEIVED,
+        title=lambda _p: "You got a new rating",
+        body=lambda _p: "Somebody you worked with rated you. Tap to see it.",
+    )
+
+
+def account_open_handler(store: NotifyStore, push: PushSender, clock: Clock) -> NotifyOneUser:
+    """Safety UserReinstated -> the person."""
+    return NotifyOneUser(
+        store,
+        push,
+        clock,
+        recipient_key="user_id",
+        type_=InboxType.ACCOUNT_OPEN,
+        title=lambda _p: "Your account is open again",
+        body=lambda _p: "You can post gigs and apply as before.",
     )
 
 

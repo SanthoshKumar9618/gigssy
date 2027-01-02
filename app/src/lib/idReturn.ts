@@ -8,8 +8,8 @@ import * as SecureStore from "expo-secure-store";
 const KEY = "gigssy.id_return";
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000; // an older gig is over or forgotten
 
-/** The pages an ID check can start from: one gig, or posting one (new, or a saved draft). */
-const ALLOWED = /^\/jobs\/[\w-]+(\?(draft|invite)=[\w,%-]+)?$/;
+/** The pages an ID check can start from: one gig, or posting one (new, a saved draft, or started from a gig, a person or a category). */
+const ALLOWED = /^\/jobs\/[\w-]+(\?(draft|invite|again|category)=[\w,%-]+)?$/;
 
 export function rememberReturn(path: string, now = Date.now()): Promise<void> {
   return SecureStore.setItemAsync(KEY, JSON.stringify({ path, at: now })).catch(() => undefined);

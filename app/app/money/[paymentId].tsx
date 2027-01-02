@@ -8,9 +8,10 @@ import { RefreshNote } from "../../src/components/RefreshNote";
 import { menuTints } from "../../src/components/MenuRow";
 import { useT } from "../../src/i18n";
 import { paymentHeadline, paymentRows, receiptText, stateName } from "../../src/lib/money";
+import { canSavePdf, saveReceiptPdf } from "../../src/lib/receiptPdf";
 import { colors, spacing } from "../../src/theme/tokens";
 import { Badge, Button, Card, ErrorState, LoadingState, Screen, Text, TextLink, TicketDivider } from "../../src/ui";
-import { Download, RotateCcw, Wallet } from "../../src/ui/icons";
+import { Download, RotateCcw, Share2, Wallet } from "../../src/ui/icons";
 
 /** One payment to Gigssy with its refund, if any (redesign 6.6). */
 export default function PaymentScreen() {
@@ -37,6 +38,14 @@ export default function PaymentScreen() {
     }
   }
 
+  async function pdf() {
+    try {
+      await saveReceiptPdf(p);
+    } catch (err) {
+      Alert.alert(t("money.pdf"), friendlyMessage(err));
+    }
+  }
+
   return (
     <Screen scroll edges={[]}>
       <RefreshNote query={payment} />
@@ -51,7 +60,10 @@ export default function PaymentScreen() {
           <Text variant="bodyStrong" style={styles.center}>
             {head.title}
           </Text>
-          <Badge label={stateName(head.status)} tone={head.status === "refunded" ? "teal" : back ? "amber" : "neutral"} />
+          {/* A badge keeps to the left by itself; the box around it is what gets centred. */}
+          <View>
+            <Badge label={stateName(head.status)} tone={head.status === "refunded" ? "teal" : back ? "amber" : "neutral"} />
+          </View>
         </View>
         <TicketDivider bleed={spacing.md} />
         {head.status === "delayed" ? <Text variant="caption">{t("money.delayedBody")}</Text> : null}
@@ -66,7 +78,10 @@ export default function PaymentScreen() {
           </View>
         ))}
       </Card>
-      <Button title={t("money.receipt")} variant="secondary" block icon={<Download color={colors.ink} size={18} />} onPress={() => void share()} />
+      {canSavePdf() ? (
+        <Button title={t("money.pdf")} variant="secondary" block icon={<Download color={colors.ink} size={18} />} onPress={() => void pdf()} />
+      ) : null}
+      <Button title={t("money.receipt")} variant="secondary" block icon={<Share2 color={colors.ink} size={18} />} onPress={() => void share()} />
       <View style={styles.help}>
         <TextLink title={t("money.help")} color="amberInk" onPress={() => router.push((p.job_id ? `/help/new?jobId=${p.job_id}` : "/help/account?kind=payment") as Href)} />
       </View>

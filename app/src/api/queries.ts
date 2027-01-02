@@ -318,6 +318,24 @@ export function useMyApplications(wanted = true) {
   });
 }
 
+export const MY_GIGS_PAGE = 20;
+
+/** The client's home, a page at a time: live gigs first, then the newest. */
+export function useMyGigPages() {
+  const enabled = useSignedIn();
+  return useInfiniteQuery({
+    queryKey: [...queryKeys.myJobs, "pages"],
+    queryFn: ({ signal, pageParam }) => api.get("/v1/me/jobs", { signal, query: { limit: MY_GIGS_PAGE, after: pageParam } }),
+    initialPageParam: null as string | null,
+    // A server without paging sends its whole list, or the same page again: then there is no next one.
+    getNextPageParam: (last, _all, after) => {
+      const end = last.at(-1)?.job_id;
+      return last.length === MY_GIGS_PAGE && end !== after ? end : undefined;
+    },
+    enabled,
+  });
+}
+
 export function useMyJobs() {
   const enabled = useSignedIn();
   return useQuery({
@@ -396,6 +414,28 @@ export function useEarnings(month: string) {
   return useQuery({
     queryKey: [...queryKeys.earnings, month],
     queryFn: ({ signal }) => api.get("/v1/me/earnings", { query: { month }, signal }),
+    enabled,
+    refetchOnMount: "always",
+  });
+}
+
+/** My gigs that start in a month, "2027-01": worked on, posted, saved. */
+export function useCalendar(month: string) {
+  const enabled = useSignedIn();
+  return useQuery({
+    queryKey: [...queryKeys.calendar, month],
+    queryFn: ({ signal }) => api.get("/v1/me/calendar", { query: { month }, signal }),
+    enabled,
+    refetchOnMount: "always",
+  });
+}
+
+/** The reminders I wrote for a month, "2027-01". Another part of the server than the gigs. */
+export function useReminders(month: string, wanted = true) {
+  const enabled = useSignedIn() && wanted;
+  return useQuery({
+    queryKey: [...queryKeys.reminders, month],
+    queryFn: ({ signal }) => api.get("/v1/me/reminders", { query: { month }, signal }),
     enabled,
     refetchOnMount: "always",
   });

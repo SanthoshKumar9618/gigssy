@@ -1,11 +1,13 @@
 import { useEffect } from "react";
 import { Platform } from "react-native";
-import { router } from "expo-router";
+import { type Href, router } from "expo-router";
 import { isRunningInExpoGo } from "expo";
 import Constants from "expo-constants";
 import { friendlyMessage, isApiError } from "../api/errors";
 import { api } from "../api/instance";
-import type { StringKey } from "../i18n";
+import { type StringKey, translate } from "../i18n";
+import { colors } from "../theme/tokens";
+import { isTab, pushTarget } from "./notifications";
 
 /**
  * F2.6 push to the phone. The server sends through Firebase Cloud Messaging (FCM HTTP v1)
@@ -147,7 +149,21 @@ export function pushStateKey(state: PushState): StringKey {
   }
 }
 
-const CHANNEL_ID = "default";
+/**
+ * One line each in the phone's own notification settings, so news can be silenced and messages kept.
+ * The server names the channel of every push (backend: notifications/domain/push.py); the names must
+ * match. `loud` also drops down over what is open. Android keeps a channel's loudness once it exists,
+ * so changing it later needs a new id. `default` is for a server that names none yet.
+ */
+export const CHANNELS: readonly { id: string; name: StringKey; level: "HIGH" | "DEFAULT" | "LOW" }[] = [
+  { id: "messages", name: "push.messages", level: "HIGH" },
+  { id: "gigs", name: "push.gigs", level: "HIGH" },
+  { id: "reminders", name: "push.reminders", level: "HIGH" },
+  { id: "nearby", name: "push.nearby", level: "DEFAULT" },
+  { id: "account", name: "push.account", level: "DEFAULT" },
+  { id: "news", name: "push.news", level: "LOW" },
+  { id: "default", name: "push.other", level: "DEFAULT" },
+];
 // The same check expo-notifications uses before it throws in Expo Go. Constants.executionEnvironment
 // let Expo Go through on SDK 58 (the push listener then crashed the app after sign-in).
 const IS_EXPO_GO = isRunningInExpoGo();
@@ -169,11 +185,15 @@ export const push = createPush({
   getPermission: () => notifications().getPermissionsAsync(),
   requestPermission: () => notifications().requestPermissionsAsync(),
   ensureChannel: async () => {
-    // Android 8+ shows nothing without a channel; FCM messages with no channel id use this.
-    await notifications().setNotificationChannelAsync(CHANNEL_ID, {
-      name: "Gigssy alerts",
-      importance: notifications().AndroidImportance.DEFAULT,
-    });
+    // Android 8+ shows nothing without a channel. Again = only the name changes (another language).
+    const n = notifications();
+    for (const c of CHANNELS) {
+      await n.setNotificationChannelAsync(c.id, {
+        name: translate(c.name),
+        importance: n.AndroidImportance[c.level],
+        lightColor: colors.brand,
+      });
+    }
   },
   getToken: async () => (await notifications().getDevicePushTokenAsync()).data as string,
   register: async (body) => {
@@ -184,10 +204,19 @@ export const push = createPush({
   },
 });
 
+function openPush(response: { notification: { request: { content: { data?: unknown }; trigger?: unknown } } }): void {
+  const { content, trigger } = response.notification.request;
+  // Where Android puts the data depends on whether the app was open when the push came.
+  const remote = (trigger as { remoteMessage?: { data?: object } } | null)?.remoteMessage?.data;
+  const target = pushTarget({ ...remote, ...(content.data as object | undefined) });
+  if (isTab(target)) router.dismissTo(target as Href);
+  else router.push(target as Href);
+}
+
 /**
  * Signed-in app start: quiet registration plus token-rotation updates (no prompt). Tapping a
- * push opens the inbox, where the alert itself says where to go (inboxTarget); the server's
- * push carries only a title and text, never personal data.
+ * push opens the page it is about, like tapping the same alert in the inbox (pushTarget). The push
+ * carries its kind and ids for that, never chat text, a phone number or an address.
  */
 export function usePushRegistration(signedIn: boolean): void {
   useEffect(() => {
@@ -206,11 +235,11 @@ export function usePushRegistration(signedIn: boolean): void {
     const tokenSub = notifications().addPushTokenListener((t) => {
       if (typeof t.data === "string") void push.tokenChanged(t.data).catch(() => undefined);
     });
-    const tapSub = notifications().addNotificationResponseReceivedListener(() => router.push("/inbox"));
+    const tapSub = notifications().addNotificationResponseReceivedListener(openPush);
     // Opened from a push while the app was closed.
     void notifications().getLastNotificationResponseAsync().then((r) => {
       if (r) {
-        router.push("/inbox");
+        openPush(r);
         void notifications().clearLastNotificationResponseAsync();
       }
     });

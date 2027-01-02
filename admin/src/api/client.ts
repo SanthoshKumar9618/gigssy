@@ -1,5 +1,6 @@
 import { tokenStore as defaultTokenStore, type TokenStore } from "../auth/session";
 import type {
+  PaymentReceipt,
   AdminApplication,
   Announcement,
   Decision,
@@ -365,6 +366,8 @@ export function createApiClient(
       if (f.userId) q.set("user_id", f.userId);
       return request<AdminOrder[]>(`/admin/v1/orders?${q}`);
     },
+
+    paymentReceipt: (paymentId: string) => request<PaymentReceipt>(`/admin/v1/payments/${encodeURIComponent(paymentId)}/receipt`),
 
     listUserUnlocks: (userId: string, limit = 50) =>
       request<AdminUnlock[]>(`/admin/v1/unlocks?user_id=${encodeURIComponent(userId)}&limit=${limit}`),

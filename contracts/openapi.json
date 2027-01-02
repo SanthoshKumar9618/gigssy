@@ -1954,6 +1954,118 @@
         "title": "BuyPlanBody",
         "type": "object"
       },
+      "CalendarGigOut": {
+        "properties": {
+          "application_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mine, for kind = work",
+            "title": "Application Status"
+          },
+          "area_label": {
+            "title": "Area Label",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "ends_at": {
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "job_id": {
+            "format": "uuid",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "job_status": {
+            "title": "Job Status",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "work",
+              "posted",
+              "saved"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "pay_paise": {
+            "description": "Agreed pay for the whole gig (hourly pay x its hours)",
+            "title": "Pay Paise",
+            "type": "integer"
+          },
+          "starts_at": {
+            "description": "The gig stands on this day in India",
+            "format": "date-time",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "job_id",
+          "title",
+          "category",
+          "area_label",
+          "job_status",
+          "application_status",
+          "starts_at",
+          "ends_at",
+          "pay_paise"
+        ],
+        "title": "CalendarGigOut",
+        "type": "object"
+      },
+      "CalendarOut": {
+        "properties": {
+          "first_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Month of my first gig, if any",
+            "title": "First Month"
+          },
+          "items": {
+            "description": "Earliest first",
+            "items": {
+              "$ref": "#/components/schemas/CalendarGigOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "month": {
+            "description": "YYYY-MM, a month in India",
+            "title": "Month",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "first_month",
+          "items"
+        ],
+        "title": "CalendarOut",
+        "type": "object"
+      },
       "CancelBody": {
         "properties": {
           "reason": {
@@ -6845,7 +6957,7 @@
                 "type": "null"
               }
             ],
-            "description": "GST inside the amount, where it is known (plan)",
+            "description": "GST inside the amount",
             "title": "Tax Paise"
           }
         },
@@ -8837,6 +8949,108 @@
         "title": "RejectReason",
         "type": "string"
       },
+      "ReminderBody": {
+        "properties": {
+          "at": {
+            "description": "What it is about; the calendar shows it on this day",
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "minutes_before": {
+            "default": 0,
+            "description": "Told this much earlier",
+            "enum": [
+              0,
+              60,
+              1440
+            ],
+            "title": "Minutes Before",
+            "type": "integer"
+          },
+          "text": {
+            "examples": [
+              "Buy cleaning materials"
+            ],
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "at"
+        ],
+        "title": "ReminderBody",
+        "type": "object"
+      },
+      "ReminderOut": {
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "minutes_before": {
+            "title": "Minutes Before",
+            "type": "integer"
+          },
+          "reminder_id": {
+            "format": "uuid",
+            "title": "Reminder Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reminder_id",
+          "text",
+          "at",
+          "minutes_before"
+        ],
+        "title": "ReminderOut",
+        "type": "object"
+      },
+      "RemindersOut": {
+        "properties": {
+          "first_month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Month of my first reminder, if any",
+            "title": "First Month"
+          },
+          "items": {
+            "description": "Earliest first",
+            "items": {
+              "$ref": "#/components/schemas/ReminderOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "month": {
+            "description": "YYYY-MM, a month in India",
+            "title": "Month",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "first_month",
+          "items"
+        ],
+        "title": "RemindersOut",
+        "type": "object"
+      },
       "RemovePhoneBody": {
         "properties": {
           "reason": {
@@ -10449,6 +10663,126 @@
           "people"
         ],
         "title": "StaffPresencePage",
+        "type": "object"
+      },
+      "StaffReceiptOut": {
+        "properties": {
+          "amount_paise": {
+            "title": "Amount Paise",
+            "type": "integer"
+          },
+          "gig_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gig Title"
+          },
+          "gstin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Gigssy's GST number, once the admin entered it",
+            "title": "Gstin"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "paid_at": {
+            "format": "date-time",
+            "title": "Paid At",
+            "type": "string"
+          },
+          "payment_id": {
+            "format": "uuid",
+            "title": "Payment Id",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The gateway's order id",
+            "title": "Reference"
+          },
+          "refunds": {
+            "items": {
+              "$ref": "#/components/schemas/RefundLineOut"
+            },
+            "title": "Refunds",
+            "type": "array"
+          },
+          "tax_paise": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "GST inside the amount",
+            "title": "Tax Paise"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          },
+          "user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Name"
+          }
+        },
+        "required": [
+          "payment_id",
+          "kind",
+          "job_id",
+          "gig_title",
+          "amount_paise",
+          "tax_paise",
+          "gstin",
+          "paid_at",
+          "reference",
+          "refunds",
+          "user_id",
+          "user_name"
+        ],
+        "title": "StaffReceiptOut",
         "type": "object"
       },
       "StartsWhen": {
@@ -14660,6 +14994,55 @@
           }
         ],
         "summary": "Check Order",
+        "tags": [
+          "admin: payments"
+        ]
+      }
+    },
+    "/admin/v1/payments/{payment_id}/receipt": {
+      "get": {
+        "description": "The same receipt the person sees in the app, for the console to print or save as PDF.",
+        "operationId": "payment_receipt_admin_v1_payments__payment_id__receipt_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "payment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Payment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StaffReceiptOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Payment Receipt",
         "tags": [
           "admin: payments"
         ]
@@ -20588,6 +20971,64 @@
         ]
       }
     },
+    "/v1/me/calendar": {
+      "get": {
+        "description": "Gigs I work on, posted or saved that start in this month. Only for me. An application that\nwas declined or withdrawn is left out; so is a saved gig that closed.",
+        "operationId": "my_calendar_v1_me_calendar_get",
+        "parameters": [
+          {
+            "description": "YYYY-MM; leave out for this month",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^20\\d\\d-(0[1-9]|1[0-2])$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "YYYY-MM; leave out for this month",
+              "title": "Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Calendar",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
     "/v1/me/consents": {
       "get": {
         "operationId": "list_consents_v1_me_consents_get",
@@ -21293,7 +21734,41 @@
     },
     "/v1/me/jobs": {
       "get": {
+        "description": "Gigs still going on first, then the newest. Fewer than ``limit`` = the last page.",
         "operationId": "my_posted_jobs_v1_me_jobs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "job_id of the last gig of the page before",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "job_id of the last gig of the page before",
+              "title": "After"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -21308,6 +21783,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -21759,6 +22244,155 @@
         "summary": "Enter Referral Code",
         "tags": [
           "payments"
+        ]
+      }
+    },
+    "/v1/me/reminders": {
+      "get": {
+        "operationId": "my_reminders_v1_me_reminders_get",
+        "parameters": [
+          {
+            "description": "YYYY-MM; leave out for this month",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^20\\d\\d-(0[1-9]|1[0-2])$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "YYYY-MM; leave out for this month",
+              "title": "Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemindersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Reminders",
+        "tags": [
+          "notifications"
+        ]
+      }
+    },
+    "/v1/me/reminders/{reminder_id}": {
+      "delete": {
+        "description": "Again = no change.",
+        "operationId": "delete_reminder_v1_me_reminders__reminder_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reminder_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Reminder Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Reminder",
+        "tags": [
+          "notifications"
+        ]
+      },
+      "put": {
+        "description": "New, or changed. The app makes the id, so a retry saves the same one. ``422 REMINDER_PAST``\nwhen I would have been told before now; ``409 REMINDERS_FULL`` at 100 that are still to come.",
+        "operationId": "save_reminder_v1_me_reminders__reminder_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reminder_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Reminder Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Reminder",
+        "tags": [
+          "notifications"
         ]
       }
     },

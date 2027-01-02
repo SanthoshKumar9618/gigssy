@@ -363,6 +363,15 @@ def build_event_bus(
         "notifications.worker_withdrew",
         notifications.on_application_withdrawn,
     )
+    bus.subscribe(
+        "ApplicationDeclined", "notifications.declined", notifications.on_application_declined
+    )
+    bus.subscribe("JobFilled", "notifications.gig_full", notifications.on_job_filled)
+    bus.subscribe("GigSoon", "notifications.gig_soon", notifications.on_gig_soon)
+    bus.subscribe("PlanPaid", "notifications.plan_paid", notifications.on_plan_paid)
+    bus.subscribe("ReferralRewarded", "notifications.free_days", notifications.on_referral_rewarded)
+    bus.subscribe("RatingSubmitted", "notifications.rated", notifications.on_rating_submitted)
+    bus.subscribe("UserReinstated", "notifications.account_open", notifications.on_user_reinstated)
     bus.subscribe("GigInvited", "notifications.gig_invite", notifications.on_gig_invited)
     bus.subscribe("WorkerArrived", "notifications.arrived", notifications.on_worker_arrived)
     # Phase 3a: Payments -> Jobs (reveal the address) and -> Notifications (tell the user)
@@ -420,6 +429,7 @@ def build_event_bus(
     # B5: paid boosts (BR-18): Payments -> Jobs (URGENT stamp) -> Notifications (re-alert)
     bus.subscribe("JobBoosted", "jobs.apply_boost", jobs.on_job_boosted)
     bus.subscribe("JobPromoted", "notifications.boost_alert", notifications.on_job_promoted)
+    bus.subscribe("JobPromoted", "notifications.boost_on", notifications.on_boost_started)
     # Phase 4d: DPDP erasure, one handler per module (each one a completion flag)
     for step in ERASURE_STEPS:
         bus.subscribe("AccountErasureDue", f"erase.{step}", erasure.handler(step))
@@ -578,6 +588,7 @@ def build_container(
     safety.gig_chat = _gig_chat_from_chat(chat)
     notifications.hidden_from = safety.hidden_from  # no new-gig alerts across a block
     notifications.online = chat.is_online
+    notifications.name_of = identity.display_name_of
     identity.online_now = chat.online_now
     notifications.city_audience = identity.audience
     notifications.city_audience_size = identity.audience_size

@@ -1,13 +1,13 @@
 import React, { useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { useT } from "../i18n";
-import { formatDay } from "../lib/format";
 import { monthLabel, shiftMonth } from "../lib/money";
-import { type Break, breakText, DAYS, lastBreakDay, monthDays, pickBreak, shortDay } from "../lib/stats";
+import { type Break, breakText, lastBreakDay, pickBreak, shortDay } from "../lib/stats";
 import { istDateKey } from "../lib/time";
-import { colors, radii, touch } from "../theme/tokens";
+import { colors, touch } from "../theme/tokens";
 import { Button, Sheet, Text } from "../ui";
 import { ArrowLeft, ArrowRight } from "../ui/icons";
+import { MonthGrid } from "./MonthGrid";
 
 /** First and last day without new-gig alerts, on a calendar. Mounted only while it is open. */
 export function BreakSheet({ value, onClose, onDone }: { value: Break | null; onClose: () => void; onDone: (b: Break) => void }) {
@@ -36,33 +36,13 @@ export function BreakSheet({ value, onClose, onDone }: { value: Break | null; on
         <Text variant="heading">{monthLabel(month)}</Text>
         <Arrow Icon={ArrowRight} label={t("money.next")} off={month >= last.slice(0, 7)} onPress={() => setMonth(shiftMonth(month, 1))} />
       </View>
-      <View style={styles.grid}>
-        {DAYS.map((d) => (
-          <Text key={d} variant="caption" color="inkMuted" style={[styles.cell, styles.center]}>
-            {t(`avail.${d}`)}
-          </Text>
-        ))}
-        {monthDays(month).map((day, i) => {
-          if (!day) return <View key={`before-${i}`} style={styles.cell} />;
-          const off = day < today || day > last;
-          const on = chosen != null && day >= chosen.from && day <= chosen.to;
-          return (
-            <Pressable
-              key={day}
-              accessibilityRole="button"
-              accessibilityLabel={formatDay(day) ?? day}
-              accessibilityState={{ selected: on, disabled: off }}
-              disabled={off}
-              onPress={() => setRange(pickBreak(range, day))}
-              style={[styles.cell, styles.day, on && styles.dayOn]}
-            >
-              <Text variant="bodyStrong" color={on ? "onPrimary" : off ? "inkFaint" : "ink"} maxFontSizeMultiplier={1.4}>
-                {Number(day.slice(8))}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <MonthGrid
+        month={month}
+        first={today}
+        last={last}
+        isOn={(day) => chosen != null && day >= chosen.from && day <= chosen.to}
+        onPick={(day) => setRange(pickBreak(range, day))}
+      />
     </Sheet>
   );
 }
@@ -78,9 +58,4 @@ function Arrow({ Icon, label, off, onPress }: { Icon: typeof ArrowLeft; label: s
 const styles = StyleSheet.create({
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   arrow: { width: touch.minHeight, height: touch.minHeight, alignItems: "center", justifyContent: "center" },
-  grid: { flexDirection: "row", flexWrap: "wrap" },
-  cell: { width: `${100 / 7}%` },
-  center: { textAlign: "center" },
-  day: { minHeight: touch.minHeight, alignItems: "center", justifyContent: "center", borderRadius: radii.sm },
-  dayOn: { backgroundColor: colors.amber },
 });

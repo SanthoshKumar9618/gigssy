@@ -29,6 +29,7 @@ ALLOWED_TABLES = {
     "identity.sessions",
     "identity.contact_changes",
     "notify.inbox",
+    "notify.reminders",
     "jobs.job_drafts",
     "jobs.saved_jobs",
 }
@@ -186,8 +187,18 @@ def test_old_rows_go_and_rows_still_in_use_stay(sf: Any, user: uuid.UUID) -> Non
             )
             q("INSERT INTO jobs.saved_jobs (user_id, job_id) VALUES (:u, :i)", u=user, i=gig)
 
+        # An own reminder from more than a year ago (goes) and one from today (stays).
+        for at in (OLD, "now()"):
+            q(
+                "INSERT INTO notify.reminders (id, user_id, body, at, minutes_before, remind_at) "
+                f"VALUES (:i, :u, 'x', {at}, 0, {at})",
+                i=uuid.uuid4(),
+                u=user,
+            )
+
     removed = Retention(sf).run()
 
+    assert _one(sf, "SELECT count(*) FROM notify.reminders WHERE user_id = :u", u=user) == 1
     assert _one(sf, "SELECT count(*) FROM jobs.saved_jobs WHERE user_id = :u", u=user) == 1
     changes = "SELECT count(*) FROM identity.contact_changes WHERE user_id = :u"
     assert _one(sf, changes, u=user) == 2

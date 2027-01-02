@@ -1,16 +1,17 @@
 """Notification channels (Strategy, doc 7): console for local dev, FCM HTTP v1 for real.
 
-Both have the same ``send(user_id, title, body)``; the wiring picks one by PUSH_PROVIDER.
+Both have the same ``send(user_id, title, body, data)``; the wiring picks one by PUSH_PROVIDER.
 """
 
 from __future__ import annotations
 
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from gigssy.modules.notifications.domain.push import CHAT_MESSAGE, look_of
 from gigssy.shared.observability import get_logger
 from gigssy.shared.resilience import TransientError
 
@@ -24,7 +25,9 @@ class ConsolePushChannel:
         # Bounded, so a long-running worker never grows memory; tests read it.
         self.sent: deque[tuple[uuid.UUID, str, str]] = deque(maxlen=keep_last)
 
-    def send(self, user_id: uuid.UUID, title: str, body: str) -> None:
+    def send(
+        self, user_id: uuid.UUID, title: str, body: str, data: Mapping[str, str] | None = None
+    ) -> None:
         self.sent.append((user_id, title, body))
         logger.info("push_console_sent", extra={"user_id": str(user_id), "title": title})
 
@@ -64,7 +67,8 @@ class FcmPushChannel:
       re-registers on next launch); not an error.
     * other 4xx: our payload or credentials are wrong; logged loudly, not retried.
 
-    The body never carries chat text or addresses: lock screens are public.
+    The body never carries chat text or addresses: lock screens are public. ``data`` is the type
+    and ids, for the tap.
     """
 
     project_id: str
@@ -86,13 +90,15 @@ class FcmPushChannel:
     def url(self) -> str:
         return f"https://fcm.googleapis.com/v1/projects/{self.project_id}/messages:send"
 
-    def send(self, user_id: uuid.UUID, title: str, body: str) -> None:
+    def send(
+        self, user_id: uuid.UUID, title: str, body: str, data: Mapping[str, str] | None = None
+    ) -> None:
         tokens = self.tokens_for(user_id)
         if not tokens:
             return  # no device registered (or push permission denied): inbox only
         delivered, transient = 0, 0
         for token in tokens:
-            outcome = self._send_one(token, title, body)
+            outcome = self._send_one(token, title, body, data or {})
             if outcome == "ok":
                 delivered += 1
             elif outcome == "transient":
@@ -100,14 +106,26 @@ class FcmPushChannel:
         if delivered == 0 and transient:
             raise TransientError("fcm unavailable")
 
-    def _send_one(self, token: str, title: str, body: str) -> str:
+    def _send_one(self, token: str, title: str, body: str, data: Mapping[str, str]) -> str:
         import httpx
+
+        look = look_of(data.get("type", ""))
+        android: dict[str, Any] = {
+            "priority": "high" if look.urgent else "normal",
+            "notification": {"channel_id": look.channel},
+        }
+        if look.ttl is not None:
+            android["ttl"] = f"{int(look.ttl.total_seconds())}s"
+        if data.get("type") == CHAT_MESSAGE:
+            # Ten messages in one chat are one line on the phone, not ten.
+            android["notification"]["tag"] = data.get("conversation_id", "")
 
         message = {
             "message": {
                 "token": token,
                 "notification": {"title": title, "body": body},
-                "android": {"priority": "high"},
+                "data": dict(data),
+                "android": android,
                 "apns": {"headers": {"apns-priority": "10"}},
             }
         }

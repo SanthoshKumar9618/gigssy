@@ -1,9 +1,9 @@
 import React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { Linking } from "react-native";
 import PlanScreen from "../app/plan";
 import { ApiError } from "../src/api/errors";
-import { CheckoutUnavailable } from "../src/payments/checkout";
+import { CheckoutNotFinished, CheckoutUnavailable } from "../src/payments/checkout";
 import { applyRefusal, planBlock } from "../src/lib/applyGate";
 import { type Plan, autopayLine, perMonth, planErrorMessage, savedPercent, statusLine } from "../src/lib/plan";
 
@@ -43,6 +43,7 @@ jest.mock("../src/api/queries", () => ({
   queryKeys: { plan: ["me", "plan"], payments: ["me", "payments"] },
   useJob: (id?: string) => ({ data: id ? { title: "Stage crew" } : undefined }),
   usePlan: () => ({ isPending: false, isError: false, data: mockPlan }),
+  useMeta: () => ({ data: { legal: { terms_url: "https://gigssy.com/terms" } } }),
 }));
 
 const PLAN: Plan = {
@@ -177,8 +178,13 @@ describe("My plan screen", () => {
     expect(await screen.findByText("You can apply again")).toBeTruthy();
     expect(screen.getByText("Paid. Your plan now runs until 11 Jan 2028.")).toBeTruthy();
     expect(screen.getByText("₹80.69")).toBeTruthy();
+    mockGet.mockImplementation(async (url: string) =>
+      url === "/v1/me/payments"
+        ? { items: [{ payment_id: "p9", refund_id: null, kind: "subscription" }] }
+        : { payment_id: "p9", reference: "o1" },
+    );
     await fireEvent.press(screen.getByRole("button", { name: "See the receipt" }));
-    expect(mockPush).toHaveBeenCalledWith("/money");
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/money/p9"));
     await fireEvent.press(screen.getByRole("button", { name: "Back to Stage crew" }));
     expect(mockBack).toHaveBeenCalled();
     await fireEvent.press(screen.getByRole("button", { name: "See my plan" }));
@@ -205,6 +211,61 @@ describe("My plan screen", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it("not finished at the bank: its own page, and trying again keeps the same order", async () => {
+    mockPost.mockResolvedValue(ORDER);
+    mockCheckout.mockImplementation(async () => {
+      throw new CheckoutNotFinished();
+    });
+    await render(<PlanScreen />);
+    await fireEvent.press(screen.getByRole("button", { name: "Pay ₹529 for 1 year" }));
+    expect(await screen.findByText("Payment not finished")).toBeTruthy();
+    expect(screen.getByText(/If money left your account/)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Payment not finished");
+    const keys = mockPost.mock.calls.map((c) => c[1].idempotencyKey);
+    expect(keys[1]).toBe(keys[0]);
+    mockGet.mockResolvedValue(PAID);
+    await fireEvent.press(screen.getByRole("button", { name: "I paid, check it" }));
+    expect(await screen.findByText("Your plan is active")).toBeTruthy();
+  });
+
+  it("money that had to go back: says so, and trying again is a new order", async () => {
+    mockPost.mockResolvedValue(ORDER);
+    mockGet.mockResolvedValue({ ...ORDER, status: "failed" });
+    await render(<PlanScreen />);
+    await fireEvent.press(screen.getByRole("button", { name: "Pay ₹529 for 1 year" }));
+    expect(await screen.findByText(/it goes back to you by itself/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "I paid, check it" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to the plans" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Pay ₹529 for 1 year" }));
+    const keys = mockPost.mock.calls.map((c) => c[1].idempotencyKey);
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  it("says that a payment from an earlier visit is waiting, and adds the days when it arrived", async () => {
+    mockPlan = { ...PLAN, pending_order_id: "o1" };
+    mockGet.mockResolvedValue(ORDER);
+    await render(<PlanScreen />);
+    expect(screen.getByText("A payment isn't confirmed yet")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Pay/ })).toBeEnabled(); // maybe they never paid
+    await fireEvent.press(screen.getByRole("button", { name: "Check this payment" }));
+    expect(mockGet).toHaveBeenCalledWith("/v1/plan/orders/{order_id}", { path: { order_id: "o1" } });
+    expect(await screen.findByText("Still not confirmed. Try again in a few minutes.")).toBeTruthy();
+    mockGet.mockResolvedValue(PAID);
+    await fireEvent.press(screen.getByRole("button", { name: "Check this payment" }));
+    expect(await screen.findByText("Your plan is active")).toBeTruthy();
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it("shows nothing waiting without such a payment, and links the refund rules", async () => {
+    const open = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+    await render(<PlanScreen />);
+    expect(screen.queryByText("A payment isn't confirmed yet")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Refund rules" }));
+    expect(open).toHaveBeenCalledWith("https://gigssy.com/refunds");
+    open.mockRestore();
   });
 
   it("hides auto-pay while the server doesn't offer it", async () => {

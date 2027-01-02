@@ -14,12 +14,12 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
-from gigssy.modules.payments.api.router import PlanOptionOut
+from gigssy.modules.payments.api.router import MyPaymentOut, PlanOptionOut
 from gigssy.modules.payments.application.plan import gst_inside
 from gigssy.modules.payments.application.refunds import RefundView
 from gigssy.modules.payments.infra.wiring import PaymentsServices
 from gigssy.shared.auth import Caller, CurrentStaff, current_staff
-from gigssy.shared.kernel import Forbidden
+from gigssy.shared.kernel import Forbidden, NotFound
 from gigssy.shared.meta_cache import forget_public_meta
 
 admin_router = APIRouter(
@@ -91,6 +91,20 @@ def check_order(order_id: uuid.UUID, staff: CurrentStaff, payments: Payments) ->
     bought opens at once. 409 = already paid or closed; 503 = the company didn't answer."""
     s = _admin(staff)
     return OrderCheckOut(outcome=payments.check_order()(s.user_id, order_id, s.ip))
+
+
+class StaffReceiptOut(MyPaymentOut):
+    user_id: uuid.UUID
+    user_name: str | None
+
+
+@admin_router.get("/payments/{payment_id}/receipt", response_model=StaffReceiptOut)
+def payment_receipt(payment_id: uuid.UUID, payments: Payments) -> StaffReceiptOut:
+    """The same receipt the person sees in the app, for the console to print or save as PDF."""
+    payer = payments.admin_read.payer(payment_id)
+    if payer is None:
+        raise NotFound("payment")
+    return StaffReceiptOut.of(payments.my_payment(payer["user_id"], payment_id), **payer)
 
 
 @admin_router.get("/unlocks")

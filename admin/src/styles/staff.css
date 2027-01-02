@@ -2355,3 +2355,84 @@ a.today-tile:hover {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+/* A payment receipt: a page on screen, and the only thing on the paper when printed. */
+.receipt {
+  padding: 1.5rem;
+}
+
+.receipt header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.receipt header strong {
+  margin-left: auto;
+}
+
+.receipt h1 {
+  font-size: 1.125rem;
+}
+
+.receipt-amount {
+  margin: 0.5rem 0 1rem;
+  font-size: 2rem;
+}
+
+.receipt dl,
+.receipt dd {
+  margin: 0;
+}
+
+.receipt dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.6rem 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.receipt dt,
+.receipt footer {
+  color: var(--color-ink-muted);
+}
+
+.receipt dd {
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.receipt footer {
+  margin-top: 1rem;
+  font-size: 0.8125rem;
+}
+
+@media print {
+  /* White paper, not the console's background. */
+  html:has(.receipt),
+  html:has(.receipt) body {
+    background: #fff;
+  }
+
+  .admin-side,
+  .admin-topbar,
+  .no-print {
+    display: none !important;
+  }
+
+  .staff-theme.admin-shell,
+  .admin-body,
+  .staff-theme .admin-main {
+    display: block;
+    padding: 0;
+    background: none;
+  }
+
+  .receipt {
+    padding: 0;
+    box-shadow: none;
+  }
+}

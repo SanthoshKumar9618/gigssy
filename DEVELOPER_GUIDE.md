@@ -5638,6 +5638,146 @@ cd D:\Gigssy_Architecture_Bundle\gigssy_bundle; backend\.venv\Scripts\python app
 - *Why measure, and not just add the keyboard's height?* A page may end above a button bar, and an older Android may already have shrunk it. Measuring the real overlap never counts twice.
 - *Why in `Screen`, and not on the sign-up page?* One fix in the shared part covers every form, and new pages get it for free.
 
+## 191. Calendar: what is coming and what was done (2 Jan 2027)
+
+**What it shows.** A calendar button beside the bell (Jobs and My gigs) and at the top of Applied opens one month. Dots: your work, posted by you, saved. Tap a day for its gigs with time, pay and status, what was earned that day, and days off. Months go from your first gig to a year ahead.
+
+**How.** `GET /v1/me/calendar?month=2027-01` (`jobs/infra/calendar.py`): one query with three parts (`UNION ALL`) over tables we already had, so no migration. Days off come from `/v1/me/availability`, because that data belongs to another module. Page: `app/app/calendar.tsx`; rules: `app/src/lib/calendar.ts`. `MonthBar` was taken out of the Money page, so both use the same one.
+
+**Rules.** A gig stands on the day it starts in India. Declined and withdrawn applications are left out. A saved gig shows only while it is open, and never twice once you applied. "Earned" counts finished work only, never what you posted.
+
+**Not built yet (part 2):** reminders people write themselves. That needs a table and a worker job.
+
+**Interview points:**
+- *Why no new table?* The calendar is another view of data we already store. A copy could disagree with the real gigs.
+- *Why does a day total not always match the Money page?* Money counts by the day the client marked the gig done; the calendar by the day it started. They differ for a gig that runs past midnight or is marked done later.
+- *Why work out the day in India time?* The server stores UTC. A gig at 12:15 am on the 6th in India is still the 5th in UTC.
+
+## 192. Post again: a new gig filled in from an old one (2 Jan 2027)
+
+**What it does.** A client's gig that is completed, expired or cancelled has a "Post again" button, in My gigs and on the gig's page. It opens the post form with everything filled in; only the day and start time are asked. Anything can be changed. The old gig stays as it was; the new one has its own applicants.
+
+**How.** App only, no new endpoint and no migration. The button opens `/jobs/new?again=<gig id>`; the form reads `GET /v1/jobs/{id}`, which gives the owner the address and pin. Rules: `canPostAgain`, `formFromOldGig` in `app/src/lib/drafts.ts`. Posting uses the normal `POST /v1/jobs`, so every server check still runs.
+
+**Rules.** A gig hidden by staff has no button. Somebody else's gig id opens an empty form. Moving the pin replaces the old address and area.
+
+**Interview points:**
+- *Why not copy the gig on the server?* The client must choose a new time and may change the pay or place. A filled-in form lets them check it all, and there is only one way to create a gig.
+- *Why is the time left empty?* An old time filled in by itself could post a gig for the wrong hour. Asking costs one tap.
+
+## 193. My gigs: less empty space, and a page at a time (2 Jan 2027)
+
+**Page.** The calendar button moved beside the bell (`HomeHeader`, so Jobs has it too). The big "My gigs" title and the "Active / 1 gig" row are gone; the number is on the button ("Active · 2"). A gig that is over shows one line instead of three boxes.
+
+**Paging.** `GET /v1/me/jobs` takes `limit` (1 to 50) and `after` (the last gig's id). Before, the 50 newest were sent and older gigs could not be reached. Live gigs come first, then the newest. The app loads 20 and has "Load more" (`useMyGigPages`). An older app sends neither and gets the first 50 as before.
+
+**Interview points:**
+- *Why "after this gig" and not page numbers (OFFSET)?* A gig posted meanwhile would move everything by one, and one gig would show twice. OFFSET also reads and throws away all earlier rows.
+- *Why is the id part of the order?* Two gigs can have the same time. Without a tie-break one could be lost between two pages.
+- *Why live gigs first?* The Active list, its number and "Needs your decision" are then right after the first page (up to 20 live gigs).
+
+## 194. Ready-made jobs in "Post a gig" (2 Jan 2027)
+
+**What it does.** In step 1 the picked category becomes one row with "Change". Under it are three ready-made jobs and "Write my own". A job fills in the title and description, shown as a card with "Edit". Chips add optional details ("2 BHK", "Bring materials"), one line each. The pay type moved from step 2 to step 1, under the amount. Pay is always empty: the app never suggests an amount. "Other" has the normal boxes.
+
+**How.** App only: no server, database or package change, and no AI. Lists and rules: `app/src/lib/readyJobs.ts`; cards: `app/src/components/ReadyJobs.tsx`; the form (`app/app/jobs/new.tsx`) decides what is shown. All words are in the four language files (`rj.*`, `rd.*`, `ready.*`). The gig is posted in the language the client uses.
+
+**Rules.**
+- A chip is on only if its exact line is in the description. Some are one of a kind (1, 2 or 3 BHK).
+- Before another job or category replaces text the client wrote, the app asks. Tapped details don't count as writing. "Keep my text" keeps it, and for a category also changes the category.
+- Text from a draft or "Post again" opens in the normal boxes and counts as the client's own.
+- While the list is open, "Next" asks to choose a job first.
+
+**Interview points:**
+- *Why keep the list in the app and not in the database?* It is small, changes rarely and must be translated. TypeScript then refuses to build when one language misses a text. The cost: a new job needs an app update.
+- *Why read the chips from the text, and not store them?* One source of truth. If the client deletes the line by hand, the chip turns off by itself.
+- *Why never suggest a pay amount?* We have no real price data yet, and a made-up number would steer what people earn.
+
+## 195. "What do you need?" on My gigs (2 Jan 2027)
+
+**What it does.** Under the applicants-waiting card: House cleaning, Home cook, Handyman, Movers helper, Delivery and "All categories". A tile opens the post form with that category picked and its ready-made jobs. Post a gig shows the same five first.
+
+**How.** App only. The tile opens `/jobs/new?category=<code>`; the form looks the code up in the server's list and ignores one that is unknown or closed. "All categories" sends `category=all`, which opens the full list. Both pages draw `CategoryGrid` (`CategoryTiles.tsx`). If a category is closed on the server, the next one takes its tile.
+
+**ID check.** The way back is an address saved on the phone, and only known addresses are accepted (`idReturn.ts`). `category` was added. `again` was missing since "Post again" was built the same day, so that form was not reopened after the check; fixed and tested.
+
+**Interview points:**
+- *Why check the code against the server's list?* An address can be old or typed by hand. The server would refuse a closed category only at the end, after the client filled in everything.
+- *Why a list of allowed return addresses?* The saved text decides which page opens. Accepting anything would let a wrong value send people anywhere.
+
+## 196. Payment screens: a way on after every result (2 Jan 2027)
+
+**What changed.** (1) "See the receipt" opens the payment itself. (2) A paid boost leads on: "Back to my gig" and "See the receipt". (3) A slow boost payment has "Check again" and "Get help". (4) The boost page says that GST is in the price. (5) "Refund rules" on the plan and boost pages opens the website's `/refunds`. (6) My plan shows a payment from an earlier visit that isn't confirmed, with "Check this payment".
+
+**How.** App only: no server, database or package change. `src/lib/receipt.ts` finds the payment, `src/components/RefundRulesLink.tsx` is the link (its address is made from the terms address the server sends). `app/boost/[jobId].tsx` has three results after checkout: on, still waiting, ended (the gig closed while paying: it says that the money comes back, and a new try is a new order). Money opens at the fees with `?tab=fees`.
+
+**Interview points:**
+- *The list of payments has no order number. How do you open the right receipt?* Take the newest payment of that kind, read it, and compare its reference with the order just paid. If it differs, or there is no internet, open the list. A wrong receipt is worse than one more tap. It also works with the server version that is live now.
+- *Why does "Check again" never create an order?* It only reads the order's status. Only the payment company's signed webhook marks an order as paid, so checking ten times can't charge twice.
+- *The app closes during the payment. How does it know later?* The server keeps the unpaid order and sends `pending_order_id` with the plan. The app marks its saved plan as old the moment the order is made, so the next visit asks the server again.
+- *Why can they still choose a plan while a payment waits?* The server can't tell "never paid" from "not confirmed yet". Someone who only closed the page must not be stuck.
+
+## 197. Calendar, part 2: reminders people write themselves (2 Jan 2027)
+
+**What it does.** Calendar → a day → "Add reminder": what to remember, day, time, and when to be told (at that time, 1 hour before, 1 day before). The day gets a purple dot and a "My reminders" list; a tap changes or deletes one. At the chosen time it comes to the Gigssy inbox and, when phone notifications work, to the phone.
+
+**How.** Table `notify.reminders` (migration `0046_reminders`), code in `notifications/infra/reminders.py`, `GET /v1/me/reminders?month=`, `PUT` and `DELETE /v1/me/reminders/{id}`. The worker runs `send_due` every minute. App: `app/reminder.tsx`, `app/calendar.tsx`, `src/lib/reminders.ts`, `DayField`, and `MonthGrid` (shared with the break calendar). Limits: 120 letters, 100 still to come, about a year ahead. Kept for a year, in the data download, deleted with the account.
+
+**Opening it.** The inbox item carries the day and opens the calendar there. Since guide 199 a tap on the phone notification opens that day too.
+
+**Interview points:**
+- *How is a reminder sent exactly once, with two workers?* `FOR UPDATE SKIP LOCKED`: the second worker skips rows the first one holds. The inbox item and `sent_at` are saved in one transaction. The push goes out after it: a crash in between can lose a buzz, never the inbox item, and nobody is told twice.
+- *Why store `remind_at` and not work it out each time?* The worker asks "what is due?" every minute. A partial index on `remind_at` where `sent_at` is empty holds only waiting rows, so it stays small. A CHECK keeps the two in step.
+- *Why does the app make the id?* If the answer gets lost, the second try sends the same id and changes the same row. With an id from the server there would be two reminders.
+- *Why do quiet hours not hold it?* The person chose that minute. Only the main notification switch turns the push off; the inbox always has it.
+- *The worker was off for an hour. What happens?* The late ones are sent when it is back. The text says for when they were.
+- *Why not in the same answer as the gigs?* Gigs belong to the jobs module, this table to notifications, and modules don't read each other's tables. The app asks for both; if one fails, the other still shows.
+
+## 198. Receipts as PDF, and a page for every moment of a payment (2 Jan 2027)
+
+**What it does.** Staff: Orders has "Receipt" on every paid order; the page has "Print or save as PDF". App: a payment has "Save as PDF" beside "Share receipt". Plan and boost payments now have the same full pages: opening, waiting for the bank, paid, not finished. A boost's receipt also shows its GST.
+
+**How.** `GET /admin/v1/payments/{id}/receipt` returns what the person sees, plus their name (any staff; no migration). Console: `ReceiptPage.tsx` and print rules in `staff.css`. App: `PaymentView.tsx` (the pages), `receiptPdf.ts` (the PDF). New package: `expo-print`, so "Save as PDF" needs a new app build; an older build hides the button and still shares text.
+
+**When something breaks between the bank and us:**
+
+| What breaks | What happens |
+|---|---|
+| The phone loses internet or the app closes | The order stays on the server. My plan and the boost page show it on the next visit |
+| Our server is down when the bank reports the payment | Every 15 minutes the worker asks Cashfree about orders older than 15 minutes, for 24 hours. Paid ones are granted |
+| Cashfree doesn't answer | Nothing changes; asked again 15 minutes later |
+| The bank reports after 24 hours | Still counted. An admin can also press "Ask the bank now" on Orders |
+| The same payment is reported twice | Counted once (the payment's number is unique) |
+| Paid twice, wrong amount, or the gig closed meanwhile | Refunded in full by itself |
+
+**Interview points:**
+- *Why let the browser and the phone make the PDF?* Both have a print window that saves PDFs. No PDF library on the server, no files to store, and Indian scripts are drawn with the phone's own fonts.
+- *Why put `&lt;` for `<` in the receipt?* A gig's title is typed by a person. Without it, a title could run as code inside the page.
+- *Why does "Try again" keep the same order, but not after a refund?* The same order can't be paid twice by mistake. An order that was refunded is over, so the next try must be a new one.
+- *Why never say "nothing was charged" when the payment page is closed?* A UPI app can still finish it. The page offers "I paid, check it".
+
+## 199. Phone notifications: clear, grouped, and the missing ones (2 Jan 2027)
+
+**What it does.** Each notification has its kind, and a tap opens the page it is about (the chat, the gig day, the plan). If there is no such page, the inbox opens. Android shows six lines in the phone's settings: Messages, Your gigs, Reminders, New gigs near you, Account and payments, News from Gigssy.
+
+**New alerts** (inbox and phone): your gig starts in 2 hours (hired workers and the client), not chosen, new rating, boost is on, plan is on or renewed by autopay, gig is full (people still waiting), free days from an invite, account open again. Clearer: "New message from Kavya" (first name only), and a nearby gig shows pay, day, Indian time and area.
+
+**How.** `notifications/domain/push.py` maps a kind to a channel, how long the push stays useful, and its urgency. `adapters.py` sends that to Firebase with the kind and ids. `jobs/infra/hired.py` (worker, every 5 minutes) writes `GigSoon`. New events: `ApplicationDeclined`, `JobFilled`, `GigSoon`, `PlanPaid`, `ReferralRewarded`. App: `src/lib/push.ts` (channels, tap), `pushTarget` in `src/lib/notifications.ts`. No migration.
+
+**Silent on purpose:** somebody hired inside the last 2 hours gets no "starts soon" (they have just been told).
+
+**Interview points:**
+- *Why several channels?* Android lets people silence one channel. With a single one, whoever mutes news also loses messages.
+- *Why can't the app make a channel louder later?* Android gives that choice to the person once the channel exists. A louder one needs a new id.
+- *How is "starts soon" sent once without a new column?* Its event id is made from the gig and the start time (`uuid5`), and the outbox allows each id once. A moved start gives a new id, so people are told again.
+- *Why does "gig is full" not say "not chosen"?* The application stays open: when a hired worker withdraws, a place opens and the client can still choose them. It is told once per person and gig, also when the gig opens and fills again (the inbox id is made from the gig).
+- *Why is there no message text, and no stars, in the push?* Lock screens are public.
+- *Why check the ids in the push data?* It comes from outside the app and becomes part of a page address. Anything that doesn't look like an id is dropped.
+- *What did the end-to-end and load tests add?* Real API, real worker, Firebase's address replaced by a stand-in: every alert of one whole gig arrived in under a second, and a worker restart lost and repeated nothing. Reading the query plan showed that "starts soon" read the whole gigs table; one extra condition (`ends_at > now`) lets it use the index of live gigs. With 200,000 old gigs: 15 ms before, 3 ms after.
+- *100 people were too slow for one process. Why, and what helps?* One Python process uses about one processor core. 60 people tapping non-stop passed (95% of gig lists in 260 ms), 100 did not (3.6 s). Split over two processes, 100 pass (156 ms).
+- *Two processes on one port froze for 17 seconds on Windows. A bug?* Not seen again with two processes on two ports, so most likely how Windows shares one port. The server runs Linux. Check the test setup before the system.
+- *Why does a nearby gig expire after 3 hours?* If the phone was off, an old gig alert is noise. Google then drops it.
+
 ## 10. Troubleshooting: real errors we hit
 
 ### A test fails only when the PC is busy: `canceling statement due to statement timeout` (22 Dec 2026)

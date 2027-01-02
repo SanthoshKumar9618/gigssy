@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useMutation, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { type Href, useRouter } from "expo-router";
+import { type Href, useLocalSearchParams, useRouter } from "expo-router";
 import { Alert, Pressable, RefreshControl, ScrollView, Share, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../../src/api/client";
 import { api } from "../../src/api/instance";
@@ -8,6 +8,7 @@ import { queryKeys, useEarnings, useMyPayments } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { CategoryIcon } from "../../src/components/CategoryIcon";
 import { menuTints } from "../../src/components/MenuRow";
+import { MonthBar } from "../../src/components/MonthBar";
 import { RefreshNote } from "../../src/components/RefreshNote";
 import { useT } from "../../src/i18n";
 import { formatRupeesFromPaise } from "../../src/lib/format";
@@ -26,9 +27,9 @@ import {
 } from "../../src/lib/money";
 import { usePullRefresh } from "../../src/lib/usePullRefresh";
 import { useRoleMode } from "../../src/state/RoleContext";
-import { colors, fonts, radii, shadows, spacing, touch } from "../../src/theme/tokens";
+import { colors, fonts, radii, spacing } from "../../src/theme/tokens";
 import { Badge, Button, Card, ErrorState, LoadingState, Segmented, Text, TextLink, TicketDivider } from "../../src/ui";
-import { ArrowLeft, ArrowRight, BellRing, Download, Lock, RotateCcw, Wallet } from "../../src/ui/icons";
+import { BellRing, Download, Lock, RotateCcw, Wallet } from "../../src/ui/icons";
 
 type Tab = "earnings" | "fees";
 
@@ -37,7 +38,8 @@ export default function MoneyScreen() {
   const { t } = useT();
   const router = useRouter();
   const { mode } = useRoleMode();
-  const [tab, setTab] = useState<Tab>(mode === "client" ? "fees" : "earnings");
+  const { tab: asked } = useLocalSearchParams<{ tab?: string }>(); // "fees" after paying
+  const [tab, setTab] = useState<Tab>(mode === "client" || asked === "fees" ? "fees" : "earnings");
   const [month, setMonth] = useState(() => thisMonth());
   const earned = useEarnings(month);
   const paid = useMyPayments(month);
@@ -67,13 +69,7 @@ export default function MoneyScreen() {
         value={tab}
         onChange={setTab}
       />
-      <View style={styles.months}>
-        <MonthButton Icon={ArrowLeft} label={t("money.prev")} disabled={!first || month <= first} onPress={() => setMonth(shiftMonth(month, -1))} />
-        <Text variant="heading" accessibilityLiveRegion="polite" style={styles.monthName}>
-          {monthLabel(month)}
-        </Text>
-        <MonthButton Icon={ArrowRight} label={t("money.next")} disabled={month >= thisMonth()} onPress={() => setMonth(shiftMonth(month, 1))} />
-      </View>
+      <MonthBar month={month} first={first ?? thisMonth()} last={thisMonth()} onChange={setMonth} />
 
       {shown.isPending ? (
         <LoadingState label={t("common.loading")} />
@@ -151,21 +147,6 @@ export default function MoneyScreen() {
         </>
       )}
     </ScrollView>
-  );
-}
-
-function MonthButton({ Icon, label, disabled, onPress }: { Icon: typeof ArrowLeft; label: string; disabled: boolean; onPress: () => void }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ disabled }}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [styles.arrow, disabled && styles.arrowOff, pressed && styles.pressed]}
-    >
-      <Icon color={disabled ? colors.inkFaint : colors.ink} size={20} />
-    </Pressable>
   );
 }
 
@@ -299,18 +280,6 @@ const styles = StyleSheet.create({
   content: { padding: spacing.md, paddingBottom: spacing.xl, gap: spacing.md },
   flex: { flex: 1 },
   center: { textAlign: "center" },
-  months: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  monthName: { flex: 1, textAlign: "center" },
-  arrow: {
-    width: touch.minHeight,
-    height: touch.minHeight,
-    borderRadius: radii.button,
-    backgroundColor: colors.surface,
-    alignItems: "center",
-    justifyContent: "center",
-    ...shadows.card,
-  },
-  arrowOff: { backgroundColor: colors.track, elevation: 0, shadowOpacity: 0 },
   total: { fontSize: 34, lineHeight: 42, fontFamily: fonts.mono },
   sums: { flexDirection: "row", gap: spacing.sm },
   before: { paddingTop: spacing.sm + 4, paddingHorizontal: spacing.md, borderRadius: radii.button, backgroundColor: colors.amberSoft },

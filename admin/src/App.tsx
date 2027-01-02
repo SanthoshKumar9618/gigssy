@@ -27,6 +27,7 @@ import { PlanPage } from "./pages/PlanPage";
 import { PricesPage } from "./pages/PricesPage";
 import { MetricsPage } from "./pages/MetricsPage";
 import { OrdersPage } from "./pages/OrdersPage";
+import { ReceiptPage } from "./pages/ReceiptPage";
 import { PaymentsRefundsPage } from "./pages/PaymentsRefundsPage";
 import { ExcelReportsPage } from "./pages/ExcelReportsPage";
 import { WebhooksPage } from "./pages/WebhooksPage";
@@ -57,6 +58,7 @@ export function App() {
             <Route path="reports" element={<ReportsModerationPage />} />
             <Route path="disputes" element={<DisputesPage />} />
             <Route path="orders" element={<OrdersPage />} />
+            <Route path="orders/:paymentId/receipt" element={<ReceiptPage />} />
             <Route path="payments" element={<PaymentsRefundsPage />} />
             <Route path="webhooks" element={<WebhooksPage />} />
             <Route path="dead-letters" element={<DeadLettersPage />} />

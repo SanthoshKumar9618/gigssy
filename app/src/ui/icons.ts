@@ -11,6 +11,7 @@ export { default as Bell } from "lucide-react-native/icons/bell";
 export { default as BellRing } from "lucide-react-native/icons/bell-ring";
 export { default as Book } from "lucide-react-native/icons/book";
 export { default as Briefcase } from "lucide-react-native/icons/briefcase";
+export { default as CalendarDays } from "lucide-react-native/icons/calendar-days";
 export { default as CalendarX } from "lucide-react-native/icons/calendar-x";
 export { default as Camera } from "lucide-react-native/icons/camera";
 export { default as Car } from "lucide-react-native/icons/car";

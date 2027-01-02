@@ -1,8 +1,8 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import BoostScreen from "../app/boost/[jobId]";
 import { ApiError } from "../src/api/errors";
-import { CheckoutUnavailable } from "../src/payments/checkout";
+import { CheckoutNotFinished, CheckoutUnavailable } from "../src/payments/checkout";
 import { type BoostOption, activeBoosts, boostErrorMessage, formatUntil, optionView } from "../src/lib/boost";
 
 const mockPost = jest.fn();
@@ -10,8 +10,15 @@ const mockGet = jest.fn();
 const mockInvalidate = jest.fn();
 let mockOptions: Record<string, unknown>;
 
+const mockPush = jest.fn();
+const mockDismissTo = jest.fn();
+const mockCheckout = jest.fn();
+jest.mock("../src/payments/checkout", () => {
+  const real = jest.requireActual("../src/payments/checkout");
+  return { ...real, openCheckout: (o: unknown) => (mockCheckout.getMockImplementation() ? mockCheckout(o) : real.openCheckout(o)) };
+});
 jest.mock("expo-router", () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useRouter: () => ({ push: mockPush, dismissTo: mockDismissTo }),
   useLocalSearchParams: () => ({ jobId: "job-1" }),
 }));
 jest.mock("react-native-safe-area-context", () => {
@@ -30,6 +37,7 @@ jest.mock("../src/api/queries", () => ({
   },
   useJob: () => ({ isPending: false, data: { job_id: "job-1", title: "Registration desk", category: "event_staff", starts_at: "2030-01-01T10:00:00Z", interested: 0 } }),
   useBoostOptions: () => mockOptions,
+  useMeta: () => ({ data: { legal: { terms_url: "https://gigssy.com/terms" } } }),
 }));
 
 const opt = (over: Partial<BoostOption> = {}): BoostOption => ({
@@ -50,6 +58,9 @@ beforeEach(() => {
   mockPost.mockReset();
   mockGet.mockReset();
   mockInvalidate.mockReset();
+  mockPush.mockReset();
+  mockDismissTo.mockReset();
+  mockCheckout.mockReset();
 });
 
 describe("boost helpers", () => {
@@ -109,7 +120,7 @@ describe("Boost screen", () => {
 
   it("one button pays for the chosen boost, and nothing is chosen for you after paying", async () => {
     mockOptions = loaded([opt(), opt({ tier: "wide", price_paise: 2900 })]);
-    mockPost.mockResolvedValue({ order_id: "o1", active: true });
+    mockPost.mockResolvedValue({ order_id: "o1", tier: "wide", gateway_order_id: "o1", active: true });
     await render(<BoostScreen />);
     expect(screen.getByText(/No applicants yet/)).toBeTruthy();
     expect(screen.getByRole("radio", { name: /URGENT tag/ })).toBeChecked();
@@ -118,7 +129,114 @@ describe("Boost screen", () => {
     await fireEvent.press(screen.getByRole("button", { name: "Boost for ₹29" }));
     expect(mockPost).toHaveBeenCalledWith("/v1/boosts", expect.objectContaining({ body: { job_id: "job-1", tier: "wide" } }));
     expect(await screen.findByText("Boost on")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Boost for/ })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to my gig" }));
+    expect(mockDismissTo).toHaveBeenCalledWith("/jobs/job-1");
+    // the other boost can still be bought, but it is never chosen for them
+    await fireEvent.press(screen.getByRole("button", { name: "See the boosts" }));
     expect(screen.getByRole("button", { name: "Choose a boost" })).toBeDisabled();
+    await fireEvent.press(screen.getByRole("radio", { name: /URGENT tag/ }));
+    expect(screen.getByRole("button", { name: "Boost for ₹49" })).toBeTruthy();
+  });
+
+  const ORDER = { order_id: "o1", job_id: "job-1", tier: "urgent", gateway: "cashfree", gateway_order_id: "g1", amount_paise: 4900, active: false, status: "created" };
+
+  it("opens the receipt of this payment, and the list of fees when it isn't sure", async () => {
+    mockOptions = loaded([opt()]);
+    mockPost.mockResolvedValue({ ...ORDER, active: true, status: "paid" });
+    let reference = "g1";
+    mockGet.mockImplementation(async (url: string) =>
+      url === "/v1/me/payments"
+        ? { items: [{ payment_id: "r", refund_id: "x", kind: "boost" }, { payment_id: "p1", refund_id: null, kind: "boost" }] }
+        : { reference },
+    );
+    await render(<BoostScreen />);
+    await fireEvent.press(screen.getByText("Boost for ₹49"));
+    await fireEvent.press(await screen.findByRole("button", { name: "See the receipt" }));
+    await waitFor(() => expect(mockPush).toHaveBeenLastCalledWith("/money/p1"));
+    reference = "another payment";
+    await fireEvent.press(screen.getByRole("button", { name: "See the receipt" }));
+    await waitFor(() => expect(mockPush).toHaveBeenLastCalledWith("/money?tab=fees"));
+    mockGet.mockRejectedValue(apiError(0, "NETWORK_ERROR"));
+    await fireEvent.press(screen.getByRole("button", { name: "See the receipt" }));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledTimes(3));
+    expect(mockPush).toHaveBeenLastCalledWith("/money?tab=fees");
+  });
+
+  it("slow bank: checks again and offers help, and never a second payment", async () => {
+    jest.useFakeTimers();
+    try {
+      mockOptions = loaded([opt(), opt({ tier: "wide", price_paise: 2900 })]);
+      mockPost.mockResolvedValue(ORDER);
+      mockCheckout.mockImplementation(async () => undefined);
+      mockGet.mockResolvedValue(ORDER);
+      await render(<BoostScreen />);
+      await fireEvent.press(screen.getByText("Boost for ₹49"));
+      await act(async () => jest.advanceTimersByTimeAsync(32_000));
+      expect(screen.getByText("Payment pending")).toBeTruthy();
+      expect(screen.queryByText(/^Boost for/)).toBeNull();
+      await fireEvent.press(screen.getByRole("button", { name: "Get help" }));
+      expect(mockPush).toHaveBeenCalledWith("/help/account?kind=payment");
+      mockGet.mockResolvedValue({ ...ORDER, active: true, status: "paid" });
+      await fireEvent.press(screen.getByRole("button", { name: "Check again" }));
+      expect(await screen.findByText("Boost on")).toBeTruthy();
+      expect(mockPost).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("the gig closed while paying: says the money comes back, and a new try is a new order", async () => {
+    mockOptions = loaded([opt()]);
+    mockPost.mockResolvedValue(ORDER);
+    mockCheckout.mockImplementation(async () => undefined);
+    mockGet.mockResolvedValue({ ...ORDER, status: "refunded" });
+    await render(<BoostScreen />);
+    await fireEvent.press(screen.getByText("Boost for ₹49"));
+    expect(await screen.findByText(/the money goes back to you by itself/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "I paid, check it" })).toBeNull(); // it is over
+    await fireEvent.press(screen.getByRole("button", { name: "See the boosts" }));
+    await fireEvent.press(screen.getByText("Boost for ₹49"));
+    const keys = mockPost.mock.calls.map((c) => (c[1] as { idempotencyKey: string }).idempotencyKey);
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  it("not finished at the bank: its own page, where trying again keeps the same order", async () => {
+    mockOptions = loaded([opt()]);
+    mockPost.mockResolvedValue(ORDER);
+    mockCheckout.mockImplementation(async () => {
+      throw new CheckoutNotFinished();
+    });
+    await render(<BoostScreen />);
+    await fireEvent.press(screen.getByText("Boost for ₹49"));
+    expect(await screen.findByText("Payment not finished")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Payment not finished");
+    const keys = mockPost.mock.calls.map((c) => (c[1] as { idempotencyKey: string }).idempotencyKey);
+    expect(keys[1]).toBe(keys[0]);
+    // their UPI app finished it after the page was closed
+    mockGet.mockResolvedValue({ ...ORDER, active: true, status: "paid" });
+    await fireEvent.press(screen.getByRole("button", { name: "I paid, check it" }));
+    expect(await screen.findByText("Boost on")).toBeTruthy();
+  });
+
+  it("shows that the payment page is opening", async () => {
+    mockOptions = loaded([opt()]);
+    mockPost.mockResolvedValue(ORDER);
+    mockCheckout.mockImplementation(() => new Promise(() => undefined));
+    await render(<BoostScreen />);
+    await fireEvent.press(screen.getByText("Boost for ₹49"));
+    expect(await screen.findByText("Opening the payment page")).toBeTruthy();
+    expect(screen.getByText("Boost")).toBeTruthy();
+    expect(screen.queryByText("Plan price")).toBeNull();
+    expect(screen.queryByText(/^Boost for/)).toBeNull();
+  });
+
+  it("says that GST is in the price, and links the refund rules", async () => {
+    mockOptions = loaded([opt()]);
+    await render(<BoostScreen />);
+    expect(screen.getByText("GST included in the price")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refund rules" })).toBeTruthy();
   });
 
   it("refuses honestly while checkout isn't available, and charges nothing", async () => {

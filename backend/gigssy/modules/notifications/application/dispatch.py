@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -87,7 +87,9 @@ class EventBus:
 class NotificationChannel(Protocol):
     name: str
 
-    def send(self, user_id: uuid.UUID, title: str, body: str) -> None: ...
+    def send(
+        self, user_id: uuid.UUID, title: str, body: str, data: Mapping[str, str] | None = None
+    ) -> None: ...
 
 
 @dataclass

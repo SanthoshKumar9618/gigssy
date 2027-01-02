@@ -1,21 +1,25 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLocalSearchParams } from "expo-router";
+import { type Href, useLocalSearchParams, useRouter } from "expo-router";
 import { Pressable, StyleSheet, View } from "react-native";
 import { friendlyMessage, makeIdempotencyKey } from "../../src/api/client";
 import { api } from "../../src/api/instance";
 import { queryKeys, useBoostOptions, useJob } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import { type BoostTier, type OptionView, TIER_COPY, boostErrorMessage, optionView } from "../../src/lib/boost";
-import { formatStart } from "../../src/lib/format";
-import { openCheckout } from "../../src/payments/checkout";
+import { formatRupeesFromPaise, formatStart } from "../../src/lib/format";
+import type { Schemas } from "../../src/api/types";
+import { receiptHref } from "../../src/lib/receipt";
+import { CheckoutNotFinished, openCheckout } from "../../src/payments/checkout";
 import { CategoryIcon } from "../../src/components/CategoryIcon";
+import { PaymentLine, PaymentNote, PaymentView } from "../../src/components/PaymentView";
+import { RefundRulesLink } from "../../src/components/RefundRulesLink";
 import { categoryColors, colors, fonts, radii, shadows, spacing } from "../../src/theme/tokens";
 import { Badge, BottomBar, Button, Card, ErrorState, LoadingState, Screen, Text } from "../../src/ui";
 import { MapIcon, Sparkles, TriangleAlert } from "../../src/ui/icons";
 import { useT } from "../../src/i18n";
 
-type Phase = "idle" | "creating" | "checkout" | "confirming" | "done" | "pending" | "error";
+type Phase = "idle" | "creating" | "checkout" | "confirming" | "done" | "pending" | "failed";
 
 const POLL_MS = 2_000;
 const POLL_FOR_MS = 30_000;
@@ -25,10 +29,12 @@ const POLL_FOR_MS = 30_000;
  * decides a payment worked; only the server's signed webhook switches the boost on, and the
  * screen polls GET /v1/boosts/{order_id} to see it.
  * Redesign step 4.7: choose a boost, then one button at the bottom pays for it.
+ * Opening, waiting, paid and not finished are pages of their own (PaymentView).
  */
 export default function BoostScreen() {
   const { jobId } = useLocalSearchParams<{ jobId: string }>();
   const { t } = useT();
+  const router = useRouter();
   const queryClient = useQueryClient();
   const job = useJob(jobId);
   const options = useBoostOptions(jobId);
@@ -37,6 +43,9 @@ export default function BoostScreen() {
   const [picked, setPicked] = useState<BoostTier | null>(null);
   const [phase, setPhase] = useState<Phase>("idle");
   const [message, setMessage] = useState<string | null>(null);
+  const [order, setOrder] = useState<Schemas["BoostOut"] | null>(null); // the one paid, or being paid
+  const [opening, setOpening] = useState(false);
+  const [bought, setBought] = useState(false); // then no other boost is chosen for them
   const alive = useRef(true);
   useEffect(
     () => () => {
@@ -52,20 +61,44 @@ export default function BoostScreen() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.feedAll });
   }
 
-  async function confirm(orderId: string): Promise<boolean> {
-    setPhase("confirming");
+  /** Asks until the boost runs, the order is over (closed or refunded), or 30 seconds passed. */
+  async function poll(orderId: string): Promise<"on" | "ended" | "waiting"> {
     const until = Date.now() + POLL_FOR_MS;
     while (alive.current && Date.now() < until) {
       try {
         const o = await api.get("/v1/boosts/{order_id}", { path: { order_id: orderId } });
-        if (o.active) return true;
-        if (o.status === "refunded" || o.status === "expired") return false;
+        if (o.active) return "on";
+        if (o.status === "refunded" || o.status === "expired" || o.status === "failed") return "ended";
       } catch {
         // keep polling; a network blip mustn't look like a failed payment
       }
       await new Promise((r) => setTimeout(r, POLL_MS));
     }
-    return false;
+    return "waiting";
+  }
+
+  async function confirm(o: Schemas["BoostOut"]) {
+    setMessage(null);
+    setPhase("confirming");
+    const result = await poll(o.order_id);
+    if (!alive.current) return;
+    if (result !== "waiting") {
+      keys.current[o.tier as BoostTier] = makeIdempotencyKey(); // that order is over
+      setPicked(null); // paid: the button must not offer the same boost again
+    }
+    if (result === "on") setBought(true);
+    setPhase(result === "on" ? "done" : result === "waiting" ? "pending" : "failed");
+    if (result === "ended") {
+      setMessage(t("boost.ended"));
+      setOrder(null);
+    }
+    refresh();
+  }
+
+  async function openReceipt(o: Schemas["BoostOut"]) {
+    setOpening(true);
+    router.push(await receiptHref("boost", o.gateway_order_id));
+    setOpening(false);
   }
 
   async function buy(tier: BoostTier) {
@@ -73,37 +106,127 @@ export default function BoostScreen() {
     setPicked(tier); // a refresh of the choices must not move the choice to the other boost
     try {
       setPhase("creating");
-      const order = await api.post("/v1/boosts", {
+      const made = await api.post("/v1/boosts", {
         body: { job_id: jobId!, tier },
         idempotencyKey: keys.current[tier],
       });
-      if (order.active) {
+      setOrder(made);
+      if (made.active) {
+        setBought(true);
         setPhase("done");
         setPicked(null);
+        refresh();
       } else {
         setPhase("checkout");
-        await openCheckout(order);
-        const on = await confirm(order.order_id);
-        if (!alive.current) return;
-        setPhase(on ? "done" : "pending");
-        if (on) setPicked(null); // paid: the button must not offer the same boost again
-      }
-      if (alive.current) {
-        setMessage(null);
-        refresh();
+        await openCheckout(made);
+        await confirm(made);
       }
     } catch (err) {
       const known = boostErrorMessage(err);
       if (known === null) {
+        setOrder(null); // paid at another time: no receipt to open from here
+        setBought(true);
         setPhase("done");
         setPicked(null);
         refresh();
       } else {
-        setPhase("error");
+        // Closed or refused at the bank: a page of its own. Before that nothing was paid.
+        setPhase(err instanceof CheckoutNotFinished ? "failed" : "idle");
         setMessage(known || friendlyMessage(err));
         refresh(); // the choices may have changed (e.g. the gig started)
       }
     }
+  }
+
+  function toBoosts() {
+    setMessage(null);
+    setPicked(null);
+    setPhase("idle");
+  }
+
+  const amount = order ? <PaymentLine label={t("money.boost")} value={formatRupeesFromPaise(order.amount_paise)} /> : null;
+  const help = <Button title={t("unlock.getHelp")} variant="ghost" block onPress={() => router.push("/help/account?kind=payment" as Href)} />;
+
+  if (phase === "checkout") {
+    return (
+      <PaymentView state="loading" title={t("pay.opening")} text={t("pay.openingBody")}>
+        <Card>{amount}</Card>
+      </PaymentView>
+    );
+  }
+
+  // The bank hasn't answered yet: only the payment matters now, and there is nothing to pay again.
+  if (order && (phase === "confirming" || phase === "pending")) {
+    return (
+      <PaymentView
+        state={phase === "confirming" ? "loading" : "waiting"}
+        title={t(phase === "confirming" ? "unlock.confirmTitle" : "boost.paymentPending")}
+        text={t(phase === "confirming" ? "unlock.waitingBank" : "boost.pendingBody")}
+        actions={
+          <>
+            <Button
+              title={t("unlock.checkAgain")}
+              block
+              loading={phase === "confirming"}
+              loadingTitle={t("unlock.confirming")}
+              onPress={() => void confirm(order)}
+            />
+            {phase === "pending" ? help : null}
+          </>
+        }
+      >
+        <Card>
+          {amount}
+          <PaymentNote text={t("unlock.notTwice")} />
+        </Card>
+      </PaymentView>
+    );
+  }
+
+  if (phase === "done") {
+    return (
+      <PaymentView
+        state="paid"
+        title={t("boost.on")}
+        text={t("boost.running")}
+        actions={
+          <>
+            <Button title={t("boost.backToGig")} block onPress={() => router.dismissTo(`/jobs/${jobId}` as Href)} />
+            <Button title={t("boost.seeBoosts")} variant="ghost" block onPress={toBoosts} />
+          </>
+        }
+      >
+        {order ? (
+          <Card>
+            <PaymentLine label={t("money.amountPaid")} value={formatRupeesFromPaise(order.amount_paise)} />
+            <Button title={t("plan.receipt")} variant="secondary" block loading={opening} onPress={() => void openReceipt(order)} />
+          </Card>
+        ) : null}
+      </PaymentView>
+    );
+  }
+
+  if (phase === "failed") {
+    return (
+      <PaymentView
+        state="failed"
+        title={t("pay.failedTitle")}
+        text={message ?? t("pay.notFinished")}
+        actions={
+          <>
+            {/* An order that is over has nothing to try again: the gig itself may have closed. */}
+            {order ? <Button title={t("common.tryAgain")} block onPress={() => void buy(order.tier as BoostTier)} /> : null}
+            <Button title={t("boost.seeBoosts")} variant={order ? "ghost" : "accent"} block onPress={toBoosts} />
+          </>
+        }
+      >
+        <Card>
+          {amount}
+          {order ? <Button title={t("pay.checkPaid")} variant="secondary" block onPress={() => void confirm(order)} /> : null}
+          {help}
+        </Card>
+      </PaymentView>
+    );
   }
 
   if (job.isPending || options.isPending) return <LoadingState label={t("boost.loading")} />;
@@ -114,13 +237,12 @@ export default function BoostScreen() {
   }
 
   const list = options.data?.options ?? [];
-  const working = phase === "creating" || phase === "checkout" || phase === "confirming";
+  const working = phase === "creating";
 
   const views = list.map((o) => ({ tier: o.tier as BoostTier, view: optionView(o) }));
   const canBuy = views.filter((v) => v.view.kind === "buy" || v.view.kind === "resume").map((v) => v.tier);
   // The first boost that can be bought is chosen already, but never a second one after paying.
-  const settled = phase === "done" || phase === "pending";
-  const chosen = picked && canBuy.includes(picked) ? picked : picked || settled ? null : (canBuy[0] ?? null);
+  const chosen = picked && canBuy.includes(picked) ? picked : picked || bought ? null : (canBuy[0] ?? null);
   const pay = views.find((v) => v.tier === chosen)?.view;
   const j = job.data;
 
@@ -141,25 +263,6 @@ export default function BoostScreen() {
           </View>
         ) : null}
 
-        {phase === "done" ? (
-          <Card>
-            <Badge label={t("boost.on")} tone="teal" />
-            <Text>{t("boost.running")}</Text>
-          </Card>
-        ) : null}
-        {phase === "pending" ? (
-          <Card>
-            <Badge label={t("boost.paymentPending")} tone="amber" />
-            <Text>
-              {t("boost.pendingBody")}
-            </Text>
-          </Card>
-        ) : null}
-        {phase === "confirming" ? (
-          <Card>
-            <Text>{t("boost.confirming")}</Text>
-          </Card>
-        ) : null}
         {message ? (
           <Card>
             <Text accessibilityRole="alert">{message}</Text>
@@ -175,9 +278,15 @@ export default function BoostScreen() {
         <Text variant="caption" color="inkMuted">
           {t("boost.disclaimer")}
         </Text>
+        <RefundRulesLink />
       </Screen>
       {canBuy.length > 0 ? (
         <BottomBar>
+          {chosen ? (
+            <Text variant="caption" color="inkMuted" style={styles.center}>
+              {t("plan.gstIncluded")}
+            </Text>
+          ) : null}
           <Button
             title={pay?.kind === "buy" || pay?.kind === "resume" ? pay.button : t("boost.choose")}
             block
@@ -260,6 +369,7 @@ function TierCard({
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: colors.paper },
   flex: { flex: 1 },
+  center: { textAlign: "center" },
   strong: { fontFamily: fonts.sansBold },
   content: { gap: spacing.sm + 4, paddingTop: spacing.xs },
   gig: { flexDirection: "row", alignItems: "center", gap: spacing.sm + 4, padding: spacing.sm + 4, borderRadius: 18, backgroundColor: colors.amberSoft },

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { type Href, useLocalSearchParams, useRouter } from "expo-router";
 import { Linking, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { friendlyMessage, isApiError, makeIdempotencyKey } from "../src/api/client";
 import { openLink } from "../src/lib/links";
@@ -21,14 +21,17 @@ import {
   savedPercent,
   statusLine,
 } from "../src/lib/plan";
-import { openCheckout } from "../src/payments/checkout";
+import { receiptHref } from "../src/lib/receipt";
+import { CheckoutNotFinished, openCheckout } from "../src/payments/checkout";
+import { PaymentLine, PaymentNote, PaymentView } from "../src/components/PaymentView";
+import { RefundRulesLink } from "../src/components/RefundRulesLink";
 import { colors, fonts, radii, shadows, spacing } from "../src/theme/tokens";
 import { Badge, BottomBar, Button, Card, ErrorState, LoadingState, OfflineBanner, Text } from "../src/ui";
-import { Check, CircleCheck, Clock, ShieldCheck } from "../src/ui/icons";
+import { Check, CircleCheck, Clock } from "../src/ui/icons";
 import { type StringKey, useT } from "../src/i18n";
 import { formatRupeesFromPaise } from "../src/lib/format";
 
-type Phase = "idle" | "creating" | "checkout" | "confirming" | "pending" | "paid";
+type Phase = "idle" | "creating" | "checkout" | "confirming" | "pending" | "paid" | "failed";
 type PlanOrder = Schemas["PlanOrderOut"];
 
 const AUTOPAY_BADGE: Record<string, StringKey> = {
@@ -62,6 +65,7 @@ export default function PlanScreen() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [waitingNote, setWaitingNote] = useState<string | null>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -81,13 +85,30 @@ export default function PlanScreen() {
     void queryClient.invalidateQueries({ queryKey: queryKeys.payments });
   }
 
+  /** Closed without giving days: another plan was chosen, or the money had to go back. */
+  function markOver(o: PlanOrder) {
+    orderKey.current = null; // trying again is a new order
+    setMessage(t(o.status === "expired" ? "pay.notFinished" : "pay.sentBack"));
+    setPhase("failed");
+    refresh();
+  }
+
+  function toPlans() {
+    setOrder(null);
+    setMessage(null);
+    setPhase("idle");
+    refresh();
+  }
+
   async function confirm(id: string) {
+    setMessage(null);
     setPhase("confirming");
     const until = Date.now() + POLL_FOR_MS;
     while (alive.current && Date.now() < until) {
       try {
         const o = await api.get("/v1/plan/orders/{order_id}", { path: { order_id: id } });
         if (o.status === "paid") return markPaid(o);
+        if (o.status !== "created") return markOver(o);
       } catch {
         // keep polling; a network blip mustn't look like a failed payment
       }
@@ -104,13 +125,33 @@ export default function PlanScreen() {
       const o = await api.post("/v1/plan/orders", { body: { plan: picked }, idempotencyKey: orderKey.current.key });
       if (o.status === "paid") return markPaid(o);
       setOrder(o);
+      // Seen on the next visit: if the app closes now, My plan says that a payment is waiting.
+      void queryClient.invalidateQueries({ queryKey: queryKeys.plan, refetchType: "none" });
       setPhase("checkout");
       await openCheckout(o);
       await confirm(o.order_id);
     } catch (err) {
-      setPhase("idle");
+      // Closed or refused at the bank: a page of its own. Before that nothing was paid, and the
+      // reason belongs above the button.
+      setPhase(err instanceof CheckoutNotFinished ? "failed" : "idle");
       if (isApiError(err, "PLAN_CHANGED")) orderKey.current = null;
       fail(err);
+    }
+  }
+
+  /** A payment from an earlier visit: one look, and the plans stay open for who didn't pay. */
+  async function checkWaiting(id: string) {
+    setWaitingNote(null);
+    setBusy(true);
+    try {
+      const o = await api.get("/v1/plan/orders/{order_id}", { path: { order_id: id } });
+      if (o.status === "paid") markPaid(o);
+      else if (o.status === "created") setWaitingNote(t("plan.waitingStill"));
+      else refresh(); // closed or refunded: nothing is waiting any more
+    } catch (err) {
+      setWaitingNote(friendlyMessage(err));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -137,38 +178,73 @@ export default function PlanScreen() {
         order={order}
         gigTitle={jobId ? (gig?.title ?? t("plan.theGig")) : null}
         onGig={toGig}
-        onReceipt={() => router.push("/money")}
-        onPlan={() => {
-          setOrder(null);
-          setPhase("idle");
-        }}
+        onReceipt={async () => router.push(await receiptHref("subscription", order.gateway_order_id))}
+        onPlan={toPlans}
       />
+    );
+  }
+
+  const amount = order ? <PaymentLine label={t("plan.price")} value={formatRupeesFromPaise(order.amount_paise)} /> : null;
+  const help = <Button title={t("unlock.getHelp")} variant="ghost" block onPress={() => router.push("/help/account?kind=payment" as Href)} />;
+
+  if (order && phase === "checkout") {
+    return (
+      <PaymentView state="loading" title={t("pay.opening")} text={t("pay.openingBody")}>
+        <Card>{amount}</Card>
+      </PaymentView>
     );
   }
 
   // The bank hasn't answered yet: only the payment matters now, and there is nothing to pay again.
   if (order && (phase === "confirming" || phase === "pending")) {
     return (
-      <View style={styles.page}>
-        <OfflineBanner />
-        <ScrollView contentContainerStyle={styles.scroll}>
-          <Hero Icon={Clock} title={t("unlock.confirmTitle")} text={t(phase === "confirming" ? "unlock.waitingBank" : "plan.pending")} />
-          <Card>
-            <Line label={t("plan.price")} value={formatRupeesFromPaise(order.amount_paise)} />
-            <Note text={t("unlock.notTwice")} />
-          </Card>
-        </ScrollView>
-        <BottomBar>
-          <Button
-            title={t("unlock.checkAgain")}
-            block
-            loading={phase === "confirming"}
-            loadingTitle={t("unlock.confirming")}
-            onPress={() => void confirm(order.order_id)}
-          />
-          {phase === "pending" ? <Button title={t("unlock.getHelp")} variant="ghost" block onPress={() => router.push("/help")} /> : null}
-        </BottomBar>
-      </View>
+      <PaymentView
+        state={phase === "confirming" ? "loading" : "waiting"}
+        title={t("unlock.confirmTitle")}
+        text={t(phase === "confirming" ? "unlock.waitingBank" : "plan.pending")}
+        actions={
+          <>
+            <Button
+              title={t("unlock.checkAgain")}
+              block
+              loading={phase === "confirming"}
+              loadingTitle={t("unlock.confirming")}
+              onPress={() => void confirm(order.order_id)}
+            />
+            {phase === "pending" ? help : null}
+          </>
+        }
+      >
+        <Card>
+          {amount}
+          <PaymentNote text={t("unlock.notTwice")} />
+        </Card>
+      </PaymentView>
+    );
+  }
+
+  if (order && phase === "failed") {
+    return (
+      <PaymentView
+        state="failed"
+        title={t("pay.failedTitle")}
+        text={message ?? t("pay.notFinished")}
+        actions={
+          <>
+            <Button title={t("common.tryAgain")} block onPress={() => void pay()} />
+            <Button title={t("plan.backToPlans")} variant="ghost" block onPress={toPlans} />
+          </>
+        }
+      >
+        <Card>
+          {amount}
+          {/* A UPI app can finish after its page was closed. An order that is over can't. */}
+          {orderKey.current ? (
+            <Button title={t("pay.checkPaid")} variant="secondary" block onPress={() => void confirm(order.order_id)} />
+          ) : null}
+          {help}
+        </Card>
+      </PaymentView>
     );
   }
 
@@ -178,13 +254,35 @@ export default function PlanScreen() {
   }
   const p: Plan = plan.data;
   const choice = p.options.find((o) => o.code === picked) ?? p.options[0];
-  const working = phase === "creating" || phase === "checkout";
+  const working = phase === "creating";
 
   return (
     <View style={styles.page}>
       <OfflineBanner />
       <ScrollView contentContainerStyle={styles.scroll}>
         <StatusCard p={p} />
+
+        {p.pending_order_id && !working ? (
+          <Card>
+            <View style={styles.head}>
+              <Clock color={colors.amberInk} size={22} />
+              <Text variant="bodyStrong" style={styles.flex}>
+                {t("plan.waitingTitle")}
+              </Text>
+            </View>
+            <Text variant="caption" color="inkMuted">
+              {t("plan.waitingBody")}
+            </Text>
+            {waitingNote ? <Problem text={waitingNote} /> : null}
+            <Button
+              title={t("plan.waitingCheck")}
+              variant="secondary"
+              block
+              loading={busy}
+              onPress={() => void checkWaiting(p.pending_order_id!)}
+            />
+          </Card>
+        ) : null}
 
         {p.can_pay_now && choice ? (
           <>
@@ -212,7 +310,8 @@ export default function PlanScreen() {
                   </Text>
                 </View>
               ))}
-              {p.active ? <Note text={t(p.in_free_period ? "plan.earlyFree" : "plan.early")} /> : null}
+              {p.active ? <PaymentNote text={t(p.in_free_period ? "plan.earlyFree" : "plan.early")} /> : null}
+              <RefundRulesLink />
             </Card>
           </>
         ) : null}
@@ -366,72 +465,38 @@ function PaidView({
   order: PlanOrder;
   gigTitle: string | null;
   onGig: () => void;
-  onReceipt: () => void;
+  onReceipt: () => Promise<void>;
   onPlan: () => void;
 }) {
   const { t } = useT();
+  const [opening, setOpening] = useState(false);
   return (
-    <View style={styles.page}>
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <Hero
-          Icon={CircleCheck}
-          good
-          title={t(gigTitle ? "plan.applyAgain" : "plan.isActive")}
-          text={order.access_until ? t("plan.paid", { date: formatIstDate(order.access_until) }) : t("plan.paidSoon")}
+    <PaymentView
+      state="paid"
+      title={t(gigTitle ? "plan.applyAgain" : "plan.isActive")}
+      text={order.access_until ? t("plan.paid", { date: formatIstDate(order.access_until) }) : t("plan.paidSoon")}
+      actions={
+        <>
+          {gigTitle ? <Button title={t("plan.backTo", { gig: gigTitle })} block onPress={onGig} /> : null}
+          <Button title={t("plan.see")} variant={gigTitle ? "ghost" : "accent"} block onPress={onPlan} />
+        </>
+      }
+    >
+      <Card>
+        <PaymentLine label={t("money.amountPaid")} value={formatRupeesFromPaise(order.amount_paise)} />
+        {order.tax_paise > 0 ? <PaymentLine label={t("money.gst")} value={formatRupeesFromPaise(order.tax_paise)} /> : null}
+        <Button
+          title={t("plan.receipt")}
+          variant="secondary"
+          block
+          loading={opening}
+          onPress={() => {
+            setOpening(true);
+            void onReceipt().finally(() => setOpening(false));
+          }}
         />
-        <Card>
-          <Line label={t("money.amountPaid")} value={formatRupeesFromPaise(order.amount_paise)} />
-          {order.tax_paise > 0 ? <Line label={t("money.gst")} value={formatRupeesFromPaise(order.tax_paise)} /> : null}
-          <Button title={t("plan.receipt")} variant="secondary" block onPress={onReceipt} />
-        </Card>
-      </ScrollView>
-      <BottomBar>
-        {gigTitle ? <Button title={t("plan.backTo", { gig: gigTitle })} block onPress={onGig} /> : null}
-        <Button title={t("plan.see")} variant={gigTitle ? "ghost" : "accent"} block onPress={onPlan} />
-      </BottomBar>
-    </View>
-  );
-}
-
-function Hero({ Icon, title, text, good = false }: { Icon: typeof Clock; title: string; text: string; good?: boolean }) {
-  return (
-    <View style={styles.hero}>
-      <View
-        style={[styles.heroIcon, { backgroundColor: good ? colors.tealSoft : colors.amberSoft }]}
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants"
-      >
-        <Icon color={good ? colors.tealInk : colors.amberInk} size={40} strokeWidth={1.8} />
-      </View>
-      <Text variant="title" role="heading" style={styles.center}>
-        {title}
-      </Text>
-      <Text variant="body" color="inkMuted" style={styles.center} accessibilityLiveRegion="polite">
-        {text}
-      </Text>
-    </View>
-  );
-}
-
-function Line({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.lineRow}>
-      <Text variant="body" color="inkMuted" style={styles.flex}>
-        {label}
-      </Text>
-      <Text variant="bodyStrong">{value}</Text>
-    </View>
-  );
-}
-
-function Note({ text }: { text: string }) {
-  return (
-    <View style={styles.note}>
-      <ShieldCheck color={colors.tealInk} size={16} />
-      <Text variant="caption" color="tealInk" style={styles.flex}>
-        {text}
-      </Text>
-    </View>
+      </Card>
+    </PaymentView>
   );
 }
 
@@ -471,15 +536,4 @@ const styles = StyleSheet.create({
   ringOn: { borderColor: colors.amber },
   dot: { width: 12, height: 12, borderRadius: 6, backgroundColor: colors.amber },
   tick: { flexDirection: "row", alignItems: "flex-start", gap: spacing.sm },
-  lineRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
-  note: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.xs + 2,
-    padding: spacing.sm,
-    borderRadius: radii.button,
-    backgroundColor: colors.tealSoft,
-  },
-  hero: { alignItems: "center", gap: spacing.sm + 4, paddingVertical: spacing.md },
-  heroIcon: { width: 84, height: 84, borderRadius: 28, alignItems: "center", justifyContent: "center" },
 });

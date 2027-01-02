@@ -1,22 +1,25 @@
 import React, { useState } from "react";
-import { useRouter } from "expo-router";
+import { type Href, useRouter } from "expo-router";
 import { FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { friendlyMessage } from "../../src/api/client";
-import { useDrafts, useFavourites, useMyJobs } from "../../src/api/queries";
+import { useDrafts, useFavourites, useMeta, useMyGigPages } from "../../src/api/queries";
 import { failedToLoad } from "../../src/api/queryState";
 import type { Schemas } from "../../src/api/types";
 import { HomeHeader } from "../../src/components/AppHeader";
+import { CategoryGrid } from "../../src/components/CategoryTiles";
 import { IdCheckCard } from "../../src/components/IdCheckCard";
 import { RefreshNote } from "../../src/components/RefreshNote";
 import { formatStart } from "../../src/lib/format";
+import { canPostAgain, postAgainHref } from "../../src/lib/drafts";
 import { heldUntil, isHeld } from "../../src/lib/invites";
 import { mapReady } from "../../src/lib/mapKit";
 import { filterMyPosts, jobStatusInfo, needsDecision, type MyPostsFilter } from "../../src/lib/postJob";
+import { ALL, newGigHref } from "../../src/lib/readyJobs";
 import { usePullRefresh } from "../../src/lib/usePullRefresh";
 import { useSide } from "../../src/state/RoleContext";
 import { colors, fonts, radii, spacing } from "../../src/theme/tokens";
 import { Badge, Button, Card, EmptyState, ErrorState, Screen, Segmented, SkeletonList, Text } from "../../src/ui";
-import { ChevronRight, FileText, MapPinned, Sparkles, Star } from "../../src/ui/icons";
+import { ChevronRight, FileText, MapPinned, RotateCcw, Sparkles, Star } from "../../src/ui/icons";
 import { type StringKey, useT } from "../../src/i18n";
 
 type MyJob = Schemas["MyJobOut"];
@@ -29,58 +32,68 @@ const FILTERS: { code: MyPostsFilter; label: StringKey }[] = [
 
 /**
  * The client's home, "My gigs" (UI redesign U2, 11 Dec 2026). First what needs a decision
- * (applicants waiting), then each gig with its numbers: filled, to review, unlocked. A gig
+ * (applicants waiting), then "What do you need?" to post a common job, then each gig with its numbers: filled, to review, unlocked. A gig
  * nobody has applied to yet offers a boost instead. Posting is the round button in the bottom bar.
  */
 export default function MyGigsScreen() {
   const router = useRouter();
   const { t } = useT();
   useSide("client");
-  const jobs = useMyJobs();
+  const jobs = useMyGigPages();
+  // A gig can move between two pages while they load: shown once.
+  const gigs = jobs.data && [...new Map(jobs.data.pages.flat().map((j) => [j.job_id, j])).values()];
   const drafts = useDrafts();
   const favourites = useFavourites();
   const pull = usePullRefresh(() => Promise.all([jobs.refetch(), drafts.refetch(), favourites.refetch()]), jobs.isRefetching);
   const [filter, setFilter] = useState<MyPostsFilter>("active");
-  const shown = jobs.data ? filterMyPosts(jobs.data, filter) : [];
-  const decision = jobs.data ? needsDecision(jobs.data) : { top: null, more: 0 };
+  const shown = filterMyPosts(gigs ?? [], filter);
+  const active = filterMyPosts(gigs ?? [], "active").length;
+  // Live gigs come first, so all of them are here once a past gig or the end was loaded.
+  const allActive = !jobs.hasNextPage || active < (gigs?.length ?? 0);
+  const more = jobs.hasNextPage && !(filter === "active" && allActive);
+  const decision = gigs ? needsDecision(gigs) : { top: null, more: 0 };
 
   const header = (
     <View style={styles.listHead}>
-      {jobs.data ? <RefreshNote query={jobs} /> : null}
+      {jobs.data && !jobs.isFetchNextPageError ? <RefreshNote query={jobs} /> : null}
       <IdCheckCard side="client" />
       {decision.top ? <DecisionCard job={decision.top} more={decision.more} /> : null}
+      <NeedTiles />
       {/* Also when they couldn't be loaded: the page behind it says so. */}
       {drafts.data?.length || failedToLoad(drafts) ? <DraftsRow count={drafts.data?.length} /> : null}
       {favourites.data?.length ? <FavouritesRow count={favourites.data.length} /> : null}
       {mapReady() ? <WorkersMapRow /> : null}
       {/* Nothing posted yet: nothing to filter. */}
-      {jobs.data?.length ? (
+      {gigs?.length ? (
         <Segmented<MyPostsFilter>
-          options={FILTERS.map((f) => ({ code: f.code, label: t(f.label) }))}
+          options={FILTERS.map((f) => ({ code: f.code, label: f.code === "active" && active > 0 && allActive ? `${t(f.label)} · ${active}` : t(f.label) }))}
           value={filter}
           onChange={setFilter}
         />
       ) : null}
-      {shown.length > 0 ? (
-        <View style={styles.sectionHead}>
-          <Text variant="label" color="inkMuted">
-            {t(FILTERS.find((f) => f.code === filter)!.label)}
-          </Text>
-          <Text variant="caption" color="inkMuted">
-            {shown.length === 1 ? t("home.gigCountOne") : t("home.gigCount", { n: shown.length })}
-          </Text>
-        </View>
-      ) : null}
     </View>
   );
+  const footer = more ? (
+    <View style={styles.footer}>
+      {jobs.isFetchNextPageError ? (
+        <Text variant="caption" color="coralInk" role="alert" style={styles.center}>
+          {t("feed.loadMoreFailed", { reason: friendlyMessage(jobs.error) })}
+        </Text>
+      ) : null}
+      <Button
+        title={t(jobs.isFetchNextPageError ? "common.tryAgain" : "feed.loadMore")}
+        variant="secondary"
+        block
+        loading={jobs.isFetchingNextPage}
+        onPress={() => void jobs.fetchNextPage()}
+      />
+    </View>
+  ) : undefined;
 
   return (
     <View style={styles.page}>
       <HomeHeader />
       <Screen edges={[]}>
-        <Text variant="display" style={styles.title}>
-          {t("tabs.myGigs")}
-        </Text>
         {jobs.isPending ? (
           <SkeletonList label={t("posts.loading")} />
         ) : failedToLoad(jobs) ? (
@@ -95,11 +108,12 @@ export default function MyGigsScreen() {
             keyExtractor={(j) => j.job_id}
             contentContainerStyle={styles.list}
             ListHeaderComponent={header}
+            ListFooterComponent={footer}
             refreshControl={
               <RefreshControl {...pull} colors={[colors.teal]} />
             }
             ListEmptyComponent={
-              jobs.data.length === 0 ? (
+              more ? undefined : gigs?.length === 0 ? (
                 <EmptyState
                   title={t("posts.emptyTitle")}
                   message={t("posts.emptyBody")}
@@ -117,6 +131,23 @@ export default function MyGigsScreen() {
           />
         )}
       </Screen>
+    </View>
+  );
+}
+
+/** Starts a gig with its category picked. Without the categories (no network) it stays away: the round button still posts. */
+function NeedTiles() {
+  const router = useRouter();
+  const { t } = useT();
+  const categories = useMeta().data?.categories ?? [];
+  if (categories.length === 0) return null;
+  const open = (code: string) => router.push(newGigHref(code) as Href);
+  return (
+    <View style={styles.need}>
+      <Text variant="heading" style={styles.strong}>
+        {t("home.need")}
+      </Text>
+      <CategoryGrid categories={categories} onPick={open} onAll={() => open(ALL)} />
     </View>
   );
 }
@@ -215,7 +246,8 @@ function GigCard({ job }: { job: MyJob }) {
   const when = formatStart(job.starts_at);
   const nobodyYet = job.status === "open" && job.interested === 0;
   const held = job.status === "open" && isHeld(job.public_from) ? heldUntil(job.public_from) : null;
-  const hidden = !!job.hidden && ["open", "filled", "in_progress"].includes(job.status); // by staff (A6)
+  const over = !["open", "filled", "in_progress"].includes(job.status);
+  const hidden = !!job.hidden && !over; // by staff (A6)
   return (
     <Card onPress={() => router.push(`/jobs/${job.job_id}`)}>
       <View style={styles.cardTop}>
@@ -250,6 +282,11 @@ function GigCard({ job }: { job: MyJob }) {
             onPress={() => router.push(`/boost/${job.job_id}`)}
           />
         </>
+      ) : over ? (
+        // Nothing to decide any more: one line.
+        <Text variant="caption" color="inkMuted">
+          {t("posts.filled", { filled: job.filled_slots, slots: job.slots, applied: job.interested })}
+        </Text>
       ) : (
         <View style={styles.stats} accessibilityLabel={t("posts.filled", { filled: job.filled_slots, slots: job.slots, applied: job.interested })}>
           <Stat value={`${job.filled_slots}/${job.slots}`} label={t("home.statFilled")} />
@@ -257,6 +294,16 @@ function GigCard({ job }: { job: MyJob }) {
           <Stat value={String(unlocked)} label={t("home.statUnlocked")} tone={unlocked > 0 ? "teal" : undefined} />
         </View>
       )}
+      {canPostAgain(job) ? (
+        <Button
+          title={t("posts.again")}
+          accessibilityLabel={`${t("posts.again")}: ${job.title}`}
+          variant="secondary"
+          block
+          icon={<RotateCcw color={colors.ink} size={16} />}
+          onPress={() => router.push(postAgainHref(job.job_id) as Href)}
+        />
+      ) : null}
     </Card>
   );
 }
@@ -277,12 +324,13 @@ function Stat({ value, label, tone }: { value: string; label: string; tone?: "am
 }
 
 const styles = StyleSheet.create({
+  footer: { gap: spacing.sm },
+  center: { textAlign: "center" },
   page: { flex: 1, backgroundColor: colors.paper },
-  title: { fontSize: 26, lineHeight: 32 },
   strong: { fontFamily: fonts.sansBold },
   list: { gap: spacing.md, paddingBottom: spacing.xl, flexGrow: 1 },
   listHead: { gap: spacing.md },
-  sectionHead: { flexDirection: "row", alignItems: "baseline", justifyContent: "space-between" },
+  need: { gap: spacing.sm },
   decisionLabel: { flexDirection: "row", alignItems: "center", gap: 6 },
   review: { alignSelf: "flex-end", borderColor: colors.surface },
   decision: {

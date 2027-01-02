@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 
 from gigssy.modules.payments.application.unlocks import ApplicationFactsLookup
+from gigssy.modules.payments.domain.models import gst_in_sale
 from gigssy.shared.kernel import NotFound
 from gigssy.shared.months import Month, month_of
 
@@ -168,7 +169,8 @@ class SqlMyPayments:
             job_id=self._job_id(r),
             gig_title=self._titles([r]).get(r.payment_id),
             amount_paise=r.amount_paise,
-            tax_paise=r.tax_paise,
+            # What the ledger booked as GST: stored on a plan order, worked out for the others.
+            tax_paise=gst_in_sale(r.amount_paise) if r.tax_paise is None else r.tax_paise,
             gstin=self._gstin(),
             paid_at=r.at,
             reference=r.gateway_order_id,

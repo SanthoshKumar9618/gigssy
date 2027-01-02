@@ -201,9 +201,17 @@ class Referrals:
             self.plan.ensure(uow, settings, person, now)  # locks: two rewards can't both be 12th
             if uow.plan.referral_rewards_since(person, now - REWARD_WINDOW) >= MAX_REWARDS:
                 continue
-            given += self.plan.extend(
-                uow, settings, person, days, "referral", now, referee_id=referee
-            )
+            if self.plan.extend(uow, settings, person, days, "referral", now, referee_id=referee):
+                given += 1
+                uow.outbox.add(
+                    [
+                        DomainEvent(
+                            "ReferralRewarded",
+                            person,
+                            {"user_id": str(person), "days": str(days)},
+                        )
+                    ]
+                )
         return given
 
     def on_kyc_decided(self, event: DomainEvent) -> int:

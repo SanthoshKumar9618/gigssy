@@ -1,14 +1,19 @@
 /** Redesign 6.6: the Money page, a payment's page, and the text that is shared. */
 import React from "react";
 import { Alert, Share } from "react-native";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import MoneyScreen from "../app/money/index";
 import PaymentScreen from "../app/money/[paymentId]";
 import { monthLabel, paymentHeadline, receiptText, shiftMonth, thisMonth } from "../src/lib/money";
 
+let mockHasPrint = true;
+const mockPrint = jest.fn();
+jest.mock("expo", () => ({ ...jest.requireActual("expo"), requireOptionalNativeModule: () => (mockHasPrint ? {} : null) }));
+jest.mock("expo-print", () => ({ printAsync: (...a: unknown[]) => mockPrint(...a) }));
 const mockRouter = { push: jest.fn() };
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useLocalSearchParams: () => ({ paymentId: "p1" }) }));
+jest.mock("expo-router", () => ({ useRouter: () => mockRouter, useLocalSearchParams: () => mockParams }));
+let mockParams: Record<string, string> = { paymentId: "p1" };
 const mockApi = { put: jest.fn(), delete: jest.fn() };
 jest.mock("../src/api/instance", () => ({
   api: { put: (...a: unknown[]) => mockApi.put(...a), delete: (...a: unknown[]) => mockApi.delete(...a) },
@@ -84,6 +89,13 @@ beforeEach(() => {
   mockEarned = () => ok(EARNED);
   mockPaid = () => ok(PAID);
   mockPayment = ok(PAYMENT);
+});
+
+it("opens at the fees when it is asked to, also for a worker", async () => {
+  mockParams = { tab: "fees" };
+  await page(<MoneyScreen />);
+  mockParams = { paymentId: "p1" };
+  expect(screen.getByText("Paid to Gigssy this month, without what was refunded")).toBeOnTheScreen();
 });
 
 describe("Earnings", () => {
@@ -172,6 +184,25 @@ describe("A payment", () => {
     expect(screen.getByLabelText("Reaches you: Usually in 5 to 7 working days")).toBeOnTheScreen();
     await fireEvent.press(screen.getByRole("button", { name: "Something wrong? Get help" }));
     expect(mockRouter.push).toHaveBeenCalledWith("/help/new?jobId=j9");
+  });
+
+  it("saves the receipt as a PDF, and hides that on a build that can't", async () => {
+    mockPrint.mockResolvedValue(undefined);
+    mockPayment = ok({ ...PAYMENT, gig_title: "<script>x</script> & co", refunds: [] });
+    await page(<PaymentScreen />);
+    await fireEvent.press(screen.getByRole("button", { name: "Save as PDF" }));
+    await waitFor(() => expect(mockPrint).toHaveBeenCalledTimes(1));
+    const { html } = mockPrint.mock.calls[0]![0] as { html: string };
+    expect(html).toContain("₹29");
+    expect(html).toContain("order_Q1X30");
+    expect(html).toContain("&lt;script&gt;x&lt;/script&gt; &amp; co"); // a title is text, never code
+    expect(html).not.toContain("<script>");
+    await cleanup();
+    mockHasPrint = false;
+    await page(<PaymentScreen />);
+    mockHasPrint = true;
+    expect(screen.queryByRole("button", { name: "Save as PDF" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Share receipt" })).toBeOnTheScreen();
   });
 
   it("promises no date for a refund the bank refused", async () => {

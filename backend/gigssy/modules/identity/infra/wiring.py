@@ -356,6 +356,14 @@ class IdentityServices:
                 return None
         return status in (AccountStatus.ACTIVE, AccountStatus.SUSPENDED)
 
+    def display_name_of(self, user_id: uuid.UUID) -> str | None:
+        """For "New message from ..."; None = no such account."""
+        with self._uow() as uow:
+            try:
+                return uow.users.get(user_id).display_name
+            except NotFound:
+                return None
+
     def notes(self) -> StaffNotes:
         return StaffNotes(self.session_factory, self.clock)
 

@@ -1,6 +1,6 @@
 # Gigssy: development status
 
-**Last updated:** 1 Jan 2027, 18:35 IST · branch `feature/marketplace`; `master` and `main` are on the same commit `e281529` (A2 to A5), pushed 31 Dec after all GitHub tests passed; API and worker are live on Railway with it. Newest migration: `0045_staff_notes`. On Supabase since 31 Dec (owner). **Local and demo are still at `0041`**; to run there: `0042_presence_hidden`, `0043_gig_corrections`, `0044_announcements`, `0045_staff_notes`. Before it `0041_staff_second_step` (A5): on local `gigssy` and `gigssy_demo` (checked 31 Dec); Supabase: run 31 Dec (owner's output: `0040 -> 0041`, DONE); on Railway since 31 Dec, 15:19. Before it `0040_contact_changes` (A4): on local `gigssy` and `gigssy_demo` (checked 31 Dec); Supabase: run 31 Dec (owner's output: `0039 -> 0040`, DONE); on Railway since 31 Dec, 15:19. Before it `0039_legal_holds` (A3): on local `gigssy` and `gigssy_demo` (checked 31 Dec); Supabase: run 31 Dec (owner's output: `0039_legal_holds (head)`); on Railway since 31 Dec, 15:19. Before it `0038_cases_without_a_gig` (A2): on local `gigssy` and `gigssy_demo` (checked 31 Dec), Supabase: `alembic upgrade head` found nothing left to run on 31 Dec (owner's output), so it has it too; three tries before that timed out while connecting, cause unknown, just try again; before it `0037_list_indexes`: on local `gigssy` and `gigssy_demo` with all 12 indexes (checked 31 Dec); Supabase: the owner says it is run, not checked by Claude. `0036_completed_filled_slots`: local `gigssy` and `gigssy_demo` have it (checked 31 Dec); the owner ran it on Supabase on 31 Dec (their report, not checked by Claude); Railway has both since the deploy of 31 Dec, 10:14
+**Last updated:** 2 Jan 2027 IST · branch `feature/marketplace`; `master` and `main` are on the same commit `e281529` (A2 to A5), pushed 31 Dec after all GitHub tests passed; API and worker are live on Railway with it. Newest migration: `0046_reminders`: on local and demo (checked 2 Jan); Supabase: run by the owner 2 Jan, output not seen. `0045_staff_notes`: on Supabase since 31 Dec (owner), on local and demo (checked 2 Jan). Before it `0041_staff_second_step` (A5): on local `gigssy` and `gigssy_demo` (checked 31 Dec); Supabase: run 31 Dec (owner's output: `0040 -> 0041`, DONE); on Railway since 31 Dec, 15:19. Before it `0040_contact_changes` (A4): on local `gigssy` and `gigssy_demo` (checked 31 Dec); Supabase: run 31 Dec (owner's output: `0039 -> 0040`, DONE); on Railway since 31 Dec, 15:19. Before it `0039_legal_holds` (A3): on local `gigssy` and `gigssy_demo` (checked 31 Dec); Supabase: run 31 Dec (owner's output: `0039_legal_holds (head)`); on Railway since 31 Dec, 15:19. Before it `0038_cases_without_a_gig` (A2): on local `gigssy` and `gigssy_demo` (checked 31 Dec), Supabase: `alembic upgrade head` found nothing left to run on 31 Dec (owner's output), so it has it too; three tries before that timed out while connecting, cause unknown, just try again; before it `0037_list_indexes`: on local `gigssy` and `gigssy_demo` with all 12 indexes (checked 31 Dec); Supabase: the owner says it is run, not checked by Claude. `0036_completed_filled_slots`: local `gigssy` and `gigssy_demo` have it (checked 31 Dec); the owner ran it on Supabase on 31 Dec (their report, not checked by Claude); Railway has both since the deploy of 31 Dec, 10:14
 
 Keep this file current at the end of every significant task: replace stale lines instead of
 only adding. Per-item phase status lives in `docs/BUILD_PHASES.md`; the full how and why
@@ -8,10 +8,58 @@ of each step is in `DEVELOPER_GUIDE.md`.
 
 ## Where we are
 
+- **Phone notifications: grouped, clearer, missing ones added (2 Jan 2027, guide 199, no migration, not committed).**
+  Six groups in the phone's settings; a tap opens the right page; "New message from <first name>"; nearby gigs show pay, day, time and area. New alerts: gig starts in 2 hours, not chosen, new rating, boost on, plan on, plan renewed by autopay, gig is full (people still waiting, once per gig), free days, account open again.
+  Decided: no message text and no stars in a push.
+  Checks: app 1,119 passed (94 suites), types, lint and Android bundle clean. Backend in two halves: 1,275 passed, 0 failed, 8 skipped (they need Redis, not running). An older test failed first: its stand-in phone took 3 values, a push now has 4 (`test_staff_messages.py`, fixed). ruff, format, mypy and import contracts clean.
+  **End-to-end, speed and traffic (2 Jan, on this PC, throwaway database, Firebase replaced by a stand-in):** one whole gig with real API and worker: all alerts arrived, under 1 s each (reminders within a minute), a worker restart lost and repeated nothing. Gig list, 95% of requests: 30 people 125 ms, 60 people 260 ms, 100 people 3.6 s on one process (too slow) and 156 ms on two. 40 gigs at once: 95% announced in 8 s. Console 327 and website 47 tests passed.
+  Found and fixed: the "starts soon" search read the whole gigs table (`hired.py`, uses an index now). Open: 100 people on one process; the 8 Redis tests.
+  **Not checked:** a real push on a phone; the seven group names in Hindi, Kannada and Telugu (native reader); whether the live server has Firebase switched on. Server texts are English only, as before.
+  **Needs:** a Gigssy development build made with `google-services.json` (Expo Go can't receive pushes), API and worker restarted. Firebase is set up in the local `backend/.env`.
+- **Receipts as PDF and payment pages (2 Jan 2027, 09:07, guide 198, no migration of its own, not committed).**
+  Console: "Receipt" on paid orders, print or save as PDF (`GET /admin/v1/payments/{id}/receipt`). App: "Save as PDF" (new package `expo-print`, needs a new build), full pages for opening, waiting, paid and not finished, for plans and boosts. Boost receipts show GST.
+  Checks: app 1,108 passed, console 327 passed, types, lint and Android bundle clean; backend types and lint clean.
+  **Backend tests NOT run:** the local database is at 0045 and the code needs `0046_reminders`. After `alembic upgrade head`: `python -m pytest -q tests/test_my_money.py tests/test_boosts.py tests/test_order_check.py` (3 new checks: staff receipt, GST on a receipt, a boost whose webhook was lost), then all.
+  **Not checked:** on a phone; real or sandbox payment; the nine new texts in Hindi, Kannada and Telugu.
+- **Calendar, part 2: own reminders (2 Jan 2027, 09:05, guide 197, migration `0046_reminders`, not committed).**
+  Calendar, a day, "Add reminder": text, day, time, told at that time, 1 hour or 1 day before. Purple dot, "My reminders" list, change and delete. The worker sends due ones every minute to the inbox and the phone. Endpoints: `GET /v1/me/reminders`, `PUT` and `DELETE /v1/me/reminders/{id}`.
+  Decided: quiet hours don't hold a reminder, the main notification switch does; 100 still to come per person; kept a year; deleted with the account. A tap opens that day (guide 199).
+  Checks: app 1,115 passed (94 suites), types, lint and Android bundle clean; console types clean. Backend in two halves on throwaway database copies: 1,266 passed, 8 skipped, 2 failed when the database connection dropped on a busy PC (`test_plan.py`, `test_routes.py`); both pass alone. Migration tried up, down and up again on a copy. Looked at as pictures drawn from the real pages.
+  **Not checked:** on a phone; 19 new texts each in Hindi, Kannada and Telugu (native reader). Phone notifications need a Gigssy development build, not Expo Go (Firebase itself is set up locally); without it only the inbox. On the live server the calendar says "Couldn't load your reminders" until the update around 22 Jan.
+  **Next (owner):** restart API and worker, try one reminder on the phone.
+- **Payment screens: six fixes (2 Jan 2027, 08:30, guide 196, app only, no migration, not committed).**
+  Receipt opens directly; after a paid boost "Back to my gig" and "See the receipt"; slow boost payment "Check again" and "Get help"; "GST included" on the boost page; "Refund rules" on both payment pages; My plan shows a payment that is still waiting. Also: a boost whose gig closed while paying now says that the money comes back, and the "Paid" badge on a receipt is centred.
+  Checks: app 1,097 passed (93 suites), types, lint and Android bundle clean. Looked at as pictures drawn from the real pages.
+  **Not checked:** on a phone; the seven new texts in Hindi, Kannada and Telugu (native reader); any real or sandbox payment (needs a new app build and the Cashfree webhook).
+- **"What do you need?" on My gigs, part 2 of ready-made jobs (2 Jan 2027, guide 195, app only, no migration, not committed).**
+  Five category tiles and "All categories" under the applicants card; each opens `/jobs/new?category=<code>`. Same five first on the Post page.
+  Bug found and fixed: after the ID check, "Post again" did not come back to its form (`again` was not an allowed return address).
+  Checks: app 1,090 passed (93 suites), types, lint and Android bundle clean. Looked at as a picture drawn from the real page.
+  **Not checked:** on a phone; "What do you need?" in Hindi, Kannada and Telugu (native reader). **Next:** owner's phone check.
+- **Ready-made jobs in "Post a gig", part 1 (2 Jan 2027, guide 194, app only, no migration, not committed).**
+  Step 1: category row with "Change", three jobs per category (20 categories), "Write my own", detail chips, pay type under the amount. Asks before it replaces the client's own text.
+  Checks: app 1,080 passed (93 suites), types, lint and Android bundle clean. Error met: "BHK" was left in English letters and the language test refused it; now in each script. Looked at as pictures drawn from the real page (English, Telugu).
+  **Not checked:** on a phone; the Hindi, Kannada and Telugu words (about 180 each, native reader). Category names come from the server in English, as before.
+  **Next:** owner's phone check of part 1 (no result recorded here yet).
+- **My gigs tidied, calendar beside the bell, paging (2 Jan 2027, guide 193, no migration, not committed).**
+  Owner: the page wasted space. Title and count row removed, one line for ended gigs, 20 gigs a page with "Load more". `GET /v1/me/jobs` got `limit` and `after`.
+  Checks: app 1,056 tests, types, lint; backend all tests passed once (run in two parts on a busy PC: 3 tests failed there and pass when run again: one test read only the first 50 gigs of its spot, fixed; one hit the 3 s query limit; the boost test's cause is unknown, watch it). Looked at as a picture drawn from the real page. **Not checked:** on a phone. With the live server (no paging yet) the app shows its 50 newest gigs, as before.
+  **Owner's rule:** don't ask about committing; they will say when.
+- **Post again (2 Jan 2027, guide 192, app only, no migration, not committed).**
+  Button on a client's completed, expired or cancelled gigs (list and gig page): opens the post form filled in, asks only day and time.
+  Checks: app 1,053 tests, types, lint and Android bundle clean. Error met: one new test lacked the query client; it now uses the file's `show()` helper.
+  **Not checked:** on a phone; the button's Hindi, Kannada and Telugu words (native reader). Works with the live server as it is.
+- **Calendar, part 1 (2 Jan 2027, guide 191, no migration, not committed).**
+  Calendar button beside the bell and on Applied: a month with dots, and per day the gigs you work on, posted or saved, what was earned, and days off. New endpoint `GET /v1/me/calendar`.
+  Checks: app 1,053 passed (with Post again), admin 323; types, lint, import rules and Android bundle clean; backend full run 1,259 passed, 8 skipped. Looked at as pictures drawn from the real page.
+  **Not checked:** on a phone; the new Hindi, Kannada and Telugu words (six each, native reader). The app needs the new API version, so on the live server the calendar shows an error until the update around 22 Jan.
+  **Next:** part 2 is built (see above). Then the owner's 10 screens.
+
 - **Keyboard no longer covers the box being typed in (1 Jan 2027, guide 190, no migration).**
   Android only, all forms, gig chat and help case: `app/src/ui/Keyboard.tsx`. App 1,034 tests passed, types, lint and Android bundle clean.
   **Not checked:** on a real phone. Owner: sign-up, tap Password then Confirm password; the box must stay above the keyboard. Also send a chat message.
-- **Live server still runs `e281529` (seen 1 Jan 2027, 18:54).** `c059297` is on `main` and `master` with green checks, but Railway started no deploy. Deploying it also runs migrations 0042-0045.
+- **Live server still runs `e281529` (1 Jan 2027).** `66c148e` is on `main` and `master` with green checks. Railway refused the update: "Deploys on free and trial plans are paused temporarily."
+  Owner (2 Jan 2027): paid plan after the free trial, around 22 Jan; don't ask before. Then: Redeploy the API first (it runs migrations 0042-0046), then the worker, both at commit `66c148e` or newer.
 
 - **Password reset by email only; new sign-in, sign-up, reset and 18+ terms pages (1 Jan 2027, guide 189, no migration).**
   The reset code never goes by SMS (owner's decision: no DLT yet). Sign-up fields unchanged. One layout for all of them: `app/src/components/AuthPage.tsx`.

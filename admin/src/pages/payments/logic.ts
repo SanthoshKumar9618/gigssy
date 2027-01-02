@@ -1,5 +1,6 @@
 /** Pure helpers for the staff Orders / Webhooks pages (kept apart so they are unit-tested). */
-import type { AdminOrder, RefundQueueItem, RefundStatus, WebhookEvent } from "../../api/types";
+import { formatPaise } from "../../api/client";
+import type { AdminOrder, PaymentReceipt, RefundQueueItem, RefundStatus, WebhookEvent } from "../../api/types";
 import type { Tone } from "../users/logic";
 
 /** Same list as the CHECK constraint on payments.orders.status. */
@@ -164,4 +165,32 @@ export const DEAD_LETTER_TABS: Array<{ value: DeadLetterTab; label: string; empt
 
 export function parseDeadLetterTab(raw: string | null): DeadLetterTab {
   return DEAD_LETTER_TABS.find((t) => t.value === raw)?.value ?? "open";
+}
+
+// ---------------------------------------------------------------- receipt
+/** One word for the top of a receipt. Part of the money back is still a paid order. */
+export function receiptState(r: Pick<PaymentReceipt, "refunds" | "amount_paise">): string {
+  if (r.refunds.length === 0) return "Paid";
+  if (r.refunds.some((x) => x.status !== "refunded")) return "Refund on the way";
+  return r.refunds.reduce((sum, x) => sum + x.amount_paise, 0) < r.amount_paise ? "Partly refunded" : "Refunded";
+}
+
+/** In India's time whatever the computer's clock says: this is a paper people keep. */
+const IST = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
+const at = (iso: string) => IST.format(new Date(iso));
+
+export function receiptRows(r: PaymentReceipt): { label: string; value: string }[] {
+  const rows: [string, string | null][] = [
+    ["Paid by", r.user_name ?? "Deleted account"],
+    ["Amount", formatPaise(r.amount_paise)],
+    ["GST in it", r.tax_paise ? formatPaise(r.tax_paise) : null],
+    ["Gigssy's GST number", r.tax_paise ? r.gstin : null],
+    ["Paid on", at(r.paid_at)],
+    ...r.refunds.map((x): [string, string] => [
+      x.refunded_at ? "Refunded" : "Refund decided",
+      `${formatPaise(x.amount_paise)} · ${at(x.refunded_at ?? x.decided_at)}`,
+    ]),
+    ["Reference", r.reference],
+  ];
+  return rows.flatMap(([label, value]) => (value ? [{ label, value }] : []));
 }

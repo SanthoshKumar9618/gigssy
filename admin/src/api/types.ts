@@ -381,6 +381,9 @@ export interface AdminOrder {
   refundable_paise: number;
 }
 
+/** GET /admin/v1/payments/{id}/receipt: what the person sees in the app, with their name. */
+export type PaymentReceipt = components["schemas"]["StaffReceiptOut"];
+
 /** Row of GET /admin/v1/unlocks?user_id= (contacts a worker opened). */
 export interface AdminUnlock {
   unlock_id: string;

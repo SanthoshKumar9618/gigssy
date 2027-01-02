@@ -23,6 +23,7 @@ jest.mock("../src/api/queries", () => ({
       : undefined,
   }),
   useInbox: () => ({ data: undefined }),
+  useMeta: () => ({ data: undefined }),
 }));
 jest.mock("expo-secure-store", () => ({
   getItemAsync: () => Promise.resolve(null),
@@ -64,6 +65,7 @@ async function open() {
       "(tabs)/post": MyGigs,
       "(tabs)/applications": Applied,
       "jobs/new": page("new gig"),
+      calendar: page("calendar"),
       "(tabs)/chat": page("chat"),
       "(tabs)/profile": page("profile"),
     },
@@ -111,6 +113,13 @@ describe("Bottom bar (redesign step 3)", () => {
     expect(screen.queryByRole("button", { name: "Gigs near me on a map" })).toBeNull();
     await fireEvent.press(button("Post a new gig"));
     expect(screen.getByText("page:new gig")).toBeOnTheScreen();
+  });
+
+  it("opens the calendar from the top of Applied", async () => {
+    await open();
+    await fireEvent.press(tab("Applied, 1"));
+    await fireEvent.press(button("Calendar"));
+    expect(screen.getByText("page:calendar")).toBeOnTheScreen();
   });
 
   it("changes to the worker's bar when an alert opens Applied on the client's side", async () => {

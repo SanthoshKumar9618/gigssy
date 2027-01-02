@@ -1,5 +1,6 @@
 import React from "react";
 import { Image, StyleSheet, View } from "react-native";
+import { type Href, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import MARK from "../../assets/images/logo-mark.png";
 import { colors, radii, spacing, touch } from "../theme/tokens";
@@ -34,16 +35,20 @@ export function AppHeader({ title, onBack, right }: AppHeaderProps) {
 }
 
 /**
- * The top of the two home tabs: full logo, alerts, the Find work / Need help switch, then what
+ * The top of the two home tabs: full logo, calendar, alerts, the Find work / Need help switch, then what
  * that tab needs. The design also has a performance button; it waits for a page to open.
  */
 export function HomeHeader({ children }: { children?: React.ReactNode }) {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   return (
     <HeroGradient style={[styles.home, { paddingTop: insets.top + spacing.sm }]}>
       <View style={styles.homeTop}>
         <Logo size={36} tagline={false} />
-        <AlertsButton />
+        <View style={styles.homeButtons}>
+          <RoundButton kind="calendar" onPress={() => router.push("/calendar" as Href)} />
+          <AlertsButton />
+        </View>
       </View>
       <RoleSwitch />
       {children}
@@ -70,5 +75,6 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: radii.xl,
     borderBottomRightRadius: radii.xl,
   },
+  homeButtons: { flexDirection: "row", gap: spacing.sm },
   homeTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: spacing.sm },
 });

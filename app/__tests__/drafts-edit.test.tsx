@@ -182,6 +182,18 @@ describe("Post a gig with drafts", () => {
     expect(mockApi.put.mock.calls[0][1].path).toEqual({ draft_id: "d1" }); // the same draft
   });
 
+  it("a draft's text is in the normal boxes, and goes back as it was", async () => {
+    mockParams = { draft: "d1" };
+    mockDrafts = mockOk([{ ...(DRAFT as object), step: 1 }]);
+    await page(<PostGigScreen />);
+    expect(screen.getByLabelText("Gig title")).toHaveProp("value", FORM.title);
+    expect(screen.getByLabelText("What needs doing")).toHaveProp("value", FORM.description);
+    expect(screen.queryByText("Add details (optional)")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Save as draft" }));
+    await waitFor(() => expect(mockApi.put).toHaveBeenCalled());
+    expect(mockApi.put.mock.calls[0][1].body).toMatchObject({ step: 1, form: { title: FORM.title, description: FORM.description } });
+  });
+
   it("waits for the newest list, and says when the draft is gone", async () => {
     mockParams = { draft: "d1" };
     mockDrafts = mockOk([DRAFT], { isFetching: true });

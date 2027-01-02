@@ -24,6 +24,8 @@ export const queryKeys = {
   saved: ["me", "saved-jobs"] as const,
   favourites: ["me", "favourite-workers"] as const,
   earnings: ["me", "earnings"] as const,
+  calendar: ["me", "calendar"] as const,
+  reminders: ["me", "reminders"] as const,
   workStats: ["me", "stats", "work"] as const,
   hiringStats: ["me", "stats", "hiring"] as const,
   availability: ["me", "availability"] as const,

@@ -1,5 +1,5 @@
 import React from "react";
-import { Redirect, Tabs, useRouter } from "expo-router";
+import { type Href, Redirect, Tabs, useRouter } from "expo-router";
 import { useConversations, useMe, useMyApplications } from "../../src/api/queries";
 import { unreadBadge } from "../../src/lib/chatOutbox";
 import { waitingForMe } from "../../src/lib/myApplications";
@@ -10,6 +10,7 @@ import { colors } from "../../src/theme/tokens";
 import { LoadingState } from "../../src/ui";
 import { useT } from "../../src/i18n";
 import { FloatingDock, type DockAction } from "../../src/components/FloatingDock";
+import { RoundButton } from "../../src/components/RoundButton";
 import { TabHeader } from "../../src/components/TabHeader";
 
 export default function TabsLayout() {
@@ -100,6 +101,7 @@ export default function TabsLayout() {
           tabBarLabel: t("tabs.applied"),
           tabBarIcon: ({ color, size }) => <ClipboardList color={color} size={size} />,
           tabBarBadge: waitingForMe(apps.data),
+          headerRight: () => <RoundButton kind="calendar" onPress={() => router.push("/calendar" as Href)} />,
         }}
       />
       <Tabs.Screen

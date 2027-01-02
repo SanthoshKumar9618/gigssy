@@ -33,6 +33,7 @@ export const colors = {
   amberSoft: "#FCEBE1",
   amberInk: "#A3461A", // text on amberSoft
   star: "#F1A93B", // rating stars
+  reminder: "#7A4FD0", // own reminders in the calendar: the dot and the bell
   teal: "#0F766E", // verified, success; white text on it is 5.5:1
   online: "#16A34A", // the dot of somebody who has the app open; coral when not. Dots only, 3.3:1
   tealSoft: "#DDF5F0",

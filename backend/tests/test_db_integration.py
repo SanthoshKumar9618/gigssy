@@ -77,6 +77,7 @@ ADDED_BY_MIGRATIONS = {
     "0041_staff_second_step": {"identity.staff_second_step", "identity.staff_recovery_codes"},
     "0044_announcements": {"notify.announcements"},
     "0045_staff_notes": {"identity.staff_notes", "ops.queue_owners"},
+    "0046_reminders": {"notify.reminders"},
 }  # fmt: skip
 
 

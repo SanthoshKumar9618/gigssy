@@ -236,7 +236,7 @@ def test_offline_push_only_when_recipient_is_away() -> None:
         owner_id = uuid.UUID(owner["user_id"])
 
         def pushes() -> int:
-            return sum(1 for u, t, _ in sent if u == owner_id and t == "New message")
+            return sum(1 for u, t, _ in sent if u == owner_id and t.startswith("New message from "))
 
         start = pushes()
         client.app.state.chat.presence.touch(owner_id)  # owner's socket said hello just now

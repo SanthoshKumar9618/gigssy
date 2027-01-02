@@ -6,10 +6,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RefundForm } from "./RefundForm";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminOrder, RefundQueueItem } from "../../api/types";
 import { OrdersPage } from "../OrdersPage";
+import { ReceiptPage } from "../ReceiptPage";
 import { PaymentsRefundsPage } from "../PaymentsRefundsPage";
 
 const ME = "0b9f3c1e-1111-4222-8333-44445555aaaa";
@@ -24,6 +25,7 @@ const api = vi.hoisted(() => ({
   decided: [] as unknown[],
   retried: [] as string[],
   checked: [] as string[],
+  receipt: (async () => ({})) as () => Promise<unknown>,
   check: (async () => ({ outcome: "unlocked" })) as () => Promise<unknown>,
 }));
 vi.mock("../../auth/AuthContext", () => ({
@@ -35,6 +37,7 @@ vi.mock("../../api/client", () => ({
   ApiError: class ApiError extends Error {},
   formatPaise: (p: number) => `₹${p / 100}`,
   gigssyWebApi: {
+    paymentReceipt: () => api.receipt(),
     checkOrder: (id: string) => {
       api.checked.push(id);
       return api.check();
@@ -274,5 +277,59 @@ describe("Refunds page", () => {
     expect(await screen.findByText("gateway said no")).toBeTruthy();
     fireEvent.click(button("Retry"));
     await waitFor(() => expect(api.retried).toEqual(["refund-0001"]));
+  });
+});
+
+describe("Receipt", () => {
+  const RECEIPT = {
+    payment_id: "pay-1", kind: "boost", job_id: "j1", gig_title: "Stage crew", amount_paise: 4900, tax_paise: 747,
+    gstin: null, paid_at: "2026-12-31T19:00:00Z", reference: "order_Q1a", refunds: [], user_id: ASHA, user_name: "Asha Rao",
+  };
+  const openReceipt = () =>
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={["/admin/orders/pay-1/receipt"]}>
+          <Routes>
+            <Route path="/admin/orders/:paymentId/receipt" element={<ReceiptPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+
+  it("is offered for paid orders only, also to a reviewer", async () => {
+    api.roles = ["reviewer"];
+    open("orders");
+    const links = await screen.findAllByRole("link", { name: "Receipt" });
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/admin/orders/pay-1/receipt"]);
+  });
+
+  it("shows who paid, the GST and India's time, and prints", async () => {
+    api.receipt = async () => RECEIPT;
+    const print = vi.spyOn(window, "print").mockImplementation(() => undefined);
+    openReceipt();
+    const paper = await screen.findByRole("article", { name: "Payment receipt" });
+    for (const text of ["Asha Rao", "₹7.47", "Gig boost · Stage crew", "order_Q1a", "Paid"]) within(paper).getByText(text);
+    within(paper).getByText(/1 Jan 2027/); // 00:30 in India, still 31 December elsewhere
+    fireEvent.click(screen.getByRole("button", { name: "Print or save as PDF" }));
+    expect(print).toHaveBeenCalledOnce();
+  });
+
+  it("says part refunded, and lists the refund", async () => {
+    api.receipt = async () => ({
+      ...RECEIPT,
+      refunds: [{ refund_id: "r", amount_paise: 1000, reason: "goodwill", status: "refunded", decided_at: "2027-01-01T05:00:00Z", refunded_at: "2027-01-01T06:00:00Z" }],
+    });
+    openReceipt();
+    await screen.findByText("Partly refunded");
+    screen.getByText(/^₹10 · /);
+  });
+
+  it("offers to try again when it can't load", async () => {
+    api.receipt = async () => Promise.reject(new Error("down"));
+    openReceipt();
+    await screen.findByText("Can't load the receipt.");
+    api.receipt = async () => RECEIPT;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Asha Rao");
   });
 });

@@ -51,9 +51,31 @@ class InboxType:
     PROFILE_REMOVED = "profile_removed"  # A7
     STAFF_MESSAGE = "staff_message"  # A9, to one person
     ANNOUNCEMENT = "announcement"
+    GIG_SOON = "gig_soon"  # to the hired workers
+    GIG_SOON_CLIENT = "gig_soon_client"
+    APPLICATION_DECLINED = "application_declined"
+    GIG_FULL = "gig_full"  # to people still waiting for an answer
+    RATING_RECEIVED = "rating_received"
+    GIG_BOOSTED = "gig_boosted"
+    PLAN_PAID = "plan_paid"
+    FREE_DAYS = "free_days"  # from a referral
+    ACCOUNT_OPEN = "account_open"  # a hold has ended
+    REMINDER = "reminder"  # written by the person, in the calendar
     CASE_REPLY = "case_reply"
     CASE_DECIDED = "case_decided"
     CASE_NOTICE = "case_notice"  # to the other person on the gig, when staff write to them
+
+
+def clock_text(at: datetime) -> str:
+    """ "4:00 pm" in India."""
+    local = at.astimezone(IST)
+    return f"{local.hour % 12 or 12}:{local:%M} {'am' if local.hour < 12 else 'pm'}"
+
+
+def when_text(at: datetime) -> str:
+    """ "Sat 2 Jan, 4:00 pm". Never "today": the inbox still shows it tomorrow."""
+    local = at.astimezone(IST)
+    return f"{local:%a} {local.day} {local:%b}, {clock_text(at)}"
 
 
 def ist_day_start(now: datetime) -> datetime:

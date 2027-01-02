@@ -94,7 +94,9 @@ class StaffMessages:
                 AuditEntry(staff_id, "staff", "message.send", "user", user_id, {"title": title}, ip)
             )
         prefs = self.store.prefs_for([user_id]).get(user_id) or NotificationPreferences(user_id)
-        if prefs.can_send_transactional_push() and self.push.try_send(user_id, title, body):
+        if prefs.can_send_transactional_push() and self.push.try_send(
+            user_id, title, body, {"type": InboxType.STAFF_MESSAGE}
+        ):
             self.store.mark_pushed([item_id], self.clock.now())
 
     def sent_to(self, user_id: uuid.UUID) -> list[dict[str, Any]]:
@@ -258,7 +260,7 @@ class StaffMessages:
             # Not about something of their own, so quiet hours count, as for gig alerts.
             if not p.push_enabled or p.in_quiet_hours(now.astimezone(IST).time()):
                 continue
-            if self.push.try_send(user_id, title, body):
+            if self.push.try_send(user_id, title, body, {"type": InboxType.ANNOUNCEMENT}):
                 pushed.append(item_id)
         self.store.mark_pushed(pushed, now)
 

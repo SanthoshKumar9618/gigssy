@@ -62,6 +62,20 @@ class SqlPaymentsAdminRead:
             {"status": status, "u": user_id, "limit": limit, "offset": offset},
         )
 
+    def payer(self, payment_id: uuid.UUID) -> dict[str, Any] | None:
+        """Whose payment it is, for the receipt staff open."""
+        rows = self._q(
+            """
+            SELECT o.user_id, p.display_name AS user_name
+            FROM payments.payments pay
+            JOIN payments.orders o ON o.id = pay.order_id
+            LEFT JOIN identity.public_profiles p ON p.id = o.user_id
+            WHERE pay.id = :p
+            """,
+            {"p": payment_id},
+        )
+        return rows[0] if rows else None
+
     def refunds(self, status: str | None, limit: int, offset: int = 0) -> list[dict[str, Any]]:
         return self._q(
             """

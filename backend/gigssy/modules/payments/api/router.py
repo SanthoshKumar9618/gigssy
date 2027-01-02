@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, Self
 
 from anyio import to_thread
 from fastapi import APIRouter, Depends, Header, Query, Request
@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from gigssy.modules.payments.application.boosts import BoostOrderResult
 from gigssy.modules.payments.application.plan import PlanOrderResult, PlanStatus, gst_inside
 from gigssy.modules.payments.application.unlocks import UnlockOrderResult
+from gigssy.modules.payments.infra.my_payments import MyPayment
 from gigssy.modules.payments.infra.wiring import PaymentsServices
 from gigssy.shared.auth import CurrentUser
 from gigssy.shared.kernel import new_id
@@ -321,11 +322,16 @@ class MyPaymentOut(BaseModel):
     job_id: uuid.UUID | None
     gig_title: str | None
     amount_paise: int
-    tax_paise: int | None = Field(description="GST inside the amount, where it is known (plan)")
+    tax_paise: int | None = Field(description="GST inside the amount")
     gstin: str | None = Field(description="Gigssy's GST number, once the admin entered it")
     paid_at: datetime
     reference: str | None = Field(description="The gateway's order id")
     refunds: list[RefundLineOut]
+
+    @classmethod
+    def of(cls, p: MyPayment, **more: Any) -> Self:
+        refunds = [RefundLineOut(**r.__dict__) for r in p.refunds]
+        return cls(**{**p.__dict__, "refunds": refunds, **more})
 
 
 @router.get("/me/payments", response_model=MyMoneyOut)
@@ -344,10 +350,7 @@ def my_payments(
 @router.get("/me/payments/{payment_id}", response_model=MyPaymentOut)
 def my_payment(payment_id: uuid.UUID, user_id: CurrentUser, payments: Payments) -> MyPaymentOut:
     """One payment and its refunds. 404 for anybody else's."""
-    p = payments.my_payment(user_id, payment_id)
-    return MyPaymentOut(
-        **{**p.__dict__, "refunds": [RefundLineOut(**r.__dict__) for r in p.refunds]}
-    )
+    return MyPaymentOut.of(payments.my_payment(user_id, payment_id))
 
 
 @router.post("/webhooks/{provider}")

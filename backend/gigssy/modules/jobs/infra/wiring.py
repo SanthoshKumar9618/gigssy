@@ -34,9 +34,11 @@ from gigssy.modules.jobs.application.use_cases import (
     default_apply_rules,
 )
 from gigssy.modules.jobs.domain.models import GigFilter, StartsWhen, start_window
+from gigssy.modules.jobs.infra.calendar import CalendarMonth, SqlCalendar
 from gigssy.modules.jobs.infra.drafts import SqlDrafts
 from gigssy.modules.jobs.infra.earnings import Earnings, SqlEarnings
 from gigssy.modules.jobs.infra.favourites import Favourite, FiveStars, SqlFavourites
+from gigssy.modules.jobs.infra.hired import RemindHired
 from gigssy.modules.jobs.infra.postgres import (
     JobDetail,
     RatingFacts,
@@ -125,6 +127,7 @@ class JobsServices:
         self.drafts = SqlDrafts(self.session_factory, self.cipher)
         self.saved = SqlSavedJobs(self.session_factory)
         self.earnings = SqlEarnings(self.session_factory)
+        self.calendar = SqlCalendar(self.session_factory)
 
     def _uow(self) -> SqlJobsUoW:
         return SqlJobsUoW(self.session_factory)
@@ -257,9 +260,16 @@ class JobsServices:
     def earned(self, user_id: uuid.UUID, label: str | None) -> Earnings:
         return self.earnings.of(user_id, month(label, self.clock.now()))
 
+    def calendar_month(self, user_id: uuid.UUID, label: str | None) -> CalendarMonth:
+        return self.calendar.of(user_id, month(label, self.clock.now()), self.hidden(user_id))
+
     def remind_saved(self) -> int:
         """Run by the worker every 5 minutes."""
         return RemindSaved(self.session_factory, self.hidden)(self.clock.now())
+
+    def remind_hired(self) -> int:
+        """Run by the worker every 5 minutes."""
+        return RemindHired(self.session_factory)(self.clock.now())
 
     # -- DPDP (Phase 4d): erase / export this user's Jobs data
     def erase_user(self, user_id: uuid.UUID) -> None:

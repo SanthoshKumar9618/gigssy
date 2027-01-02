@@ -2,7 +2,7 @@ import React from "react";
 import { Pressable, StyleSheet } from "react-native";
 import { useT } from "../i18n";
 import { colors, radii, shadows, touch } from "../theme/tokens";
-import { ArrowLeft, EllipsisVertical, Search, Share2, SlidersHorizontal, X } from "../ui/icons";
+import { ArrowLeft, CalendarDays, EllipsisVertical, Search, Share2, SlidersHorizontal, X } from "../ui/icons";
 
 const KINDS = {
   back: { Icon: ArrowLeft, label: "newJob.back" },
@@ -10,6 +10,7 @@ const KINDS = {
   search: { Icon: Search, label: "chats.search" },
   settings: { Icon: SlidersHorizontal, label: "hdr.settings" },
   share: { Icon: Share2, label: "share.button" },
+  calendar: { Icon: CalendarDays, label: "cal.title" },
   more: { Icon: EllipsisVertical, label: "chat.options" },
 } as const;
 

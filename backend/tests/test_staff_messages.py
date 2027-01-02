@@ -213,7 +213,7 @@ def test_a_push_respects_the_switch_and_quiet_hours(monkeypatch: pytest.MonkeyPa
         buzzed: list[str] = []
         push = client.app.state.notifications.push
         monkeypatch.setattr(
-            push.channel, "send", lambda user_id, _t, _b: buzzed.append(str(user_id))
+            push.channel, "send", lambda user_id, _t, _b, _data: buzzed.append(str(user_id))
         )
         writer, second = _staff(client), _staff(client)
         assert _decide(client, second, _ask(client, writer, push=True)).is_success

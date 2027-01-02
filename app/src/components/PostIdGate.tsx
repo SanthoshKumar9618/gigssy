@@ -13,7 +13,7 @@ const WORDS: Record<Exclude<IdCheckState, null>, { title: StringKey; body: Strin
 };
 
 /** Before the gig form, not after it: posting needs a verified ID. The form can still be written. */
-export function PostIdGate({ state, invite, onWrite }: { state: Exclude<IdCheckState, null>; invite?: string; onWrite: () => void }) {
+export function PostIdGate({ state, returnTo, onWrite }: { state: Exclude<IdCheckState, null>; returnTo: string; onWrite: () => void }) {
   const router = useRouter();
   const { t } = useT();
   const w = WORDS[state];
@@ -26,7 +26,7 @@ export function PostIdGate({ state, invite, onWrite }: { state: Exclude<IdCheckS
       points={[t("idc.point1"), t("idc.point2"), t("idc.point3")]}
       actionTitle={t(w.action)}
       onAction={() => {
-        void rememberReturn(invite ? `/jobs/new?invite=${encodeURIComponent(invite)}` : "/jobs/new");
+        void rememberReturn(returnTo);
         router.push("/(auth)/kyc" as Href);
       }}
       laterTitle={t("idc.writeNow")}
